@@ -6,7 +6,7 @@
 // Le serveur ne sert que les depots, le dossier temporaire, les fichiers deposes et les copies des fichiers envoyes.
 // ⛔ 22/11 : « https://x/f.pdf » donnait la carte « s://x/f.pdf » (lettre de lecteur « s: » trouvee dans « https: ») puis « Fichier introuvable » :
 // 12 cartes de ce genre mesurees sur serveur. Un chemin ne commence jamais au milieu d'un mot ou d'une adresse, ni apres « : », et « X:// » n'est pas un lecteur.
-const FILE_RE = /(?<![\w.:\/@%-])(?:[A-Za-z]:(?:\\|\/(?!\/))|\/(?:home|tmp|var|srv|mnt)\/)[^\s`'"<>|*?()]+?\.(pdf|mp3|wav|m4a|ogg|opus|mp4|webm|mov|zip|docx|xlsx|pptx|csv|txt|md|html?|json|log)\b/gi;
+const FILE_RE = /(?<![\w.:\/@%-])(?:[A-Za-z]:(?:\\|\/(?!\/))|\/(?:home|tmp|var|srv|mnt)\/)[^\s`'"<>|*?()]+?\.(pdf|mp3|wav|m4a|ogg|opus|mp4|webm|mov|zip|apk|docx|xlsx|pptx|csv|txt|md|html?|json|log)\b/gi;
 const FILE_KIND = { pdf: 'pdf', mp3: 'audio', wav: 'audio', m4a: 'audio', ogg: 'audio', opus: 'audio', mp4: 'video', webm: 'video', mov: 'video',
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', md: 'md', html: 'html', htm: 'html',
   txt: 'text', json: 'text', csv: 'text', log: 'text', js: 'text', py: 'text', php: 'text', sh: 'text', xml: 'text', yml: 'text', yaml: 'text' };
