@@ -1,0 +1,3 @@
+[
+  { "label": "status", "prompt": "Give me a short status of this repository: branch, uncommitted changes, last commits.", "model": "sonnet", "title": "Repository status" }
+]

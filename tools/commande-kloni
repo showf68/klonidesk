@@ -1,0 +1,41 @@
+#!/usr/bin/env node
+'use strict';
+// commande-kloni : demande a Yossef Haim d'AUTORISER une commande (carte dans la page KloniDesk), puis rend sa sortie.
+// Pour les commandes qu'un garde refuse a Claude avec la consigne « la personne la lance elle-meme ». Rien ne tourne sans son clic.
+//   commande-kloni --why "explication en francais simple" [--cwd <dossier>] --file <fichier contenant la commande> [--wait]
+// Par defaut : rend la main tout de suite ; des que Yossef Haim clique, le resultat (ou le refus) ARRIVE TOUT SEUL dans la session
+// comme un message (src/39-commande-autorisee.js). --wait : attend ici et affiche la sortie (code retour = celui de la commande,
+// 3 = refusee, 4 = pas de clic en 10 min).
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const DATA = process.env.KLONIDESK_DATA || path.join(os.homedir(), '.local', 'share', 'klonidesk');
+const a = process.argv.slice(2), opt = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : ''; };
+const why = opt('--why'), file = opt('--file'), cwd = opt('--cwd') || process.cwd(), wait = a.includes('--wait');
+if (!why || !file) { console.error('usage: commande-kloni --why "..." [--cwd dir] --file <commande.txt>'); process.exit(2); }
+const cmd = fs.readFileSync(file, 'utf8').trim();
+function call(method, pth, body, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let srv, tok;
+    try { srv = JSON.parse(fs.readFileSync(path.join(DATA, 'server.json'), 'utf8')); tok = fs.readFileSync(path.join(DATA, 'pin.token'), 'utf8').trim(); } catch (e) { return reject(new Error('KloniDesk ne tourne pas ici')); }
+    const data = body ? Buffer.from(JSON.stringify(body)) : null;
+    const r = http.request({ host: '127.0.0.1', port: srv.port, path: pth, method, timeout: timeoutMs || 35000, headers: Object.assign({ 'X-Kloni-Pin': tok }, data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) }, res => {
+      let s = ''; res.setEncoding('utf8'); res.on('data', c => s += c);
+      res.on('end', () => { try { resolve(JSON.parse(s)); } catch (e) { reject(new Error('reponse illisible (' + res.statusCode + ')')); } });
+    });
+    r.on('timeout', () => r.destroy(new Error('delai depasse'))); r.on('error', reject);
+    if (data) r.write(data); r.end();
+  });
+}
+(async () => {
+  const x = await call('POST', '/api/cmdok/ask', { why, cmd, cwd, wait, sid: process.env.KLONIDESK_SID || '' });
+  if (!x.id) { console.error('demande refusee par le serveur : ' + (x.error || '?')); process.exit(2); }
+  if (!wait) { console.log('[commande-kloni] carte « Commande a autoriser » affichee ; le resultat arrivera tout seul dans cette session des que Yossef Haim aura clique.'); process.exit(0); }
+  console.error('[commande-kloni] carte « Commande a autoriser » affichee, en attente du clic de Yossef Haim (10 min max)...');
+  const end = Date.now() + 16 * 60000; // 10 min d'attente du clic + 5 min d'execution
+  while (Date.now() < end) {
+    let r; try { r = await call('GET', '/api/cmdok/wait?id=' + x.id + '&ms=20000', null, 30000); } catch (e) { continue; }
+    if (r.state === 'done') { process.stdout.write(r.out || ''); if (r.out && !r.out.endsWith('\n')) process.stdout.write('\n'); console.error('[commande-kloni] code retour ' + r.rc); process.exit(r.rc || 0); }
+    if (r.state === 'refused') { console.error('[commande-kloni] REFUSEE par Yossef Haim'); process.exit(3); }
+    if (r.state === 'gone') { console.error('[commande-kloni] demande expiree (pas de clic en 10 min)'); process.exit(4); }
+  }
+  console.error('[commande-kloni] pas de resultat'); process.exit(4);
+})().catch(e => { console.error('[commande-kloni] ' + e.message); process.exit(2); });

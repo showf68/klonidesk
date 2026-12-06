@@ -1,0 +1,199 @@
+// KloniDesk Chrome : relie ce Chrome aux serveurs KloniDesk (serveur par desk.example.com, PC local par 127.0.0.1) et execute
+// les outils navigateur demandes par leurs sessions (Claude de n'importe quel compte, Codex, Google).
+// Transport = requetes HTTP en attente (long-poll) : mesure 06/12, depuis une extension un WebSocket n'emporte PAS le cookie
+// Cloudflare Access (SameSite=Lax), un fetch si. Un seul chemin de code pour serveur et le PC.
+import { runTool, detachIdle, ToolError } from './tools.js';
+
+const VERSION = chrome.runtime.getManifest().version;
+const POLL_MS = 25000;
+// Pages autorisees a relier l'extension (la page KloniDesk elle-meme) : origine exacte de serveur, ou KloniDesk local (port libre)
+const PAIR_ORIGIN = /^(https:\/\/desk\.example\.com|http:\/\/(127\.0\.0\.1|localhost):\d{2,5})$/;
+
+const loops = new Map();   // url -> { stop, running }
+let lastActive = Date.now();
+let keepTimer = null;
+
+// ---------- etat (popup) ----------
+async function setState(url, patch) {
+  const { state = {} } = await chrome.storage.session.get('state');
+  state[url] = Object.assign(state[url] || {}, patch, { at: Date.now() });
+  await chrome.storage.session.set({ state });
+  badge();
+}
+async function badge() {
+  const { servers = [] } = await chrome.storage.local.get('servers');
+  const { state = {} } = await chrome.storage.session.get('state');
+  const { paused } = await chrome.storage.local.get('paused');
+  const ok = servers.filter(s => state[s.url] && state[s.url].ok).length;
+  const text = paused ? '||' : !servers.length ? '?' : ok === servers.length ? '' : '!';
+  await chrome.action.setBadgeText({ text });
+  await chrome.action.setBadgeBackgroundColor({ color: paused ? '#8a7a55' : '#b4442c' });
+}
+
+// ---------- activite de l'utilisateur : KloniDesk choisit le Chrome ou il est assis ----------
+chrome.idle.setDetectionInterval(60);
+chrome.idle.onStateChanged.addListener(s => { if (s === 'active') lastActive = Date.now(); });
+chrome.windows.onFocusChanged.addListener(w => { if (w !== chrome.windows.WINDOW_ID_NONE) lastActive = Date.now(); });
+async function info() {
+  const { pc = '' } = await chrome.storage.local.get('pc');
+  const { paused = false } = await chrome.storage.local.get('paused');
+  let idle = 'active'; try { idle = await chrome.idle.queryState(60); } catch (e) { /* rien */ }
+  if (idle === 'active') lastActive = Date.now();
+  let os = ''; try { os = (await chrome.runtime.getPlatformInfo()).os; } catch (e) { /* rien */ }
+  return { v: VERSION, pc, os, ua: navigator.userAgent.replace(/^Mozilla\/5\.0 /, '').slice(0, 160), idle, active: lastActive, paused };
+}
+
+// ---------- boucle par serveur ----------
+async function call(srv, path, body, ms) {
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), ms || 15000);
+  try {
+    const r = await fetch(srv.url + path, { method: 'POST', credentials: 'include', redirect: 'manual', signal: ac.signal, cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-Kloni-Ext': srv.key }, body: JSON.stringify(body || {}) });
+    if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400)) return { cf: true };
+    if (r.status === 401) return { unknown: true };
+    if (!r.ok) return { http: r.status };
+    const ct = r.headers.get('content-type') || '';
+    if (!ct.includes('json')) return { cf: true }; // page de connexion Cloudflare
+    return { json: await r.json() };
+  } finally { clearTimeout(to); }
+}
+
+async function execute(srv, c) {
+  const { paused = false } = await chrome.storage.local.get('paused');
+  let out;
+  try {
+    if (paused) throw new ToolError('KloniDesk Chrome est en PAUSE sur ce PC (bouton de l\'extension). Demande a l\'utilisateur de la reprendre.');
+    if (c.tool === 'ask') out = await ask(c);
+    else out = await runTool(c);
+  } catch (e) {
+    out = { error: e instanceof ToolError ? e.message : 'Erreur de l\'extension : ' + (e && e.message || e) };
+  }
+  for (let i = 0; i < 3; i++) {
+    try { const r = await call(srv, '/api/ext/reply', { id: c.id, out }, 30000); if (r.json || r.unknown) return; } catch (e) { /* reseau : on reessaie */ }
+    await new Promise(r => setTimeout(r, 1000 * (i + 1)));
+  }
+}
+
+async function loop(srv) {
+  const me = { stop: false };
+  loops.set(srv.url, me);
+  let wait = 1000;
+  while (!me.stop) {
+    let r = null;
+    try { r = await call(srv, '/api/ext/poll', await info(), POLL_MS + 15000); }
+    catch (e) { r = { net: e.name === 'AbortError' ? 'delai' : (e.message || 'reseau') }; }
+    if (me.stop) break;
+    if (r.json) {
+      wait = 1000;
+      await setState(srv.url, { ok: true, err: '', name: r.json.name || '', browserId: r.json.browserId || '' });
+      for (const c of r.json.cmds || []) execute(srv, c); // en parallele : chaque session a son onglet
+      if (r.json.extVersion && newer(r.json.extVersion, VERSION) && !(r.json.cmds || []).length) await maybeReload(r.json.extVersion);
+      continue;
+    }
+    const err = r.unknown ? 'cle refusee : rouvre KloniDesk dans ce Chrome pour relier a nouveau' : r.cf ? 'connexion Cloudflare a refaire : ouvre ' + srv.url + ' une fois' : r.http ? 'erreur HTTP ' + r.http : 'injoignable (' + r.net + ')';
+    await setState(srv.url, { ok: false, err });
+    if (r.unknown) break; // plus rien a faire tant que la page ne relie pas a nouveau
+    await new Promise(res => setTimeout(res, wait));
+    wait = Math.min(r.cf ? 60000 : 30000, wait * 2);
+  }
+  if (loops.get(srv.url) === me) loops.delete(srv.url);
+}
+
+// Mise a jour : KloniDesk a une version plus recente de l'extension sur son disque => on se recharge (une extension « non
+// empaquetee » relit alors ses fichiers ; si le dossier de CE PC n'est pas encore a jour, rien ne change : 1 essai par version et par 6 h)
+const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+async function maybeReload(v) {
+  const { reloadTry = {} } = await chrome.storage.local.get('reloadTry');
+  if (Date.now() - (reloadTry[v] || 0) < 6 * 3600000) return;
+  reloadTry[v] = Date.now(); await chrome.storage.local.set({ reloadTry });
+  if (chrome.runtime.getManifest().update_url) return; // version du Store : Chrome la met a jour lui-meme
+  chrome.runtime.reload();
+}
+
+async function ensureLoops() {
+  const { servers = [] } = await chrome.storage.local.get('servers');
+  for (const [url, l] of loops) if (!servers.some(s => s.url === url)) { l.stop = true; loops.delete(url); }
+  for (const s of servers) if (!loops.has(s.url)) loop(s);
+  // garde le service worker en vie tant qu'une boucle tourne (un appel d'API d'extension remet son compteur a zero)
+  if (servers.length && !keepTimer) keepTimer = setInterval(() => { chrome.runtime.getPlatformInfo(); }, 20000);
+  if (!servers.length && keepTimer) { clearInterval(keepTimer); keepTimer = null; }
+  badge();
+}
+
+// ---------- « switch_browser » : demande a l'utilisateur dans CE Chrome ----------
+const asks = new Map();
+async function ask(c) {
+  const id = 'ask-' + c.id;
+  await chrome.notifications.create(id, { type: 'basic', iconUrl: 'icons/icon-128.png', title: 'KloniDesk : utiliser ce Chrome ?', message: (c.input && c.input.text) || 'Une session KloniDesk veut piloter ce navigateur.', buttons: [{ title: 'Utiliser ce Chrome' }, { title: 'Non' }], requireInteraction: true, priority: 2 });
+  return new Promise(resolve => {
+    const t = setTimeout(() => { asks.delete(id); chrome.notifications.clear(id); resolve({ content: [{ type: 'text', text: 'pas de reponse' }], answer: 'timeout' }); }, 115000);
+    asks.set(id, ok => { clearTimeout(t); asks.delete(id); chrome.notifications.clear(id); resolve({ content: [{ type: 'text', text: ok ? 'oui' : 'non' }], answer: ok ? 'yes' : 'no' }); });
+  });
+}
+chrome.notifications.onButtonClicked.addListener((id, i) => { const f = asks.get(id); if (f) f(i === 0); });
+chrome.notifications.onClicked.addListener(id => { const f = asks.get(id); if (f) f(true); });
+chrome.notifications.onClosed.addListener((id, byUser) => { const f = asks.get(id); if (f && byUser) f(false); });
+
+// ---------- liaison par la page KloniDesk (0 saisie) ----------
+chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
+  (async () => {
+    const origin = sender.origin || (sender.url ? new URL(sender.url).origin : '');
+    if (!PAIR_ORIGIN.test(origin)) return sendResponse({ error: 'origine refusee' });
+    const { servers = [] } = await chrome.storage.local.get('servers');
+    const { state = {} } = await chrome.storage.session.get('state');
+    if (msg && msg.op === 'hello') {
+      const s = servers.find(x => x.url === origin) || (msg.serverId && servers.find(x => x.serverId === msg.serverId));
+      const { pc = '' } = await chrome.storage.local.get('pc');
+      return sendResponse({ ok: true, version: VERSION, paired: !!s, sameUrl: !!(s && s.url === origin), browserId: s ? s.browserId : '', connected: !!(s && state[s.url] && state[s.url].ok), pc });
+    }
+    if (msg && msg.op === 'pair') {
+      if (!/^[0-9a-f]{64}$/.test(String(msg.key || ''))) return sendResponse({ error: 'cle invalide' });
+      // verifie la cle aupres du serveur AVANT de la garder : seule une vraie page KloniDesk a pu la creer
+      const probe = { url: origin, key: msg.key };
+      let r = null; try { r = await call(probe, '/api/ext/hello', await info(), 15000); } catch (e) { r = { net: e.message }; }
+      if (!r || !r.json || !r.json.ok) return sendResponse({ error: 'le serveur ne reconnait pas la cle' + (r && r.cf ? ' (Cloudflare)' : '') });
+      const keep = servers.filter(x => x.url !== origin && !(msg.serverId && x.serverId === msg.serverId));
+      keep.push({ url: origin, key: msg.key, serverId: String(msg.serverId || ''), browserId: String(r.json.browserId || ''), name: String(r.json.name || ''), at: Date.now() });
+      const upd = { servers: keep };
+      if (msg.pc && /^[A-Za-z0-9 ._-]{1,30}$/.test(msg.pc)) upd.pc = msg.pc;
+      await chrome.storage.local.set(upd);
+      for (const [url, l] of loops) if (url === origin || !keep.some(s => s.url === url)) { l.stop = true; loops.delete(url); }
+      await ensureLoops();
+      return sendResponse({ ok: true, browserId: r.json.browserId });
+    }
+    if (msg && msg.op === 'pc' && /^[A-Za-z0-9 ._-]{1,30}$/.test(String(msg.pc || ''))) { await chrome.storage.local.set({ pc: msg.pc }); return sendResponse({ ok: true }); }
+    if (msg && msg.op === 'kick') { await ensureLoops(); return sendResponse({ ok: true }); } // la page est la : le cookie Cloudflare est frais
+    sendResponse({ error: 'op inconnue' });
+  })().catch(e => sendResponse({ error: e.message }));
+  return true;
+});
+
+// ---------- popup ----------
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  (async () => {
+    if (msg.op === 'status') {
+      const { servers = [] } = await chrome.storage.local.get('servers');
+      const { state = {} } = await chrome.storage.session.get('state');
+      const { pc = '', paused = false } = await chrome.storage.local.get(['pc', 'paused']);
+      const { groups = {} } = await chrome.storage.session.get('groups');
+      return sendResponse({ version: VERSION, pc, paused, groups: Object.keys(groups).length, servers: servers.map(s => ({ url: s.url, name: s.name, state: state[s.url] || {} })) });
+    }
+    if (msg.op === 'pause') { await chrome.storage.local.set({ paused: !!msg.paused }); badge(); return sendResponse({ ok: true }); }
+    if (msg.op === 'forget') {
+      const { servers = [] } = await chrome.storage.local.get('servers');
+      await chrome.storage.local.set({ servers: servers.filter(s => s.url !== msg.url) });
+      const l = loops.get(msg.url); if (l) { l.stop = true; loops.delete(msg.url); }
+      await ensureLoops(); return sendResponse({ ok: true });
+    }
+    if (msg.op === 'retry') { for (const [, l] of loops) l.stop = true; loops.clear(); await ensureLoops(); return sendResponse({ ok: true }); }
+    sendResponse({ error: 'op inconnue' });
+  })().catch(e => sendResponse({ error: e.message }));
+  return true;
+});
+
+// ---------- reveil ----------
+chrome.alarms.create('kloni', { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'kloni') { ensureLoops(); detachIdle(); } });
+chrome.runtime.onStartup.addListener(ensureLoops);
+chrome.runtime.onInstalled.addListener(ensureLoops);
+ensureLoops();

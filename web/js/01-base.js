@@ -1,0 +1,179 @@
+'use strict';
+// Moitie droite du « cote a cote » (19/11) : la meme page dans un cadre, ?embed=<id> = cette session, sans barre laterale (lu AVANT que l'adresse soit nettoyee du jeton)
+const EMBED = new URLSearchParams(location.search).get('embed') || '';
+if (EMBED) document.documentElement.classList.add('embed');
+// la page parente partage sa liste de sessions avec le cadre de droite (un seul flux /api/list pour les deux)
+window.kloniListSubs = new Set();
+window.kloniLastList = null;
+window.kloniListSub = f => { window.kloniListSubs.add(f); setTimeout(() => { if (sessions.length || window.kloniLastList) f(window.kloniLastList || { data: JSON.stringify(sessions) }); }, 0); }; // liste COMPLETE a l'abonnement (le flux n'envoie plus que des changements)
+// Preferences de CE navigateur (localStorage) : utilisees des le chargement par plusieurs fichiers => ici, en premier
+function prefGet(k, d) { try { return localStorage.getItem('kloni.' + k) || d; } catch (e) { return d; } }
+function prefSet(k, v) { try { localStorage.setItem('kloni.' + k, v); } catch (e) { /* rien */ } }
+function applyTheme() { const t = prefGet('theme', 'auto'); if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; }
+// Ouvert par le tunnel (desk.example.com) = « KloniDesk Cloud » (autre nom, autre icone, appli installable a part)
+const IS_CLOUD = !/^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+const APP_NAME = IS_CLOUD ? 'KloniDesk Cloud' : 'KloniDesk';
+document.title = APP_NAME;
+if (IS_CLOUD) document.documentElement.classList.add('cloud');
+// « Installer sur ce PC » : Chrome propose l'appli (propre icone, propre bouton dans la barre des taches)
+let installEv = null;
+// KloniDesk du PC : PAS d'installation (l'appli installee s'ouvrirait sans jeton, et le port peut changer) ; il a deja sa fenetre
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); if (!IS_CLOUD) return; installEv = e; const b = document.getElementById('installbtn'); if (b) b.style.display = ''; });
+addEventListener('appinstalled', () => { installEv = null; const b = document.getElementById('installbtn'); if (b) b.style.display = 'none'; });
+const TOKEN = (() => {
+  let t = new URLSearchParams(location.search).get('t') || '';
+  try { if (t) sessionStorage.setItem('kloni.t', t); else t = sessionStorage.getItem('kloni.t') || ''; } catch (e) { /* sans stockage */ }
+  if (location.search) history.replaceState(null, '', '/'); // le jeton ne reste pas dans l'adresse
+  return t;
+})();
+const $ = s => document.querySelector(s);
+// ---------- Flux en direct par UN SEUL WebSocket (19/11, « go WebSocket ») ----------
+// Le Chrome de l’auteur passe par un filtre HTTPS (HTTP/1.1 => 6 connexions par site pour tous les onglets) ; chaque EventSource
+// en gardait une. kSource(url) a la meme forme qu'un EventSource (onmessage, onopen, onerror, readyState, close,
+// addEventListener('ping')) mais tous passent par /api/ws (hors de la limite des 6). Coupure : reconnexion seule et
+// reabonnement (le serveur renvoie « reset » + l'historique, comme un flux rouvert). WebSocket impossible => EventSource.
+const kHub = { ws: null, n: 0, subs: new Map(), up: false, everUp: false, fails: 0, broken: false, wait: 1000, seen: 0 };
+function kHubSend(o) { try { if (kHub.ws && kHub.ws.readyState === 1) { kHub.ws.send(JSON.stringify(o)); return true; } } catch (e) { /* ferme */ } return false; }
+function kHubOpen() {
+  if (kHub.broken || (kHub.ws && kHub.ws.readyState <= 1)) return;
+  let ws;
+  try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/ws?t=' + encodeURIComponent(TOKEN)); } catch (e) { kHub.broken = true; kHubFallback(); return; }
+  kHub.ws = ws;
+  ws.onopen = () => { kHub.up = kHub.everUp = true; kHub.fails = 0; kHub.wait = 1000; kHub.seen = Date.now(); for (const s of kHub.subs.values()) s._sub(); };
+  ws.onmessage = m => {
+    kHub.seen = Date.now();
+    let o; try { o = JSON.parse(m.data); } catch (e) { return; }
+    if (o.ev === 'res' && o.r) { const f = kReq.wait.get(o.r); if (f) { kReq.wait.delete(o.r); f(o); } return; } // reponse d'api() par le WebSocket (29/11)
+    if (o.ev === 'hb') { kHub.hbOk = true; const t0 = Number(o.data); if (t0 > 0) kHub.rtt = Date.now() - t0; return; } // aller-retour (gardien de sante, 29/11) // le serveur sait repondre : le battement de coeur fait foi (22/11)
+    const s = kHub.subs.get(o.n); if (!s) return;
+    if (o.ev === 'msg') { if (s.readyState !== 1) { s.readyState = 1; if (s.onopen) s.onopen(); } if (s.onmessage) s.onmessage({ data: o.data }); }
+    else if (o.ev === 'ping') (s._ls.ping || []).forEach(f => f({ data: o.data }));
+    else if (o.ev === 'end') { s.readyState = 2; kHub.subs.delete(o.n); if (s.onerror) s.onerror(new Event('error')); }
+  };
+  ws.onclose = () => {
+    if (kHub.ws !== ws) return;
+    kHub.up = false; kHub.ws = null;
+    for (const s of kHub.subs.values()) s.readyState = 0;
+    if (!kHub.everUp) { kHub.broken = true; kHubFallback(); return; } // jamais ouvert (ancien serveur, WebSocket bloque) : retour immediat aux EventSource
+    setTimeout(kHubOpen, kHub.wait); kHub.wait = Math.min(8000, kHub.wait * 2);
+  };
+}
+// les abonnements en cours passent en « ferme » : le code de la page les rouvre (et kSource donne alors un vrai EventSource)
+function kHubFallback() { console.warn('WebSocket indisponible : retour aux EventSource'); for (const s of [...kHub.subs.values()]) { kHub.subs.delete(s._n); s.readyState = 2; if (s.onerror) s.onerror(new Event('error')); } }
+// WebSocket muet 45 s alors que le serveur envoie un « ping » toutes les 20 s par flux : on le recree
+// ⛔ 22/11 (mesure sur KDC) : quand le serveur redemarre derriere Cloudflare, le WebSocket du navigateur reste « ouvert » (zombie) ; et
+// ws.close() le laissait bloque en CLOSING pour toujours (onclose ne venait jamais) => plus rien n'arrivait, ecran blanc, messages
+// invisibles jusqu'a F5. Remede : on ne compte plus sur onclose. kHubReset() detache le socket et en ouvre un neuf TOUT DE SUITE,
+// et un battement de coeur ({op:'hb'} toutes les 10 s, reponse du serveur) detecte le zombie en ~15 s.
+function kHubReset(why) {
+  console.warn('WebSocket recree : ' + why);
+  const old = kHub.ws; kHub.ws = null; kHub.up = false; kHub.hbAt = 0;
+  if (old) { old.onopen = old.onmessage = old.onclose = old.onerror = null; try { old.close(); } catch (e) { /* deja */ } }
+  for (const s of kHub.subs.values()) s.readyState = 0;
+  kHubOpen();
+  if (typeof checkVersion === 'function') setTimeout(checkVersion, 3000); // une relance du serveur = souvent une nouvelle version : le dire vite
+}
+setInterval(() => {
+  const ws = kHub.ws; if (!ws || kHub.broken) return;
+  if (ws.readyState === 2 || ws.readyState === 3) { if (!kHub.closingAt) kHub.closingAt = Date.now(); else if (Date.now() - kHub.closingAt > 3000) { kHub.closingAt = 0; kHubReset('bloque en fermeture'); } return; }
+  kHub.closingAt = 0;
+  if (ws.readyState !== 1) return;
+  if (kHub.hbAt && kHub.hbOk && kHub.seen < kHub.hbAt && Date.now() - kHub.hbAt > 6000) { kHubReset('battement de coeur sans réponse'); return; }
+  if (kHub.subs.size && Date.now() - kHub.seen > 45000) { kHubReset('muet depuis 45 s'); return; }
+  if (!kHub.hbAt || Date.now() - kHub.hbAt > 10000) { kHub.hbAt = Date.now(); kHubSend({ op: 'hb', t: kHub.hbAt, rtt: kHub.rtt || 0, v: typeof PAGE_VER === 'string' ? PAGE_VER : '' }); }
+}, 2500);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !kHub.broken && !kHub.ws && kHub.subs.size) kHubOpen(); });
+function kSource(url) {
+  if (kHub.broken || typeof WebSocket === 'undefined') return new EventSource(url);
+  const s = { readyState: 0, onmessage: null, onopen: null, onerror: null, _n: ++kHub.n, _ls: {} };
+  s._sub = () => kHubSend({ op: 'sub', n: s._n, path: url });
+  s.addEventListener = (k, f) => { (s._ls[k] || (s._ls[k] = [])).push(f); };
+  s.close = () => { if (s.readyState === 2) return; s.readyState = 2; if (kHub.subs.get(s._n) === s) { kHub.subs.delete(s._n); kHubSend({ op: 'unsub', n: s._n }); } };
+  kHub.subs.set(s._n, s);
+  if (kHub.up) s._sub(); else kHubOpen();
+  return s;
+}
+const conv = $('#conv'), scrollEl = $('#scroll'), input = $('#input');
+let meta = { repos: [], defaultCwd: '' };
+let sessions = [];
+// nom du moteur d'une session (par defaut la session ouverte) pour les textes d'etat : Claude ou Codex
+function aiName(id) { const s = sessions.find(x => x.id === (id || cur)); return s && s.engine === 'codex' ? (s.agy ? 'Google' : 'Codex') : 'Claude'; }
+let cur = null;          // id de la session affichee
+let es = null;           // EventSource de la session affichee
+let st = null;           // etat de rendu de la session affichee
+let initInfo = null;
+
+// 22/11 (l’auteur : « des fois ca refuse d'envoyer : Unexpected token '<', "<!DOCTYPE"... ; si je refais Entree ca marche ») :
+// pendant une relance de KDC, Cloudflare repond par SA page HTML (502/521...) : la requete n'a JAMAIS atteint le serveur, la refaire
+// est sans danger. On reessaie tout seul (1, 2, 4 s) tant que la reponse est une page HTML ou une erreur reseau ; message clair sinon.
+// 29/11 « go tout » : par le WebSocket quand il est sain (battement de coeur recu) et la demande petite ; sinon fetch comme avant.
+const kReq = { n: 0, wait: new Map() };
+function apiWs(p, body) {
+  const data = body ? JSON.stringify(body) : '';
+  if (!kHub.ws || kHub.ws.readyState !== 1 || !kHub.hbOk || data.length > 200000) return null;
+  return new Promise((ok, ko) => {
+    const r = ++kReq.n, t = setTimeout(() => { kReq.wait.delete(r); ko(new Error('ws : pas de reponse')); }, 15000);
+    kReq.wait.set(r, o => { clearTimeout(t); ok(o); });
+    if (!kHubSend({ op: 'req', r, method: body ? 'POST' : 'GET', path: p, body: data })) { clearTimeout(t); kReq.wait.delete(r); ko(new Error('ws ferme')); }
+  });
+}
+async function api(p, body) {
+  const w = apiWs(p, body);
+  if (w) {
+    // ⛔ un POST parti par le WebSocket n'est JAMAIS rejoue par fetch (il a pu agir : message envoye en double) ; un GET, si.
+    let o = null; try { o = await w; } catch (e) { if (body && e.message !== 'ws ferme') throw new Error('serveur sans reponse (la demande a peut-etre abouti)'); }
+    if (o) { try { return JSON.parse(o.body); } catch (e) { if (body) throw new Error('réponse illisible (' + o.code + ')'); } }
+  }
+  return apiHttp(p, body);
+}
+// 06/12 (« ca attend longtemps pour ouvrir une session ») : nouvelle session = demande REJOUABLE (jeton `nonce` : le serveur rend la
+// meme session au 2e essai, jamais deux). Par le WebSocket d'abord ; sans reponse en 4 s (WebSocket coince derriere un gros envoi,
+// ou « zombie » pas encore detecte), on la refait par fetch au lieu d'attendre 15 s. Duree mesuree -> journal « perf » (58-mesure-reelle.js).
+async function apiNew(body) {
+  const t0 = performance.now(), b = Object.assign({ nonce: Date.now().toString(36) + Math.random().toString(36).slice(2, 10) }, body);
+  let via = 'http', r = null;
+  const w = apiWs('/api/new', b);
+  if (w) {
+    const o = await Promise.race([w.catch(() => null), new Promise(ok => setTimeout(() => ok(null), 4000))]);
+    if (o) { try { r = JSON.parse(o.body); via = 'ws'; } catch (e) { r = null; } }
+    if (!r) via = 'ws>http';
+  }
+  if (!r) r = await apiHttp('/api/new', b);
+  if (typeof kPerf !== 'undefined') { kPerf.nw = kPerf.nw || []; kPerf.nw.push({ ms: Math.round(performance.now() - t0), via }); if (kPerf.nw.length > 20) kPerf.nw.shift(); }
+  return r;
+}
+async function apiHttp(p, body) {
+  const opt = { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: body ? JSON.stringify(body) : undefined };
+  for (let k = 0; ; k++) {
+    let r, txt;
+    try { r = await fetch(p, opt); txt = await r.text(); }
+    catch (e) { if (k < 3) { await new Promise(x => setTimeout(x, 1000 << k)); continue; } throw new Error('serveur injoignable (relance en cours ?)'); }
+    try { return JSON.parse(txt); }
+    catch (e) {
+      const html = /^\s*</.test(txt); // page de Cloudflare (serveur en relance) ou de connexion
+      if (html && k < 3) { await new Promise(x => setTimeout(x, 1000 << k)); continue; }
+      throw new Error(html ? 'KloniDesk redemarre (' + r.status + '), reessaie dans quelques secondes' : 'réponse illisible (' + r.status + ')');
+    }
+  }
+}
+function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2200); }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+function ago(ms) {
+  const d = (Date.now() - ms) / 1000;
+  if (d < 60) return "a l'instant"; if (d < 3600) return Math.floor(d / 60) + ' min';
+  if (d < 86400) return Math.floor(d / 3600) + ' h';
+  return new Date(ms).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+}
+const shortCwd = c => (c || '').replace(/^C:[\\/]dev[\\/]/i, '');
+
+// 29/11 : demandes en attente (saisie secrete, commande a autoriser) poussees par le serveur au changement, plus d'interrogation toutes les 2,5 s
+const kPend = { fns: [], src: null, ok: false };
+function kPendOn(fn) {
+  kPend.fns.push(fn);
+  if (kPend.src) return;
+  const go = () => { try { kPend.src = kSource('/api/pend?t=' + encodeURIComponent(TOKEN)); } catch (e) { kPend.src = null; return; }
+    kPend.src.onmessage = () => { kPend.ok = true; kPend.fns.forEach(f => { try { f(); } catch (e) { /* suivant */ } }); };
+    kPend.src.onerror = () => { kPend.ok = false; try { kPend.src.close(); } catch (e) { /* deja */ } kPend.src = null; setTimeout(go, 5000); }; };
+  setTimeout(go, 1500);
+}

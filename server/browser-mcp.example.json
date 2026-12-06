@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "navigateur": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@latest", "--browser", "chromium", "--user-data-dir", "/home/vous/.config/klonidesk/chromium-profile", "--executable-path", "/usr/bin/chromium"],
+      "env": { "DISPLAY": ":99" }
+    }
+  }
+}

@@ -1,0 +1,51 @@
+/* ---- panneau Modifications ---- */
+#drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 92vw); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -12px 0 40px rgba(0,0,0,.15); z-index: 6; display: none; flex-direction: column; }
+#drawer.on { display: flex; }
+#agentbar { display: none; flex-wrap: wrap; gap: 6px; width: 100%; max-width: 920px; align-self: center; padding: 4px 24px; }
+#agentbar.on { display: flex; }
+/* Sous-agents v2 (19/11) : spinner tant qu'il travaille (y compris en arriere-plan), ✓ vert fini, ✕ rouge echec / arrete */
+.agchip { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 10px; padding: 5px 11px 5px 9px; font: 12.5px var(--sans); cursor: pointer; display: inline-flex; gap: 7px; align-items: center; max-width: min(100%, 460px); min-width: 0; transition: border-color .15s, background .15s; }
+.agchip:hover { border-color: var(--accent); }
+.agchip .ags { flex: none; width: 16px; height: 16px; display: inline-grid; place-items: center; border-radius: 50%; font-size: 10.5px; font-weight: 800; line-height: 1; }
+.agchip.ok .ags { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.agchip.err .ags, .agchip.stop .ags { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); }
+.agchip.unk .ags { background: var(--code-bg); color: var(--muted); }
+.agchip.run, .agchip.bg { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+.agchip .agd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.agchip.ok .agd, .agchip.unk .agd { font-weight: 500; color: var(--muted); }
+.agchip .agt { flex: none; color: var(--muted); font-size: 10.5px; background: var(--code-bg); border-radius: 6px; padding: 1px 6px; }
+.agchip .agm { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.agmore { border: 1px dashed var(--line); background: transparent; color: var(--muted); border-radius: 10px; padding: 4px 10px; font: 12px var(--sans); cursor: pointer; }
+.agmore:hover { color: var(--text); border-color: var(--accent); }
+.agspin { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: rot .8s linear infinite; vertical-align: -1px; }
+@keyframes rot { to { transform: rotate(360deg); } }
+.tool .st.agst { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; }
+.tool .st.agst.ok { color: var(--ok); } .tool .st.agst.err, .tool .st.agst.stop { color: var(--err); } .tool .st.agst.unk { color: var(--muted); } .tool .st.agst.run, .tool .st.agst.bg { color: var(--accent); }
+#agentview header b { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#agentview .agvs { flex: none; width: 20px; height: 20px; display: inline-grid; place-items: center; border-radius: 50%; font-size: 12px; background: var(--code-bg); }
+#agentview .agvs.ok { color: var(--ok); } #agentview .agvs.err, #agentview .agvs.stop { color: var(--err); }
+#agentview header .agt { color: var(--muted); font-size: 11px; font-weight: 500; background: var(--code-bg); border-radius: 6px; padding: 1px 6px; }
+#agentview header .agvm { color: var(--muted); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; margin-left: auto; }
+#agentview .agvst { font-size: 12px; color: var(--muted); margin: 2px 0 8px; } #agentview .agvst.run, #agentview .agvst.bg { color: var(--accent); } #agentview .agvst.ok { color: var(--ok); } #agentview .agvst.err, #agentview .agvst.stop { color: var(--err); }
+#agentview details > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); }
+#agentview { position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 94vw); background: var(--bg); border-left: 1px solid var(--line); box-shadow: -12px 0 40px rgba(0,0,0,.15); z-index: 7; display: none; flex-direction: column; }
+#agentview.on { display: flex; }
+#agentview header { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+#agentview header b { flex: 1; } #agentview header button { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 4px 12px; }
+#agentview .body { flex: 1; overflow-y: auto; padding: 12px 20px; zoom: var(--chat-zoom, 1); }
+.agtool { font: 12.5px/1.5 var(--mono, monospace); color: var(--muted); padding: 3px 0; border-top: 1px dashed var(--line); word-break: break-word; } .agtool b { color: var(--accent); }
+.agres { max-height: 180px; overflow: auto; font-size: 12px; background: var(--code-bg); border-radius: 6px; padding: 6px 8px; margin: 2px 0 8px; }
+.agp, .agfinal { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 8px 0; background: var(--panel); }
+#drawer header { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+#drawer header b { flex: 1; }
+#drawer header button { border: 0; background: var(--code-bg); border-radius: 8px; padding: 5px 10px; font-size: 12.5px; color: var(--text); }
+#drawer .body { overflow-y: auto; padding: 10px 14px 30px; flex: 1; }
+.chg { border: 1px solid var(--line); border-radius: 9px; margin: 8px 0; overflow: hidden; }
+.chg > .h { display: flex; gap: 8px; padding: 7px 10px; background: var(--code-bg); cursor: pointer; font: 12.5px var(--mono); align-items: center; }
+.chg > .h .f { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chg > .h .n { flex: none; } .chg .g { color: var(--ok); } .chg .r { color: var(--err); }
+.chg pre { margin: 0; border: 0; border-radius: 0; max-height: none; font-size: 12px; padding: 4px 0; white-space: pre-wrap; word-break: break-word; }
+.chg pre div { padding: 0 10px; cursor: pointer; } .chg pre div:hover { outline: 1px solid var(--accent); }
+.chg pre .a { background: color-mix(in srgb, var(--ok) 14%, transparent); } .chg pre .d { background: color-mix(in srgb, var(--err) 14%, transparent); }
+.chg pre .hh { color: var(--muted); background: var(--code-bg); }
+.chg.closed pre { display: none; }

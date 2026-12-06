@@ -1,0 +1,250 @@
+'use strict';
+// ---------- Sessions vivantes du terminal ----------
+let liveSid = null, liveList = [], histList = [];
+const liveLabel = { busy: 'travaille', idle: 'attend', shell: 'commande', waiting: 'attend votre accord' };
+function famOf(m) { return /codex|gpt/i.test(m || '') ? 'codex' : /fable/i.test(m || '') ? 'fable' : /opus/i.test(m || '') ? 'opus' : /sonnet/i.test(m || '') ? 'sonnet' : /haiku/i.test(m || '') ? 'haiku' : ''; }
+function badge(m) { const f = famOf(m); return f ? '<span class="mb ' + f + '">' + f[0].toUpperCase() + f.slice(1) + '</span>' : ''; }
+// Modele affiche d'une session (19/11) : choisi (s.model) sinon celui qui a vraiment repondu (s.modelId, serveur)
+function modelOf(s) { return (s && (s.model || s.modelId)) || ''; }
+// Petite jauge de contexte d'une session (19/11) : anneau + %, couleur selon le remplissage ; rien si inconnu
+function ctxRing(s) {
+  // 19/11 : une session Claude sans mesure encore (nouvelle) = 0 % tout de suite, au lieu de rien
+  const c = s && s.ctx; if (!s) return '';
+  if (!c || !c.used || !c.win) return '<span class="cxr ok" style="--p:0" title="Contexte utilise : 0 %"><i></i>0 %</span>';
+  const p = Math.min(100, Math.round(100 * c.used / c.win)), k = p >= 75 ? 'bad' : p >= 50 ? 'warn' : 'ok';
+  const kt = n => n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0).replace('.', ',') + ' M' : Math.round(n / 1000) + ' k';
+  return '<span class="cxr ' + k + '" style="--p:' + p + '" title="Contexte utilise : ' + p + ' % (' + kt(c.used) + ' sur ' + kt(c.win) + ')"><i></i>' + p + ' %</span>';
+}
+function query() { return ($('#q').value || '').trim().toLowerCase(); }
+function itemEl({ title, metaHtml, dot, sel, onclick, extra }) {
+  const it = el('div', 'item' + (sel ? ' sel' : ''));
+  it.innerHTML = '<span class="dot ' + (dot || '') + '"></span><span class="t"><span class="tt"></span><span class="s">' + metaHtml + '</span></span>' + (extra || '');
+  const tt = it.querySelector('.tt'); tt.textContent = title; tt.dir = dirOf(title); it.title = title;
+  it.onclick = onclick;
+  return it;
+}
+function sectCount(id, n) { $(id).textContent = n; }
+async function loadTerm() {
+  try { liveList = await api('/api/live'); } catch (e) { return; }
+  renderLive();
+}
+function renderTerm() { renderLive(); }
+function openLive(l) {
+  if (es) es.close();
+  saveDraft();
+  cur = null; liveSid = l.sessionId; st = newState(); initInfo = null;
+  conv.innerHTML = ''; conv.classList.remove('center'); setStatus('');
+  document.body.classList.remove('working');
+  $('#composer').style.display = 'none';
+  const bar = $('#livebar'); bar.style.display = 'block';
+  bar.querySelector('.lt').innerHTML = '<b>En direct depuis le terminal</b> (lecture seule, mise a jour toute seule)<small>Pour ecrire ici : « Continuer ici » ouvre une copie ; le terminal n\u2019est pas touche, vous pourrez le fermer.' + (l.status === 'busy' ? ' Claude travaille encore dans le terminal : la copie s\u2019arretera a ce point.' : '') + '</small>';
+  $('#takebtn').onclick = async () => {
+    const r = await api('/api/new', { cwd: l.cwd, resume: l.sessionId, title: l.title });
+    if (r.id) openSession(r.id); else toast('Echec : ' + (r.error || '?'));
+  };
+  const mv = $('#movebtn');
+  mv.disabled = l.status !== 'idle'; mv.classList.remove('armed'); mv.textContent = 'Déplacer ici';
+  mv.title = l.status === 'idle' ? 'Ferme la session dans le terminal et la reprend ici, a l\u2019identique.' : 'Claude travaille encore dans le terminal : attendez qu\u2019il ait fini.';
+  mv.onclick = async () => {
+    if (!mv.classList.contains('armed')) { mv.classList.add('armed'); mv.textContent = 'Confirmer : fermer le terminal'; setTimeout(() => { mv.classList.remove('armed'); mv.textContent = 'Déplacer ici'; }, 4000); return; }
+    mv.disabled = true; mv.textContent = 'Deplacement\u2026';
+    const r = await api('/api/move', { sid: l.sessionId });
+    if (r.id) { toast('Session deplacee : l\u2019onglet du terminal peut etre ferme'); loadTerm(); openSession(r.id); }
+    else { toast(r.error || 'Echec'); mv.disabled = false; mv.classList.remove('armed'); mv.textContent = 'Déplacer ici'; }
+  };
+  $('#ttl').textContent = l.title;
+  es = kSource('/api/livefeed?t=' + TOKEN + '&sid=' + l.sessionId);
+  es.onmessage = m => { try { onEv(JSON.parse(m.data)); } catch (e) { console.error(e); } };
+  updateTop({ title: l.title, cwd: l.cwd, rcLive: l.rc, model: l.model });
+  loadTerm(); renderLive(); refreshStatus();
+}
+
+let openOrder = [];  // ids KloniDesk dans l'ordre affiche (Alt+1..9, Alt+fleches)
+let sigOpen = '', sigHist = '';
+let pins = new Set(); try { pins = new Set(JSON.parse(localStorage.getItem('kloni.pins') || '[]')); } catch (e) { /* rien */ }
+const savePins = () => { try { localStorage.setItem('kloni.pins', JSON.stringify([...pins])); } catch (e) { /* rien */ } if (typeof orderPush === 'function') orderPush(); };
+// Ordre MANUEL (22/11, glisser-deposer dans la barre laterale) : liste de cles, gardee dans ce navigateur. Une session absente de la
+// liste (nouvelle) passe tout en haut ; epinglees toujours d'abord. Un depot range TOUTE la liste affichee (ordre complet).
+let sessOrder = []; try { sessOrder = JSON.parse(localStorage.getItem('kloni.order') || '[]') || []; } catch (e) { /* rien */ }
+const saveOrder = () => { try { localStorage.setItem('kloni.order', JSON.stringify(sessOrder.slice(-400))); } catch (e) { /* rien */ } orderPush(); };
+// 22/11 : ordre et epinglees PARTAGES avec l'appli (serveur, 31-ordre-sessions.js). Au 1er chargement, l'ordre deja range dans ce
+// navigateur est envoye au serveur s'il n'a encore rien ; ensuite le serveur fait foi (relu toutes les 20 s : un rangement fait dans
+// l'appli apparait ici).
+let orderAt = 0;
+function orderPush() { api('/api/order', { order: sessOrder.slice(-400), pins: [...pins] }).then(r => { if (r && r.at) orderAt = r.at; }).catch(() => {}); }
+async function orderPull() {
+  let r; try { r = await api('/api/order'); } catch (e) { return; }
+  if (!r || !Array.isArray(r.order)) return;
+  if (!r.at && (sessOrder.length || pins.size)) { orderPush(); return; } // serveur vide : il prend l'ordre de ce navigateur
+  if (r.at && r.at !== orderAt) {
+    orderAt = r.at; sessOrder = r.order; pins = new Set(r.pins || []);
+    try { localStorage.setItem('kloni.order', JSON.stringify(sessOrder)); localStorage.setItem('kloni.pins', JSON.stringify([...pins])); } catch (e) { /* rien */ }
+    sigOpen = ''; if (typeof renderLive === 'function') renderLive();
+  }
+}
+setTimeout(orderPull, 1500); setInterval(() => { if (!document.hidden) orderPull(); }, 20000);
+let dragKey = null;
+const picked = new Set(), closing = new Set();
+const pinKey = r => r.k === 'k' ? (r.s.claudeSession || r.s.id) : r.l.sessionId;
+function updateSelbar() {
+  const n = picked.size; $('#selbar').classList.toggle('on', n > 0);
+  $('#selbar span').textContent = n + ' session' + (n > 1 ? 's' : '') + ' selectionnee' + (n > 1 ? 's' : '');
+}
+// Fermeture avec 5 s pour annuler (la session disparait tout de suite, la fermeture reelle part apres)
+// Fermetures en attente GARDEES (19/11 : « apres mise a jour ca me rouvre des sessions deja fermees ») : la fermeture part
+// 5 s apres le clic (pour « Annuler ») ; une page rechargee pendant ces 5 s, ou un /api/close qui echoue pendant une relance
+// du serveur, la perdait => la session revenait. Maintenant : liste { id: echeance } dans localStorage, renvoyee jusqu'au OK.
+const CLOSE_KEY = 'kloni.closing';
+function closeStore(o) { try { if (o) localStorage.setItem(CLOSE_KEY, JSON.stringify(o)); else return JSON.parse(localStorage.getItem(CLOSE_KEY) || '{}') || {}; } catch (e) { return {}; } }
+async function flushCloses(all) {
+  const o = closeStore(), now = Date.now();
+  for (const [id, due] of Object.entries(o)) {
+    if (!all && due > now) continue;
+    if (!sessions.some(s => s.id === id) && sessions.length) { delete o[id]; closing.delete(id); continue; } // deja fermee
+    let ok = false; try { const r = await api('/api/close', { id }); ok = !!(r && r.ok); } catch (e) { /* serveur en relance : on reessaiera */ }
+    if (ok) { const o2 = closeStore(); delete o2[id]; closeStore(o2); }
+  }
+  const o3 = closeStore(); for (const id of Object.keys(o3)) if (sessions.length && !sessions.some(s => s.id === id)) { delete o3[id]; closing.delete(id); } closeStore(o3);
+}
+// au chargement : les sessions dont la fermeture etait en cours restent cachees, et la fermeture repart
+for (const id of Object.keys(closeStore())) closing.add(id);
+setInterval(() => { if (Object.keys(closeStore()).length) flushCloses(); }, 4000);
+// on quitte / recharge la page pendant les 5 s : la fermeture part tout de suite (keepalive = survit au rechargement)
+addEventListener('pagehide', () => {
+  for (const id of Object.keys(closeStore())) { try { fetch('/api/close', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: JSON.stringify({ id }) }); } catch (e) { /* rien */ } }
+});
+function closeLater(ids) {
+  ids = ids.filter(id => !closing.has(id));
+  if (!ids.length) return;
+  ids.forEach(id => closing.add(id));
+  { const o = closeStore(), due = Date.now() + 5000; ids.forEach(id => { o[id] = due; }); closeStore(o); }
+  const pos = openOrder.indexOf(cur), nextId = openOrder.slice(pos + 1).concat(openOrder.slice(0, pos).reverse()).find(id => !closing.has(id));
+  if (ids.includes(cur)) { if (nextId) openSession(nextId); else showWelcome(); }
+  sigOpen = ''; renderLive();
+  const u = $('#undo'); u.querySelector('span').textContent = ids.length > 1 ? ids.length + ' sessions fermées' : 'Session fermée';
+  u.classList.add('on');
+  clearTimeout(closeLater.t);
+  const timer = setTimeout(() => { u.classList.remove('on'); flushCloses(); }, 5000);
+  closeLater.t = timer;
+  u.querySelector('button').onclick = () => { clearTimeout(timer); const o = closeStore(); ids.forEach(id => { closing.delete(id); delete o[id]; }); closeStore(o); u.classList.remove('on'); sigOpen = ''; renderLive(); toast('Fermeture annulee'); };
+}
+$('#selclose').onclick = () => { const ids = [...picked]; picked.clear(); updateSelbar(); closeLater(ids); };
+$('#selnone').onclick = () => { picked.clear(); updateSelbar(); sigOpen = ''; renderLive(); };
+let actsOn = {}; // session dont les boutons sont montres par un clic droit (3 s)
+function renderLive() {
+  const q = query();
+  const sig = JSON.stringify([sessions, liveList.map(l => [l.sessionId, l.status, l.title, l.model, l.rc, l.started]), cur, liveSid, q, [...pins], [...picked], [...closing], sessOrder]);
+  if (sig === sigOpen) { renderHist(); return; }
+  sigOpen = sig;
+  const box = $('#open'); box.innerHTML = '';
+  const vis = sessions.filter(s => !closing.has(s.id) && !s.later);
+  renderLater();
+  sectCount('#cOpen', vis.length + liveList.length);
+  // Une ligne = une discussion ; epinglees d'abord, puis date d'OUVERTURE (la plus recente en haut), jamais l'activite
+  const rows = vis.map(s => ({ k: 'k', t: s.created || 0, s })).concat(liveList.map(l => ({ k: 't', t: l.started || 0, l })));
+  const ordIdx = new Map(sessOrder.map((k, i) => [k, i])), ordOf = r => ordIdx.has(pinKey(r)) ? ordIdx.get(pinKey(r)) : -1;
+  rows.sort((a, b) => (pins.has(pinKey(b)) - pins.has(pinKey(a))) || (ordOf(a) - ordOf(b)) || (b.t - a.t));
+  const allKeys = rows.map(pinKey);
+  openOrder = rows.filter(r => r.k === 'k').map(r => r.s.id);
+  let shown = 0;
+  for (const r of rows) {
+    const key = pinKey(r), pinned = pins.has(key);
+    const pinBtn = '<button class="pin' + (pinned ? ' on' : '') + '" title="' + (pinned ? 'Desepingler' : 'Epingler en haut') + '">\u2605</button>';
+    let it;
+    if (r.k === 'k') {
+      const s = r.s, idx = openOrder.indexOf(s.id);
+      if (q && !s.title.toLowerCase().includes(q)) continue;
+      shown++;
+      // 19/11 : agent / tache de fond qui travaille apres la fin du tour => autre indicateur qui tourne (bleu, pointille)
+      const bgOn = !!s.bg && !['working', 'starting', 'waiting'].includes(s.status);
+      const cls = bgOn ? 'bgwork' : s.status === 'idle' && s.unread && s.id !== cur ? 'unread' : s.status;
+      // Ligne de session v2 (18/11, « infos embrouillees ») : UNE phrase claire en couleur + le modele en petit + l'heure.
+      // Memoire (Mo), Remote Control et details passent dans l'infobulle ; boutons au survol ; Fermer si fini OU vide.
+      const empty = !!s.empty && s.status !== 'working' && s.status !== 'waiting'; // calcule par le serveur (Claude ET Codex)
+      const st2 = s.memWait ? ['quota', '⏳ Attend la RAM du serveur'] : s.quotaAt > Date.now() ? ['quota', 'Quota plein · reprend ' + new Date(s.quotaAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })]
+        : s.status === 'waiting' ? ['wait', 'T’attend'] : s.status === 'working' || s.status === 'starting' ? ['work', 'Travaille…']
+        : bgOn ? ['bg', bgText(s.bg)] : empty ? ['empty', 'Vide'] : s.askGo ? ['go', 'Attend ton ' + goLabel(s.askGo)] : s.canClose ? ['done', 'Fini · tu peux fermer'] : s.unread && s.id !== cur ? ['new', 'Nouvelle réponse']
+        : s.status === 'stopped' ? ['pause', 'En pause'] : ['ready', '']; // au repos et deja lue : rien a dire (18/11 : « Prete » partout = bruit)
+      const when = s.status === 'working' || s.status === 'waiting' ? '' : ago(s.idleSince || s.created || Date.now());
+      const fam = famOf(modelOf(s)) || (s.engine === 'codex' ? (s.agy ? 'google' : 'codex') : '');
+      const metaHtml = (fam ? '<span class="mdl ' + fam + '">' + fam[0].toUpperCase() + fam.slice(1) + '</span>' : '') + ctxRing(s) + (fam && st2[1] ? '<span class="msep">·</span>' : '')
+        + (st2[1] ? '<span class="stx ' + st2[0] + '">' + esc(st2[1]) + '</span>' : '') + (s.queue && s.queue.length ? '<span class="msep">·</span><span class="qn">' + s.queue.length + ' en attente</span>' : '');
+      const extra = '<span class="when">' + esc(when) + '</span>' + pinBtn + (idx < 9 ? '<kbd title="Alt+' + (idx + 1) + '">' + (idx + 1) + '</kbd>' : '')
+        + '<button class="lt" title="Plus tard : mettre de côté en bas (éteinte, sans mémoire)">' + LATER_ICO + '</button><button class="x" title="Fermer la session">\u2715</button>'
+        + ((s.canClose || empty) && s.status !== 'working' && !bgOn ? '<button class="fclose" title="' + (empty ? 'Session vide : la fermer' : 'Claude dit que vous pouvez fermer') + ' (5 s pour annuler)">Fermer</button>' : '');
+      it = itemEl({ title: s.title, metaHtml, dot: cls, sel: s.id === cur, onclick: ev => {
+        if (ev.ctrlKey || ev.metaKey) { picked.has(s.id) ? picked.delete(s.id) : picked.add(s.id); updateSelbar(); sigOpen = ''; renderLive(); return; }
+        if (s.id === cur) { scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: 'smooth' }); input.focus(); return; } // deja affichee : ne pas vider/redessiner (19/11)
+        openSession(s.id);
+      }, extra });
+      it.dataset.id = s.id; // Alt+clic = ouvrir a droite (cote a cote)
+      if (picked.has(s.id)) it.classList.add('picked');
+      // clic droit = les 3 boutons (Favori, Plus tard, Fermer) pendant 3 s ; survit aux redessins de la liste
+      if (actsOn.id === s.id && Date.now() < actsOn.until) it.classList.add('acts-on');
+      const showActs = ev => { ev.preventDefault(); ev.stopPropagation(); clearTimeout(actsOn.t); document.querySelectorAll('#open .item.acts-on').forEach(x => x.classList.remove('acts-on')); actsOn = { id: s.id, until: Date.now() + 3000 }; it.classList.add('acts-on'); actsOn.t = setTimeout(() => { actsOn = {}; document.querySelectorAll('#open .item.acts-on').forEach(x => x.classList.remove('acts-on')); }, 3000); };
+      it.addEventListener('contextmenu', showActs);
+      // clic molette (bouton du milieu) = pareil ; mousedown bloque le defilement automatique, auxclick bloque l'ouverture d'onglet
+      it.addEventListener('mousedown', ev => { if (ev.button === 1) showActs(ev); });
+      it.addEventListener('auxclick', ev => { if (ev.button === 1) { ev.preventDefault(); ev.stopPropagation(); } });
+      // Couleur de fond : orange = Claude travaille (roue qui tourne), rouge = il vous attend (accord, question),
+      // vert = tour fini (bouton « Fermer » direct si Claude a dit « tu peux fermer »)
+      it.classList.add(s.status === 'working' || s.status === 'starting' ? 'st-work' : s.status === 'waiting' ? 'st-wait' : bgOn ? 'st-bg' : s.done ? 'st-done' : 'st-none');
+      const fc = it.querySelector('.fclose'); if (fc) fc.onclick = ev => { ev.stopPropagation(); closeLater([s.id]); };
+      it.querySelector('.lt').onclick = ev => { ev.stopPropagation(); setLater(s.id, true); };
+      it.draggable = true; it.addEventListener('dragstart', ev => { ev.dataTransfer.setData('text/kloni-session', s.id); ev.dataTransfer.effectAllowed = 'move'; document.body.classList.add('dragging-sess'); });
+      it.addEventListener('dragend', () => document.body.classList.remove('dragging-sess'));
+      it.title = s.title + '\n' + [modelOf(s), s.ctx && s.ctx.win ? 'contexte ' + Math.round(100 * s.ctx.used / s.ctx.win) + ' %' : '', s.rc ? 'Remote Control actif' : '', s.ramMB ? s.ramMB + ' Mo de memoire' : '', s.cost ? s.cost.toFixed(2) + ' $' : ''].filter(Boolean).join(' · ') + '\n(Ctrl+clic : selectionner plusieurs sessions ; Alt+chiffre : y aller)';
+      it.querySelector('.x').onclick = ev => {
+        ev.stopPropagation();
+        const x = ev.currentTarget;
+        if (!x.classList.contains('armed')) { x.classList.add('armed'); x.textContent = 'Fermer ?'; setTimeout(() => { x.classList.remove('armed'); x.textContent = '\u2715'; }, 3000); return; }
+        closeLater([s.id]);
+      };
+      // Clic molette sur la ligne : « Fermer ? » apparait ; un 2e clic molette (ou un clic dessus) ferme (5 s pour annuler)
+      it.addEventListener('mousedown', ev => { if (ev.button === 1) ev.preventDefault(); });
+      it.addEventListener('auxclick', ev => { if (ev.button !== 1) return; ev.preventDefault(); ev.stopPropagation(); it.querySelector('.x').click(); });
+    } else {
+      const l = r.l;
+      if (q && !l.title.toLowerCase().includes(q)) continue;
+      shown++;
+      const metaHtml = badge(l.model) + '<span class="tag" title="Ouverte dans un terminal : clic = voir en direct">terminal</span>' + (l.rc ? '<span class="rcb" title="Remote Control actif">RC</span>' : '') + '<span>' + esc(liveLabel[l.status] || l.status) + '</span>';
+      it = itemEl({ title: l.title, metaHtml, dot: 'live' + (l.status === 'busy' || l.status === 'shell' ? ' busy' : ''), sel: l.sessionId === liveSid, onclick: () => openLive(l), extra: pinBtn });
+    }
+    // Glisser-deposer : une ligne se range avant / apres une autre (trait bleu), meme entre epinglees et non epinglees
+    it.draggable = true;
+    it.addEventListener('dragstart', ev => { dragKey = key; try { ev.dataTransfer.setData('text/kloni-order', key); ev.dataTransfer.effectAllowed = 'move'; } catch (e) { /* rien */ } });
+    it.addEventListener('dragend', () => { dragKey = null; document.querySelectorAll('#open .drop-before, #open .drop-after').forEach(x => x.classList.remove('drop-before', 'drop-after')); });
+    it.addEventListener('dragover', ev => {
+      if (!dragKey || dragKey === key) return;
+      ev.preventDefault(); ev.stopPropagation(); ev.dataTransfer.dropEffect = 'move';
+      const after = ev.clientY > it.getBoundingClientRect().top + it.offsetHeight / 2;
+      it.classList.toggle('drop-after', after); it.classList.toggle('drop-before', !after);
+    });
+    it.addEventListener('dragleave', () => it.classList.remove('drop-before', 'drop-after'));
+    it.addEventListener('drop', ev => {
+      if (!dragKey || dragKey === key) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const after = it.classList.contains('drop-after'), from = dragKey; dragKey = null;
+      it.classList.remove('drop-before', 'drop-after');
+      const keys = allKeys.filter(k => k !== from), at = keys.indexOf(key); if (at < 0) return;
+      keys.splice(after ? at + 1 : at, 0, from);
+      sessOrder = keys; saveOrder();
+      if (pins.has(from) !== pins.has(key)) { pins.has(key) ? pins.add(from) : pins.delete(from); savePins(); toast(pins.has(from) ? 'Session epinglee (rangee parmi les epinglees)' : 'Session desepinglee'); }
+      sigOpen = ''; renderLive();
+    });
+    it.querySelector('.pin').onclick = ev => { ev.stopPropagation(); pins.has(key) ? pins.delete(key) : pins.add(key); savePins(); sigOpen = ''; renderLive(); };
+    box.appendChild(it);
+  }
+  if (!shown) box.appendChild(el('div', 'empty', q ? 'Aucun resultat' : 'Aucune \u2014 boutons Opus / Sonnet ci-dessus'));
+  renderHist();
+}
+async function loadHistory() {
+  try { histList = await api('/api/history?limit=300&cwd=' + encodeURIComponent(meta.defaultCwd)); } catch (e) { return; }
+  renderHist();
+}
+// « Agent en fond » / « 2 agents en fond » / « Tâche de fond » (court : la ligne est etroite) (bg = { n, agents, desc } donne par le serveur)
+function bgText(bg) {
+  if (!bg) return '';
+  if (bg.agents) return bg.agents > 1 ? bg.agents + ' agents en fond' : 'Agent en fond';
+  return bg.n > 1 ? bg.n + ' tâches de fond' : 'Tâche de fond';
+}

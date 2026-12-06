@@ -1,0 +1,16 @@
+{
+  "_comment": "Optional. Copy to the data folder as config.json (Windows: %LOCALAPPDATA%\\KloniDesk, macOS/Linux: ~/.local/share/klonidesk). Every key is optional.",
+  "userName": "Alex",
+  "devRoot": "/home/alex/projects",
+  "defaultProject": "my-app",
+  "lockBypassDefault": false,
+  "quick": [
+    { "label": "continue", "text": "continue" },
+    { "label": "tests", "text": "Run the tests and fix what fails." }
+  ],
+  "models": [
+    { "key": "opus", "id": "opus", "name": "Opus" },
+    { "key": "sonnet", "id": "sonnet", "name": "Sonnet" },
+    { "key": "haiku", "id": "haiku", "name": "Haiku" }
+  ]
+}

@@ -1,0 +1,103 @@
+'use strict';
+// ---------- Images (Ctrl+V ou glisser-deposer) ----------
+let atts = [];
+// Pieces jointes au-dessus de la saisie (03/12, l’auteur : « un fichier depose doit s'afficher joliment en fichier joint, par-dessus la zone de saisie, et on peut appuyer dessus ») :
+// image = vignette ; autre fichier = carte (type colore, nom, taille, etat d'envoi). Un clic ouvre le fichier dans le panneau de droite.
+// Les cartes sont des entrees de `atts` avec kind:'file' (elles suivent leur session comme les images) ; au « Envoyer », leur chemin part dans le message.
+const FILE_KINDS = [[/pdf/, 'PDF', '#dc2626'], [/docx?|odt|rtf/, 'DOC', '#2563eb'], [/xlsx?|csv|ods/, 'XLS', '#16a34a'], [/pptx?|odp/, 'PPT', '#ea580c'], [/zip|rar|7z|tar|gz/, 'ZIP', '#ca8a04'],
+  [/mp3|wav|m4a|ogg|flac|opus/, 'AUDIO', '#9333ea'], [/mp4|mov|mkv|webm|avi/, 'VIDEO', '#be185d'], [/txt|md|log/, 'TXT', '#64748b'], [/json|xml|ya?ml|php|js|ts|py|sh|sql|html?|css/, 'CODE', '#0d9488']];
+function attFileKind(name) { const e = (String(name).split('.').pop() || '').toLowerCase(); const k = FILE_KINDS.find(x => x[0].test(e) && new RegExp('^(?:' + x[0].source + ')$').test(e)); return k ? { t: k[1], c: k[2] } : { t: (e || 'FICHIER').slice(0, 5).toUpperCase(), c: '#64748b' }; }
+function attFileSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round(n / 1024)) + ' Ko'; }
+function renderAtts() {
+  const box = $('#atts'); box.innerHTML = '';
+  box.classList.toggle('on', atts.length > 0); updateSendBtn();
+  atts.forEach((a, i) => {
+    if (a.kind === 'file') {
+      const k = attFileKind(a.name), d = el('div', 'att file' + (a.state === 'up' ? ' up' : a.state === 'err' ? ' err' : ''));
+      d.style.setProperty('--fc', k.c); d.setAttribute('role', 'button'); d.tabIndex = 0;
+      d.title = a.state === 'ok' ? a.name + ' : clic pour voir le fichier' : a.name;
+      d.innerHTML = '<span class="fi"><b></b></span><span class="ft"><span class="fn"></span><small></small></span>';
+      d.querySelector('.fi b').textContent = k.t; d.querySelector('.fn').textContent = a.name; d.querySelector('.fn').dir = 'auto';
+      d.querySelector('small').textContent = a.state === 'up' ? 'envoi en cours…' : a.state === 'err' ? (a.error || 'non envoyé') : attFileSize(a.size || 0) + ' · joint';
+      if (a.state === 'up') d.querySelector('.fi').classList.add('spin');
+      const open = () => { if (a.state === 'ok' && a.path && typeof openFilePane === 'function') openFilePane(a.path); };
+      d.onclick = open; d.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+      const x = el('button', '', '\u2715'); x.title = 'Retirer'; x.onclick = e => { e.stopPropagation(); atts.splice(atts.indexOf(a), 1); renderAtts(); }; d.appendChild(x);
+      box.appendChild(d); return;
+    }
+    const d = el('div', 'att'); const im = document.createElement('img'); im.src = 'data:' + a.type + ';base64,' + a.data; d.appendChild(im);
+    const x = el('button', '', '\u2715'); x.title = 'Retirer'; x.onclick = () => { atts.splice(i, 1); renderAtts(); }; d.appendChild(x);
+    box.appendChild(d);
+  });
+}
+// Tout autre fichier (PDF, Word, Excel, zip, texte...) : envoye sur la machine de Claude ; une carte l'affiche, son chemin part avec le message
+function uploadFile(f) {
+  if (f.size > 28 * 1024 * 1024) { toast('Fichier trop lourd (max 28 Mo) : ' + f.name); return; }
+  if (!cur) { toast('Ouvrez d\u2019abord une session'); return; }
+  const sid = cur, card = { kind: 'file', name: f.name, size: f.size, state: 'up', path: '' };
+  atts.push(card); renderAtts();
+  const r = new FileReader();
+  r.onload = async () => {
+    const res = await api('/api/upload', { id: sid, name: f.name, data: String(r.result).split(',')[1] || '' }).catch(() => ({}));
+    if (res && res.ok) { card.state = 'ok'; card.path = res.path; card.size = res.size || card.size; } else { card.state = 'err'; card.error = (res && res.error) || 'non envoyé'; toast('Fichier non envoyé : ' + card.error); }
+    if (cur === sid) renderAtts(); // sinon la carte est rangee avec sa session et se redessinera a l'ouverture
+  };
+  r.onerror = () => { card.state = 'err'; card.error = 'lecture impossible'; renderAtts(); };
+  r.readAsDataURL(f);
+}
+function addImageFile(f) {
+  if (!f) return;
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) { uploadFile(f); return; }
+  if (f.size > 15 * 1024 * 1024) { toast('Image trop lourde (max 15 Mo)'); return; }
+  const r = new FileReader();
+  r.onload = () => {
+    // Les grandes images sont reduites (2000 px max) : moins de jetons, meme lisibilite.
+    const im = new Image();
+    im.onload = () => {
+      const max = 2000, k = Math.min(1, max / Math.max(im.width, im.height));
+      let url = r.result, type = f.type;
+      if (k < 1 || f.size > 4 * 1024 * 1024) {
+        const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        type = f.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        url = c.toDataURL(type, 0.9);
+      }
+      atts.push({ type, data: url.split(',')[1] }); renderAtts(); input.focus();
+    };
+    im.src = r.result;
+  };
+  r.readAsDataURL(f);
+}
+input.addEventListener('paste', e => {
+  const files = [...(e.clipboardData ? e.clipboardData.items : [])].filter(i => i.kind === 'file').map(i => i.getAsFile());
+  if (files.length) { e.preventDefault(); files.forEach(addImageFile); return; }
+  // Long texte colle : la zone de saisie montre une pastille « 📋 12 premiers… +N car. », le texte entier part a l'envoi
+  const txt = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+  if (txt.length <= PASTE_FOLD) return;
+  e.preventDefault();
+  insertPaste(txt);
+});
+function insertPaste(txt) {
+  let ins = txt;
+  if (txt.length > PASTE_FOLD) { ins = pasteTag(txt); pastes.set(ins, txt); storePastes(); }
+  input.focus(); // insertText : Ctrl+Z annule le collage
+  if (!document.execCommand('insertText', false, ins)) { input.setRangeText(ins, input.selectionStart, input.selectionEnd, 'end'); input.dispatchEvent(new Event('input')); }
+  autosize();
+}
+// Clic molette dans la zone de conversation (saisie comprise) = coller dans la SAISIE (texte ou image), comme sous Linux.
+// Pas sur un lien (molette = nouvel onglet), ni la barre laterale (molette = fermer la session), ni un autre champ.
+const pasteZone = e => e.button === 1 && e.target.closest('#main') && !e.target.closest('a, #top, #accpanel, #scview, #settings') && (e.target === input || !e.target.closest('input, textarea, select'));
+$('#main').addEventListener('mousedown', e => { if (pasteZone(e)) e.preventDefault(); }); // pas de defilement automatique
+$('#main').addEventListener('auxclick', async e => {
+  if (!pasteZone(e)) return;
+  e.preventDefault(); input.focus();
+  try {
+    const items = navigator.clipboard.read ? await navigator.clipboard.read() : [];
+    for (const it of items) {
+      const img = it.types.find(t => /^image\/(png|jpeg|gif|webp)$/.test(t));
+      if (img) { const b = await it.getType(img); addImageFile(new File([b], 'colle.' + img.split('/')[1], { type: img })); return; }
+    }
+    const txt = await navigator.clipboard.readText();
+    if (txt) insertPaste(txt);
+  } catch (er) { toast('Presse-papiers inaccessible : autorisez-le dans Chrome (icone a gauche de l’adresse)'); }
+});

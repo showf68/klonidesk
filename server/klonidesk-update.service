@@ -1,0 +1,11 @@
+[Unit]
+Description=KloniDesk : mise a jour automatique depuis GitHub
+[Service]
+Type=oneshot
+User=klonidesk
+Environment=HOME=/home/klonidesk
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash /home/klonidesk/dev/SOFTWARES/KloniDesk/server/auto-update.sh
+# le relanceur (restart-when-idle) part en arriere-plan : sans KillMode=process, systemd le tue a la fin du service
+# (constate 16/11 : kloni.js mis a jour 4 fois, serveur jamais relance)
+KillMode=process

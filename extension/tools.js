@@ -1,0 +1,407 @@
+// Outils navigateur, memes noms et memes parametres que Claude in Chrome. Execution dans CE Chrome.
+// Pilotage par chrome.debugger (protocole DevTools) : vrais clics, vraies touches, captures, console et reseau.
+import { pageAgent } from './page-agent.js';
+import { parseCombo, parseModifiers } from './keys.js';
+
+const MAX_EDGE = 1568;              // cote le plus long d'une capture rendue (budget image des modeles)
+const IDLE_DETACH_MS = 10 * 60000;  // debogueur rendu apres 10 min sans action (le bandeau « ... debogue ce navigateur » disparait)
+const dbg = new Map();              // tabId -> { console: [], net: Map, origin, lastUse }
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const txt = t => ({ type: 'text', text: String(t) });
+export class ToolError extends Error {}
+const fail = m => { throw new ToolError(m); };
+
+// ---------- debogueur ----------
+function originOf(u) { try { return new URL(u).origin; } catch (e) { return ''; } }
+function redact(u) {
+  try {
+    const x = new URL(u);
+    for (const k of [...x.searchParams.keys()]) if (/token|key|auth|pass|secret|sig|session|code|jwt|bearer|cred/i.test(k)) x.searchParams.set(k, 'REDACTED');
+    if (x.username || x.password) { x.username = 'REDACTED'; x.password = ''; }
+    return x.toString();
+  } catch (e) { return String(u); }
+}
+function argText(a) {
+  if (!a) return '';
+  if (a.type === 'string') return a.value;
+  if ('value' in a) { try { return typeof a.value === 'object' ? JSON.stringify(a.value) : String(a.value); } catch (e) { return String(a.value); } }
+  if (a.unserializableValue) return a.unserializableValue;
+  if (a.preview && a.preview.properties) return (a.description || a.className || '') + ' {' + a.preview.properties.map(p => p.name + ': ' + p.value).join(', ') + (a.preview.overflow ? ', …' : '') + '}';
+  return a.description || a.className || a.type;
+}
+function pushCapped(arr, x, n) { arr.push(x); if (arr.length > n) arr.splice(0, arr.length - n); }
+
+chrome.debugger.onEvent.addListener((src, method, p) => {
+  const st = dbg.get(src.tabId); if (!st) return;
+  if (method === 'Runtime.consoleAPprojeted') {
+    const top = p.stackTrace && p.stackTrace.callFrames && p.stackTrace.callFrames[0];
+    pushCapped(st.console, { type: p.type, text: (p.args || []).map(argText).join(' '), at: Date.now(), src: top ? top.url + ':' + (top.lineNumber + 1) : '', origin: st.origin }, 2000);
+  } else if (method === 'Runtime.exceptionThrown') {
+    const d = p.exceptionDetails || {};
+    pushCapped(st.console, { type: 'exception', text: (d.exception && d.exception.description) || d.text || 'exception', at: Date.now(), src: d.url ? d.url + ':' + ((d.lineNumber || 0) + 1) : '', origin: st.origin }, 2000);
+  } else if (method === 'Log.entryAdded') {
+    const e = p.entry || {};
+    pushCapped(st.console, { type: e.level === 'warning' ? 'warn' : e.level, text: e.text, at: Date.now(), src: e.url || e.source || '', origin: st.origin }, 2000);
+  } else if (method === 'Network.requestWillBeSent') {
+    st.net.set(p.requestId, { url: p.request.url, method: p.request.method, type: p.type || '', at: Date.now(), status: p.redirectResponse ? p.redirectResponse.status : null, mime: '' });
+    if (st.net.size > 1500) st.net.delete(st.net.keys().next().value);
+  } else if (method === 'Network.responseReceived') {
+    const r = st.net.get(p.requestId); if (r) { r.status = p.response.status; r.mime = p.response.mimeType || ''; r.type = p.type || r.type; }
+  } else if (method === 'Network.loadingFailed') {
+    const r = st.net.get(p.requestId); if (r) { r.status = p.canceled ? 'annulee' : 'echec : ' + (p.errorText || '?'); }
+  } else if (method === 'Page.frameNavigated' && p.frame && !p.frame.parentId) {
+    const o = originOf(p.frame.url);
+    if (o && o !== st.origin) {
+      st.console = st.console.filter(m => m.origin === o);
+      for (const [k, r] of st.net) if (originOf(r.url) !== o && Date.now() - r.at > 15000) st.net.delete(k);
+    }
+    st.origin = o || st.origin;
+  }
+});
+chrome.debugger.onDetach.addListener(src => { dbg.delete(src.tabId); });
+chrome.tabs.onRemoved.addListener(tabId => { dbg.delete(tabId); });
+
+async function attach(tabId) {
+  const st0 = dbg.get(tabId);
+  if (st0) { st0.lastUse = Date.now(); return st0; }
+  const t = await tabOf(tabId);
+  if (/^(chrome|edge|about|chrome-extension|devtools|view-source):/i.test(t.url || '') && !/^about:blank/.test(t.url || '') || /chromewebstore\.google\.com|chrome\.google\.com\/webstore/.test(t.url || ''))
+    fail('Chrome interdit aux extensions de piloter cette page (' + (t.url || '').slice(0, 60) + '). Navigue d\'abord vers un site web.');
+  try { await chrome.debugger.attach({ tabId }, '1.3'); }
+  catch (e) {
+    if (/already attached/i.test(e.message)) { try { await chrome.debugger.detach({ tabId }); await chrome.debugger.attach({ tabId }, '1.3'); } catch (e2) { fail('Un autre outil de debogage tient deja cet onglet (DevTools ?) : ' + e2.message); } }
+    else fail('Impossible de piloter cet onglet : ' + e.message);
+  }
+  const st = { console: [], net: new Map(), origin: originOf(t.url), lastUse: Date.now() };
+  dbg.set(tabId, st);
+  for (const m of ['Page.enable', 'Runtime.enable', 'Log.enable', 'Network.enable']) { try { await chrome.debugger.sendCommand({ tabId }, m); } catch (e) { /* page speciale */ } }
+  return st;
+}
+async function cdp(tabId, method, params, timeoutMs) {
+  await attach(tabId);
+  const p = chrome.debugger.sendCommand({ tabId }, method, params || {});
+  if (!timeoutMs) return p;
+  let to; const t = new Promise((_, rej) => { to = setTimeout(() => rej(new ToolError(method + ' : pas de reponse en ' + Math.round(timeoutMs / 1000) + ' s')), timeoutMs); });
+  try { return await Promise.race([p, t]); } finally { clearTimeout(to); }
+}
+/** Rend le debogueur des onglets inactifs (appele par l'alarme) */
+export async function detachIdle() {
+  for (const [tabId, st] of dbg) if (Date.now() - st.lastUse > IDLE_DETACH_MS) { dbg.delete(tabId); try { await chrome.debugger.detach({ tabId }); } catch (e) { /* deja parti */ } }
+}
+
+// ---------- onglets et groupe de la session ----------
+async function tabOf(tabId) {
+  if (typeof tabId !== 'number' || !Number.isInteger(tabId)) fail('tabId manquant ou invalide : appelle d\'abord tabs_context_mcp.');
+  try { return await chrome.tabs.get(tabId); } catch (e) { fail('Onglet ' + tabId + ' introuvable (ferme ?) : appelle tabs_context_mcp pour la liste a jour.'); }
+}
+async function groups() { const { groups = {} } = await chrome.storage.session.get('groups'); return groups; }
+async function saveGroup(sid, g) { const all = await groups(); if (g) all[sid] = g; else delete all[sid]; await chrome.storage.session.set({ groups: all }); }
+async function groupOf(sid) {
+  const g = (await groups())[sid]; if (!g) return null;
+  try { await chrome.tabGroups.get(g.groupId); return g; } catch (e) { await saveGroup(sid, null); return null; }
+}
+function groupTitle(stitle) { const t = String(stitle || 'session').replace(/\s+/g, ' ').trim(); return 'Kloni · ' + (t.length > 22 ? t.slice(0, 21) + '…' : t); }
+async function createGroup(sid, stitle) {
+  // Comme Claude in Chrome : une fenetre a part pour la session, sans voler le clavier a l'utilisateur
+  const win = await chrome.windows.create({ url: 'about:blank', focused: false, width: 1280, height: 860 });
+  const tabId = win.tabs[0].id;
+  const groupId = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: win.id } });
+  await chrome.tabGroups.update(groupId, { title: groupTitle(stitle), color: 'orange', collapsed: false });
+  const g = { groupId, windowId: win.id, fresh: tabId };
+  await saveGroup(sid, g);
+  return g;
+}
+async function groupTabs(g) { return (await chrome.tabs.query({ groupId: g.groupId })).sort((a, b) => a.index - b.index); }
+function tabsJson(g, tabs) {
+  return JSON.stringify({ tabGroupId: g.groupId, availableTabs: tabs.map(t => ({ tabId: t.id, title: t.title || '', url: t.url || t.pendingUrl || '', active: t.active || undefined })) }, null, 1);
+}
+
+async function openDataUrl(tabId, url) {
+  const m = /^data:([^,;]*)((?:;[^,;]*)*?)(;base64)?,(.*)$/is.exec(url);
+  if (!m) fail('adresse data: illisible');
+  const mime = (m[1] || 'text/plain').toLowerCase();
+  let body; try { body = m[3] ? atob(m[4]) : decodeURIComponent(m[4]); } catch (e) { fail('adresse data: mal encodee'); }
+  if (m[3]) body = new TextDecoder().decode(Uint8Array.from(body, c => c.charCodeAt(0))); // octets UTF-8 -> texte
+  const html = mime === 'text/html' ? body : /^image\//.test(mime) ? '<img src="' + url.replace(/"/g, '%22') + '">' : '<pre>' + body.replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;') + '</pre>';
+  await chrome.tabs.update(tabId, { url: 'about:blank' });
+  await waitLoad(tabId, 10000);
+  const r = await cdp(tabId, 'Runtime.evaluate', { expression: 'document.open();document.write(' + JSON.stringify(html) + ');document.close();true', awaitPromise: false, returnByValue: true }, 15000);
+  if (r && r.exceptionDetails) fail('Contenu data: : ' + ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text));
+}
+async function waitLoad(tabId, ms) {
+  const t0 = Date.now();
+  await sleep(250);
+  while (Date.now() - t0 < ms) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t) return null;
+    if (t.status === 'complete') return t;
+    await sleep(200);
+  }
+  return chrome.tabs.get(tabId).catch(() => null);
+}
+
+// ---------- page : agent injecte ----------
+async function agent(tabId, op, args) {
+  await tabOf(tabId);
+  let r;
+  try { r = await chrome.scripting.executeScript({ target: { tabId }, func: pageAgent, args: [op, args || {}], world: 'ISOLATED' }); }
+  catch (e) { fail('Page inaccessible (' + e.message + '). Page Chrome interne ou en cours de chargement ?'); }
+  const v = r && r[0] && r[0].result;
+  if (!v) fail('Pas de reponse de la page (en cours de chargement ?)');
+  if (v.error) fail(v.error);
+  return v;
+}
+
+// ---------- capture ----------
+function b64OfBuf(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+async function capture(tabId, region, scale) {
+  const m = await cdp(tabId, 'Page.getLayoutMetrics', {}, 8000);
+  const vv = m.cssVisualViewport || m.visualViewport;
+  const vw = Math.round(vv.clientWidth), vh = Math.round(vv.clientHeight);
+  let rx = 0, ry = 0, rw = vw, rh = vh;
+  if (region) {
+    if (!Array.isArray(region) || region.length !== 4) fail('region = [x0, y0, x1, y1]');
+    let [x0, y0, x1, y1] = region.map(Number);
+    x0 = Math.max(0, Math.min(vw, x0)); x1 = Math.max(0, Math.min(vw, x1)); y0 = Math.max(0, Math.min(vh, y0)); y1 = Math.max(0, Math.min(vh, y1));
+    if (x1 - x0 < 2 || y1 - y0 < 2) fail('region vide ou hors de la fenetre (' + vw + 'x' + vh + ')');
+    rx = x0; ry = y0; rw = x1 - x0; rh = y1 - y0;
+  }
+  let r;
+  try { r = await cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 85, clip: { x: vv.pageX + rx, y: vv.pageY + ry, width: rw, height: rh, scale: 1 }, captureBeyondViewport: false }, 15000); }
+  catch (e) {
+    // fenetre cachee / reduite : Chrome ne dessine plus la page. On la montre SANS lui donner le clavier, puis on reessaie.
+    const t = await tabOf(tabId);
+    try { const w = await chrome.windows.get(t.windowId); if (w.state === 'minimized') await chrome.windows.update(t.windowId, { state: 'normal', focused: false }); } catch (e2) { /* rien */ }
+    if (!t.active) await chrome.tabs.update(tabId, { active: true });
+    r = await cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 85, clip: { x: vv.pageX + rx, y: vv.pageY + ry, width: rw, height: rh, scale: 1 }, captureBeyondViewport: false }, 15000);
+  }
+  // taille rendue : cadre CSS (1 px image = 1 px CSS) borne a MAX_EDGE ; zoom = agrandi jusqu'a 4x pour voir les details
+  let k = region ? Math.min(4, MAX_EDGE / Math.max(rw, rh)) : Math.min(1, MAX_EDGE / Math.max(rw, rh));
+  const s = Math.max(0.1, Math.min(1, Number(scale) || 1)); k *= s;
+  const W = Math.max(1, Math.round(rw * k)), H = Math.max(1, Math.round(rh * k));
+  const blob = await (await fetch('data:image/jpeg;base64,' + r.data)).blob();
+  const bmp = await createImageBitmap(blob);
+  let data = r.data;
+  if (bmp.width !== W || bmp.height !== H) {
+    const c = new OffscreenCanvas(W, H), g = c.getContext('2d');
+    g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, W, H);
+    data = b64OfBuf(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.85 })).arrayBuffer());
+  }
+  bmp.close && bmp.close();
+  return { data, W, H, vw, vh, rx, ry, rw, rh, k };
+}
+
+// ---------- souris / clavier ----------
+async function mouse(tabId, type, x, y, extra) { await cdp(tabId, 'Input.dispatchMouseEvent', Object.assign({ type, x, y, button: 'none', pointerType: 'mouse' }, extra || {}), 10000); }
+async function pointFor(tabId, inp, what) {
+  if (inp.ref) { const p = await agent(tabId, 'point', { ref: inp.ref }); return [p.x, p.y, p]; }
+  if (Array.isArray(inp.coordinate) && inp.coordinate.length === 2) return [Number(inp.coordinate[0]), Number(inp.coordinate[1])];
+  fail((what || 'Cette action') + ' demande coordinate [x, y] ou ref.');
+}
+async function click(tabId, x, y, button, count, mods) {
+  await mouse(tabId, 'mouseMoved', x, y, { modifiers: mods });
+  for (let i = 1; i <= count; i++) {
+    await mouse(tabId, 'mousePressed', x, y, { button, clickCount: i, buttons: button === 'right' ? 2 : 1, modifiers: mods });
+    await mouse(tabId, 'mouseReleased', x, y, { button, clickCount: i, buttons: 0, modifiers: mods });
+  }
+}
+async function key(tabId, combo) {
+  const k = parseCombo(combo);
+  const base = { modifiers: k.modifiers, key: k.key, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode };
+  await cdp(tabId, 'Input.dispatchKeyEvent', Object.assign({ type: k.text ? 'keyDown' : 'rawKeyDown', text: k.text, unmodifiedText: k.text, commands: k.commands }, base), 10000);
+  await cdp(tabId, 'Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base), 10000);
+}
+
+// ---------- l'outil computer ----------
+async function computer(inp, ctx) {
+  const tabId = inp.tabId; await tabOf(tabId);
+  const a = inp.action;
+  const mods = inp.modifiers ? parseModifiers(inp.modifiers) : 0;
+  switch (a) {
+    case 'screenshot': case 'zoom': {
+      const c = await capture(tabId, a === 'zoom' ? (inp.region || fail('zoom demande region [x0, y0, x1, y1]')) : null, inp.scale);
+      const t = await chrome.tabs.get(tabId);
+      const note = a === 'zoom'
+        ? 'Zoom sur la zone ' + c.rx + ',' + c.ry + ' -> ' + (c.rx + c.rw) + ',' + (c.ry + c.rh) + ' (image ' + c.W + 'x' + c.H + '). Pour cliquer, reste dans le cadre de la fenetre ' + c.vw + 'x' + c.vh + '.'
+        : 'Capture de l\'onglet ' + tabId + ' (' + (t.url || '').slice(0, 120) + ') : fenetre ' + c.vw + 'x' + c.vh + ' px' + (Math.abs(c.k - 1) > 0.01 ? ', image reduite a ' + c.W + 'x' + c.H + ' : donne TOUJOURS les coordonnees dans le cadre ' + c.vw + 'x' + c.vh + ' (multiplie par ' + (1 / c.k).toFixed(3) + ').' : ' (1 px image = 1 px de coordonnees).');
+      return { content: [txt(note), { type: 'image', data: c.data, mimeType: 'image/jpeg' }], shot: true };
+    }
+    case 'left_click': case 'right_click': case 'double_click': case 'triple_click': {
+      const [x, y] = await pointFor(tabId, inp, a);
+      await click(tabId, x, y, a === 'right_click' ? 'right' : 'left', a === 'double_click' ? 2 : a === 'triple_click' ? 3 : 1, mods);
+      ctx.frame = { kind: 'click', x, y, label: a.replace('_', ' ') };
+      return { content: [txt((a === 'left_click' ? 'Clic' : a === 'right_click' ? 'Clic droit' : a === 'double_click' ? 'Double-clic' : 'Triple-clic') + ' en (' + Math.round(x) + ', ' + Math.round(y) + ')' + (inp.ref ? ' sur ' + inp.ref : ''))] };
+    }
+    case 'hover': {
+      const [x, y] = await pointFor(tabId, inp, 'hover');
+      await mouse(tabId, 'mouseMoved', x, y, { modifiers: mods });
+      return { content: [txt('Souris sur (' + Math.round(x) + ', ' + Math.round(y) + ')')] };
+    }
+    case 'left_click_drag': {
+      const s = inp.start_coordinate, e = inp.coordinate;
+      if (!Array.isArray(s) || !Array.isArray(e)) fail('left_click_drag demande start_coordinate et coordinate');
+      await mouse(tabId, 'mouseMoved', s[0], s[1]);
+      await mouse(tabId, 'mousePressed', s[0], s[1], { button: 'left', clickCount: 1, buttons: 1, modifiers: mods });
+      for (let i = 1; i <= 12; i++) { await mouse(tabId, 'mouseMoved', s[0] + (e[0] - s[0]) * i / 12, s[1] + (e[1] - s[1]) * i / 12, { button: 'left', buttons: 1, modifiers: mods }); await sleep(16); }
+      await mouse(tabId, 'mouseReleased', e[0], e[1], { button: 'left', clickCount: 1, buttons: 0, modifiers: mods });
+      ctx.frame = { kind: 'drag', x: e[0], y: e[1], x0: s[0], y0: s[1], label: 'glisser' };
+      return { content: [txt('Glisse de (' + s[0] + ', ' + s[1] + ') a (' + e[0] + ', ' + e[1] + ')')] };
+    }
+    case 'type': {
+      if (typeof inp.text !== 'string') fail('type demande text');
+      await cdp(tabId, 'Input.insertText', { text: inp.text }, 20000);
+      ctx.frame = { kind: 'type', label: 'saisie' };
+      return { content: [txt('Tape ' + inp.text.length + ' caractere(s)')] };
+    }
+    case 'key': {
+      if (!inp.text) fail('key demande text (ex. "Enter", "ctrl+a", "Tab Tab")');
+      const seq = String(inp.text).trim().split(/\s+/);
+      const n = Math.max(1, Math.min(100, Number(inp.repeat) || 1));
+      for (let r = 0; r < n; r++) for (const k of seq) { try { await key(tabId, k); } catch (e) { fail(e.message); } }
+      ctx.frame = { kind: 'key', label: inp.text };
+      return { content: [txt('Touche(s) ' + seq.join(' ') + (n > 1 ? ' x' + n : ''))] };
+    }
+    case 'scroll': {
+      const dir = inp.scroll_direction; if (!/^(up|down|left|right)$/.test(dir || '')) fail('scroll demande scroll_direction up|down|left|right');
+      let x, y;
+      if (inp.coordinate || inp.ref) [x, y] = await pointFor(tabId, inp, 'scroll');
+      else { const i = await agent(tabId, 'info'); x = Math.round(i.w / 2); y = Math.round(i.h / 2); }
+      const n = Math.max(1, Math.min(10, Number(inp.scroll_amount) || 3)) * 100;
+      await mouse(tabId, 'mouseWheel', x, y, { deltaX: dir === 'left' ? -n : dir === 'right' ? n : 0, deltaY: dir === 'up' ? -n : dir === 'down' ? n : 0, modifiers: mods });
+      await sleep(250);
+      const i = await agent(tabId, 'info').catch(() => null);
+      ctx.frame = { kind: 'scroll', label: 'defile ' + dir };
+      return { content: [txt('Defile ' + dir + ' en (' + x + ', ' + y + ')' + (i ? ' ; position ' + Math.round(i.sx) + ',' + Math.round(i.sy) : ''))] };
+    }
+    case 'scroll_to': {
+      if (!inp.ref) fail('scroll_to demande ref');
+      const p = await agent(tabId, 'scrollTo', { ref: inp.ref });
+      return { content: [txt(inp.ref + ' amene a l\'ecran, centre en (' + p.x + ', ' + p.y + ')')] };
+    }
+    case 'wait': {
+      const d = Math.max(0, Math.min(10, Number(inp.duration) || 1));
+      await sleep(d * 1000);
+      return { content: [txt('Attendu ' + d + ' s')] };
+    }
+    default: fail('action inconnue : ' + a);
+  }
+}
+
+// ---------- console / reseau ----------
+function readConsole(st, inp, url) {
+  let re = null; if (inp.pattern) { try { re = new RegExp(inp.pattern, 'i'); } catch (e) { fail('pattern invalide : ' + e.message); } }
+  const o = originOf(url);
+  let list = st.console.filter(m => !o || m.origin === o || !m.origin);
+  if (inp.onlyErrors) list = list.filter(m => /error|exception|assert/.test(m.type));
+  if (re) list = list.filter(m => re.test(m.text) || re.test(m.type));
+  const lim = Math.max(1, Math.min(2000, Number(inp.limit) || 100));
+  const total = list.length; list = list.slice(-lim);
+  if (inp.clear) st.console = [];
+  if (!list.length) return 'Aucun message' + (re ? ' pour « ' + inp.pattern + ' »' : '') + ' (journal depuis que KloniDesk suit cet onglet, domaine ' + (o || '?') + ').';
+  return (total > list.length ? '[' + list.length + ' derniers sur ' + total + ']\n' : '') + list.map(m => '[' + new Date(m.at).toISOString().slice(11, 19) + '] ' + m.type.toUpperCase() + ' ' + String(m.text).slice(0, 2000) + (m.src ? '  (' + m.src.slice(-120) + ')' : '')).join('\n');
+}
+function readNet(st, inp) {
+  let list = [...st.net.values()];
+  if (inp.urlPattern) list = list.filter(r => redact(r.url).includes(inp.urlPattern));
+  const lim = Math.max(1, Math.min(2000, Number(inp.limit) || 100));
+  const total = list.length; list = list.slice(-lim);
+  if (inp.clear) st.net.clear();
+  if (!list.length) return 'Aucune requete' + (inp.urlPattern ? ' contenant « ' + inp.urlPattern + ' »' : '') + ' (depuis que KloniDesk suit cet onglet).';
+  return (total > list.length ? '[' + list.length + ' dernieres sur ' + total + ']\n' : '') + list.map(r => r.method + ' ' + (r.status == null ? '…' : r.status) + ' ' + (r.type || '') + ' ' + redact(r.url).slice(0, 500) + (r.mime ? ' [' + r.mime + ']' : '')).join('\n');
+}
+
+// ---------- point d'entree : un appel d'outil venu de KloniDesk ----------
+// cmd = { tool, input, sid, stitle } -> { content: [...] } ; erreur = ToolError (message clair pour le modele)
+export async function runTool(cmd) {
+  const inp = cmd.input || {}, sid = String(cmd.sid || 'default'), ctx = {};
+  switch (cmd.tool) {
+    case 'tabs_context_mcp': {
+      let g = await groupOf(sid);
+      if (!g) {
+        if (!inp.createIfEmpty) return { content: [txt('Aucun groupe d\'onglets pour cette session. Appelle tabs_context_mcp avec createIfEmpty: true, ou tabs_create_mcp.')] };
+        g = await createGroup(sid, cmd.stitle);
+      }
+      const tabs = await groupTabs(g);
+      return { content: [txt(tabsJson(g, tabs))] };
+    }
+    case 'tabs_create_mcp': {
+      let g = await groupOf(sid);
+      if (!g) { g = await createGroup(sid, cmd.stitle); const t = await chrome.tabs.get(g.fresh); return { content: [txt('Nouvel onglet ' + t.id + ' (groupe neuf de la session).\n' + tabsJson(g, await groupTabs(g)))] }; }
+      const t = await chrome.tabs.create({ windowId: g.windowId, url: 'about:blank', active: true });
+      await chrome.tabs.group({ tabIds: [t.id], groupId: g.groupId });
+      return { content: [txt('Nouvel onglet ' + t.id + '.\n' + tabsJson(g, await groupTabs(g)))] };
+    }
+    case 'tabs_close_mcp': {
+      const t = await tabOf(inp.tabId);
+      await chrome.tabs.remove(t.id);
+      dbg.delete(t.id);
+      const g = await groupOf(sid);
+      return { content: [txt('Onglet ' + t.id + ' ferme.' + (g ? '\n' + tabsJson(g, await groupTabs(g)) : ' Le groupe de la session est vide (Chrome l\'a retire).'))] };
+    }
+    case 'navigate': {
+      let url = String(inp.url || '').trim(); if (!url) fail('url manquante');
+      let tabId = inp.tabId, extra = '';
+      if (tabId == null) {
+        if (/^(back|forward)$/i.test(url)) fail('tabId obligatoire pour back / forward');
+        let g = await groupOf(sid); if (!g) g = await createGroup(sid, cmd.stitle);
+        const tabs = await groupTabs(g); tabId = tabs[0].id; extra = '\n' + tabsJson(g, tabs);
+      }
+      await tabOf(tabId);
+      if (/^back$/i.test(url)) await chrome.tabs.goBack(tabId);
+      else if (/^forward$/i.test(url)) await chrome.tabs.goForward(tabId);
+      else {
+        if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url;
+        if (/^javascript:/i.test(url)) fail('javascript: interdit dans navigate : utilise javascript_tool');
+        // data: : Chrome refuse qu'une extension y envoie un onglet, par tabs.update (l'onglet reste sur about:blank) comme par le
+        // protocole DevTools (net::ERR_ABORTED), mesure 06/12. => page vierge, puis on y ECRIT le contenu (scripts compris).
+        if (/^data:/i.test(url)) await openDataUrl(tabId, url);
+        else await chrome.tabs.update(tabId, { url });
+      }
+      const t = await waitLoad(tabId, 30000);
+      ctx.frame = { kind: 'nav', label: 'aller a ' + (t ? t.url : url).slice(0, 60) };
+      return { content: [txt('Onglet ' + tabId + ' : ' + (t ? t.url : url) + (t && t.title ? '\nTitre : ' + t.title : '') + (t && t.status !== 'complete' ? '\n(encore en chargement)' : '') + extra)], ctx };
+    }
+    case 'computer': { const r = await computer(inp, ctx); r.ctx = ctx; return r; }
+    case 'read_page': { const r = await agent(inp.tabId, 'read', inp); return { content: [txt(r.text)] }; }
+    case 'find': { if (!inp.query) fail('query manquante'); const r = await agent(inp.tabId, 'find', { query: inp.query }); return { content: [txt(r.text)] }; }
+    case 'form_input': { if (!inp.ref) fail('ref manquante'); const r = await agent(inp.tabId, 'formInput', { ref: inp.ref, value: inp.value }); ctx.frame = { kind: 'type', label: 'formulaire' }; return { content: [txt(r.text)], ctx }; }
+    case 'get_page_text': { const r = await agent(inp.tabId, 'text'); return { content: [txt(r.text)] }; }
+    case 'javascript_tool': {
+      if (typeof inp.text !== 'string' || !inp.text.trim()) fail('text (le code) manquant');
+      await tabOf(inp.tabId);
+      const r = await cdp(inp.tabId, 'Runtime.evaluate', { expression: inp.text, replMode: true, awaitPromise: true, returnByValue: true, userGesture: true, allowUnsafeEvalBlockedByCSP: true, timeout: 30000 }, 35000);
+      if (r.exceptionDetails) { const d = r.exceptionDetails; fail('Erreur JavaScript : ' + ((d.exception && d.exception.description) || d.text || 'exception')); }
+      const v = r.result || {};
+      let out;
+      if (v.type === 'undefined') out = 'undefined';
+      else if ('value' in v) { try { out = typeof v.value === 'string' ? v.value : JSON.stringify(v.value, null, 1); } catch (e) { out = String(v.value); } }
+      else out = v.description || v.unserializableValue || v.type;
+      out = String(out); if (out.length > 60000) out = out.slice(0, 60000) + '\n[… tronque : ' + out.length + ' caracteres]';
+      return { content: [txt(out)] };
+    }
+    case 'read_console_messages': { const t = await tabOf(inp.tabId); const st = await attach(t.id); return { content: [txt(readConsole(st, inp, t.url))] }; }
+    case 'read_network_requests': { const t = await tabOf(inp.tabId); const st = await attach(t.id); return { content: [txt(readNet(st, inp))] }; }
+    case 'resize_window': {
+      const t = await tabOf(inp.tabId);
+      const w = Math.round(Number(inp.width)), h = Math.round(Number(inp.height));
+      if (!(w >= 200 && h >= 200)) fail('width / height invalides');
+      await chrome.windows.update(t.windowId, { state: 'normal' });
+      const win = await chrome.windows.update(t.windowId, { width: w, height: h });
+      return { content: [txt('Fenetre ' + win.width + 'x' + win.height)] };
+    }
+    case 'set_files': { // file_upload / upload_image : fichiers lus par KloniDesk, poses ici
+      const r = inp.ref ? await agent(inp.tabId, 'setFiles', { ref: inp.ref, files: inp.files }) : await agent(inp.tabId, 'dropFiles', { x: inp.coordinate[0], y: inp.coordinate[1], files: inp.files });
+      return { content: [txt(r.text)] };
+    }
+    case 'download': { // gif_creator export : GIF fabrique par KloniDesk, enregistre dans les Telechargements de ce PC
+      const id = await chrome.downloads.download({ url: 'data:' + (inp.mime || 'application/octet-stream') + ';base64,' + inp.b64, filename: String(inp.filename || 'klonidesk.gif').replace(/[\\/:*?"<>|]/g, '_'), saveAs: false });
+      return { content: [txt('Telechargement lance (id ' + id + ') : ' + inp.filename)] };
+    }
+    case 'shot_after': { // image d'enregistrement GIF apres une action
+      const c = await capture(inp.tabId, null, 0.6);
+      return { content: [{ type: 'image', data: c.data, mimeType: 'image/jpeg' }], W: c.W, H: c.H, k: c.k };
+    }
+    default: fail('outil inconnu : ' + cmd.tool);
+  }
+}

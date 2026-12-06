@@ -1,0 +1,17 @@
+/* ---- retour en arriere sur un message ---- */
+.msg-user { position: relative; }
+.fold-b { display: block; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; padding: 4px 0; cursor: pointer; white-space: nowrap; }
+.fold-b:hover { text-decoration: underline; }
+.fold { display: block; }
+.fold .fold-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.fold.open .fold-t { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+.fold .fold-bot { display: none; } .fold.over .fold-bot, .fold.open .fold-bot { display: block; }
+.fold .fold-top { display: none; } .fold.open.over .fold-top { display: block; margin-bottom: 4px; }
+.msg-user .rw { position: absolute; top: 4px; inset-inline-start: -30px; border: 0; background: transparent; color: var(--muted); font-size: 15px; opacity: 0; padding: 2px 5px; border-radius: 6px; }
+.msg-user:hover .rw { opacity: 1; }
+.msg-user .rw:hover { color: var(--text); background: var(--code-bg); }
+.rwmenu { position: fixed; z-index: 7; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.2); padding: 4px; min-width: 300px; }
+.rwmenu button { display: block; width: 100%; text-align: start; border: 0; background: transparent; padding: 8px 10px; border-radius: 7px; font-size: 13px; color: var(--text); }
+.rwmenu button small { display: block; color: var(--muted); font-size: 11.5px; }
+.rwmenu button:hover { background: var(--code-bg); }
+.rwmenu button.armed { background: var(--err); color: #fff; } .rwmenu button.armed small { color: #fff; }

@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+'use strict';
+// pinentry-kloni : « pinentry » (protocole Assuan) que gpg-agent lance pour demander la phrase d'une cle GPG.
+// Au lieu d'une fenetre native, il demande au serveur KloniDesk LOCAL, qui affiche une fenetre de saisie securisee dans la page
+// (KloniDesk Cloud, KloniDesk local, navigateur du telephone). La phrase ne passe QUE : fenetre -> serveur (memoire) -> ce programme -> gpg-agent.
+// Elle n'est ecrite dans aucun fichier ni journal. Installation : ~/.gnupg/gpg-agent.conf -> `pinentry-program <chemin de ce fichier>`.
+// Windows : lancer par pinentry-kloni.cmd (voir a cote).
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const DATA = process.env.KLONIDESK_DATA || (process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'KloniDesk') : path.join(os.homedir(), '.local', 'share', 'klonidesk'));
+const ERR_CANCEL = 'ERR 83886179 Operation cancelled', ERR_TIMEOUT = 'ERR 83886142 Timeout';
+const opts = { title: '', desc: '', prompt: '', error: '' };
+const unesc = s => String(s || '').replace(/%([0-9A-Fa-f]{2})/g, (m, h) => String.fromCharCode(parseInt(h, 16)));
+const esc = s => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+const out = s => process.stdout.write(s + '\n');
+
+function call(method, pth, body, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let srv, tok;
+    try { srv = JSON.parse(fs.readFileSync(path.join(DATA, 'server.json'), 'utf8')); tok = fs.readFileSync(path.join(DATA, 'pin.token'), 'utf8').trim(); } catch (e) { return reject(new Error('KloniDesk ne tourne pas ici')); }
+    const data = body ? Buffer.from(JSON.stringify(body)) : null;
+    const r = http.request({ host: '127.0.0.1', port: srv.port, path: pth, method, timeout: timeoutMs || 35000, headers: Object.assign({ 'X-Kloni-Pin': tok }, data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) }, res => {
+      let s = ''; res.setEncoding('utf8'); res.on('data', c => s += c);
+      res.on('end', () => { try { resolve(JSON.parse(s)); } catch (e) { reject(new Error('reponse illisible (' + res.statusCode + ')')); } });
+    });
+    r.on('timeout', () => r.destroy(new Error('delai depasse'))); r.on('error', reject);
+    if (data) r.write(data); r.end();
+  });
+}
+async function getpin() {
+  let id;
+  try { id = (await call('POST', '/api/pin/ask', { title: opts.title || 'Phrase de deverrouillage', prompt: opts.prompt, desc: opts.desc, error: opts.error })).id; } catch (e) { return { err: ERR_CANCEL + ' (' + e.message + ')' }; }
+  const end = Date.now() + 200000; // la demande vit 4 min cote serveur ; on abandonne a 200 s
+  while (Date.now() < end) {
+    let r; try { r = await call('GET', '/api/pin/wait?id=' + id + '&ms=20000', null, 30000); } catch (e) { continue; }
+    if (r.state === 'done') return { pin: r.value };
+    if (r.state === 'cancel' || r.state === 'gone') return { err: ERR_CANCEL };
+  }
+  try { await call('POST', '/api/pin/drop', { id }); } catch (e) { /* tant pis */ }
+  return { err: ERR_TIMEOUT };
+}
+async function handle(line) {
+  const m = /^(\w+)(?: (.*))?$/.exec(line.replace(/\r$/, '')); if (!m) return out('OK');
+  const cmd = m[1].toUpperCase(), arg = unesc(m[2] || '');
+  switch (cmd) {
+    case 'GETPIN': { const r = await getpin(); if (r.err) return out(r.err); out('D ' + esc(r.pin)); return out('OK'); }
+    case 'CONFIRM': case 'MESSAGE': return out('OK'); // une simple information / confirmation : acceptee
+    case 'SETDESC': opts.desc = arg; return out('OK');
+    case 'SETPROMPT': opts.prompt = arg; return out('OK');
+    case 'SETTITLE': opts.title = arg; return out('OK');
+    case 'SETERROR': opts.error = arg; return out('OK');
+    case 'RESET': Object.assign(opts, { title: '', desc: '', prompt: '', error: '' }); return out('OK');
+    case 'GETINFO': return out(/^pid/i.test(arg) ? 'D ' + process.pid + '\nOK' : /^flavor/i.test(arg) ? 'D kloni\nOK' : /^version/i.test(arg) ? 'D 1.0.0\nOK' : /^ttyinfo/i.test(arg) ? 'D - - - 0/0 0\nOK' : 'ERR 83886355 Unknown value');
+    case 'BYE': out('OK closing connection'); return process.exit(0);
+    default: return out('OK'); // OPTION, SETOK, SETCANCEL, SETNOTOK, SETKEYINFO, SETREPEAT, SETTIMEOUT, SETQUALITYBAR... : sans effet ici
+  }
+}
+out('OK Pleased to meet you, process ' + process.pid);
+let buf = '', chain = Promise.resolve();
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); chain = chain.then(() => handle(l)).catch(e => out('ERR 83886179 ' + e.message)); } });
+process.stdin.on('end', () => chain.then(() => process.exit(0)));

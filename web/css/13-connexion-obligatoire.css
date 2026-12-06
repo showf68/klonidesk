@@ -1,0 +1,18 @@
+/* Connexion obligatoire (25/11/2026) : ecran unique tant qu'aucun compte Claude ou Codex n'est connecte */
+#logingate { position: fixed; inset: 0; z-index: 100000; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 24px; overflow: auto; }
+#logingate .lg-card { width: min(460px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 32px 28px 22px; text-align: center; box-shadow: 0 10px 40px rgba(0,0,0,.08); }
+#logingate .lg-logo { width: 72px; height: 72px; border-radius: 16px; margin-bottom: 10px; }
+#logingate h1 { font-size: 22px; margin: 0 0 8px; }
+#logingate p { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+#logingate .lg-btns { display: flex; gap: 12px; }
+#logingate .lg-btns button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 16px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); cursor: pointer; font: inherit; }
+#logingate .lg-btns button:hover { border-color: var(--accent); background: var(--accent-soft); }
+#logingate .lg-btns .pl { width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; margin-bottom: 4px; }
+#logingate .lg-btns small { color: var(--muted); font-size: 12px; }
+#logingate #accform { text-align: left; margin-top: 14px; }
+#logingate #accform:not(.on) { display: none; }
+#logingate #accform input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+#logingate #accform .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+#logingate #accform .msg { font-size: 13px; margin-top: 6px; }
+#logingate #accform .msg.err { color: var(--err, #c0392b); }
+#logingate .lg-link { margin-top: 16px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline; }

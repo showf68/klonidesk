@@ -1,0 +1,24 @@
+/* Dossier de depart des nouvelles sessions (25/11/2026) : web/js/50-dossier-de-depart.js */
+.cwdbtn { display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); min-height: 34px; margin: 12px 12px 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel); color: var(--text); font: 600 13px var(--sans); cursor: pointer; text-align: left; box-shadow: 0 1px 2px rgba(0,0,0,.04); transition: border-color .15s, box-shadow .15s; }
+/* 25/11 : meme ecart (12 px) au-dessus et en dessous du bouton, memes bords que les boutons de lancement */
+.cwdbtn + .launch { padding-top: 12px; }
+.cwdbtn:hover { border-color: var(--accent); box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+.cwdbtn .cn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwdbtn .ci { font-size: 14px; line-height: 1; } .cwdbtn .cv { color: var(--muted); font-size: 11px; }
+.cwdlink { border: 0; background: var(--accent-soft); color: var(--accent); font: 600 inherit/inherit var(--sans); font-size: inherit; padding: 1px 8px; border-radius: 8px; cursor: pointer; }
+#cwdpop { position: fixed; z-index: 400; width: 340px; max-height: 430px; display: flex; flex-direction: column; background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 34px rgba(0,0,0,.18); overflow: hidden; font: 13px var(--sans); }
+#cwdpop .cwdh { display: flex; align-items: center; padding: 10px 12px 4px; } #cwdpop .cwdh b { flex: 1; font-size: 14px; }
+#cwdpop .cwdx { border: 0; background: none; color: var(--muted); font-size: 14px; cursor: pointer; }
+#cwdpop .cwdq { margin: 4px 12px 6px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--text); font: 13px var(--sans); outline: none; }
+#cwdpop .cwdq:focus { border-color: var(--accent); }
+#cwdpop .cwdpath { padding: 0 12px 6px; color: var(--muted); font: 11.5px ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+#cwdpop .cwdlist { flex: 1; overflow: auto; padding: 0 6px; }
+#cwdpop .cwdr { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font: 13px var(--sans); text-align: left; cursor: pointer; }
+#cwdpop .cwdr:hover { background: var(--code-bg); } #cwdpop .cwdr.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+#cwdpop .cwdr .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cwdpop .cwdr small { color: var(--muted); font-size: 11px; white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+#cwdpop .cwdr.up { color: var(--muted); } #cwdpop .cwdnone, #cwdpop .cwderr { padding: 10px; color: var(--muted); }
+#cwdpop .cwdf { padding: 8px 12px 10px; border-top: 1px solid var(--line); }
+#cwdpop .cwdok { width: 100%; padding: 8px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: 700 13px var(--sans); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,0 +1,101 @@
+/* ---- Barre laterale v3 (03/12/2026, l’auteur) ----
+   1. lancement compact : Fable / Opus / Sonnet sur UNE ligne + « ... » (Codex, Google) ; plus de bouton de dossier
+   2. trois blocs nets : En cours / Recentes / Plus tard, chacun avec son titre colore, son cadre et son propre defilement
+   3. recherche toujours visible dans Recentes */
+.launch { padding: 10px 12px 6px; gap: 4px; }
+.launch .lrow.main { grid-auto-columns: 1fr; grid-template-columns: repeat(3, 1fr) 30px; grid-auto-flow: row; }
+.launch .lmore { height: 28px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font: 700 15px/1 var(--sans); cursor: pointer; padding: 0; }
+.launch .lmore:hover, .launch .lmore.on { color: var(--text); border-color: var(--accent); }
+@container (max-width: 250px) { .launch .lrow.main { grid-template-columns: repeat(2, 1fr) 30px; } .launch .lbtn.third { display: none; } } /* pas la place : 2 derniers modeles seulement */
+.toolrow { padding: 0 12px 8px; }
+
+/* Trois sections a plat (refonte 03/12 : les cadres imbriques et les 3 defilements « embrouillaient ») : UN seul defilement,
+   des titres collants (on sait toujours dans quelle section on est), replier une section cache TOUT son contenu (recherche comprise). */
+#sidebody { display: block; flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 12px; }
+.blk { --bc: var(--muted); margin: 0 0 4px; }
+.blk-open { --bc: var(--ok); } .blk-hist { --bc: var(--sonnet); } .blk-later { --bc: #8b7cc8; }
+.blk > .sect { position: sticky; top: 0; z-index: 3; margin: 0; padding: 10px 8px 7px; background: var(--side); border: 0; border-bottom: 1px solid var(--line); color: var(--text); font: 700 11.5px var(--sans); letter-spacing: .9px; }
+.blk > .sect::after { content: ''; position: absolute; inset-inline-start: 0; bottom: -1px; width: 28px; height: 2px; background: var(--bc); }
+.blk > .sect .cnt { background: color-mix(in srgb, var(--bc) 18%, var(--panel)); font-weight: 650; }
+.blk > .list { overflow: visible; max-height: none; padding: 4px 0 6px; margin: 0; }
+.blk:has(> .sect.closed) > :not(.sect) { display: none; }
+.blk > #later { max-height: none; overflow: visible; }
+.sect.laters { margin-top: 0; border-top: 0; }
+body.dragging-sess .blk-later > .sect, body.dragging-sess .blk-open > .sect { outline: 2px dashed color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: -3px; }
+
+#histsearch { display: flex; align-items: center; gap: 6px; margin: 8px 2px 4px; padding: 0 8px; height: 30px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+#histsearch:focus-within { border-color: var(--accent); color: var(--accent); }
+#histsearch input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: 12.5px var(--sans); }
+#histsearch #qhx { display: none; border: 0; background: none; color: var(--muted); padding: 0 2px; font-size: 11px; cursor: pointer; }
+#histsearch.has #qhx { display: block; }
+#hist .snip { color: var(--muted); font-style: italic; overflow: hidden; text-overflow: ellipsis; }
+#hist .histmore { display: block; width: calc(100% - 12px); margin: 6px; padding: 5px; border-radius: 8px; border: 1px dashed var(--line); background: none; color: var(--muted); font: 600 11.5px var(--sans); cursor: pointer; }
+#hist .histmore:hover { color: var(--accent); border-color: var(--accent); }
+
+/* ---- Boutons rapides au-dessus de la saisie : fenetre etroite (03/12) ----
+   avant : les groupes passaient a la ligne avec leurs separateurs en debut de ligne et des boutons de taille normale = brouillon.
+   maintenant : le composeur est un conteneur ; plus il est etroit, plus les boutons rapetissent (texte plus petit, icones retirees, separateurs retires). */
+#composer { container-type: inline-size; container-name: cmp; }
+@container cmp (max-width: 720px) {
+  #quick { gap: 3px 5px; margin: 0 2px 5px; }
+  #quick .qg { gap: 3px; padding-inline-start: 0; border-inline-start: 0; }
+  #quick .qg button { height: 22px; padding: 0 8px; font-size: 11px; gap: 0; }
+  #quick .qg button svg { display: none; }
+  #quick button.reply { font-size: 12px; padding: 3px 10px; }
+}
+@container cmp (max-width: 460px) {
+  #quick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  #quick .qg { flex-wrap: nowrap; flex: none; }
+  #quick .qg button, #quick button { flex: none; height: 21px; padding: 0 7px; font-size: 10.5px; }
+}
+
+/* ---- Panneau « ... » : tous les modeles ---- */
+#lpanel { position: fixed; z-index: 90; width: 300px; max-height: min(520px, calc(100vh - 24px)); overflow-y: auto; padding: 6px 6px 8px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line);
+  box-shadow: 0 18px 50px rgba(0,0,0,.22), 0 2px 8px rgba(0,0,0,.08); animation: lpin .14s ease-out; }
+@keyframes lpin { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) { #lpanel { animation: none; } }
+#lpanel .lph { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 6px; font-size: 13px; }
+#lpanel .lpx { border: 0; background: none; color: var(--muted); border-radius: 6px; padding: 2px 6px; cursor: pointer; }
+#lpanel .lpx:hover { color: var(--text); background: var(--line); }
+#lpanel .lpg { display: flex; align-items: baseline; gap: 8px; padding: 12px 10px 5px; }
+#lpanel .lpg b { font: 750 11px var(--sans); letter-spacing: .9px; text-transform: uppercase; color: var(--text); }
+#lpanel .lpg small { font-size: 10.5px; color: var(--muted); }
+#lpanel .lpg .lpv { margin-inline-start: auto; color: var(--accent); font-weight: 600; }
+#lpanel .lpr .lpver { color: var(--muted); font: 500 11.5px var(--sans); }
+#lpanel .lpa button { border: 0; background: none; color: var(--muted); font: 600 10px var(--sans); padding: 2px 8px; cursor: pointer; } #lpanel .lpa button.on { background: var(--accent); color: #fff; }
+#lpanel .lpf { margin: 12px 4px 0; padding-top: 8px; border-top: 1px solid var(--line); }
+#lpanel .lpdir { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--code-bg); color: var(--text); cursor: pointer; text-align: start; }
+#lpanel .lpdir:hover { border-color: var(--accent); }
+#lpanel .lpdir i { font-style: normal; } #lpanel .lpdir .lpdn { font: 650 13px var(--sans); } #lpanel .lpdir small { color: var(--muted); font-size: 11px; } #lpanel .lpdir .lpc { color: var(--muted); font-size: 16px; }
+#lpanel .lpr { --c: var(--accent); display: grid; grid-template-columns: 12px auto 1fr auto; align-items: center; gap: 4px 9px; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: none; color: var(--text); text-align: start; cursor: pointer; }
+#lpanel .lpr:hover, #lpanel .lpr:focus-visible { background: color-mix(in srgb, var(--c) 11%, transparent); outline: 0; }
+#lpanel .lpr .lpd { width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 20%, transparent); }
+#lpanel .lpr .lpn { font: 650 13.5px var(--sans); }
+#lpanel .lpr small { color: var(--muted); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lpanel .lpr em { font: 600 10px var(--sans); font-style: normal; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--c) 16%, var(--panel)); color: color-mix(in srgb, var(--c) 80%, var(--text)); }
+#lpanel .lpr.fable { --c: var(--fable); } #lpanel .lpr.opus { --c: var(--opus); } #lpanel .lpr.sonnet { --c: var(--sonnet); }
+#lpanel .lpr.cx-astra { --c: #0d9488; } #lpanel .lpr.cx-sol { --c: var(--codex); } #lpanel .lpr.cx-terra { --c: #65a30d; }
+#lpanel .lpr.gg-neon { --c: #4285f4; } #lpanel .lpr.gg-hydrogen { --c: #1ea362; } #lpanel .lpr.gg-opus { --c: var(--opus); } #lpanel .lpr.gg-sonnet { --c: var(--sonnet); }
+
+/* ---- Loupe par section (03/12) : le champ n'existe (sur une ligne) que quand on appuie sur la loupe a cote du nombre ---- */
+.blk > .sect .sq { margin-inline-start: auto; flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; }
+.blk > .sect .sq + .cnt { margin-inline-start: 4px; }
+.blk > .sect .sq:hover, .blk > .sect .sq.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.sqrow { display: none; align-items: center; gap: 6px; margin: 6px 2px 2px; padding: 0 6px 0 10px; height: 30px; border-radius: 9px; border: 1px solid var(--accent); background: var(--panel); }
+.blk.searching > .sqrow { display: flex; animation: lpin .12s ease-out; }
+.sqrow input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: 12.5px var(--sans); }
+.sqrow .sqx { border: 0; background: none; color: var(--muted); padding: 0 3px; font-size: 11px; cursor: pointer; border-radius: 5px; }
+.sqrow .sqx:hover { color: var(--text); }
+.toolrow { justify-content: center; }
+
+/* Panneau des modeles (05/12) : une carte par modele, bandeau de la couleur de son palier, 3 pastilles de puissance */
+#lpanel .lpl { display: grid; gap: 7px; margin: 0 4px; }
+#lpanel .lpl .lpr { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; min-width: 0; padding: 10px 10px 9px; border: 1px solid var(--line); border-top: 3px solid var(--c); border-radius: 12px; background: color-mix(in srgb, var(--c) 6%, var(--panel)); transition: transform .12s, box-shadow .12s, background .12s; }
+#lpanel .lpl .lpr + .lpr { border-top: 3px solid var(--c); border-inline-start: 1px solid var(--line); }
+#lpanel .lpl .lpr:hover, #lpanel .lpl .lpr:focus-visible { transform: translateY(-1px); background: color-mix(in srgb, var(--c) 14%, var(--panel)); box-shadow: 0 4px 12px color-mix(in srgb, var(--c) 22%, transparent); }
+#lpanel .lpr .lpn { font: 700 15px var(--sans); letter-spacing: -.1px; color: var(--c); }
+#lpanel .lpr .lpm { display: flex; align-items: center; justify-content: space-between; width: 100%; }
+#lpanel .lpr .lpver { font: 600 11.5px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+#lpanel .lpr .lpp { display: inline-flex; gap: 3px; } #lpanel .lpp i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); } #lpanel .lpp i.on { background: var(--c); }
+#lpanel .lpr.t1 { --c: var(--t1); } #lpanel .lpr.t2 { --c: var(--t2); } #lpanel .lpr.t3 { --c: var(--t3); }
+#lpanel .lpg .lpv { margin-inline-start: auto; color: var(--accent); font-weight: 600; }

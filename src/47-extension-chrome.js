@@ -1,0 +1,425 @@
+'use strict';
+// ---------- Extension « KloniDesk Chrome » : notre Claude in Chrome (06/12/2026) ----------
+// Pourquoi (l’auteur, 06/12) : Claude in Chrome passe par le COMPTE claude.ai de l'extension officielle. Quand KloniDesk bascule de
+// compte (quota plein, 910 -> la boite), la session ne retrouve plus le navigateur ; et Codex / Google n'ont aucun navigateur.
+// Principe : l'extension (KloniDesk/extension) se relie a KloniDesk lui-meme (cle de navigateur, aucune notion de compte) et
+// KloniDesk sert les MEMES outils que Claude in Chrome (memes noms, memes parametres) a toutes ses sessions, par un serveur MCP
+// HTTP maison : /mcp/<cle de session>. Claude (tout compte) : --mcp-config ; Codex : -c mcp_servers.chrome.url ; Google (agy) :
+// pont stdio tools/chrome-mcp.js.
+// Transport extension <-> serveur : requetes en attente (long-poll) POST /api/ext/poll + /api/ext/reply. Mesure 06/12 : depuis une
+// extension, un WebSocket n'emporte pas le cookie Cloudflare Access (SameSite=Lax) ; un fetch si (desk.example.com).
+// Choix du Chrome d'une session : select_browser, sinon le Chrome du PC de la session (menu PC de la page), sinon celui ou
+// l'utilisateur a ete actif en dernier (souris/clavier, chrome.idle), sinon le seul relie.
+// Fichier : DATA_DIR/ext-browsers.json (600) = { serverId, mcpSecret, browsers: { id: { keyHash, pc, created, lastSeen, info } } }.
+const EXT_FILE = path.join(DATA_DIR, 'ext-browsers.json');
+const EXT_ID = 'dfllllblmaaialjfpidgemjfajjmihdo'; // identifiant fixe (cle publique dans extension/manifest.json)
+const EXT_POLL_MS = 25000;
+let EXT = null;
+function extLoad() {
+  if (EXT) return EXT;
+  try { EXT = JSON.parse(fs.readFileSync(EXT_FILE, 'utf8')); } catch (e) { EXT = null; }
+  if (!EXT || typeof EXT !== 'object') EXT = {};
+  if (!/^[0-9a-f]{16}$/.test(EXT.serverId || '')) EXT.serverId = crypto.randomBytes(8).toString('hex');
+  if (!/^[0-9a-f]{64}$/.test(EXT.mcpSecret || '')) EXT.mcpSecret = crypto.randomBytes(32).toString('hex');
+  EXT.browsers = EXT.browsers && typeof EXT.browsers === 'object' ? EXT.browsers : {};
+  extSave();
+  return EXT;
+}
+function extSave() { try { fs.writeFileSync(EXT_FILE, JSON.stringify(EXT, null, 1), { mode: 0o600 }); fs.chmodSync(EXT_FILE, 0o600); } catch (e) { log('ext-browsers', e.message); } }
+// sha256(texte) : 19-appli-android.js
+function extByKey(key) {
+  if (!/^[0-9a-f]{64}$/.test(String(key || ''))) return null;
+  const h = sha256(key);
+  for (const [id, b] of Object.entries(extLoad().browsers)) if (tokEq(b.keyHash, h)) return Object.assign({ id }, b);
+  return null;
+}
+// Navigateurs vivants : id -> { info, seenAt, poller: { res, timer } | null, queue: [cmd] }
+const extLive = new Map();
+const extPending = new Map(); // id de commande -> { resolve, timer, browserId }
+let extSeq = 0;
+function extLiveOf(id) { let l = extLive.get(id); if (!l) { l = { info: {}, seenAt: 0, poller: null, queue: [] }; extLive.set(id, l); } return l; }
+function extConnected(id) { const l = extLive.get(id); return !!(l && (l.poller || Date.now() - l.seenAt < EXT_POLL_MS + 20000)); }
+function extView() {
+  const B = extLoad().browsers;
+  return Object.entries(B).map(([id, b]) => {
+    const l = extLive.get(id) || { info: {} };
+    return { id, pc: (l.info.pc || b.pc || '').toUpperCase(), connected: extConnected(id), active: l.info.active || 0, idle: l.info.idle || '', paused: !!l.info.paused,
+      version: l.info.v || '', os: l.info.os || '', ua: l.info.ua || '', lastSeen: l.seenAt || b.lastSeen || 0, created: b.created || 0 };
+  }).sort((a, b) => (b.connected - a.connected) || (b.active - a.active) || (b.lastSeen - a.lastSeen));
+}
+function extName(v) { return (v.pc || 'Chrome') + (v.os ? ' (' + v.os + ')' : ''); }
+// Sessions qui utilisent l'extension plutot que Claude in Chrome : reglage « chromeEngine » (auto | kloni | claude).
+// auto = des qu'un Chrome a ete relie au moins une fois (avant : rien ne change, Claude in Chrome comme toujours).
+function extOn() {
+  const m = SETTINGS.chromeEngine || 'auto';
+  if (m === 'claude') return false;
+  if (m === 'kloni') return true;
+  return Object.keys(extLoad().browsers).length > 0;
+}
+function extMcpKey(s) { return crypto.createHmac('sha256', extLoad().mcpSecret).update(String(s.id)).digest('hex').slice(0, 40); }
+// URL = id de session (pas un secret) ; la cle voyage en en-tete Authorization (jamais dans la ligne de commande : `ps` la montrerait)
+function extMcpUrl(s) { return 'http://127.0.0.1:' + PORT + '/mcp/' + encodeURIComponent(s.id); }
+function extSessionOfReq(req, u) {
+  const s = sessions.get(decodeURIComponent(u.pathname.slice(5)));
+  const m = /^Bearer\s+([0-9a-f]{40})$/.exec(String(req.headers.authorization || ''));
+  return s && m && tokEq(extMcpKey(s), m[1]) ? s : null;
+}
+// Consigne donnee a chaque session (Claude : --append-system-prompt ; MCP : instructions)
+function extPrompt(s) {
+  return 'Navigateur : les outils mcp__chrome__* (memes noms et parametres que Claude in Chrome) pilotent le VRAI Chrome de ' + USER_NAME +
+    ' par l extension KloniDesk Chrome, quel que soit le compte ou le modele. ' + (s && s.browser ? USER_NAME + ' est sur le PC ' + s.browser + ' : c est son Chrome qui est utilise. ' : '') +
+    'Commence par tabs_context_mcp {createIfEmpty:true} (un groupe d onglets par session, dans une fenetre a part), ferme tes onglets a la fin. ' +
+    'Pas besoin de choisir le navigateur ; list_connected_browsers / select_browser seulement si ' + USER_NAME + ' le demande. N utilise PAS les outils mcp__claude-in-chrome__* (ancienne extension).';
+}
+
+// Version de l'extension sur le disque de CE serveur (extension/manifest.json) : l'extension chargee « non empaquetee » se recharge
+// d'elle-meme quand une version plus recente existe (apres un git pull du PC), voir extension/sw.js
+let extDiskV = { at: 0, v: '' };
+function extDiskVersion() {
+  if (Date.now() - extDiskV.at < 60000) return extDiskV.v;
+  let v = ''; try { v = JSON.parse(fs.readFileSync(path.join(__dirname, 'extension', 'manifest.json'), 'utf8')).version || ''; } catch (e) { /* absente */ }
+  extDiskV = { at: Date.now(), v }; return v;
+}
+
+// ---------- canal de l'extension ----------
+function extRespond(l) {
+  const p = l.poller; if (!p) return;
+  l.poller = null; clearTimeout(p.timer);
+  const cmds = l.queue.splice(0, l.queue.length);
+  try { json(p.res, 200, { cmds, name: p.name, browserId: p.id, extVersion: extDiskVersion() }); } catch (e) { l.queue.unshift(...cmds); }
+}
+function extDispatch(browserId, tool, input, s, ms) {
+  return new Promise(resolve => {
+    const id = 'c' + Date.now().toString(36) + (++extSeq);
+    const timer = setTimeout(() => {
+      extPending.delete(id);
+      const l = extLive.get(browserId); if (l) l.queue = l.queue.filter(c => c.id !== id);
+      resolve({ error: 'Le Chrome n\'a pas repondu en ' + Math.round(ms / 1000) + ' s (ferme, en veille, ou page bloquee ?). Reessaie ; s\'il ne repond toujours pas, list_connected_browsers.' });
+    }, ms);
+    extPending.set(id, { resolve, timer, browserId });
+    const l = extLiveOf(browserId);
+    l.queue.push({ id, tool, input, sid: s ? s.id : 'default', stitle: s ? String(s.title || s.id).slice(0, 60) : '' });
+    extRespond(l);
+  });
+}
+// Routes de l'extension (AVANT le controle du jeton de la page) : renvoie true si traite
+async function extRoute(req, res, u) {
+  if (!u.pathname.startsWith('/api/ext/') || req.method !== 'POST') return false;
+  const op = u.pathname.slice(9);
+  if (!/^(poll|reply|hello)$/.test(op)) return false;
+  const b = extByKey(req.headers['x-kloni-ext']);
+  if (!b) { json(res, 401, { error: 'cle inconnue' }); return true; }
+  let body = {}; try { body = await readBody(req); } catch (e) { json(res, 400, { error: 'corps' }); return true; }
+  const l = extLiveOf(b.id);
+  if (op === 'reply') {
+    const p = extPending.get(String(body.id || ''));
+    if (p && p.browserId === b.id) { extPending.delete(String(body.id)); clearTimeout(p.timer); p.resolve(body.out || { error: 'reponse vide' }); }
+    l.seenAt = Date.now();
+    json(res, 200, { ok: true }); return true;
+  }
+  // poll / hello : infos du navigateur (PC, activite, version)
+  const inf = body && typeof body === 'object' ? body : {};
+  l.info = { v: String(inf.v || '').slice(0, 20), pc: /^[A-Za-z0-9 ._-]{1,30}$/.test(String(inf.pc || '')) ? String(inf.pc) : (b.pc || ''), os: String(inf.os || '').slice(0, 20),
+    ua: String(inf.ua || '').slice(0, 160), idle: String(inf.idle || '').slice(0, 10), active: Math.min(Date.now(), Number(inf.active) || 0), paused: !!inf.paused };
+  const first = !extConnected(b.id);
+  l.seenAt = Date.now();
+  const B = extLoad().browsers[b.id];
+  if (B && (Date.now() - (B.lastSeen || 0) > 600000 || (l.info.pc && B.pc !== l.info.pc))) { B.lastSeen = Date.now(); if (l.info.pc) B.pc = l.info.pc; extSave(); }
+  const name = extName({ pc: (l.info.pc || b.pc || '').toUpperCase(), os: l.info.os });
+  if (first) log('chrome relie', b.id, name, l.info.v);
+  if (op === 'hello') { json(res, 200, { ok: true, browserId: b.id, name, serverId: extLoad().serverId }); return true; }
+  // poll : une seule attente par navigateur ; l'ancienne repond vide
+  if (l.poller) { const old = l.poller; l.poller = null; clearTimeout(old.timer); try { json(old.res, 200, { cmds: [], name, browserId: b.id }); } catch (e) { /* partie */ } }
+  l.poller = { res, id: b.id, name, timer: setTimeout(() => extRespond(l), EXT_POLL_MS) };
+  res.on('close', () => { if (l.poller && l.poller.res === res) { clearTimeout(l.poller.timer); l.poller = null; } });
+  if (l.queue.length) extRespond(l);
+  return true;
+}
+// Routes de la page (APRES le controle du jeton) : liaison et etat
+async function extPageRoute(req, res, u) {
+  if (u.pathname === '/api/ext/status') {
+    return json(res, 200, { extId: EXT_ID, serverId: extLoad().serverId, engine: SETTINGS.chromeEngine || 'auto', on: extOn(), browsers: extView() });
+  }
+  if (u.pathname === '/api/ext/pair' && req.method === 'POST') {
+    const body = await readBody(req).catch(() => ({}));
+    const B = extLoad().browsers;
+    const pc = /^[A-Za-z0-9 ._-]{1,30}$/.test(String(body.pc || '')) ? String(body.pc).toUpperCase() : '';
+    let id = /^[0-9a-f]{12}$/.test(String(body.browserId || '')) && B[body.browserId] ? body.browserId : crypto.randomBytes(6).toString('hex');
+    const key = crypto.randomBytes(32).toString('hex');
+    B[id] = Object.assign(B[id] || { created: Date.now() }, { keyHash: sha256(key), pc: pc || (B[id] && B[id].pc) || '', paired: Date.now() });
+    // au plus 20 navigateurs : les plus anciens jamais revus partent
+    const ids = Object.keys(B).sort((a, b) => (B[b].lastSeen || B[b].paired || 0) - (B[a].lastSeen || B[a].paired || 0));
+    for (const old of ids.slice(20)) delete B[old];
+    extSave();
+    log('chrome liaison', id, pc || '?');
+    return json(res, 200, { ok: true, key, browserId: id, serverId: extLoad().serverId, extId: EXT_ID });
+  }
+  if (u.pathname === '/api/ext/forget' && req.method === 'POST') {
+    const body = await readBody(req).catch(() => ({}));
+    const B = extLoad().browsers; if (B[body.browserId]) { delete B[body.browserId]; extSave(); extLive.delete(body.browserId); }
+    return json(res, 200, { ok: true });
+  }
+  if (u.pathname === '/api/ext/engine' && req.method === 'POST') {
+    const body = await readBody(req).catch(() => ({}));
+    if (!/^(auto|kloni|claude)$/.test(String(body.engine || ''))) return json(res, 400, { error: 'auto | kloni | claude' });
+    SETTINGS.chromeEngine = body.engine; saveSettings();
+    return json(res, 200, { ok: true, on: extOn() });
+  }
+  return json(res, 404, { error: 'inconnu' });
+}
+
+// ---------- choix du navigateur d'une session ----------
+function extPick(s) {
+  const live = extView().filter(v => v.connected);
+  if (!live.length) {
+    const all = extView();
+    return { error: all.length ? 'Aucun Chrome relie n\'est joignable en ce moment (' + all.map(v => extName(v) + ' vu ' + (v.lastSeen ? new Date(v.lastSeen).toLocaleString('fr-FR') : 'jamais')).join(', ') + '). Chrome est-il ouvert ? Sinon : ouvrir KloniDesk dans ce Chrome le relie a nouveau.'
+      : 'Aucun Chrome relie a KloniDesk : installer l\'extension KloniDesk Chrome puis ouvrir KloniDesk dans ce Chrome (liaison automatique).' };
+  }
+  if (s && s.extBrowserId) { const v = live.find(x => x.id === s.extBrowserId); if (v) return v; }
+  if (s && s.browser) { const m = live.filter(v => v.pc === String(s.browser).toUpperCase()); if (m.length) return m[0]; }
+  return live[0]; // le plus recemment actif (tri de extView)
+}
+
+// ---------- outils (memes schemas que Claude in Chrome) ----------
+const TAB = { type: 'number', description: 'Tab ID. Must be a tab in this session\'s group (get it from tabs_context_mcp).' };
+const EXT_TOOLS = [
+  { name: 'tabs_context_mcp', description: 'Get context information about this session\'s tab group. Returns all tab IDs inside the group if it exists. CRITICAL: get the context at least once before using other browser tools so you know what tabs exist. Each new conversation should create its own new tab (tabs_create_mcp) rather than reusing existing tabs, unless the user explicitly asks to use an existing tab.', inputSchema: { type: 'object', properties: { createIfEmpty: { type: 'boolean', description: 'Creates a new tab group (in a separate Chrome window, without stealing focus) containing an empty tab if none exists for this session. No effect if the group exists.' } } } },
+  { name: 'tabs_create_mcp', description: 'Creates a new empty tab in this session\'s tab group. Tabs you create are yours to clean up: close each one with tabs_close_mcp as soon as you no longer need it, unless the user asked to keep it.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'tabs_close_mcp', description: 'Close a tab of this session\'s group by its ID.', inputSchema: { type: 'object', properties: { tabId: { type: 'integer', description: 'The ID of the tab to close.' } }, required: ['tabId'] } },
+  { name: 'navigate', description: 'Navigate to a URL, or go forward/back in history. tabId may be omitted for URL navigation: the first tab of the session\'s group is used (group created if needed) and the tab list is appended to the result. tabId is required for "back"/"forward". Waits for the page to load (30 s max).', inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'URL (protocol optional, defaults to https://), or "back" / "forward".' }, tabId: TAB }, required: ['url'] } },
+  { name: 'computer', description: 'Use a mouse and keyboard to interact with the web page, and take screenshots. Coordinates are CSS pixels of the tab viewport (x from the left, y from the top), the frame reported with every screenshot. Consult a screenshot before clicking an element by coordinates, and click the center of the element. Actions: left_click, right_click, double_click, triple_click (coordinate or ref), type (text), key (space-separated keys, e.g. "Enter", "ctrl+a", "Tab Tab"; repeat), screenshot (scale 0.1-1), zoom (region [x0,y0,x1,y1], enlarged), scroll (coordinate, scroll_direction, scroll_amount), scroll_to (ref), hover (coordinate or ref), left_click_drag (start_coordinate -> coordinate), wait (duration seconds, max 10).', inputSchema: { type: 'object', properties: {
+    action: { type: 'string', enum: ['left_click', 'right_click', 'type', 'screenshot', 'wait', 'scroll', 'key', 'left_click_drag', 'double_click', 'triple_click', 'zoom', 'scroll_to', 'hover'] },
+    coordinate: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '(x, y) in viewport CSS pixels. For left_click_drag: the end position.' },
+    start_coordinate: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: 'Start (x, y) for left_click_drag.' },
+    ref: { type: 'string', description: 'Element reference from read_page or find (e.g. "ref_12"). Alternative to coordinate for clicks and hover; required for scroll_to.' },
+    text: { type: 'string', description: 'Text to type (type) or keys to press (key).' },
+    modifiers: { type: 'string', description: 'Modifier keys for clicks: "ctrl", "shift", "alt", "meta", combined with "+".' },
+    region: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4, description: '(x0, y0, x1, y1) region for zoom.' },
+    repeat: { type: 'number', minimum: 1, maximum: 100, description: 'Times to repeat the key sequence (key only).' },
+    scroll_direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
+    scroll_amount: { type: 'number', minimum: 1, maximum: 10, description: 'Scroll wheel ticks (default 3).' },
+    duration: { type: 'number', minimum: 0, maximum: 10, description: 'Seconds to wait (wait only).' },
+    scale: { type: 'number', minimum: 0.1, maximum: 1, description: 'screenshot/zoom: scale factor of the returned image (coordinates stay in the full viewport frame).' },
+    save_to_disk: { type: 'boolean', description: 'screenshot/zoom: also save the image as a file on the KloniDesk machine and return its path (to show it to the user).' },
+    tabId: TAB }, required: ['action', 'tabId'] } },
+  { name: 'read_page', description: 'Get an accessibility-tree like representation of the page with element references (ref_N) usable by computer, form_input, file_upload. filter "interactive" = buttons/links/inputs only. Output limited to max_chars (default 50000); use depth or ref_id to focus.', inputSchema: { type: 'object', properties: { tabId: TAB, filter: { type: 'string', enum: ['interactive', 'all'] }, depth: { type: 'number', description: 'Max depth (default 15).' }, ref_id: { type: 'string', description: 'Read only this element and its children.' }, max_chars: { type: 'number' } }, required: ['tabId'] } },
+  { name: 'find', description: 'Find elements on the page by purpose or text (e.g. "search bar", "login button", "price of the first product"). Returns up to 20 matches with refs and on-screen centers.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, tabId: TAB }, required: ['query', 'tabId'] } },
+  { name: 'form_input', description: 'Set the value of a form element by its ref (from read_page / find). Checkboxes: boolean; selects: option value or text; inputs: string or number.', inputSchema: { type: 'object', properties: { ref: { type: 'string' }, value: { type: ['string', 'boolean', 'number'] }, tabId: TAB }, required: ['ref', 'value', 'tabId'] } },
+  { name: 'get_page_text', description: 'Extract the raw text of the page, prioritizing article/main content. Ideal for reading articles or text-heavy pages.', inputSchema: { type: 'object', properties: { tabId: TAB }, required: ['tabId'] } },
+  { name: 'javascript_tool', description: 'Execute JavaScript in the page context (DOM, window, page variables). REPL semantics: top-level await works and the value of the last expression is returned (do not write `return`).', inputSchema: { type: 'object', properties: { action: { type: 'string', description: 'Must be "javascript_exec".' }, text: { type: 'string', description: 'The JavaScript code.' }, tabId: TAB }, required: ['action', 'text', 'tabId'] } },
+  { name: 'read_console_messages', description: 'Read console messages (log, warn, error, exceptions) of a tab, current domain only, collected since KloniDesk started following the tab. Always give a pattern to avoid noise.', inputSchema: { type: 'object', properties: { tabId: TAB, pattern: { type: 'string', description: 'Regex filter.' }, onlyErrors: { type: 'boolean' }, clear: { type: 'boolean' }, limit: { type: 'number', description: 'Default 100.' } }, required: ['tabId'] } },
+  { name: 'read_network_requests', description: 'Read HTTP requests (documents, XHR, fetch, images...) of a tab with method, status and type. Secrets in URLs are shown as REDACTED. Cleared when the page goes to another domain.', inputSchema: { type: 'object', properties: { tabId: TAB, urlPattern: { type: 'string', description: 'Only URLs containing this string.' }, clear: { type: 'boolean' }, limit: { type: 'number', description: 'Default 100.' } }, required: ['tabId'] } },
+  { name: 'resize_window', description: 'Resize the Chrome window of a tab (e.g. to test a mobile width).', inputSchema: { type: 'object', properties: { width: { type: 'number' }, height: { type: 'number' }, tabId: TAB }, required: ['width', 'height', 'tabId'] } },
+  { name: 'file_upload', description: 'Put one or more files into a file input (or drop zone) of the page, by ref from read_page / find. Do not click file inputs (a native dialog would open). Paths are files of the machine where this session runs; 10 MB in total max.', inputSchema: { type: 'object', properties: { paths: { type: 'array', items: { type: 'string' } }, ref: { type: 'string' }, tabId: TAB }, required: ['paths', 'ref', 'tabId'] } },
+  { name: 'upload_image', description: 'Upload a screenshot taken with computer (its imageId, given with the screenshot, valid 10 minutes) to a file input (ref) or a drag & drop target (coordinate).', inputSchema: { type: 'object', properties: { imageId: { type: 'string' }, ref: { type: 'string' }, coordinate: { type: 'array', items: { type: 'number' } }, filename: { type: 'string', description: 'Default "image.jpg".' }, tabId: TAB }, required: ['imageId', 'tabId'] } },
+  { name: 'gif_creator', description: 'Record browser actions as an animated GIF: start_recording (then take a screenshot), stop_recording (take a screenshot just before), export (writes the GIF on the KloniDesk machine and returns its path; download: true also saves it in Chrome downloads), clear.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['start_recording', 'stop_recording', 'export', 'clear'] }, tabId: TAB, download: { type: 'boolean' }, filename: { type: 'string' }, options: { type: 'object', properties: { quality: { type: 'number' } } } }, required: ['action', 'tabId'] } },
+  { name: 'list_connected_browsers', description: 'List the Chrome browsers linked to KloniDesk (one per PC), whether they are reachable now, and which one this session uses (inUse). Not needed before using the browser: the right Chrome is chosen automatprojety.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'select_browser', description: 'Use a specific Chrome (deviceId from list_connected_browsers) for the rest of this session.', inputSchema: { type: 'object', properties: { deviceId: { type: 'string' } }, required: ['deviceId'] } },
+  { name: 'switch_browser', description: 'Ask in every connected Chrome (a notification with a button) which one to use, and wait up to 2 minutes for the user to click "Utiliser ce Chrome".', inputSchema: { type: 'object', properties: {} } },
+  { name: 'browser_batch', description: 'Execute several browser tool calls in ONE round trip, sequentially, stopping at the first error. Each item is {name, input} exactly as for the standalone tool (explicit tabId required). Screenshots are returned interleaved.', inputSchema: { type: 'object', properties: { actions: { type: 'array', minItems: 1, items: { type: 'object', properties: { name: { type: 'string' }, input: { type: 'object' } }, required: ['name', 'input'] } } }, required: ['actions'] } },
+];
+const EXT_TOOL_NAMES = new Set(EXT_TOOLS.map(t => t.name));
+
+// Images de la session (upload_image) et enregistrements GIF
+const extShots = new Map(); // sid -> [{ id, data, at }]
+const extGif = new Map();   // sid -> { rec, frames: [{ data, label }] }
+function extKeepShot(s, data) {
+  const id = 'img_' + crypto.randomBytes(4).toString('hex');
+  const list = (extShots.get(s.id) || []).filter(x => Date.now() - x.at < 10 * 60000).slice(-19);
+  list.push({ id, data, at: Date.now() }); extShots.set(s.id, list);
+  return id;
+}
+function extSaveShot(data) {
+  const dir = path.join(os.tmpdir(), 'klonidesk-captures'); fs.mkdirSync(dir, { recursive: true });
+  const f = path.join(dir, 'capture-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '-' + crypto.randomBytes(2).toString('hex') + '.jpg');
+  fs.writeFileSync(f, Buffer.from(data, 'base64')); return f;
+}
+const ok = content => ({ content: typeof content === 'string' ? [{ type: 'text', text: content }] : content });
+const bad = msg => ({ content: [{ type: 'text', text: String(msg) }], isError: true });
+
+async function extGifExport(s, inp, v) {
+  const g = extGif.get(s.id);
+  if (!g || !g.frames.length) return bad('Aucune image enregistree : gif_creator start_recording, puis des actions (une image apres chacune).');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-gif-'));
+  try {
+    g.frames.forEach((f, i) => fs.writeFileSync(path.join(dir, 'f' + String(i).padStart(4, '0') + '.jpg'), Buffer.from(f.data, 'base64')));
+    const out = path.join(os.tmpdir(), 'klonidesk-captures'); fs.mkdirSync(out, { recursive: true });
+    const name = (String(inp.filename || '').replace(/[^\w.-]/g, '_') || 'recording-' + Date.now() + '.gif').replace(/(\.gif)?$/i, '.gif');
+    const file = path.join(out, name);
+    const q = Math.max(1, Math.min(30, Number(inp.options && inp.options.quality) || 10));
+    const colors = Math.round(256 - (q - 1) * 6);
+    await new Promise((resolve, reject) => {
+      const p = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '1', '-i', path.join(dir, 'f%04d.jpg'), '-vf', 'scale=960:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=' + colors + '[p];[b][p]paletteuse', '-loop', '0', file], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      let err = ''; p.stderr.on('data', d => { err += d; });
+      p.on('error', e => reject(new Error('ffmpeg absent sur cette machine (' + e.message + ')')));
+      p.on('exit', c => c === 0 ? resolve() : reject(new Error('ffmpeg : ' + err.slice(-300))));
+    });
+    let note = 'GIF : ' + file + ' (' + g.frames.length + ' images, ' + Math.round(fs.statSync(file).size / 1024) + ' Ko).';
+    if (inp.download) {
+      const r = await extDispatch(v.id, 'download', { b64: fs.readFileSync(file).toString('base64'), filename: name, mime: 'image/gif' }, s, 60000);
+      note += r.error ? ' Telechargement dans Chrome impossible : ' + r.error : ' Aussi enregistre dans les Telechargements de Chrome (' + extName(v) + ').';
+    }
+    return ok(note);
+  } catch (e) { return bad('Export GIF : ' + e.message); }
+  finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* rien */ } }
+}
+
+// Un appel d'outil d'une session
+async function extCall(s, name, inp) {
+  inp = inp && typeof inp === 'object' ? inp : {};
+  if (!EXT_TOOL_NAMES.has(name)) return bad('Outil inconnu : ' + name);
+  if (name === 'browser_batch') {
+    const acts = Array.isArray(inp.actions) ? inp.actions : [];
+    if (!acts.length) return bad('actions vide');
+    const out = [];
+    for (let i = 0; i < acts.length && i < 50; i++) {
+      const a = acts[i] || {};
+      if (a.name === 'browser_batch') return { content: out.concat([{ type: 'text', text: '#' + (i + 1) + ' browser_batch ne peut pas etre imbrique' }]), isError: true };
+      const r = await extCall(s, String(a.name || ''), a.input || {});
+      out.push({ type: 'text', text: '#' + (i + 1) + ' ' + a.name + (r.isError ? ' : ERREUR' : '') }, ...r.content);
+      if (r.isError) return { content: out.concat([{ type: 'text', text: 'Arret a l\'action #' + (i + 1) + ' (' + (acts.length - i - 1) + ' non executee(s)).' }]), isError: true };
+    }
+    return { content: out };
+  }
+  if (name === 'list_connected_browsers') {
+    const cur = extPick(s);
+    return ok(JSON.stringify(extView().map(v => ({ deviceId: v.id, name: extName(v), connected: v.connected, lastActive: v.active ? new Date(v.active).toISOString() : null, extensionVersion: v.version, paused: v.paused || undefined, inUse: !cur.error && cur.id === v.id })), null, 1));
+  }
+  if (name === 'select_browser') {
+    const v = extView().find(x => x.id === String(inp.deviceId || ''));
+    if (!v) return bad('deviceId inconnu : list_connected_browsers');
+    s.extBrowserId = v.id;
+    return ok('Session reliee au Chrome ' + extName(v) + (v.connected ? '.' : ' (pas joignable en ce moment).'));
+  }
+  if (name === 'switch_browser') {
+    const live = extView().filter(v => v.connected);
+    if (!live.length) return bad(extPick(s).error);
+    const text = 'Session « ' + String(s.title || s.id).slice(0, 60) + ' » : utiliser ce Chrome ?';
+    const won = await new Promise(resolve => {
+      let left = live.length;
+      for (const v of live) extDispatch(v.id, 'ask', { text }, s, 120000).then(r => { if (r && r.answer === 'yes') resolve(v); else if (--left === 0) resolve(null); });
+    });
+    if (!won) return bad('Personne n\'a choisi de Chrome (2 min).');
+    s.extBrowserId = won.id;
+    return ok('Chrome choisi : ' + extName(won) + ' (deviceId ' + won.id + ').');
+  }
+  const v = extPick(s);
+  if (v.error) return bad(v.error);
+  if (name === 'gif_creator') {
+    const g = extGif.get(s.id) || { rec: false, frames: [] }; extGif.set(s.id, g);
+    if (inp.action === 'start_recording') { g.rec = true; return ok('Enregistrement demarre : prends une capture maintenant (1re image).'); }
+    if (inp.action === 'stop_recording') { g.rec = false; return ok('Enregistrement arrete (' + g.frames.length + ' images gardees).'); }
+    if (inp.action === 'clear') { extGif.delete(s.id); return ok('Images effacees.'); }
+    if (inp.action === 'export') return extGifExport(s, inp, v);
+    return bad('action : start_recording | stop_recording | export | clear');
+  }
+  let tool = name, input = inp, ms = 45000;
+  if (name === 'file_upload') {
+    const paths = Array.isArray(inp.paths) ? inp.paths.map(String) : [];
+    if (!paths.length || !inp.ref) return bad('paths et ref obligatoires');
+    const files = []; let total = 0;
+    for (const p of paths) {
+      if (!path.isAbsolute(p)) return bad('Chemin absolu attendu : ' + p);
+      let st; try { st = fs.statSync(p); } catch (e) { return bad('Fichier introuvable : ' + p); }
+      if (!st.isFile()) return bad('Pas un fichier : ' + p);
+      total += st.size; if (total > 10 * 1024 * 1024) return bad('Plus de 10 Mo au total.');
+      files.push({ name: path.basename(p), mime: extMime(p), b64: fs.readFileSync(p).toString('base64') });
+    }
+    tool = 'set_files'; input = { tabId: inp.tabId, ref: inp.ref, files }; ms = 90000;
+  } else if (name === 'upload_image') {
+    const sh = (extShots.get(s.id) || []).find(x => x.id === inp.imageId && Date.now() - x.at < 10 * 60000);
+    if (!sh) return bad('imageId inconnu ou expire (10 min) : reprends une capture.');
+    if (!inp.ref && !(Array.isArray(inp.coordinate) && inp.coordinate.length === 2)) return bad('ref OU coordinate');
+    tool = 'set_files'; input = { tabId: inp.tabId, ref: inp.ref, coordinate: inp.coordinate, files: [{ name: String(inp.filename || 'image.jpg'), mime: 'image/jpeg', b64: sh.data }] }; ms = 60000;
+  } else if (name === 'computer' && inp.action === 'wait') ms = (Math.min(10, Number(inp.duration) || 1) + 20) * 1000;
+  const r = await extDispatch(v.id, tool, input, s, ms);
+  if (r.error) return bad(r.error);
+  const content = Array.isArray(r.content) ? r.content : [{ type: 'text', text: 'ok' }];
+  // captures : identifiant (upload_image), fichier si demande, image d'enregistrement GIF
+  for (const c of content) if (c.type === 'image' && c.data) {
+    const id = extKeepShot(s, c.data);
+    let extra = ' imageId: ' + id + '.';
+    if (inp.save_to_disk) { try { extra += ' Enregistree : ' + extSaveShot(c.data); } catch (e) { extra += ' (enregistrement impossible : ' + e.message + ')'; } }
+    const t = content.find(x => x.type === 'text'); if (t) t.text += extra; else content.unshift({ type: 'text', text: extra.trim() });
+  }
+  const g = extGif.get(s.id);
+  if (g && g.rec) {
+    const shot = content.find(c => c.type === 'image');
+    if (shot) g.frames.push({ data: shot.data, label: 'capture' });
+    else if (r.ctx && r.ctx.frame && inp.tabId != null) { const f = await extDispatch(v.id, 'shot_after', { tabId: inp.tabId }, s, 20000); const im = f && Array.isArray(f.content) && f.content.find(c => c.type === 'image'); if (im) g.frames.push({ data: im.data, label: r.ctx.frame.label }); }
+    if (g.frames.length > 300) g.frames.splice(0, g.frames.length - 300);
+  }
+  return { content };
+}
+function extMime(p) {
+  return { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.pdf': 'application/pdf', '.txt': 'text/plain', '.csv': 'text/csv',
+    '.json': 'application/json', '.html': 'text/html', '.zip': 'application/zip', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.svg': 'image/svg+xml',
+    '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }[path.extname(p).toLowerCase()] || 'application/octet-stream';
+}
+
+// ---------- serveur MCP HTTP (Streamable HTTP, reponses JSON) : /mcp/<cle de session> ----------
+// Local seulement (jamais par Cloudflare) ; /mcp/<id de session> + Authorization: Bearer <HMAC(secret, id)>.
+async function extMcpRoute(req, res, u) {
+  if (!u.pathname.startsWith('/mcp/')) return false;
+  const local = /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || '') && !req.headers['cf-ray'] && !req.headers['cf-connecting-ip'];
+  const s = local ? extSessionOfReq(req, u) : null;
+  if (!s) { json(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'session inconnue' }, id: null }); return true; }
+  if (req.method === 'GET') { res.writeHead(405, { Allow: 'POST, DELETE' }); res.end(); return true; }
+  if (req.method === 'DELETE') { res.writeHead(200); res.end(); return true; }
+  if (req.method !== 'POST') { res.writeHead(405); res.end(); return true; }
+  let body; try { body = await readBody(req); } catch (e) { json(res, 400, { jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null }); return true; }
+  const one = async m => {
+    if (!m || typeof m !== 'object' || m.jsonrpc !== '2.0' || typeof m.method !== 'string') return m && m.id !== undefined ? { jsonrpc: '2.0', id: m.id, error: { code: -32600, message: 'Invalid Request' } } : null;
+    if (m.id === undefined || m.id === null) return null; // notification
+    try {
+      if (m.method === 'initialize') {
+        const want = m.params && m.params.protocolVersion;
+        return { jsonrpc: '2.0', id: m.id, result: { protocolVersion: typeof want === 'string' && want ? want : '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'klonidesk-chrome', version: '1.0.0' }, instructions: extPrompt(s) } };
+      }
+      if (m.method === 'ping') return { jsonrpc: '2.0', id: m.id, result: {} };
+      if (m.method === 'tools/list') return { jsonrpc: '2.0', id: m.id, result: { tools: EXT_TOOLS } };
+      if (m.method === 'tools/call') {
+        const p = m.params || {}, t0 = Date.now();
+        const r = await extCall(s, String(p.name || ''), p.arguments || {});
+        const ms = Date.now() - t0; if (r.isError || ms > 8000) log('chrome outil', s.id, p.name, (p.arguments && p.arguments.action) || '', ms + ' ms', r.isError ? 'ERREUR ' + String(r.content[r.content.length - 1].text || '').slice(0, 120) : '');
+        return { jsonrpc: '2.0', id: m.id, result: r };
+      }
+      if (m.method === 'resources/list') return { jsonrpc: '2.0', id: m.id, result: { resources: [] } };
+      if (m.method === 'prompts/list') return { jsonrpc: '2.0', id: m.id, result: { prompts: [] } };
+      return { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found: ' + m.method } };
+    } catch (e) { return { jsonrpc: '2.0', id: m.id, result: bad('Erreur KloniDesk : ' + e.message) }; }
+  };
+  if (Array.isArray(body)) {
+    const out = (await Promise.all(body.map(one))).filter(Boolean);
+    if (!out.length) { res.writeHead(202); res.end(); return true; }
+    json(res, 200, out); return true;
+  }
+  const r = await one(body);
+  if (!r) { res.writeHead(202); res.end(); return true; }
+  json(res, 200, r);
+  return true;
+}
+
+// ---------- branchement des moteurs ----------
+// Claude : arguments a ajouter (config MCP en ligne) ; Codex : surcharges -c ; agy : entree dans mcp_config.json du compte + variable
+function extClaudeArgs(s) {
+  const dir = path.join(DATA_DIR, 'mcp-chrome'), f = path.join(dir, String(s.id).replace(/[^\w-]/g, '_') + '.json');
+  const body = JSON.stringify({ mcpServers: { chrome: { type: 'http', url: extMcpUrl(s), headers: { Authorization: 'Bearer ' + extMcpKey(s) } } } });
+  try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(f, body, { mode: 0o600 }); fs.chmodSync(f, 0o600); } catch (e) { log('mcp chrome', e.message); return []; }
+  return ['--mcp-config', f];
+}
+// Codex : -c (TOML) + jeton lu dans la variable KLONIDESK_MCP_TOKEN de SON environnement (extEnv)
+function extCodexArgs(s) { return ['-c', 'mcp_servers.chrome.url="' + extMcpUrl(s) + '"', '-c', 'mcp_servers.chrome.bearer_token_env_var="KLONIDESK_MCP_TOKEN"', '-c', 'mcp_servers.chrome.tool_timeout_sec=150']; }
+function extEnv(s, env) { env.KLONIDESK_MCP_CHROME = extMcpUrl(s); env.KLONIDESK_MCP_TOKEN = extMcpKey(s); return env; }
+function extAgyPrepare(home, s, env) {
+  const f = path.join(home, '.gemini', 'config', 'mcp_config.json');
+  let j = {}; try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { j = {}; }
+  j.mcpServers = j.mcpServers || {};
+  const want = { command: process.execPath, args: [path.join(__dirname, 'tools', 'chrome-mcp.js')] };
+  if (JSON.stringify(j.mcpServers.chrome) !== JSON.stringify(want)) {
+    j.mcpServers.chrome = want;
+    try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(j, null, 2)); } catch (e) { log('agy mcp chrome', e.message); }
+  }
+  return extEnv(s, env);
+}

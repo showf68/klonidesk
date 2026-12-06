@@ -1,0 +1,145 @@
+'use strict';
+// ---------- Dictee vocale : le STT de Claude Code (voice_stream, compte de l'utilisateur) ----------
+// Le jeton OAuth du CLI est lu sur CE PC et envoye UNIQUEMENT a api.anthropic.com (son emetteur).
+const voices = new Map();
+// 25/11 (« la dictee marche plus ») : on lisait TOUJOURS la connexion du compte principal (~/.claude). Depuis que les sessions
+// tournent sur un AUTRE compte, plus personne ne renouvelle ce jeton : expire au bout de 8 h, la dictee tombait (« erreur ws », code 1006)
+// jusqu'au prochain renouvellement par hasard. On prend la connexion du compte ACTIF (celle que les sessions gardent fraiche), sinon
+// la premiere encore valable parmi les autres comptes, sinon un jeton longue duree (setup-token), sinon l'environnement.
+function oauthToken() {
+  const fresh = c => c && c.accessToken && (!c.expiresAt || c.expiresAt > Date.now() + 30000);
+  try {
+    const list = (ACC && ACC.list || []).filter(a => !a.pending);
+    const order = list.filter(a => a.alias === ACC.active).concat(list.filter(a => a.alias !== ACC.active && a.kind !== 'token'), list.filter(a => a.alias !== ACC.active && a.kind === 'token'));
+    for (const a of order) { const c = accCreds(a); if (fresh(c)) return c.accessToken; }
+  } catch (e) { /* comptes illisibles : repli ci-dessous */ }
+  if (CONFIG.claudeToken !== true) return null; // 06/12 : version publique, voir accCreds (src/03)
+  try { return JSON.parse(fs.readFileSync(path.join(HOME, '.claude', '.credentials.json'), 'utf8')).claudeAiOauth.accessToken; } catch (e) { return process.env.CLAUDE_CODE_OAUTH_TOKEN || null; } // serveur (serveur) : jeton setup-token dans l'environnement
+}
+function voiceStart(lang) {
+  const tok = oauthToken();
+  if (!tok) throw new Error('Pas de connexion Claude sur ce PC');
+  const id = crypto.randomBytes(8).toString('hex');
+  const q = new URLSearchParams({ encoding: 'linear16', sample_rate: '16000', channels: '1', endpointing_ms: '300', utterance_end_ms: '1000', language: lang || 'fr', use_conversation_engine: 'true' });
+  const ws = new WebSocket('wss://api.anthropic.com/api/ws/speech_to_text/voice_stream?' + q, { headers: { Authorization: 'Bearer ' + tok, 'User-Agent': 'claude-cli/KloniDesk (external, cli)', 'x-app': 'cli' } });
+  const v = { id, ws, clients: new Set(), queue: [], text: '', done: '', closed: false, t: Date.now() };
+  const send = ev => { const line = 'data: ' + JSON.stringify(ev) + '\n\n'; for (const r of v.clients) { try { r.write(line); } catch (e) { /* parti */ } } v.queue.push(line); if (v.queue.length > 200) v.queue.splice(0, v.queue.length - 50); };
+  ws.onopen = () => { for (const c of v.pending || []) ws.send(c); v.pending = null; };
+  v.pending = [];
+  ws.onmessage = m => {
+    let o; try { o = JSON.parse(String(m.data)); } catch (e) { return; }
+    if (o.type === 'TranscriptText' || o.type === 'TranscriptInterim') { v.text = o.data || ''; send({ type: 'text', text: (v.done ? v.done + ' ' : '') + v.text }); }
+    else if (o.type === 'TranscriptEndpoint') { if (v.text) v.done = (v.done ? v.done + ' ' : '') + v.text; v.text = ''; send({ type: 'text', text: v.done, final: true }); }
+    else if (o.type === 'TranscriptError' || o.type === 'error') send({ type: 'error', text: o.description || o.message || o.error_code || 'erreur' });
+  };
+  ws.onerror = e => { log('dictee', id, 'erreur ws', (e && (e.message || (e.error && e.error.message))) || ''); send({ type: 'error', text: 'Connexion au service vocal impossible' }); };
+  ws.onclose = e => { log('dictee', id, 'fin code', e && e.code, 'morceaux', v.nChunks || 0, 'octets', v.nBytes || 0, 'texte', (v.done + v.text).length); clearInterval(v.keep); clearTimeout(v.max); v.closed = true; send({ type: 'end', text: (v.done + (v.text ? ' ' + v.text : '')).trim() }); setTimeout(() => voices.delete(id), 30000); };
+  v.keep = setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'KeepAlive' })); }, 8000);
+  v.max = setTimeout(() => voiceStop(v), 5 * 60 * 1000); // dictee oubliee (fenetre fermee) : coupee au bout de 5 min
+  voices.set(id, v);
+  return v;
+}
+function voiceChunk(v, buf) {
+  v.nChunks = (v.nChunks || 0) + 1; v.nBytes = (v.nBytes || 0) + buf.length;
+  if (v.closed) return;
+  if (v.ws.readyState === 1) v.ws.send(buf); else if (v.pending) v.pending.push(buf);
+}
+function voiceStop(v) {
+  if (v.ending) return;
+  v.ending = true;
+  clearInterval(v.keep);
+  const fin = () => { try { v.ws.send(JSON.stringify({ type: 'CloseStream' })); } catch (e) { /* ferme */ } };
+  // 0,6 s de grace : a travers Cloudflare, les derniers morceaux de voix peuvent arriver APRES l'ordre d'arret
+  setTimeout(() => { if (v.ws.readyState === 1) fin(); else v.ws.addEventListener('open', fin); }, 600);
+  setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 6000);
+}
+
+const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+function send(s, text, images) {
+  if (s.quotaTimer) { clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0; } // on a ecrit : la reprise automatique est annulee
+  // Codex au travail : un 2e `codex exec` en parallele casserait le fil -> le message attend la fin du tour
+  if (s.engine === 'codex' && (s.proc || s.cxLive)) { (s.queue || (s.queue = [])).push({ text, images: images || [], at: Date.now() }); broadcastList(); return; }
+  s.napped = false; // pause auto levee par un message (15-arret-et-taches.js napIdle)
+  if (!s.proc) { startProcess(s); if (!s.proc && s.engine !== 'codex') { memDefer(s, text, images); return; } } // RAM pleine : le message attend
+  s.lastUserText = text; // pour le fil de la session
+  images = (images || []).filter(im => im && IMG_TYPES.includes(im.type) && typeof im.data === 'string').slice(0, 10);
+  if (s.autoTitle) { s.autoTitle = false; s.title = (text || '(image)').replace(/\s+/g, ' ').slice(0, 60); s.titleFrom = (text || '').slice(0, 1500); }
+  if (s.later) { s.later = false; s.laterAt = 0; }
+  s.pending = true;
+  s.status = 'working';
+  s.unread = false; s.done = false; s.canClose = false; s.reviewNote = ''; s.askGo = ''; s.askGoStore = false; s.askGoIci = false; s.askGoAmp = false; s.finChoices = []; s.finPick = ''; s.lastTurnAt = Date.now(); s.turnStart = Date.now();
+  const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(im => im.data.length < 600000 ? 'data:' + im.type + ';base64,' + im.data : null).filter(Boolean), nimg: images.length };
+  emit(s, uev);
+  if (s.engine === 'codex') { cxLogEvent(s, Object.assign({}, uev, { images: [] })); cxSend(s, text, images); return; }
+  const content = images.length
+    ? images.map(im => ({ type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } })).concat(text ? [{ type: 'text', text }] : [])
+    : text;
+  writeLine(s, { type: 'user', message: { role: 'user', content } });
+}
+
+// Reponse a une demande de permission : allow | always (regles proposees par Claude Code) | deny.
+function answerPerm(s, reqId, decision, message, answers) {
+  const r = s.perms.get(reqId);
+  if (!r) return false;
+  s.perms.delete(reqId);
+  let response;
+  if (decision === 'deny') response = { behavior: 'deny', message: message || "Refuse par l'utilisateur" };
+  else {
+    const input = Object.assign({}, r.input || {});
+    if (answers && typeof answers === 'object') input.answers = answers;
+    response = { behavior: 'allow', updatedInput: input };
+    if (decision === 'always' && Array.isArray(r.permission_suggestions)) response.updatedPermissions = r.permission_suggestions;
+  }
+  writeLine(s, { type: 'control_response', response: { subtype: 'success', request_id: reqId, response } });
+  if (!s.perms.size) s.status = 'working';
+  emit(s, { type: 'kloni', subtype: 'perm_done', reqId, decision, answers: answers || null });
+  return true;
+}
+
+function interrupt(s) {
+  if (s.engine === 'codex') return cxInterrupt(s);
+  if (!s.proc) return;
+  writeLine(s, { type: 'control_request', request_id: 'int-' + Date.now(), request: { subtype: 'interrupt' } });
+}
+
+// Tue claude.exe ET ses enfants (serveurs MCP, shells) : p.kill() seul laisse les enfants orphelins sous Windows.
+function killTree(p) {
+  if (!p || p.exitCode !== null || !p.pid) return;
+  killPid(p.pid);
+}
+function killPid(pid) {
+  if (IS_WIN) { try { execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch (e) { /* deja mort */ } return; }
+  try { process.kill(-pid, 'SIGKILL'); } catch (e) { try { process.kill(pid, 'SIGKILL'); } catch (e2) { /* deja mort */ } }
+}
+// Nom et heure de demarrage d'un processus (pour ne jamais tuer un PID reutilise)
+function procInfo(pid) {
+  try {
+    if (IS_WIN) {
+      const w = execFileSync('powershell', ['-NoProfile', '-Command', "$p=Get-Process -Id " + Number(pid) + " -ErrorAction Stop; $p.ProcessName + '|' + ([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds()"], { encoding: 'utf8', windowsHide: true, timeout: 8000 }).trim().split('|');
+      return { name: w[0], start: Number(w[1]) };
+    }
+    const name = fs.readFileSync('/proc/' + Number(pid) + '/comm', 'utf8').trim();
+    const ticks = Number(fs.readFileSync('/proc/' + Number(pid) + '/stat', 'utf8').split(') ')[1].split(' ')[19]);
+    const boot = Number((fs.readFileSync('/proc/stat', 'utf8').match(/btime (\d+)/) || [])[1]);
+    return { name, start: (boot + ticks / 100) * 1000 };
+  } catch (e) { return { name: '', start: 0 }; }
+}
+// Libere la memoire : une session sans activite depuis 60 min rend son processus (reprise auto au prochain message).
+// Reveille une session arretee (processus Claude + Remote Control), seulement en mode « sessions eveillees »
+// 18/11 : plus de reveil quand la RAM depasse le seuil d'avertissement (c'est ce reveil de TOUTES les sessions qui a sature serveur)
+function wake(s) { if (keepAlive() && !s.later && !s.napped && !s.proc && sessions.get(s.id) === s && !s.closing && !(typeof memLast !== 'undefined' && !IS_WIN && memLast.pct >= memCfg('warn'))) startProcess(s); }
+function stopIdle(s) {
+  if (!s.proc || s.status === 'working' || s.status === 'waiting') return;
+  const p = s.proc;
+  s.proc = null; s.status = 'stopped';
+  try { p.stdin.end(); } catch (e) { /* ferme */ }
+  setTimeout(() => killTree(p), 3000);
+  broadcastList(); // « en pause » dans la barre laterale ; rien dans la conversation
+}
+
+function closeSession(s) {
+  if (s.proc) { try { s.proc.stdin.end(); } catch (e) { /* deja ferme */ } const p = s.proc; setTimeout(() => killTree(p), 3000); }
+  for (const r of s.clients) { try { r.end(); } catch (e) { /* parti */ } }
+  sessions.delete(s.id);
+  broadcastList();
+}

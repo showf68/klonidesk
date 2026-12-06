@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>KloniDesk Chrome</title><link rel="stylesheet" href="popup.css"></head>
+<body>
+<header><img src="icons/icon-32.png" alt=""><div><b>KloniDesk Chrome</b><small id="ver"></small></div><span id="pc" class="pc"></span></header>
+<main>
+  <section id="servers"></section>
+  <p id="empty" hidden>Ouvre KloniDesk dans ce Chrome : la liaison se fait toute seule.<br><button id="open" type="button">Ouvrir KloniDesk Cloud</button></p>
+  <p id="sessions" class="muted"></p>
+</main>
+<footer>
+  <label class="sw"><input type="checkbox" id="pause"><span class="track"><span class="knob"></span></span><span id="pausel">Pilotage autorisé</span></label>
+  <button id="retry" type="button" class="link">Reconnecter</button>
+</footer>
+<script src="popup.js" type="module"></script>
+</body></html>

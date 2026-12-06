@@ -1,0 +1,346 @@
+/* ---- Barre du haut v2 (23/11) ----
+   Une ligne calme : a gauche la session (titre, modele, permissions), un filet, a droite ce qui vaut pour tout KloniDesk.
+   Boutons « fantomes » de meme hauteur (32 px) ; seuls modele et permissions ont un contour (ce sont des reglages de la session).
+   Cote a cote : la barre reste UNE ligne pleine largeur, les deux moities sont en dessous avec un en-tete fin chacune. */
+#top { height: 52px; gap: 8px; padding: 0 10px 0 10px; position: relative; z-index: 65;
+  background: color-mix(in srgb, var(--panel) 92%, var(--bg)); box-shadow: 0 1px 0 var(--line); border-bottom: 0; }
+#top .tbtn { height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 9px;
+  background: transparent; border: 1px solid transparent; font: 600 12.5px var(--sans); letter-spacing: 0; color: var(--muted);
+  transition: background .15s, color .15s, border-color .15s; }
+#top .tbtn:hover { background: var(--code-bg); color: var(--text); }
+#top .tbtn:focus-visible, #fsctl button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+#top .tbtn svg { flex: none; }
+#sidebtn, #infobtn { width: 32px; justify-content: center; padding: 0 !important; }
+#morebtn { width: 32px; justify-content: center; padding: 0 !important; font-size: 17px !important; line-height: 1; }
+
+/* partie gauche : la session */
+#top .sessgrp { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+#top .ttlbox { min-width: 120px; }
+body.split #infobtn { display: none; } /* le panneau d'informations est ferme en cote a cote */
+#top .ttlbox { padding: 0 4px; }
+#top .ttl { font-size: 15px; font-weight: 650; letter-spacing: 0; cursor: default; }
+#top .sub { font: 500 11px var(--mono); letter-spacing: 0; opacity: .85; }
+/* dossier plus affiche sous le titre (il est dans l'infobulle du titre) ; la ligne ne reste que pour un etat : travail en cours, terminal en lecture seule */
+#top .sub:not(.busy):not(.ro) { display: none; }
+#top .sub.busy, #top .sub.ro { font-family: var(--sans); }
+#top #mdlbtn, #top #modebtn { border-color: var(--line); background: var(--panel); }
+#top #mdlbtn:hover, #top #modebtn:hover { border-color: color-mix(in srgb, var(--text) 22%, var(--line)); }
+#top #mdlbtn { font-weight: 700; }
+#top #mdlbtn #effname { font-weight: 500; }
+#top #mdlbtn::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+#top .tbtn.mode { min-width: 0; }
+
+/* partie droite : tout KloniDesk, separee par un filet */
+#top .tglob { flex: none; display: flex; align-items: center; gap: 4px; padding-left: 10px; border-left: 1px solid var(--line); height: 30px; }
+#daychip { height: 30px; align-items: center !important; padding: 0 11px !important; margin-right: 2px; }
+#daychip .dlbl { font-size: 10px; }
+#scbtn span { font-weight: 600; }
+
+/* taille du texte : − 100 % + (le « A » retire le 23/11 : le pourcentage suffit) */
+#fsctl { display: inline-flex; align-items: center; height: 32px; padding: 2px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); flex: none; }
+#fsctl button { height: 26px; border: 0; background: transparent; color: var(--muted); border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; transition: background .15s, color .15s; }
+#fsctl #fsminus, #fsctl #fsplus { width: 26px; }
+#fsctl button:hover:not(:disabled) { background: var(--code-bg); color: var(--text); }
+#fsctl button:active:not(:disabled) { transform: scale(.94); }
+#fsctl button:disabled { opacity: .35; cursor: default; }
+#fsctl #fsval { gap: 4px; padding: 0 6px; min-width: 50px; border-inline: 1px solid var(--line); border-radius: 0; }
+#fsctl .fp { font: 650 12px var(--sans); font-variant-numeric: tabular-nums; color: var(--text); }
+#fsctl #fsval.changed .fp { color: var(--accent); }
+
+/* menu ⋯ : filet avant Parametres (les deux « Copier ») */
+
+
+/* cote a cote : la barre deborde sur la moitie droite (une seule ligne), le cadre commence SOUS la barre */
+/* 23/11 soir : la moitie droite est dans la mise en page (apres #main), plus en position fixe : SuperChrome a cote reste visible */
+body.split #main { margin-right: 0 !important; flex: calc(1 - var(--splitf, .46)) 1 0; }
+#splitwrap { position: relative !important; inset: auto !important; width: auto !important; flex: var(--splitf, .46) 1 0; min-width: 280px; z-index: auto !important;
+  padding-top: 52px; border-top: 0 !important; display: flex; flex-direction: column; }
+body.split #top { margin-right: calc(-1 * var(--splitpx, 0px)); }
+#splitgrip { position: absolute !important; top: 52px !important; bottom: 0; left: -3px; right: auto !important; width: 6px; }
+
+/* boutons rapides : plus de filet vertical entre les familles (il restait seul en debut de 2e ligne) ; les couleurs suffisent */
+#quick .qg { border-inline-start: 0 !important; padding-inline-start: 0 !important; margin-inline-end: 6px; }
+
+/* Place qui manque : PLUS de seuils fixes (@container retires le 23/11, audit) ; seul le repli fit1..fit5 decide, selon le debordement reel. */
+/* couleur du modele gardee (la regle generale des boutons ci-dessus l'ecrasait) */
+#top #mdlbtn.opus { color: var(--opus); } #top #mdlbtn.sonnet { color: var(--sonnet); } #top #mdlbtn.fable { color: var(--fable); }
+#top #mdlbtn.haiku { color: var(--haiku); } #top #mdlbtn.codex { color: var(--codex, #10a37f); }
+/* boutons de panneau (barre laterale, informations) ouverts : accent discret, sans la pastille verte des boutons « actifs » */
+#top #infobtn.on, #top #sidebtn.on { background: var(--accent-soft); color: var(--accent); }
+#top #infobtn.on::before, #top #sidebtn.on::before { display: none; }
+
+/* ---- Cote a cote v3 (23/11 soir, « separe ce qui est lie a la session ») ----
+   Ligne 1 (52 px, pleine largeur) = le global. Ligne 2 (40 px) = la ligne de session de CHAQUE moitie :
+   a gauche #sessL de la page (large comme la moitie gauche), a droite #sessL du cadre (le cadre ne montre que cette ligne). */
+body.split #top { flex-wrap: wrap; height: auto; padding: 0; gap: 0; pointer-events: none;
+  background: linear-gradient(color-mix(in srgb, var(--panel) 92%, var(--bg)), color-mix(in srgb, var(--panel) 92%, var(--bg))) top / 100% 52px no-repeat; box-shadow: none; }
+body.split #top > * { pointer-events: auto; }
+body.split #top > #sidebtn { margin: 10px 0 10px 10px; }
+body.split #top .tglob { margin-left: auto; margin-right: 10px; height: 52px; border-left: 0; }
+body.split #top #sessL, html.embed #top #sessL { order: 10; height: 40px; padding: 0 8px 0 14px; gap: 6px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 75%, var(--bg)); }
+body.split #top #sessL { flex: 0 0 calc(100% - var(--splitpx, 0px)); }
+#top #sessL .tbtn, #top #sessL #fsctl { height: 28px; }
+#top #sessL #fsctl button { height: 22px; }
+body.split #top #sessL .ttl, html.embed #top #sessL .ttl { font-size: 13.5px; }
+/* moitie active : ligne de session soulignee de l'accent */
+body.split:not(.pane-r) #top #sessL, html.embed.pane-on #top #sessL { box-shadow: inset 0 -2px 0 var(--accent); }
+/* le cadre de droite commence sous la ligne 1 ; il n'affiche de sa barre que la ligne de session */
+#splitwrap { padding-top: 52px !important; }
+#splitgrip { top: 52px !important; }
+html.embed #top { display: flex !important; height: auto; padding: 0; box-shadow: none; background: none; }
+html.embed #top > :not(#sessL) { display: none !important; }
+html.embed #top #sessL { flex: 1 1 100%; }
+#top #sessL .phbtn { width: 28px; justify-content: center; padding: 0 !important; }
+/* saut de ligne force : sans lui, la ligne de session tient a cote du global quand il reste de la place */
+body.split #top::before { content: ''; order: 5; flex: 0 0 100%; height: 0; }
+/* le cadre de droite fait souvent moins de 820 px : les regles « telephone » y cachaient modele, permissions et taille du texte */
+html.embed #top #mdlpop { display: block !important; }
+html.embed #top #modebtn, html.embed #top #fsctl { display: inline-flex !important; }
+html.embed #top #mdlpop #seg { display: flex !important; }
+
+/* copier l'identifiant / le texte : deux icones dans la ligne de session (une paire par moitie) */
+#top .cpgrp { display: inline-flex; gap: 2px; flex: none; }
+#top .cpbtn { width: 30px; justify-content: center; padding: 0 !important; }
+#top #sessL .cpbtn { width: 28px; }
+#top .tmenu .phonly { display: none; }
+@media (max-width: 820px) { #top .cpgrp { display: none !important; } #top .tmenu .phonly { display: block; } html.embed #top .cpgrp { display: inline-flex !important; } }
+
+/* etats des boutons que la regle generale « #top .tbtn » ecrasait (23/11 : « Mettre a jour etait rouge, il est devenu gris ») */
+#top #reloadbtn.need, #top #reloadbtn.need:hover { background: var(--err); border-color: var(--err); color: #fff; }
+#top #installbtn { background: var(--accent); border-color: var(--accent); color: #fff; }
+#top #accbtn.hot { color: var(--warn); } #top #accbtn.full { color: var(--err); }
+#top #daychip { border: 1px solid color-mix(in srgb, var(--ok) 35%, var(--line)); background: linear-gradient(180deg, color-mix(in srgb, var(--ok) 10%, var(--panel)), var(--panel)); border-radius: 999px; }
+
+/* heure de mes messages (v2, 23/11 « moche ») : DANS la bulle, en bas a droite, petite et douce, facon messagerie ;
+   la bulle garde une petite marge a droite pour elle (pas de ligne en plus) */
+.msg-user:has(> .mtime) { padding-right: 54px; }
+.msg-user > .mtime { position: absolute; right: 11px; bottom: 7px; font: 500 10.5px/1 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: .02em;
+  color: color-mix(in srgb, var(--user) 48%, transparent); white-space: nowrap; user-select: none; }
+.msg-user:hover > .mtime { color: color-mix(in srgb, var(--user) 78%, transparent); }
+/* barre etroite (barre laterale + panneau d'informations ouverts) : les deux boutons Copier passent dans le menu ⋯ (pas dans le cadre de droite, qui n'a pas de ⋯) */
+
+/* ---- Groupes de boutons (23/11, « des groupes avec un petit encadre opaque sympa ») ----
+   Session : modele + permissions · Affichage : copier l'identifiant, copier le texte, taille du texte
+   Compte : depense du jour + compte · Outils : SuperChrome, Cloud, ⋯ · Cote a cote : ⇄ ✕
+   Un groupe = une capsule opaque (fond un ton sous le panneau, filet fin, ombre interieure legere) ; dedans, boutons a plat ;
+   survol = la pastille du bouton s'eclaire. Mettre a jour (rouge) et Infos restent seuls. */
+#top .bgrp { display: inline-flex; align-items: center; flex: none; gap: 0; height: 34px; padding: 2px; border-radius: 11px;
+  background: color-mix(in srgb, var(--code-bg) 78%, var(--panel)); border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 55%, transparent), 0 1px 2px rgba(0,0,0,.04); }
+#top .bgrp > .tbtn, #top .bgrp > .tpop > .tbtn, #top .bgrp .cpgrp > .tbtn { height: 28px; border: 0 !important; background: transparent !important; border-radius: 8px; }
+#top .bgrp > .tbtn:hover, #top .bgrp > .tpop > .tbtn:hover, #top .bgrp .cpgrp > .tbtn:hover { background: var(--panel) !important; box-shadow: 0 1px 2px rgba(0,0,0,.08); color: var(--text); }
+/* pas de filet entre les boutons d'un groupe (un element cache laissait un filet orphelin) : un petit ecart suffit */
+#top .bgrp { gap: 2px; }
+#top .bgrp > .tpop { display: inline-flex; }
+/* dans un groupe, la taille du texte et la depense perdent leur propre cadre */
+#top .bgrp #fsctl { height: 28px; border: 0; background: transparent; padding: 0; }
+#top .bgrp #fsctl button { height: 28px; border-radius: 8px; }
+#top .bgrp #fsctl #fsval { border-inline: 0; min-width: 46px; }
+#top .bgrp #fsctl button:hover:not(:disabled) { background: var(--panel); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+#top .bgrp #daychip { height: 28px; border: 0; background: transparent; border-radius: 8px; padding: 0 9px !important; margin: 0; }
+#top .bgrp #daychip:hover { background: var(--panel); }
+#top .bgrp .cpgrp { gap: 0; }
+/* la ligne de session et la barre globale : espacement entre groupes */
+#top .sessgrp { gap: 10px; }
+#top .tglob { gap: 8px; }
+/* sombre : pas de reflet blanc */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #top .bgrp { box-shadow: 0 1px 2px rgba(0,0,0,.25); } }
+:root[data-theme="dark"] #top .bgrp { box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+/* telephone : modele, permissions, copier et taille ne sont pas dans la barre (place) -> pas de capsule vide */
+@media (max-width: 820px) { html:not(.embed) #top #gSess, html:not(.embed) #top #gView { display: none !important; } }
+
+/* Panneau d'informations : bouton Favori a cote de Renommer (23/11) ; en favori = bouton ENFONCE (fond dore, ombre interieure) */
+#info .iact { display: flex !important; gap: 5px !important; } /* largeur selon le libelle (les 4 colonnes egales coupaient « Renommer ») */
+#info .iact button { flex: 1 1 auto; flex-direction: row !important; gap: 4px !important; }
+#info .iact button.fav i { color: #c9971c; font-size: 15px; line-height: 1; }
+#info .iact button.fav.on { background: color-mix(in srgb, #e0b440 20%, var(--panel)); border-color: color-mix(in srgb, #c9971c 55%, var(--line));
+  color: color-mix(in srgb, #8a6410 80%, var(--text)); box-shadow: inset 0 2px 4px rgba(0,0,0,.14); transform: translateY(1px); }
+#info .iact button.fav.on:hover { border-color: #c9971c; color: color-mix(in srgb, #8a6410 80%, var(--text)); }
+/* tres etroit (barre laterale + panneau ouverts, avec la depense affichee) : titre plus court, depense du jour masquee (detail : menu Couts) */
+/* panneau d'informations : 4 gestes sur une ligne, libelles plus serres */
+#info .iact button { font-size: 11px; padding-inline: 2px; white-space: nowrap; min-width: 0; overflow: hidden; }
+#info .iact button span { overflow: hidden; text-overflow: ellipsis; }
+/* panneau etroit (23/11, « sans le texte mais pas disparaitre ») : les 4 gestes restent, icone seule, libelle au survol (title) */
+#info .iact { container-type: inline-size; container-name: iact; }
+@container iact (max-width: 300px) { #info .iact button span { display: none; } #info .iact button i { font-size: 16px; } #info .iact button { justify-content: center; padding: 8px 0; } }
+/* replis selon la place reelle (48-barre-du-haut-v2.js ajoute fit1..fit4 tant que ca deborde) */
+#top.fit1 #scbtn span, #top.fit1 #accbtn span, #top.fit1 #daychip .dlbl, #top.fit1 #mdlbtn #effname { display: none; }
+#top.fit1 #scbtn, #top.fit1 #accbtn { width: 30px; justify-content: center; padding: 0 !important; }
+#top.fit2 #reloadbtn { font-size: 0 !important; width: 32px; justify-content: center; padding: 0 !important; }
+#top.fit2 #reloadbtn::before { content: '\27F3'; font-size: 16px; line-height: 1; }
+#top.fit2 .cpgrp { display: none !important; } html:not(.embed) #top.fit2 .tmenu .phonly { display: block; }
+#top.fit2 #cloudbtn { display: none !important; }
+#top.fit3 #daychip { display: none !important; } #top.fit3 .ttlbox { min-width: 70px; }
+#top.fit4 #fsctl #fsval { min-width: 38px; padding: 0 2px; } #top.fit4 #fsctl .fp { font-size: 11px; } #top.fit4 #modebtn { padding: 0 6px; }
+
+/* message d'une autre session (23/11) : carte violette discrete ; « en attente » ambre, « lu » vert */
+.peermsg { margin: 12px 0; padding: 9px 13px 10px; border-radius: 12px; border: 1px solid color-mix(in srgb, #7c5cc4 30%, var(--line));
+  background: color-mix(in srgb, #7c5cc4 6%, var(--panel)); cursor: pointer; font-size: 13.5px; }
+.peermsg .pmh { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.peermsg .pmh b { color: color-mix(in srgb, #7c5cc4 75%, var(--text)); font-weight: 650; }
+.peermsg .pms { font: 700 10.5px var(--sans); padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, #d9a21b 18%, var(--panel)); color: #9a6b00; }
+.peermsg.lu .pms { background: color-mix(in srgb, var(--ok) 16%, var(--panel)); color: var(--ok); }
+.peermsg .pmh time { margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; }
+.peermsg .pmt { margin-top: 6px; white-space: pre-wrap; line-height: 1.5; color: var(--text); display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.peermsg.open .pmt { display: block; -webkit-line-clamp: unset; }
+
+/* Menu du modele : ligne « Permissions » (5 modes) sous la reflexion (23/11) */
+#mdlpop .mdrow { display: block; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line); }
+#mdlpop .mdrow > span { display: block; font: 700 10.5px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 2px 7px; }
+#mdlpop .modeseg { display: flex; gap: 4px; flex-wrap: wrap; }
+#mdlpop .modeseg button { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 9px; padding: 6px 10px; font: 600 12px var(--sans); cursor: pointer; }
+#mdlpop .modeseg button:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+#mdlpop .modeseg button.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); color: var(--accent); }
+#mdlpop .modelock:empty { display: none; }
+#mdlpop .modelock { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, #d9a21b 14%, var(--panel)); font-size: 12px; display: grid; gap: 6px; }
+#mdlpop .modelock button { justify-self: start; border: 0; border-radius: 8px; padding: 6px 11px; background: var(--accent); color: #fff; font: 650 12px var(--sans); cursor: pointer; }
+/* forme compacte : « Opus ●●●○○ ⚡ » quand la place manque (fit1) ; sinon nom + niveau en clair, et le bouton du mode a cote */
+#effdots, #modeico { display: none; }
+#effdots { gap: 2px; align-items: center; margin-left: 2px; }
+#effdots i { width: 5px; height: 5px; border-radius: 50%; background: color-mix(in srgb, currentColor 25%, transparent); }
+#effdots i.on { background: currentColor; }
+#top.fit1 #effdots { display: inline-flex; }
+#top.fit1 #modeico { display: inline; margin-left: 4px; color: var(--muted); font-weight: 600; }
+#top.fit1 #modebtn { display: none !important; }
+#top.fit5 #gView, #top.fit5 #scbtn { display: none !important; } /* dernier repli : taille du texte et SuperChrome masques (Copier reste dans ⋯) */
+
+/* Menu du mode v2 (23/11 soir) : glissiere facon reflexion (nom + phrase au-dessus, 5 crans dessous) + interrupteur du verrou */
+#modepop { position: relative; }
+#modepop .tmenu { padding: 12px; border-radius: 16px; width: 340px; max-width: calc(100vw - 24px); min-width: 0; gap: 0; }
+#modepop .mhd { font: 700 10.5px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 2px 8px; }
+#modeslider { --mc: #d97706; --mp: 0%; padding: 10px 12px 8px; border-radius: 12px; background: var(--code-bg); }
+#modeslider .mnow { display: flex; align-items: center; gap: 10px; }
+#modeslider .mnow .mi { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font-size: 16px; flex: none;
+  background: color-mix(in srgb, var(--mc) 15%, var(--panel)); color: var(--mc); transition: background .15s, color .15s; }
+#modeslider .mnow b { display: block; font: 800 15px var(--sans); color: var(--mc); transition: color .15s; }
+#modeslider .mnow small { display: block; font: 500 11.5px var(--sans); color: var(--muted); }
+#modeslider .mr { -webkit-appearance: none; appearance: none; width: 100%; height: 8px; margin: 12px 0 4px; border-radius: 999px; cursor: pointer; outline: none;
+  background: linear-gradient(90deg, transparent var(--mp), var(--line) var(--mp)), linear-gradient(90deg, #d97706, #2563eb 25%, #7c3aed 50%, #0f766e 75%, #64748b); }
+#modeslider .mr::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 4px solid var(--mc); box-shadow: 0 2px 8px rgba(0,0,0,.25); cursor: grab; transition: transform .1s; }
+#modeslider .mr:active::-webkit-slider-thumb { transform: scale(1.15); cursor: grabbing; }
+#modeslider .mr::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 4px solid var(--mc); box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+#modeslider .mlab { display: flex; justify-content: space-between; margin: 2px -6px 0; }
+#modeslider .mlab span { flex: 1; text-align: center; font: 600 11px var(--sans); color: var(--muted); cursor: pointer; padding: 3px 0; border-radius: 6px; }
+#modeslider .mlab span:first-child { text-align: left; padding-left: 4px; } #modeslider .mlab span:last-child { text-align: right; padding-right: 4px; }
+#modeslider .mlab span:hover { color: var(--text); }
+#modeslider .mlab span.on { color: var(--mc); font-weight: 800; }
+#modepop .mlock { display: flex; align-items: center; gap: 11px; margin-top: 10px; padding: 2px 2px 0; }
+#modepop .mlock:empty { display: none; }
+#modepop .mlock b { display: block; font: 650 12.5px var(--sans); }
+#modepop .mlock small { display: block; font: 500 11px var(--sans); color: var(--muted); margin-top: 1px; }
+#modepop .lsw { flex: none; width: 38px; height: 22px; border-radius: 999px; border: 0; padding: 0; background: var(--line); position: relative; cursor: pointer; transition: background .2s; }
+#modepop .lsw i { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: left .2s; }
+#modepop .lsw.on { background: #d97706; } #modepop .lsw.on i { left: 19px; }
+/* forme compacte : le menu du mode passe dans celui du modele */
+#top.fit1 #modepop { display: none !important; }
+#top.fit6 #gAcc { display: none !important; } /* extreme (zone de conversation ~400 px) : le compte reste dans le panneau d informations */
+
+/* retard git dans la barre d'etat (23/11) : orange, cliquable */
+#statusline .gbehind { cursor: pointer; border-radius: 6px; padding: 0 3px; }
+#statusline .gbehind b { color: #c2410c; }
+#statusline .gbehind:hover { background: color-mix(in srgb, #c2410c 12%, transparent); }
+#top .tmenu .msep { height: 1px; background: var(--line); margin: 4px 6px; }
+
+/* ---- Menu ⋯ v2 (23/11, « c'est moche ») : groupes titres, icones traits fines alignees, etats en pastille ---- */
+#morepop .tmenu { min-width: 248px; padding: 6px; gap: 0; border-radius: 14px; }
+#morepop .mgrp { display: flex; flex-direction: column; padding: 4px 0; }
+#morepop .mgrp + .mgrp { border-top: 1px solid var(--line); }
+
+#morepop .mgh { font: 700 10px var(--sans); letter-spacing: .07em; text-transform: uppercase; color: var(--muted); padding: 4px 10px 3px; opacity: .8; }
+#morepop .tmenu .tbtn:not(select), #morepop .mrow { display: flex !important; white-space: nowrap; align-items: center; gap: 10px; width: 100%; height: auto; min-height: 32px; padding: 6px 10px !important;
+  border: 0 !important; border-radius: 9px; background: transparent !important; color: var(--text) !important; font: 500 13px var(--sans) !important; letter-spacing: 0; text-align: left; cursor: pointer; }
+#morepop .tmenu .tbtn:not(select):hover, #morepop .mrow:hover { background: var(--code-bg) !important; }
+#morepop .tmenu .tbtn:not(select)::before, #morepop .mrow::before { content: ''; flex: none; width: 16px; height: 16px; background: var(--muted); -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat;
+  display: inline-block; margin: 0 !important; border-radius: 0 !important; vertical-align: 0 !important; }
+#morepop .tmenu .tbtn:hover::before, #morepop .mrow:hover::before { background: var(--text); }
+#morepop .mrow .mrl { flex: none; }
+#morepop .mrow select { height: 26px; min-height: 0; width: auto; margin-left: auto; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); font: 600 12px var(--sans); padding: 3px 6px; max-width: 120px; cursor: pointer; }
+#morepop .mrow select:not([style*="display: none"]) { display: inline-block; }
+#morepop .tmenu #srvrow:has(> select[style*="display: none"]), #morepop .tmenu #srvrow:has(> select[style*="display:none"]) { display: none !important; }
+/* etat « actif » (Remote Control, debogage allume) : pastille verte a droite au lieu du point colle au texte */
+#morepop .tmenu .tbtn.on { color: var(--text) !important; }
+#morepop .tmenu .tbtn.on::after { content: 'actif'; margin-left: auto; font: 700 10px var(--sans); color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--panel)); padding: 2px 7px; border-radius: 999px; }
+#morepop .tmenu .tbtn.on::before { background: var(--ok); }
+#morepop .mfoot #logoutbtn { color: var(--err) !important; border-top: 0 !important; margin-top: 0 !important; }
+#morepop .mfoot #logoutbtn::before { background: var(--err); }
+#morepop .mfoot #logoutbtn.danger { background: var(--err) !important; color: #fff !important; }
+#morepop .mfoot #logoutbtn.danger::before { background: #fff; }
+#pgreload { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M21 12a9 9 0 1 1-2.6-6.4'/><path d='M21 4v5h-5'/></svg>"); }
+#srvreload { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='4' y='4' width='16' height='6' rx='1.5'/><rect x='4' y='14' width='16' height='6' rx='1.5'/><path d='M8 7h.01M8 17h.01'/></svg>"); }
+#splitbtn { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='4' width='18' height='16' rx='2'/><path d='M12 4v16'/></svg>"); }
+#chgbtn { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z'/><path d='M12 10v6M9 13h6'/></svg>"); }
+#rcbtn { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='7' y='2' width='10' height='20' rx='2'/><path d='M11 18h2'/></svg>"); }
+#mcpid { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M9 4L7 20M17 4l-2 16M4 9h16M3 15h16'/></svg>"); }
+#mcptxt { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='8' y='8' width='12' height='13' rx='2'/><path d='M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2'/></svg>"); }
+#kanbtn { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='4' width='18' height='16' rx='2'/><path d='M9 4v16M15 4v16'/></svg>"); }
+#tachbtn { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/></svg>"); }
+#dbgbtn { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='6' y='2' width='12' height='20' rx='2'/><path d='M10 7l4 3-4 3'/></svg>"); }
+#gearbtn { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='3'/><path d='M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1'/></svg>"); }
+#logoutbtn { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/><path d='M16 17l5-5-5-5M21 12H9'/></svg>"); }
+#machrow { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='4' width='18' height='12' rx='2'/><path d='M8 20h8M12 16v4'/></svg>"); }
+#srvrow { --ico: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='4' y='4' width='16' height='6' rx='1.5'/><rect x='4' y='14' width='16' height='6' rx='1.5'/></svg>"); }
+@media (max-width: 820px) { #morepop .tmenu #machrow { display: none !important; } }
+/* gardes du menu v2 : une entree cachee par son script (style display:none) le reste ; « Copier » seulement si la barre les a replies ou sur telephone */
+#morepop .tmenu .tbtn[style*="display: none"], #morepop .tmenu .tbtn[style*="display:none"] { display: none !important; } /* les deux ecritures : HTML « display:none », JS « display: none; » */
+#morepop .tmenu .tbtn.phonly { display: none !important; }
+html:not(.embed) #top.fit2 #morepop .tmenu .tbtn.phonly { display: flex !important; }
+@media (max-width: 820px) { #morepop .tmenu .tbtn.phonly { display: flex !important; } #morepop .tmenu #chgbtn, #morepop .tmenu #rcbtn, #morepop .tmenu #splitbtn { display: none !important; } }
+#morepop .mrow { padding-top: 3px !important; padding-bottom: 3px !important; }
+
+/* ---- Menu Moteur (03/12, 2e version : large, compact, deux colonnes) : fournisseur > compte actif (liste au clic) > modeles ---- */
+#mdlpop .tmenu { width: 430px; max-width: calc(100vw - 24px); }
+#mdlpop .provtabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border-radius: 11px; background: var(--code-bg); margin-bottom: 9px; }
+#mdlpop .ptab { display: flex; align-items: baseline; justify-content: center; gap: 6px; padding: 7px 4px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: 650 12.5px var(--sans); cursor: pointer; }
+#mdlpop .ptab i { font: 600 9.5px var(--sans); font-style: normal; color: var(--ok); }
+#mdlpop .ptab:hover { color: var(--text); }
+#mdlpop .ptab.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.14); }
+#mdlpop .accrow { margin: 0 0 10px; }
+#mdlpop .accrow .al { font-size: 12px; color: var(--muted); }
+#mdlpop .acctrig { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); color: var(--text); cursor: pointer; text-align: start; }
+#mdlpop .acctrig:hover, #mdlpop .acctrig.open { border-color: var(--accent); }
+#mdlpop .acctrig .an { font: 650 13px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mdlpop .acctrig .abar { flex: 1; min-width: 40px; }
+#mdlpop .acctrig b { font: 700 12px var(--sans); } #mdlpop .acctrig small { color: var(--muted); font-size: 11px; margin-inline-start: auto; }
+#mdlpop .acctrig > i { font-style: normal; color: var(--muted); transition: transform .15s; } #mdlpop .acctrig.open > i { transform: rotate(180deg); }
+#mdlpop .abar { display: block; height: 6px; border-radius: 4px; background: var(--code-bg); overflow: hidden; }
+#mdlpop .abar i { display: block; height: 100%; border-radius: 4px; background: var(--ok); } #mdlpop .abar i.mid { background: var(--warn); } #mdlpop .abar i.bad { background: var(--err); }
+#mdlpop b.mid { color: var(--warn); } #mdlpop b.bad { color: var(--err); }
+#mdlpop .accdrop { margin-top: 6px; border: 1px solid var(--line); border-radius: 11px; overflow: hidden; background: var(--panel); animation: lpin .12s ease-out; }
+#mdlpop .arow { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; width: 100%; padding: 9px 36px 9px 12px; border: 0; background: none; color: var(--text); text-align: start; cursor: pointer; }
+#mdlpop .arow + .arow { border-top: 1px solid var(--line); }
+#mdlpop .arow:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+#mdlpop .arow.on { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+#mdlpop .arow.off { opacity: .55; }
+#mdlpop .arow .an { font: 650 13px var(--sans); } #mdlpop .arow .an em { font: 600 9.5px var(--sans); font-style: normal; padding: 0 5px; border-radius: 6px; background: var(--line); color: var(--muted); margin-inline-start: 4px; }
+#mdlpop .arow b { font: 700 12.5px var(--sans); text-align: end; }
+#mdlpop .arow .abar { grid-column: 1 / 3; }
+#mdlpop .arow small { grid-column: 1 / 3; color: var(--muted); font-size: 11px; }
+#mdlpop .arow .ck { position: absolute; inset-inline-end: 12px; top: 9px; font-style: normal; color: var(--accent); font-weight: 800; }
+#mdlpop .swnote { margin: 9px 2px 0; font-size: 11.5px; line-height: 1.4; color: var(--muted); }
+/* modeles : UNE rangee de pastilles cote a cote (gain de place) ; la description est dans l'info-bulle */
+#mdlpop #seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px; }
+#mdlpop #seg button { flex: none; min-width: 0; display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; padding: 8px 10px; border-radius: 11px; text-align: start; white-space: nowrap; }
+#mdlpop #seg button::before { width: 14px; height: 14px; margin: 0; flex: none; box-shadow: 0 2px 5px color-mix(in srgb, var(--c) 40%, transparent); }
+#mdlpop #seg button::after { display: none; }
+#mdlpop #seg button:hover { transform: none; }
+#mdlpop #seg button.cx-luna { --c: #8b5cf6; } #mdlpop #seg button.cx-astra { --c: #0d9488; } #mdlpop #seg button.cx-sol { --c: var(--codex); } #mdlpop #seg button.cx-terra { --c: #65a30d; }
+#mdlpop #seg button.gg-neon { --c: #4285f4; } #mdlpop #seg button.gg-hydrogen { --c: #1ea362; } #mdlpop #seg button.gg-opus { --c: var(--opus); } #mdlpop #seg button.gg-sonnet { --c: var(--sonnet); }
+
+/* ---- Menu Moteur, 3e version (03/12) : fournisseurs sur UNE rangee (le courant = cadre plus marque, plus de mot « actuel »), comptes en cartes cote a cote ---- */
+#mdlpop .provtabs { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; }
+#mdlpop .ptab { padding: 7px 2px; font-size: 12px; white-space: nowrap; border: 1.5px solid transparent; min-width: 0; }
+#mdlpop .ptab span { overflow: hidden; text-overflow: ellipsis; }
+#mdlpop .ptab.cur { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)); color: var(--text); }
+#mdlpop .ptab.cur.on { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent), 0 1px 3px rgba(0,0,0,.14); }
+#mdlpop .accdrop { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--code-bg); }
+#mdlpop .arow { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 9px 12px; gap: 3px 8px; }
+#mdlpop .arow + .arow { border-top: 1px solid var(--line); }
+#mdlpop .arow.on { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+#mdlpop .arow .ck { display: none; }
+#mdlpop .arow small { font-size: 10.5px; line-height: 1.3; }
+#mdlpop .arow em.lk { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, var(--panel)); }
+#mdlpop .askbox { margin-top: 8px; padding: 10px 12px; border-radius: 11px; border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--panel)); display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+#mdlpop .askbox b { font-weight: 700; } #mdlpop .askbox span { color: var(--muted); line-height: 1.4; }
+#mdlpop .askbox div { display: flex; gap: 6px; } #mdlpop .askbox button { flex: 1; border: 1px solid var(--line); background: var(--panel); border-radius: 9px; padding: 7px 10px; font: 650 12.5px var(--sans); cursor: pointer; color: var(--text); }
+#mdlpop .askbox .askyes { background: var(--warn); border-color: var(--warn); color: #fff; }

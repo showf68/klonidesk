@@ -1,0 +1,76 @@
+'use strict';
+// ---------- Bouton Recharger : rouge quand le code a change (page sur le disque, ou serveur a relancer) ----------
+// version de la page servie (ecrite par le serveur dans <meta name="kloni-ver">)
+const PAGE_VER = (document.querySelector('meta[name="kloni-ver"]') || {}).content || '__PAGE_VER__';
+let reloadNeed = { page: false, server: false };
+async function checkVersion() {
+  try {
+    const v = await api('/api/version');
+    reloadNeed = { page: v.page !== PAGE_VER && PAGE_VER !== '__PAGE' + '_VER__', server: v.server !== v.serverDisk };
+    const b = $('#reloadbtn'), on = reloadNeed.page || reloadNeed.server;
+    b.classList.toggle('need', on);
+    b.title = on ? 'Nouvelle version' + (reloadNeed.server ? ' du serveur (relance quand plus aucune session ne travaille, puis la page se recharge)' : ' de la page') + ' : cliquer pour recharger' : 'Recharger KloniDesk (a jour)';
+    // 29/11 : l’auteur gardait des heures une page ANCIENNE (toutes les corrections du jour invisibles chez lui). Nouvelle page
+    // seule (serveur inchange) : rechargement AUTOMATIQUE des que personne ne tape depuis 20 s (onglet cache : tout de suite),
+    // brouillon garde (saveDraft), jamais avec des images pretes ou une fenetre de saisie ouverte.
+    if (reloadNeed.page && !reloadNeed.server && !reloading) autoReload();
+  } catch (e) { /* hors ligne */ }
+}
+let lastInputAt = Date.now();
+['keydown', 'pointerdown', 'input'].forEach(k => addEventListener(k, () => { lastInputAt = Date.now(); }, true));
+function autoReload() {
+  const busy = (typeof atts !== 'undefined' && atts.length) || document.querySelector('.pinmodal, #pinbox.on, .permcard:focus-within') || (document.activeElement === input && input.value.trim() && Date.now() - lastInputAt < 120000);
+  if (busy) return;
+  try { if (Date.now() - Number(sessionStorage.getItem('kloni.autoreload') || 0) < 120000) return; } catch (e) { /* sans stockage */ } // jamais en boucle
+  if (!document.hidden && Date.now() - lastInputAt < 20000) { setTimeout(checkVersion, 21000); return; }
+  reloading = true; saveDraft(); try { sessionStorage.setItem('kloni.autoreload', String(Date.now())); } catch (e) { /* sans stockage */ }
+  location.reload();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+// Rechargement : on VOIT ce qui se passe. Bouton grise + roue, bandeau en haut qui dit l'etape :
+// « en attente de N session(s) » (avec « Maintenant »), « redemarrage du serveur », « rechargement de la page ».
+let reloading = false;
+function rlBanner(html, spin) {
+  let b = $('#rlbanner'); if (!b) { b = el('div', ''); b.id = 'rlbanner'; document.body.appendChild(b); }
+  b.innerHTML = (spin ? '<span class="rlspin"></span>' : '') + '<span>' + html + '</span>'; b.classList.add('on');
+  return b;
+}
+async function reloadServer(force) {
+  const btn = $('#reloadbtn');
+  reloading = true; btn.disabled = true; btn.classList.add('busy');
+  let r = {}; try { r = await api('/api/reload-server', force ? { force: true } : {}); } catch (e) { /* deja en train de redemarrer */ }
+  if (r.busy && !force) {
+    const b = rlBanner('Relance de KloniDesk des que <b>' + r.busy + ' session' + (r.busy > 1 ? 's' : '') + '</b> auront fini leur tour…', true);
+    const now = el('button', 'rlnow', 'Relancer maintenant'); now.title = 'Coupe le tour en cours (la conversation reste, ecrivez « continue » ensuite)';
+    now.onclick = () => { now.disabled = true; reloadServer(true); };
+    b.appendChild(now);
+  } else rlBanner('Redemarrage du serveur KloniDesk…', true);
+  if (reloadServer.waiting) return; reloadServer.waiting = true;
+  // 29/11 : api() reessaie en silence pendant la coupure (1+2+4 s) => `down` restait faux et, sans changement de version,
+  // la page attendait pour toujours (ligne qui tourne). Le numero de processus change a chaque relance : c'est lui qui tranche.
+  const t0 = Date.now(), vv = await api('/api/version').catch(() => ({})), v0 = vv.server, pid0 = vv.pid;
+  let down = false;
+  const wait = async () => { // le serveur revient avec le meme jeton : on recharge des qu'il repond avec le nouveau code
+    try {
+      const v = await api('/api/version');
+      if (v.server !== v0 || down || (pid0 && v.pid && v.pid !== pid0)) {
+        saveDraft();
+        if (input.value.trim()) { const b = rlBanner('Serveur relance. Votre texte en cours est garde.', false); const go = el('button', 'rlnow', 'Recharger la page'); go.onclick = () => location.reload(); b.appendChild(go); return; }
+        rlBanner('Serveur relance : rechargement de la page…', true); setTimeout(() => location.reload(), 400); return;
+      } // revenu (nouvelle version, ou meme version apres une coupure)
+      if (down) rlBanner('Redemarrage du serveur KloniDesk…', true);
+    } catch (e) { down = true; rlBanner('Redemarrage du serveur KloniDesk… (il revient dans quelques secondes)', true); }
+    if (!r.busy && Date.now() - t0 > 60000 && !reloadServer.late) { // filet : jamais une ligne qui tourne sans rien dire
+      reloadServer.late = true;
+      const b = rlBanner('La relance prend plus longtemps que prevu.', false); const go = el('button', 'rlnow', 'Recharger la page'); go.onclick = () => { saveDraft(); location.reload(); }; b.appendChild(go);
+    }
+    if (Date.now() - t0 < 2 * 3600e3) setTimeout(wait, 1500);
+  };
+  setTimeout(wait, 1500);
+}
+$('#reloadbtn').onclick = () => {
+  if (reloading) return; // deja en cours : le bandeau dit ou on en est
+  if (reloadNeed.server) reloadServer(false);
+  else { $('#reloadbtn').classList.add('busy'); rlBanner('Rechargement de la page…', true); location.reload(); }
+};
+setInterval(checkVersion, 60000); setTimeout(checkVersion, 4000);

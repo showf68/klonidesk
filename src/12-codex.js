@@ -1,0 +1,310 @@
+'use strict';
+// ---------- Codex (OpenAI) dans KloniDesk : comptes + sessions, au meme rang que Claude (17/11/2026) ----------
+// Comptes : un dossier CODEX_HOME par compte (le principal = ~/.codex), connexion par `codex login --device-auth`
+// (lien + code a taper sur le site d'OpenAI : marche depuis le telephone). Quotas lus comme le fait /status de Codex
+// (chatgpt.com/backend-api/wham/usage, jeton du compte, lecture seule).
+// Sessions : chaque message = un `codex exec --json` (reprise du fil par `exec resume <thread>`), tout autorise
+// (comme le verrou « tout autoriser » de Claude). Les evenements de Codex sont traduits dans la forme de ceux de
+// Claude : la page, l'appli Android, le fil Haiku et les notifications marchent sans rien savoir de Codex.
+const CX_FILE = path.join(DATA_DIR, 'codex-accounts.json');
+const CX_DIR = path.join(DATA_DIR, 'codex-homes');
+const CX_LOG = path.join(DATA_DIR, 'codex-transcripts');
+const CX_MAIN = process.env.CODEX_HOME || path.join(HOME, '.codex');
+function findCodex() {
+  if (CONFIG.codex) return [CONFIG.codex];
+  if (IS_WIN) {
+    const js = path.join(process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming'), 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+    if (fs.existsSync(js)) return [process.execPath, js]; // codex.cmd ne se lance pas sans shell
+  }
+  for (const p of ['/usr/local/bin/codex', '/usr/bin/codex', path.join(HOME, '.local', 'bin', 'codex')]) if (fs.existsSync(p)) return [p];
+  return null;
+}
+const CODEX = findCodex();
+let CX = { active: 'codex', list: [{ alias: 'codex', id: 'main' }] };
+try { const a = JSON.parse(fs.readFileSync(CX_FILE, 'utf8')); if (a && Array.isArray(a.list) && a.list.length) CX = a; } catch (e) { /* 1er lancement */ }
+function cxSave() { try { fs.writeFileSync(CX_FILE, JSON.stringify(CX, null, 1), { mode: 0o600 }); } catch (e) { log('codex comptes', e.message); } }
+function cxGet(alias) { return CX.list.find(a => a.alias === alias); }
+function cxActive() { return cxGet(CX.active) || CX.list[0]; }
+function cxHome(a) { return a.id === 'main' ? CX_MAIN : path.join(CX_DIR, a.id); }
+function cxAuth(a) { try { return JSON.parse(fs.readFileSync(path.join(cxHome(a), 'auth.json'), 'utf8')); } catch (e) { return null; } }
+
+// ---- quotas (fenetres de 5 h et de 7 j, comme la jauge Claude) ----
+const cxRates = new Map(); // alias -> { at, h5, d7, plan, email, error }
+async function cxUsage(a, force) {
+  const old = cxRates.get(a.alias);
+  if (!force && old && Date.now() - old.at < 60000) return old;
+  const au = cxAuth(a), t = au && au.tokens;
+  if (!t || !t.access_token) { const r = { at: Date.now(), error: 'pas connecte' }; cxRates.set(a.alias, r); return r; }
+  try {
+    const r = await fetch('https://chatgpt.com/backend-api/wham/usage', { headers: { Authorization: 'Bearer ' + t.access_token, 'ChatGPT-Account-Id': t.account_id || '', 'User-Agent': 'codex_cli_rs/KloniDesk' }, signal: AbortSignal.timeout(10000) });
+    if (!r.ok) { const x = { at: Date.now(), error: r.status === 401 ? 'connexion expiree (relancer une session Codex la rafraichit)' : 'quota illisible (' + r.status + ')' }; cxRates.set(a.alias, Object.assign({}, old || {}, x)); return cxRates.get(a.alias); }
+    const j = await r.json(), rl = j.rate_limit || {};
+    const out = { at: Date.now(), plan: j.plan_type || '', email: j.email || '', h5: null, d7: null, reached: !!rl.limit_reached };
+    for (const w of [rl.primary_window, rl.secondary_window]) {
+      if (!w) continue;
+      const v = { pct: Math.round(Number(w.used_percent) || 0), resetsAt: w.reset_at ? Number(w.reset_at) : 0 };
+      if ((w.limit_window_seconds || 0) <= 6 * 3600) out.h5 = v; else out.d7 = v;
+    }
+    cxRates.set(a.alias, out); if (typeof poolJournal === 'function') poolJournal('codex', a.alias, '', out.d7 || out.h5, out.d7 ? 604800 : 18000); return out;
+  } catch (e) { const x = Object.assign({}, old || {}, { at: Date.now(), error: 'quota injoignable' }); cxRates.set(a.alias, x); return x; }
+}
+// fenetre deja finie (remise a zero passee) = repartie de zero, pas l'ancien % (22/11)
+function cxFresh(w) { return w ? (w.resetsAt && w.resetsAt * 1000 < Date.now() ? Object.assign({}, w, { pct: 0 }) : w) : null; }
+async function cxView() {
+  await Promise.all(CX.list.map(a => cxUsage(a)));
+  return { active: CX.active, available: !!CODEX, list: CX.list.map(a => { const r = cxRates.get(a.alias) || {};
+    return { alias: a.alias, kind: a.id === 'main' ? 'main' : 'login', pending: !!a.pending, email: r.email || '', plan: r.plan || '', h5: cxFresh(r.h5), d7: cxFresh(r.d7), at: r.at || null, error: r.error || '', sub: typeof cxSubOf === 'function' ? cxSubOf(a) : null,
+      sessions: [...sessions.values()].filter(s => s.engine === 'codex' && s.proc && s.account === a.alias).length }; }) };
+}
+
+// ---- connexion d'un compte de plus : codex login --device-auth (lien + code) ----
+const cxLogins = new Map();
+function cxLogin(a) {
+  const old = cxLogins.get(a.alias); if (old && !old.done) { try { old.p.kill(); } catch (e) { /* fini */ } }
+  const home = cxHome(a); fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  // reglages du compte principal (modele, raisonnement...) : copies, jamais l'identite
+  try { if (!fs.existsSync(path.join(home, 'config.toml'))) fs.copyFileSync(path.join(CX_MAIN, 'config.toml'), path.join(home, 'config.toml')); } catch (e) { /* pas de config */ }
+  const p = spawn(CODEX[0], CODEX.slice(1).concat(['login', '--device-auth']), { cwd: HOME, env: Object.assign({}, process.env, { CODEX_HOME: home, NO_COLOR: '1' }), windowsHide: true });
+  const L = { p, out: '', url: '', code: '', done: false, ok: false };
+  cxLogins.set(a.alias, L);
+  const onData = d => {
+    L.out = (L.out + String(d).replace(ANSI_RE, '')).slice(-20000);
+    const u = L.out.match(/https:\/\/[^\s]+/); if (u && !L.url) L.url = u[0];
+    const c = L.out.match(/\b([A-Z0-9]{4,5}-[A-Z0-9]{4,6})\b/); if (c && !L.code) L.code = c[1];
+  };
+  p.stdout.on('data', onData); p.stderr.on('data', onData);
+  const tmo = setTimeout(() => { if (!L.done) { try { p.kill(); } catch (e) { /* fini */ } } }, 15 * 60 * 1000); // code jamais tape
+  p.on('exit', () => { clearTimeout(tmo); L.done = true; L.ok = !!cxAuth(a); if (L.ok) { delete a.pending; cxSave(); log('compte codex connecte', a.alias); cxLoginAdopt(a); cxUsage(a, true).then(() => autoRename(a)); } });
+  return L;
+}
+
+// ---- sessions Codex ----
+function cxLogEvent(s, ev) { try { if (!cxLogEvent.dir) { fs.mkdirSync(CX_LOG, { recursive: true }); cxLogEvent.dir = true; } appendLater(path.join(CX_LOG, s.id + '.jsonl'), JSON.stringify(ev) + '\n'); } catch (e) { /* journal best effort */ } }
+// Session Codex rouverte (serveur relance) : sa conversation telle qu'affichee, relue de notre journal
+function cxRestore(s) {
+  try {
+    const lines = fs.readFileSync(path.join(CX_LOG, s.id + '.jsonl'), 'utf8').split('\n').filter(Boolean).slice(-MAX_BUFFER_EVENTS);
+    for (const l of lines) { try { const ev = JSON.parse(l); ev._seq = ++s.seq; s.buffer.push(ev); } catch (e) { /* ligne abimee */ } }
+  } catch (e) { /* pas de journal */ }
+}
+// emit + journal (les evenements gardes) : la conversation survit a une relance du serveur
+function cxEmit(s, ev) { emit(s, ev); if (ev.type !== 'stream_event') cxLogEvent(s, ev); }
+function cxToolName(it) {
+  if (it.type === 'command_execution') return 'Bash';
+  if (it.type === 'file_change') return 'Edit';
+  if (it.type === 'web_search') return 'WebSearch';
+  if (it.type === 'mcp_tool_call') return 'mcp__' + (it.server || 'mcp') + '__' + (it.tool || 'outil');
+  return it.type;
+}
+function cxToolInput(it) {
+  if (it.type === 'command_execution') return { command: String(it.command || '').replace(/^"[^"]*powershell\.exe" -Command /i, '').slice(0, 4000) };
+  if (it.type === 'file_change') return { file_path: (it.changes || []).map(c => (c.kind ? c.kind + ' ' : '') + c.path).join(', ') };
+  if (it.type === 'web_search') return { query: it.query || '' };
+  if (it.type === 'mcp_tool_call') return it.arguments || {};
+  return {};
+}
+function cxOnLine(s, o) {
+  lastActivity = Date.now(); s.updated = Date.now();
+  if (o.type === 'thread.started' && o.thread_id) { if (s.codexThread !== o.thread_id) { s.codexThread = o.thread_id; saveOpen(); } return; }
+  if (o.type === 'turn.started') { s.status = 'working'; broadcastList(); return; }
+  if ((o.type === 'item.started' || o.type === 'item.updated' || o.type === 'item.completed') && o.item) {
+    const it = o.item, mid = 'cx-' + s.id + '-' + s.cxTurn + '-' + it.id;
+    if (it.type === 'agent_message') { if (o.type === 'item.completed' && it.text) { s.cxLast = it.text; cxEmit(s, { type: 'assistant', message: { id: mid, role: 'assistant', model: 'codex', content: [{ type: 'text', text: it.text }] } }); } return; }
+    if (it.type === 'reasoning' || it.type === 'todo_list' || it.type === 'error') {
+      if (it.type === 'error' && it.message) cxEmit(s, { type: 'kloni', subtype: 'notice', text: 'Codex : ' + it.message });
+      return;
+    }
+    // outil : carte « en cours » au debut, resultat a la fin (comme Claude)
+    if (!s.cxTools.has(it.id)) { s.cxTools.add(it.id); cxEmit(s, { type: 'assistant', message: { id: mid + '-t', role: 'assistant', model: 'codex', content: [{ type: 'tool_use', id: mid, name: cxToolName(it), input: cxToolInput(it) }] } }); }
+    if (o.type === 'item.completed') {
+      const out = it.type === 'command_execution' ? String(it.aggregated_output || '') + (it.exit_code ? '\n[code de sortie ' + it.exit_code + ']' : '')
+        : it.type === 'file_change' ? 'Fichiers modifies' : it.result ? JSON.stringify(it.result).slice(0, MAX_TOOL_RESULT) : 'fait';
+      cxEmit(s, trimEvent({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: mid, content: out, is_error: it.status === 'failed' || (it.exit_code !== undefined && it.exit_code !== null && it.exit_code !== 0) }] } }));
+    }
+    return;
+  }
+  if (o.type === 'turn.completed' || o.type === 'turn.failed' || o.type === 'error') {
+    if (s.cxEnded) return;
+    s.cxEnded = true;
+    const err = o.type !== 'turn.completed';
+    const msg = err ? String((o.error && (o.error.message || o.error)) || o.message || 'erreur Codex') : '';
+    if (o.usage) { s.cxUsage = o.usage; if (typeof consoCodex === 'function') consoCodex(s, o.usage); }
+    cxFinish(s, err, msg);
+  }
+}
+// Fin d'un tour : meme chemin que le « result » de Claude (fil Haiku, notification, file d'attente, « tu peux fermer »)
+function cxFinish(s, err, msg, aborted) {
+  s.proc = null; // le tour est fini : le `codex exec` qui se termine n'empeche plus le message suivant (file d'attente)
+  delete s.titleFrom; // le titre de Claude (generate_session_title) n'existe pas chez Codex : on garde le 1er message
+  const res = { type: 'result', subtype: err ? 'error' : 'success', is_error: !!err, result: err ? msg : (s.cxLast || ''), terminal_reason: aborted ? 'aborted_streaming' : undefined, total_cost_usd: 0 };
+  onEvent(s, res);
+  cxLogEvent(s, res);
+  cxUsage(cxGet(s.account) || cxActive(), true).then(() => broadcastList()).catch(() => {});
+}
+function cxSend(s, text, images) {
+  if (s.agy) return agySend(s, text, images); // modeles Google par agy (44-comptes-google.js)
+  if (!CODEX) { cxFinish(s, true, 'Codex n’est pas installe sur cette machine'); return; }
+  // Un fil Codex vit dans le CODEX_HOME qui l'a cree (sessions/*.jsonl) : on le reprend TOUJOURS avec ce compte-la,
+  // meme si le compte actif a change depuis (sinon la reprise ne le trouve pas). Nouveau fil = compte actif.
+  const acc = ((s.codexThread || s.cxPin) && s.cxAccount && cxGet(s.cxAccount)) || cxActive(); // cxPin : compte choisi a la creation (changement de fournisseur en cours de discussion)
+  s.account = acc.alias; if (!s.codexThread) s.cxAccount = acc.alias;
+  s.cxTurn = (s.cxTurn || 0) + 1; s.cxTools = new Set(); s.cxLast = ''; s.cxEnded = false; s.cxAborted = false;
+  const args = ['exec'].concat(s.codexThread ? ['resume', s.codexThread] : [], ['--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox']);
+  if (s.model && !/^codex$/i.test(s.model) && !/^(claude|gemini|gpt-oss)/i.test(s.model)) args.push('-m', s.model); // jamais un modele Google/Claude dans Codex (« not supported when using Codex »)
+  // reflexion choisie dans le menu Modele (19/11) : low..max, ultra (Codex seulement) ; auto/vide = defaut du modele
+  if (s.effort && s.effort !== 'auto') args.push('-c', 'model_reasoning_effort="' + s.effort + '"');
+  const tmp = [];
+  for (const im of images || []) {
+    try { const f = path.join(os.tmpdir(), 'kloni-cx-' + crypto.randomBytes(5).toString('hex') + '.' + (im.type.split('/')[1] || 'png')); fs.writeFileSync(f, Buffer.from(im.data, 'base64')); tmp.push(f); args.push('-i', f); } catch (e) { /* image illisible */ }
+  }
+  const kloniChrome = typeof extOn === 'function' && extOn(); // 06/12 : outils navigateur de l'extension KloniDesk Chrome (47-extension-chrome.js)
+  if (kloniChrome) args.push(...extCodexArgs(s));
+  args.push('-'); // le message arrive par l'entree standard (longueur et guillemets sans risque)
+  log('codex', s.id, s.cwd, (s.codexThread ? 'resume ' + s.codexThread : 'nouveau'), 'compte', acc.alias);
+  const cxEnv = Object.assign({}, process.env, { CODEX_HOME: cxHome(acc), NO_COLOR: '1' });
+  if (kloniChrome) extEnv(s, cxEnv);
+  const p = spawn(CODEX[0], CODEX.slice(1).concat(args), { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: cxEnv });
+  s.proc = p; s.cxLive = p;
+  const turn = s.cxTurn; // la fin d'un ancien `codex exec` ne doit jamais conclure le tour suivant
+  p.stdin.on('error', () => { /* codex deja parti */ });
+  p.stdin.end(text || 'Regarde les images jointes.');
+  let buf = '', errTail = '';
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (!l.trim() || s.cxTurn !== turn) continue; let o; try { o = JSON.parse(l); } catch (e) { continue; } cxOnLine(s, o); } });
+  p.stderr.setEncoding('utf8');
+  p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
+  p.on('error', e => { if (s.proc === p) s.proc = null; if (s.cxTurn === turn && !s.cxEnded) { s.cxEnded = true; cxFinish(s, true, 'Lancement de Codex impossible : ' + e.message); } });
+  // 'close' (et non 'exit') : la sortie standard est lue jusqu'au bout avant de conclure (sinon « arrete (code 0) »
+  // alors que la fin du tour etait encore dans le tampon - mesure 17/11 sur le 2e tour)
+  p.on('close', code => {
+    if (buf.trim()) { try { cxOnLine(s, JSON.parse(buf)); } catch (e) { /* fin tronquee */ } buf = ''; }
+    for (const f of tmp) { try { fs.unlinkSync(f); } catch (e) { /* deja parti */ } }
+    if (s.proc === p) s.proc = null;
+    if (s.cxLive === p) s.cxLive = null;
+    if (s.cxTurn === turn && !s.cxEnded) { s.cxEnded = true; cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : 'Codex s’est arrete (code ' + code + ') ' + errTail.replace(/\s+/g, ' ').slice(-300), s.cxAborted); }
+    if (s.cxTurn === turn) s.cxAborted = false;
+    // message arrive pendant que ce processus finissait : il part maintenant (ordre de la file garde)
+    if (!s.cxLive && !s.proc && s.status !== 'working' && s.done && s.queue && s.queue.length && sessions.get(s.id) === s) { const m = s.queue.shift(); send(s, m.text, m.images); }
+    broadcastList();
+  });
+}
+// ---- contexte d'une session Codex (22/11) : dernier evenement `token_count` du journal de Codex (sessions/AAAA/MM/JJ/rollout-*-<fil>.jsonl) ----
+// used = tokens du DERNIER appel (= ce que le modele a lu), win = fenetre du modele : meme sens que la jauge Claude. null si inconnu.
+function cxRolloutFind(dir, thread, depth) {
+  let names; try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return null; }
+  names.sort((a, b) => (a.name < b.name ? 1 : -1)); // les plus recents d'abord
+  for (const en of names) {
+    if (en.isFile() && en.name.startsWith('rollout-') && en.name.endsWith('-' + thread + '.jsonl')) return path.join(dir, en.name);
+    if (en.isDirectory() && depth < 3) { const r = cxRolloutFind(path.join(dir, en.name), thread, depth + 1); if (r) return r; }
+  }
+  return null;
+}
+function cxCtx(s) {
+  if (!s.codexThread) return null;
+  try {
+    if (!s.cxRollout || !fs.existsSync(s.cxRollout)) {
+      if (s.cxRolloutTry && Date.now() - s.cxRolloutTry < 15000) return s.cxCtxLast || null; // ne pas fouiller le disque a chaque liste
+      s.cxRolloutTry = Date.now();
+      const acc = (s.cxAccount && cxGet(s.cxAccount)) || cxActive();
+      s.cxRollout = cxRolloutFind(path.join(cxHome(acc), 'sessions'), s.codexThread, 0);
+      if (!s.cxRollout) return null;
+    }
+    const st = fs.statSync(s.cxRollout);
+    if (s.cxCtxSize === st.size && s.cxCtxMt === st.mtimeMs) return s.cxCtxLast || null;
+    const fd = fs.openSync(s.cxRollout, 'r');
+    let txt = '';
+    try { const len = Math.min(st.size, 262144), b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, st.size - len); txt = b.toString('utf8'); } finally { fs.closeSync(fd); }
+    let ctx = null;
+    const lines = txt.split('\n');
+    for (let i = lines.length - 1; i >= 0 && !ctx; i--) {
+      if (!lines[i].includes('"token_count"')) continue;
+      try { const info = JSON.parse(lines[i]).payload.info; const u = info && info.last_token_usage; if (u && info.model_context_window) ctx = { used: (u.input_tokens || 0) + (u.output_tokens || 0), win: info.model_context_window }; } catch (e) { /* ligne coupee par la fenetre de lecture */ }
+    }
+    s.cxCtxSize = st.size; s.cxCtxMt = st.mtimeMs; s.cxCtxLast = ctx || s.cxCtxLast || null;
+    return s.cxCtxLast;
+  } catch (e) { return s.cxCtxLast || null; }
+}
+function cxInterrupt(s) { if (s.proc) { s.cxAborted = true; killTree(s.proc); } }
+
+// ---- modeles Codex proposes (cache de Codex du compte actif : ceux marques « list ») et modele par defaut ----
+function cxModels() {
+  try { const j = JSON.parse(fs.readFileSync(path.join(cxHome(cxActive()), 'models_cache.json'), 'utf8')); return (j.models || []).filter(m => m.visibility === 'list').map(m => ({ slug: m.slug, name: m.display_name || m.slug })); } catch (e) { return []; }
+}
+function cxDefaultModel() {
+  try { const m = fs.readFileSync(path.join(cxHome(cxActive()), 'config.toml'), 'utf8').match(/^\s*model\s*=\s*"([^"]+)"/m); return m ? m[1] : ''; } catch (e) { return ''; }
+}
+
+// ---- passer le relais : la conversation continue avec l'autre moteur (Claude <-> Codex) ----
+// Le nouveau moteur recoit : dossier, « ou on en est » (fil Haiku) et les derniers echanges (texte seul, coupe).
+function handoffText(s, fromName) {
+  const evs = [];
+  if (s.hist) { try { for (const ev of readTranscript(s.hist.cwd, s.hist.id, s.hist.size, 1024 * 1024, s.hist.stop)) evs.push(ev); } catch (e) { /* historique illisible */ } }
+  for (const ev of s.buffer) evs.push(ev);
+  const turns = [];
+  for (const ev of evs) {
+    if (ev.type === 'kloni' && ev.subtype === 'user' && ev.text && !/^\s*<task-notification>/.test(ev.text)) turns.push('MOI : ' + ev.text);
+    else if (ev.type === 'assistant' && !ev.parent_tool_use_id && ev.message && Array.isArray(ev.message.content)) {
+      const t = ev.message.content.filter(c => c.type === 'text').map(c => c.text).join('\n').trim(); if (t) turns.push('IA : ' + t);
+    }
+  }
+  const cut = t => t.length > 1500 ? t.slice(0, 1000) + ' [...] ' + t.slice(-400) : t;
+  let hist = turns.slice(-14).map(cut).join('\n\n');
+  if (hist.length > 16000) hist = hist.slice(-16000);
+  const r = typeof recapGet === 'function' ? recapGet(s) : {};
+  return 'Reprise d’une conversation menee jusqu’ici avec ' + fromName + ' dans le dossier ' + s.cwd + ' (titre : ' + s.title + ').\n'
+    + (r && r.ou ? '\nOu on en est : ' + r.ou + '\n' : '')
+    + '\nDerniers echanges :\n' + (hist || '(aucun)') + '\n\nContinue ce travail la ou il s’est arrete. Commence par me dire en deux lignes ce que tu as compris et ce que tu vas faire.';
+}
+function handoff(s, to) {
+  const from = s.engine === 'codex' ? 'Codex' : 'Claude';
+  const text = handoffText(s, from);
+  let ns;
+  if (to === 'codex') ns = createSession({ cwd: s.cwd, engine: 'codex', title: s.title + ' (Codex)', autoTitle: false });
+  else {
+    const p = wtPresets().find(x => (to === 'opus' ? /opus/i : /sonnet/i).test((x.model || '') + x.name));
+    ns = createSession({ cwd: s.cwd, model: (p && (p.model || modelFor(p.id))) || to, mode: p && p.mode, env: p && p.env, title: s.title + ' (' + (to === 'opus' ? 'Opus' : 'Sonnet') + ')', autoTitle: false });
+  }
+  send(ns, text);
+  return ns;
+}
+
+// ---- quota atteint : la session ne reste pas plantee (Claude ET Codex) ----
+// Claude : un autre compte Claude a de la marge -> la session repart dessus tout de suite (« continue »).
+// Sinon (ou Codex, dont le fil reste lie a son compte) : « continue » envoye tout seul a la remise a zero.
+const QUOTA_RE = /usage limit|rate.?limit|limit reached|hit your (weekly |usage |session |5.hour )?limit|weekly limit|quota/i; // 03/12 : « You've hit your weekly limit » n'etait pas reconnu => pas de bascule auto sur un autre compte
+function quotaArm(s, at) {
+  clearTimeout(s.quotaTimer);
+  s.quotaAt = at;
+  s.quotaTimer = setTimeout(() => { s.quotaTimer = null; s.quotaAt = 0; if (sessions.get(s.id) === s && s.status !== 'working' && s.status !== 'waiting') { log('quota', s.id, 'reprise automatique'); send(s, 'continue'); } }, Math.max(1000, at - Date.now()));
+}
+// Compte choisi PENDANT un tour (menu Moteur) : le tour finit tranquillement, puis le processus s'arrete et repart sur ce compte au message suivant
+function applyPendingAccount(s) {
+  const al = s.switchPending; if (!al || !accGet(al)) { s.switchPending = null; return; }
+  setTimeout(() => { if (sessions.get(s.id) === s && s.status !== 'working' && s.status !== 'waiting' && s.status !== 'starting') { s.switchPending = null; s.forceAccount = al; stopIdle(s); emit(s, { type: 'kloni', subtype: 'notice', text: 'Compte change : la discussion continue sur ' + al + ' (au prochain message).' }); s.account = al; saveOpen(); broadcastList(); } }, 1500);
+}
+function quotaGuard(s, o) {
+  if (!o || !o.is_error || !QUOTA_RE.test(String(o.result || '')) || s.quotaTimer) return;
+  if (s.engine !== 'codex') {
+    const room = a => { const r = rateOf(a.alias), w = r && r.unifiedWindows, p = x => x ? x.utilization : 0; return !!w && p(w.five_hour) < 0.9 && p(w.seven_day) < 0.95; };
+    const curA = s.account || (accActive() || {}).alias, util = a => { const r = rateOf(a.alias), w = r && r.unifiedWindows; return Math.max(w && w.five_hour ? w.five_hour.utilization : 0, w && w.seven_day ? w.seven_day.utilization : 0); };
+    // 03/12 : le MOINS entame (avant : le premier de la liste qui avait de la place) ; compte choisi a la main pendant le tour = prioritaire s'il a de la place
+    const pend = s.switchPending && accGet(s.switchPending) && room(accGet(s.switchPending)) ? accGet(s.switchPending) : null;
+    const free = pend || ACC.list.filter(a => a.alias !== curA && !a.pending && a.kind !== 'routerlab' && !ASK_FIRST.has(a.alias) && room(a)).sort((x, y) => util(x) - util(y))[0];
+    if (free) {
+      s.forceAccount = free.alias; s.switchPending = null; stopIdle(s);
+      emit(s, { type: 'kloni', subtype: 'notice', text: 'Quota du compte ' + curA + ' atteint : la session continue sur le compte ' + free.alias + '.' });
+      log('quota', s.id, curA, '->', free.alias);
+      setTimeout(() => { if (sessions.get(s.id) === s) send(s, 'continue'); }, 2500);
+      return;
+    }
+  }
+  let at = 0;
+  if (s.engine === 'codex') { const r = cxRates.get(s.account) || {}; const w = [r.h5, r.d7].filter(x => x && x.pct >= 99 && x.resetsAt); at = w.length ? Math.max(...w.map(x => x.resetsAt * 1000)) : 0; }
+  else { const r = rateOf(s.account), w = r && r.unifiedWindows; const c = [w && w.five_hour, w && w.seven_day].filter(x => x && x.utilization >= 0.99 && x.resetsAt); at = c.length ? Math.max(...c.map(x => x.resetsAt * 1000)) : 0; }
+  const m = String(o.result).match(/\|(\d{10})\b/); if (m) at = Number(m[1]) * 1000; // « ...limit reached|1763380800 » de Claude
+  if (!(at > Date.now())) at = Date.now() + 30 * 60000; // echeance inconnue : nouvel essai dans 30 min
+  at = Math.min(at + 60000, Date.now() + 8 * 86400000);
+  quotaArm(s, at);
+  emit(s, { type: 'kloni', subtype: 'notice', text: 'Quota atteint : je reprends tout seul ' + new Date(at).toLocaleString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) + ' (message « continue »). Ecrire un message annule cette reprise.' });
+  saveOpen(); broadcastList();
+}

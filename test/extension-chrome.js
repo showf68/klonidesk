@@ -1,0 +1,222 @@
+// Test de bout en bout de l'extension KloniDesk Chrome (06/12/2026) : serveur isole (donnees et port a part, aucune session Claude,
+// cout nul) + Chromium sans ecran AVEC l'extension (extension/) + page KloniDesk ouverte (liaison automatique) + page de test locale.
+// Chaque outil est appele par le serveur MCP de la session (/mcp/<id>, comme Claude / Codex / Google) et son EFFET est verifie dans la
+// page (pas seulement « pas d'erreur »). Temoins qui doivent ECHOUER : mauvaise cle MCP, mauvaise cle d'extension, onglet inexistant.
+// Usage : node test/extension-chrome.js   (Chromium : /usr/bin/chromium ou CHROMIUM=...)
+'use strict';
+const { spawnChromium } = require('./fixtures/chromium.js');
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), crypto = require('crypto');
+const { spawn } = require('child_process');
+const ROOT = path.join(__dirname, '..');
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-data-'));
+fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ lockBypass: false, chromeEngine: 'kloni' }));
+const PORT = 45000 + Math.floor(Math.random() * 900), CDP = 9400 + Math.floor(Math.random() * 400), WEBP = 46000 + Math.floor(Math.random() * 900);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let TOKEN = '', fails = 0, passes = 0;
+const check = (ok, what, detail) => { if (ok) { passes++; console.log('  ok   ' + what); } else { fails++; console.log('  ECHEC ' + what + (detail ? ' -> ' + String(detail).slice(0, 400) : '')); } };
+
+// Page de test : formulaire, bouton compteur, console, fetch, champ fichier, longue page
+const PAGE = `<!doctype html><html><head><title>Page de test Kloni</title></head><body style="margin:0;font:16px sans-serif">
+<h1>Bonjour Kloni</h1>
+<label for="q">Recherche</label> <input id="q" type="search" placeholder="Chercher un produit">
+<select id="pays"><option value="fr">France</option><option value="il">Israel</option></select>
+<label><input id="cb" type="checkbox"> J'accepte</label>
+<button id="go" style="position:absolute;left:300px;top:200px;width:160px;height:50px" onclick="document.getElementById('n').textContent=+document.getElementById('n').textContent+1">Valider la commande</button>
+<span id="n">0</span>
+<input id="f" type="file" multiple onchange="document.title='fichiers:'+[...this.files].map(f=>f.name+':'+f.size).join(',')">
+<textarea id="t"></textarea>
+<div id="hov" style="position:absolute;left:40px;top:320px;width:120px;height:40px;background:#eee" onmouseover="this.dataset.h='1'">survol</div>
+<div style="height:3000px"></div><p id="bas">Tout en bas de la page</p>
+<script>console.log('demarrage kloni-test', 42); console.error('erreur-volontaire'); fetch('/api/data?token=SECRET123').then(r=>r.text());</script>
+</body></html>`;
+const web = http.createServer((req, res) => {
+  if (req.url.startsWith('/api/data')) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":1}'); return; }
+  if (req.url === '/b') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page B</title><p>B</p>'); return; }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(PAGE);
+});
+
+async function startServer() {
+  const srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--port=' + PORT], { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1', KLONIDESK_LOGIN_GATE: 'off' }), windowsHide: true, stdio: 'ignore' });
+  for (let i = 0; i < 80; i++) { await sleep(250); try { const st = JSON.parse(fs.readFileSync(path.join(DATA, 'server.json'), 'utf8')); if (st.pid === srv.pid) { TOKEN = st.token; return srv; } } catch (e) { /* pas encore */ } }
+  srv.kill(); throw new Error('serveur non demarre');
+}
+const api = async (p, body) => (await fetch('http://127.0.0.1:' + PORT + p, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: body ? JSON.stringify(body) : undefined })).json();
+let rpcN = 0;
+async function rpc(sid, key, method, params) {
+  const r = await fetch('http://127.0.0.1:' + PORT + '/mcp/' + sid, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: 'Bearer ' + key }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcN, method, params: params || {} }) });
+  return { status: r.status, body: r.status === 200 ? await r.json() : null };
+}
+
+(async () => {
+  let srv, ch, prof;
+  try {
+    await new Promise(ok => web.listen(WEBP, '127.0.0.1', ok));
+    const SITE = 'http://127.0.0.1:' + WEBP + '/';
+    srv = await startServer();
+    prof = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-chr-'));
+    ch = spawnChromium(['--headless=new', '--no-sandbox', '--disable-gpu', '--window-size=1280,900', '--remote-debugging-port=' + CDP, '--user-data-dir=' + prof,
+      '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + path.join(ROOT, 'extension'), 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN]);
+    console.log('1. Liaison automatique par la page KloniDesk');
+    let st = null;
+    for (let i = 0; i < 60; i++) { await sleep(500); st = await api('/api/ext/status').catch(() => null); if (st && st.browsers.some(b => b.connected)) break; }
+    check(st && st.browsers.some(b => b.connected), 'extension reliee et joignable (sans rien taper)', JSON.stringify(st));
+    check(st && st.on === true, 'sessions sur l\'extension (reglage kloni)');
+    const br = st.browsers.find(b => b.connected) || {};
+    check(/^\d+\.\d+\.\d+$/.test(br.version || ''), 'version de l\'extension annoncee : ' + br.version);
+
+    console.log('2. Serveur MCP de la session');
+    const s = await api('/api/new', { engine: 'codex', title: 'Test extension' });
+    check(!!s.id, 'session de test creee (Codex, aucun processus)');
+    const secret = JSON.parse(fs.readFileSync(path.join(DATA, 'ext-browsers.json'), 'utf8')).mcpSecret;
+    const key = crypto.createHmac('sha256', secret).update(s.id).digest('hex').slice(0, 40);
+    const bad = await rpc(s.id, key.replace(/.$/, c => c === '0' ? '1' : '0'), 'tools/list');
+    check(bad.status === 404, 'TEMOIN mauvaise cle MCP refusee (404)', bad.status);
+    const init = await rpc(s.id, key, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    check(init.body && init.body.result && init.body.result.serverInfo.name === 'klonidesk-chrome', 'initialize');
+    const tl = await rpc(s.id, key, 'tools/list');
+    const names = tl.body.result.tools.map(t => t.name);
+    check(names.length === 20 && ['computer', 'read_page', 'find', 'navigate', 'tabs_context_mcp', 'javascript_tool', 'browser_batch'].every(n => names.includes(n)), 'tools/list : 20 outils, memes noms que Claude in Chrome', names.join(','));
+    const call = async (name, args) => { const r = await rpc(s.id, key, 'tools/call', { name, arguments: args || {} }); return r.body.result; };
+    const text = r => (r.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
+    const js = async (tabId, code) => text(await call('javascript_tool', { action: 'javascript_exec', text: code, tabId }));
+
+    console.log('3. Onglets, navigation');
+    let r = await call('tabs_context_mcp', { createIfEmpty: true });
+    const ctx = JSON.parse(text(r));
+    const tab = ctx.availableTabs[0].tabId;
+    check(Number.isInteger(tab) && ctx.tabGroupId != null, 'groupe d\'onglets de la session cree, onglet ' + tab);
+    r = await call('navigate', { url: SITE, tabId: tab });
+    check(!r.isError && /Page de test Kloni/.test(text(r)), 'navigate vers la page de test', text(r));
+    r = await call('tabs_context_mcp', {});
+    check(JSON.parse(text(r)).availableTabs.length === 1, 'tabs_context_mcp relit le meme groupe (pas de 2e groupe)');
+
+    console.log('4. Lire la page');
+    r = await call('read_page', { tabId: tab, filter: 'interactive' });
+    const tree = text(r);
+    const ref = re => { const m = new RegExp('\\[(ref_\\d+)\\][^\\n]*').exec(tree.split('\n').find(l => re.test(l)) || ''); return m && m[1]; };
+    const refGo = ref(/button "Valider la commande"/), refQ = ref(/searchbox/), refPays = ref(/combobox/), refCb = ref(/checkbox/), refF = ref(/ file /) || ref(/- file/);
+    check(refGo && refQ && refPays && refCb && refF, 'read_page interactive : bouton, recherche, liste, case, fichier', tree);
+    r = await call('find', { query: 'bouton valider commande', tabId: tab });
+    check(text(r).split('\n')[0].includes(refGo), 'find « bouton valider commande » -> le bon bouton en 1er', text(r));
+    r = await call('find', { query: 'search bar', tabId: tab });
+    check(text(r).includes(refQ), 'find « search bar » (anglais) -> la recherche', text(r));
+    r = await call('get_page_text', { tabId: tab });
+    check(/Bonjour Kloni/.test(text(r)) && /Tout en bas/.test(text(r)), 'get_page_text');
+    r = await call('read_page', { tabId: tab, filter: 'all', max_chars: 1000 });
+    check(text(r).length < 1600, 'read_page respecte max_chars');
+
+    console.log('5. Agir : clics, clavier, formulaires');
+    r = await call('computer', { action: 'left_click', coordinate: [380, 225], tabId: tab });
+    check(!r.isError && (await js(tab, 'document.getElementById("n").textContent')) === '1', 'clic par coordonnees : compteur a 1', text(r));
+    r = await call('computer', { action: 'double_click', ref: refGo, tabId: tab });
+    check((await js(tab, 'document.getElementById("n").textContent')) === '3', 'double-clic par ref : compteur a 3', await js(tab, 'document.getElementById("n").textContent'));
+    await call('computer', { action: 'left_click', ref: refQ, tabId: tab });
+    await call('computer', { action: 'type', text: 'chaussures été', tabId: tab });
+    check((await js(tab, 'document.getElementById("q").value')) === 'chaussures été', 'type (accents compris)');
+    await call('computer', { action: 'key', text: 'ctrl+a Backspace', tabId: tab });
+    check((await js(tab, 'document.getElementById("q").value')) === '', 'key ctrl+a puis Backspace vide le champ', await js(tab, 'document.getElementById("q").value'));
+    await call('computer', { action: 'type', text: 'ab', tabId: tab });
+    await call('computer', { action: 'key', text: 'Backspace', repeat: 2, tabId: tab });
+    check((await js(tab, 'document.getElementById("q").value')) === '', 'key Backspace x2 (repeat)');
+    r = await call('form_input', { ref: refPays, value: 'Israel', tabId: tab });
+    check((await js(tab, 'document.getElementById("pays").value')) === 'il', 'form_input liste par texte', text(r));
+    await call('form_input', { ref: refCb, value: true, tabId: tab });
+    check((await js(tab, 'document.getElementById("cb").checked')) === 'true', 'form_input case a cocher');
+    await call('computer', { action: 'hover', coordinate: [100, 340], tabId: tab });
+    check((await js(tab, 'document.getElementById("hov").dataset.h')) === '1', 'hover declenche le survol');
+
+    console.log('6. Voir : captures, zoom, defilement');
+    r = await call('computer', { action: 'screenshot', tabId: tab });
+    const img = (r.content || []).find(c => c.type === 'image');
+    check(img && img.data.length > 2000 && img.mimeType === 'image/jpeg', 'capture : image jpeg rendue');
+    const imgId = (/imageId: (img_[0-9a-f]+)/.exec(text(r)) || [])[1];
+    check(!!imgId && /fenetre \d+x\d+/.test(text(r)), 'capture : cadre des coordonnees + imageId annonces', text(r));
+    const jpg = Buffer.from(img.data, 'base64'); let w = 0, h = 0;
+    for (let i = 2; i < jpg.length - 8;) { if (jpg[i] !== 0xFF) { i++; continue; } const m = jpg[i + 1]; if (m >= 0xC0 && m <= 0xC3) { h = jpg.readUInt16BE(i + 5); w = jpg.readUInt16BE(i + 7); break; } i += 2 + jpg.readUInt16BE(i + 2); }
+    // cadre = partie VISIBLE de la page (sans la barre de defilement) : documentElement.clientWidth, pas innerWidth
+    const vw = Number(await js(tab, 'document.documentElement.clientWidth')), vh = Number(await js(tab, 'document.documentElement.clientHeight'));
+    check(w === vw && h === vh, 'capture : 1 px image = 1 px de coordonnees (' + w + 'x' + h + ', zone visible ' + vw + 'x' + vh + ')');
+    r = await call('computer', { action: 'screenshot', scale: 0.5, save_to_disk: true, tabId: tab });
+    const saved = (/Enregistree : (\S+\.jpg)/.exec(text(r)) || [])[1];
+    check(saved && fs.existsSync(saved) && fs.statSync(saved).size > 1000, 'capture reduite + save_to_disk', text(r));
+    r = await call('computer', { action: 'zoom', region: [300, 200, 460, 250], tabId: tab });
+    check(!r.isError && (r.content || []).some(c => c.type === 'image'), 'zoom sur une zone');
+    await call('computer', { action: 'scroll', scroll_direction: 'down', scroll_amount: 5, tabId: tab });
+    check(Number(await js(tab, 'scrollY')) > 100, 'scroll vers le bas', await js(tab, 'scrollY'));
+    const refBas = (/\[(ref_\d+)\]/.exec(text(await call('find', { query: 'Tout en bas de la page', tabId: tab }))) || [])[1];
+    await call('computer', { action: 'scroll', scroll_direction: 'up', scroll_amount: 10, tabId: tab });
+    r = await call('computer', { action: 'scroll_to', ref: refBas, tabId: tab });
+    check(Number(await js(tab, 'scrollY')) > 2000, 'scroll_to amene l\'element a l\'ecran', text(r));
+    await js(tab, 'scrollTo(0,0)');
+
+    console.log('7. JavaScript, console, reseau');
+    check((await js(tab, 'const a = await Promise.resolve(20); a + 22')) === '42', 'javascript_tool : await au premier niveau + derniere expression');
+    r = await call('javascript_tool', { action: 'javascript_exec', text: 'throw new Error("boum")', tabId: tab });
+    check(r.isError && /boum/.test(text(r)), 'javascript_tool : erreur rendue comme erreur');
+    await call('navigate', { url: SITE, tabId: tab }); await sleep(500);
+    r = await call('read_console_messages', { tabId: tab, pattern: 'kloni-test' });
+    check(/demarrage kloni-test 42/.test(text(r)), 'console : message lu', text(r));
+    r = await call('read_console_messages', { tabId: tab, pattern: '.', onlyErrors: true });
+    check(/erreur-volontaire/.test(text(r)) && !/kloni-test/.test(text(r)), 'console : onlyErrors', text(r));
+    r = await call('read_network_requests', { tabId: tab, urlPattern: '/api/data' });
+    check(/GET 200/.test(text(r)) && /REDACTED/.test(text(r)) && !/SECRET123/.test(text(r)), 'reseau : requete vue, secret masque', text(r));
+
+    console.log('8. Fichiers');
+    const tf = path.join(DATA, 'piece.txt'); fs.writeFileSync(tf, 'bonjour piece jointe');
+    const refF2 = (/\[(ref_\d+)\]/.exec(text(await call('find', { query: 'file upload', tabId: tab }))) || [])[1];
+    r = await call('file_upload', { paths: [tf], ref: refF2, tabId: tab });
+    check((await js(tab, 'document.title')) === 'fichiers:piece.txt:20', 'file_upload : fichier pose dans le champ', text(r) + ' / ' + (await js(tab, 'document.title')));
+    r = await call('upload_image', { imageId: imgId, ref: refF2, filename: 'capture.jpg', tabId: tab });
+    check(/^fichiers:capture\.jpg:\d{4,}$/.test(await js(tab, 'document.title')), 'upload_image : capture posee dans le champ', await js(tab, 'document.title'));
+    r = await call('file_upload', { paths: ['/nexiste/pas.txt'], ref: refF2, tabId: tab });
+    check(r.isError, 'TEMOIN fichier absent = erreur');
+
+    console.log('9. Lots, GIF, fenetre, navigateurs');
+    r = await call('browser_batch', { actions: [{ name: 'computer', input: { action: 'left_click', coordinate: [380, 225], tabId: tab } }, { name: 'computer', input: { action: 'screenshot', scale: 0.3, tabId: tab } }, { name: 'computer', input: { action: 'left_click', coordinate: [380, 225], tabId: 999999 } }, { name: 'computer', input: { action: 'left_click', coordinate: [380, 225], tabId: tab } }] });
+    check(r.isError && (r.content || []).some(c => c.type === 'image') && /#3/.test(text(r)) && (await js(tab, 'document.getElementById("n").textContent')) === '1', 'browser_batch : sequence, image, arret a la 1re erreur', text(r));
+    await call('gif_creator', { action: 'start_recording', tabId: tab });
+    await call('computer', { action: 'screenshot', scale: 0.4, tabId: tab });
+    await call('computer', { action: 'left_click', coordinate: [380, 225], tabId: tab });
+    await call('computer', { action: 'scroll', scroll_direction: 'down', tabId: tab });
+    await call('gif_creator', { action: 'stop_recording', tabId: tab });
+    r = await call('gif_creator', { action: 'export', filename: 'essai.gif', tabId: tab });
+    const gif = (/GIF : (\S+\.gif)/.exec(text(r)) || [])[1];
+    check(gif && fs.existsSync(gif) && fs.readFileSync(gif).slice(0, 3).toString() === 'GIF' && /3 images/.test(text(r)), 'gif_creator : 3 images -> GIF', text(r));
+    r = await call('resize_window', { width: 700, height: 600, tabId: tab });
+    check(!r.isError, 'resize_window', text(r));
+    r = await call('list_connected_browsers');
+    const lb = JSON.parse(text(r));
+    check(lb.length === 1 && lb[0].connected && lb[0].inUse, 'list_connected_browsers : 1 Chrome, utilise');
+    r = await call('select_browser', { deviceId: lb[0].deviceId });
+    check(!r.isError, 'select_browser');
+    r = await call('tabs_create_mcp');
+    const t2 = (/Nouvel onglet (\d+)/.exec(text(r)) || [])[1];
+    check(t2 && JSON.parse(text(r).slice(text(r).indexOf('{'))).availableTabs.length === 2, 'tabs_create_mcp : 2e onglet dans le groupe');
+    await call('navigate', { url: SITE + 'b', tabId: tab });
+    r = await call('navigate', { url: 'back', tabId: tab });
+    check(new RegExp('Onglet ' + tab + ' : ' + SITE.replace(/[./]/g, '\\$&') + '\\n').test(text(r)), 'navigate back (retour a la page de test, pas /b)', text(r));
+    r = await call('navigate', { url: 'data:text/html,<title>Donnees</title><p>ok</p>', tabId: Number(t2) });
+    check(/Titre : Donnees/.test(text(r)), 'navigate vers une adresse data: (refusee par tabs.update, passee par DevTools)', text(r));
+    r = await call('tabs_close_mcp', { tabId: Number(t2) });
+    check(!r.isError && JSON.parse(text(r).slice(text(r).indexOf('{'))).availableTabs.length === 1, 'tabs_close_mcp');
+    r = await call('computer', { action: 'screenshot', tabId: 987654 });
+    check(r.isError && /introuvable/.test(text(r)), 'TEMOIN onglet inexistant = erreur claire', text(r));
+    r = await call('navigate', { url: 'chrome://settings', tabId: tab });
+    const r2 = await call('computer', { action: 'screenshot', tabId: tab });
+    check(r2.isError && /interdit|inaccessible|Impossible/i.test(text(r2)), 'TEMOIN page interne de Chrome = refus clair', text(r2));
+
+    console.log('10. Canal de l\'extension');
+    const pr = await fetch('http://127.0.0.1:' + PORT + '/api/ext/poll', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kloni-Ext': 'ab'.repeat(32), Origin: 'chrome-extension://' + 'a'.repeat(32) }, body: '{}' });
+    check(pr.status === 401, 'TEMOIN mauvaise cle d\'extension refusee (401)', pr.status);
+    const pr2 = await fetch('http://127.0.0.1:' + PORT + '/api/ext/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    check(pr2.status === 403, 'TEMOIN liaison sans le jeton de la page refusee (403)', pr2.status);
+  } catch (e) { fails++; console.log('  ECHEC exception : ' + (e.stack || e.message)); }
+  finally {
+    try { ch && ch.kill(); } catch (e) { /* rien */ }
+    try { srv && srv.kill(); } catch (e) { /* rien */ }
+    web.close();
+    setTimeout(() => { try { fs.rmSync(DATA, { recursive: true, force: true }); if (prof) fs.rmSync(prof, { recursive: true, force: true }); } catch (e) { /* rien */ } }, 300);
+  }
+  console.log('\n' + (fails ? 'ECHEC : ' + fails + ' probleme(s), ' + passes + ' ok' : 'OK : ' + passes + ' controles'));
+  setTimeout(() => process.exit(fails ? 1 : 0), 600);
+})();

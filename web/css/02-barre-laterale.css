@@ -1,0 +1,223 @@
+/* ---- barre laterale ---- */
+:root { --sonnet: #3c6db0; --opus: #c2603f; --codex: #10a37f; --t1: #8a5cc2; --t2: #c2603f; --t3: #3c6db0; } /* paliers de puissance (09-lancement : TIER) */
+#side { width: var(--sidew, 292px); flex: none; position: relative; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+#side header { display: none; }
+#side header .logo { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+#side header b { font-size: 15.5px; letter-spacing: .2px; }
+#side header .sp { flex: 1; }
+.iconbtn { background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 7px; color: var(--muted); }
+.iconbtn:hover { border-color: var(--line); color: var(--text); }
+.launch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 14px 12px 10px; }
+.lbtn { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 9px 11px 8px; border-radius: 11px; border: 0; color: #fff; text-align: start; box-shadow: 0 1px 2px rgba(0,0,0,.15); transition: transform .08s, filter .15s; }
+.lbtn:hover { filter: brightness(1.07); } .lbtn:active { transform: scale(.98); }
+.lbtn.opus { background: linear-gradient(160deg, color-mix(in srgb, var(--opus) 88%, #fff), var(--opus)); }
+.lbtn.sonnet { background: linear-gradient(160deg, color-mix(in srgb, var(--sonnet) 85%, #fff), var(--sonnet)); }
+.lbtn.codex { background: linear-gradient(160deg, color-mix(in srgb, var(--codex) 85%, #fff), var(--codex)); }
+.lbtn b { font-size: 14px; } .lbtn small { font-size: 10.5px; opacity: .85; }
+.lbtn .x5 { position: absolute; top: 7px; inset-inline-end: 7px; font: 600 11px var(--sans); padding: 2px 7px; border-radius: 10px; background: rgba(255,255,255,.22); color: #fff; }
+.lbtn .x5:hover { background: rgba(255,255,255,.38); }
+.search { padding: 0 12px 8px; }
+.search input { width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 13px var(--sans); outline: 0; }
+.search input:focus { border-color: var(--accent); }
+#sidebody { flex: 1; overflow-y: auto; min-height: 0; padding-bottom: 12px; }
+#side { position: relative; }
+.sect.laters { border-top: 1px solid var(--line); margin-top: auto; padding-top: 9px; }
+#later { max-height: 34vh; overflow-y: auto; padding-bottom: 6px; }
+#later .lempty { font-size: 11px; color: var(--muted); padding: 4px 16px 8px; }
+.item.st-later { opacity: .72; }
+.item.st-later:hover { opacity: 1; }
+.dot.later { background: transparent; border: 1.5px dashed var(--muted); }
+.item .lt { display: none; flex: none; border: 0; background: none; color: var(--muted); padding: 2px; border-radius: 6px; align-self: center; }
+.item:hover .lt { display: inline-grid; place-items: center; }
+.item .lt:hover { color: var(--accent); background: var(--line); }
+.item .s .ram { color: var(--muted); } .item .s .ram.big { color: var(--warn); font-weight: 600; }
+.item .s .idleh { color: var(--muted); font-style: italic; }
+.item .suggest { flex: none; display: inline-flex; align-items: center; gap: 3px; border: 0; background: none; color: var(--accent); padding: 0 2px; font: 600 10.5px var(--sans); cursor: pointer; }
+.item .suggest svg { width: 11px; height: 11px; }
+.item .suggest:hover { background: var(--accent-soft); }
+.item .suggest:hover { text-decoration: underline; }
+.item .rea { flex: none; align-self: center; border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 2px 8px; font: 600 11px var(--sans); color: var(--text); display: none; }
+.item:hover .rea { display: inline-block; }
+.item .rea:hover { border-color: var(--accent); color: var(--accent); }
+body.dragging-sess .sect.laters, body.dragging-sess .sect[data-k="open"] { outline: 2px dashed color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: -3px; border-radius: 8px; }
+.dropz { background: var(--accent-soft) !important; }
+.sect { font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); padding: 10px 16px 4px; display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+.sect .car { transition: transform .15s; display: inline-block; }
+.sect.closed .car { transform: rotate(-90deg); }
+.sect .cnt { margin-inline-start: auto; font-size: 10.5px; background: var(--line); color: var(--text); border-radius: 9px; padding: 0 7px; letter-spacing: 0; }
+.list { padding: 0 8px; }
+.list.closed { display: none; }
+.item { padding: 7px 9px; border-radius: 8px; cursor: pointer; display: flex; gap: 9px; align-items: flex-start; font-size: 13.5px; position: relative; }
+.item:hover { background: color-mix(in srgb, var(--line) 55%, transparent); }
+/* session ouverte : un onglet qui « coule » vers la conversation : fond de la conversation, pas de bord droit (colle au bord
+   de la barre), bord gauche epais (couleur de son etat), petite fleche vers la conversation */
+.item.sel { background: var(--bg) !important; margin-right: -8px; border-radius: 11px 0 0 11px; padding-right: 22px; box-shadow: inset 4px 0 0 var(--sel-c, var(--accent)), 0 1px 0 var(--line), 0 -1px 0 var(--line); z-index: 1; }
+.item.sel .tt { font-weight: 650; }
+.item.sel::after { content: ''; position: absolute; right: 7px; top: 50%; width: 7px; height: 7px; border-top: 2.5px solid var(--sel-c, var(--accent)); border-right: 2.5px solid var(--sel-c, var(--accent)); transform: translateY(-50%) rotate(45deg); border-radius: 1px; }
+.item.sel.st-work { --sel-c: #f59e0b; } .item.sel.st-wait { --sel-c: var(--err); } .item.sel.st-done { --sel-c: var(--ok); } .item.sel.st-bg { --sel-c: #3c6db0; }
+.item.sel:hover::after { display: none; }
+.item .t { flex: 1; min-width: 0; }
+.item .tt { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .s { font-size: 11px; color: var(--muted); display: flex; gap: 5px; align-items: center; margin-top: 2px; white-space: nowrap; overflow: hidden; }
+.mb { font-size: 10px; font-weight: 600; padding: 0 5px; border-radius: 4px; color: #fff; flex: none; }
+.mb.codex { background: var(--codex); } .mb.fable { background: var(--fable, #8a5cc2); } .mb.opus { background: var(--opus); } .mb.sonnet { background: var(--sonnet); } .mb.haiku { background: #7a7a7a; }
+.tag { font-size: 10px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); flex: none; }
+.rcb { font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 4px; border: 1px solid var(--ok); color: var(--ok); flex: none; }
+.dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--muted); }
+.dot.working, .dot.starting { background: transparent; border: 2px solid #f59e0b; border-right-color: transparent; width: 11px; height: 11px; margin-top: 4px; animation: rot .8s linear infinite; box-sizing: border-box; }
+/* fond de ligne selon l'etat de la session */
+.item.st-work { background: color-mix(in srgb, #f59e0b 16%, transparent); }
+.item.st-wait { background: color-mix(in srgb, var(--err) 15%, transparent); }
+.item.st-wait .dot { background: var(--err); }
+.item.st-done { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.item .fclose { flex: none; align-self: center; border: 0; border-radius: 7px; padding: 3px 9px; font: 650 11.5px var(--sans); background: var(--ok); color: #fff; cursor: pointer; }
+.item .fclose:hover { filter: brightness(1.08); }
+.dot.idle { background: var(--ok); }
+/* 19/11 : agent ou tache de fond qui travaille apres la fin du tour : anneau bleu POINTILLE qui tourne (le jaune plein = Claude) */
+.dot.bgwork { background: transparent; border: 2px dotted #3c6db0; width: 11px; height: 11px; margin-top: 4px; box-sizing: border-box; animation: rot 1.6s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .dot.bgwork { animation: none; } }
+#open .item .s > .stx.bg { color: #3c6db0; font-weight: 600; }
+.dot.unread { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 30%, transparent); }
+.dot.hist { background: transparent; border: 1.5px solid var(--line); }
+@keyframes pulse { 50% { opacity: .35; } }
+kbd { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-top: 2px; flex: none; }
+.item:hover kbd { display: none; }
+.x { display: none; color: var(--muted); border: 0; background: none; padding: 0 4px; border-radius: 5px; font-size: 12px; flex: none; }
+/* plus besoin de Maj : la croix apparait au survol ; clic molette sur la ligne = proposer de fermer */
+.item:hover .x { display: inline-block; }
+.item:hover kbd { display: none; }
+.x:hover { color: var(--err); }
+.x.armed { display: inline-block !important; background: var(--err); color: #fff; font-weight: 600; }
+.empty { color: var(--muted); font-size: 12.5px; padding: 4px 10px 6px; }
+/* barre d'etat (meme script que le terminal) */
+/* barre d'etat compacte */
+/* Barre laterale (17/11, v3) : une ligne Fable / Opus / Sonnet ; en dessous Astra / Sol / Terra si un compte Codex payant est connecte.
+   Pastilles legeres teintees (point de couleur + nom) ; barre etroite = initiale seulement (requete de conteneur) */
+.launch { display: flex; flex-direction: column; gap: 5px; padding: 12px 12px 8px; container-type: inline-size; }
+.launch .lrow { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; }
+.launch .lbtn { --c: var(--accent); flex-direction: row; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 6px; border-radius: 9px; min-width: 0;
+  background: color-mix(in srgb, var(--c) 9%, var(--panel)); border: 1px solid color-mix(in srgb, var(--c) 24%, transparent); color: color-mix(in srgb, var(--c) 82%, var(--text)); box-shadow: none; }
+.launch .lbtn::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
+.launch .lbtn:hover { background: color-mix(in srgb, var(--c) 18%, var(--panel)); filter: none; }
+.launch .lbtn b { font: 600 12.5px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.launch .lbtn .ini { display: none; }
+.launch .lbtn.fable { --c: var(--fable); } .launch .lbtn.opus { --c: var(--opus); } .launch .lbtn.sonnet { --c: var(--sonnet); }
+.launch .lbtn.cx-astra { --c: #0d9488; } .launch .lbtn.cx-sol { --c: var(--codex); } .launch .lbtn.cx-terra { --c: #65a30d; }
+/* Secours RouterLab (26/11) : 2 lignes de 3, une couleur par modele */
+.launch .lbtn.rl-haiku { --c: #c96442; } .launch .lbtn.rl-deepseek { --c: #4d6bfe; } .launch .lbtn.rl-glm { --c: #7c3aed; }
+.launch .lbtn.rl-minimax { --c: #e11d48; } .launch .lbtn.rl-kimi { --c: #0891b2; } .launch .lbtn.rl-grok { --c: #64748b; }
+.launch .lbtn.rl { padding: 0 3px; gap: 5px; } .launch .lbtn.rl b { font-size: 12px; letter-spacing: -.1px; }
+@container (max-width: 200px) { .launch .lbtn { padding: 0; gap: 0; } .launch .lbtn::before, .launch .lbtn .full { display: none; } .launch .lbtn .ini { display: inline; font-size: 13px; } }
+#side .actions { justify-content: center; }
+/* Loupe + actions sur une ligne (17/11) : la recherche s'ouvre a la place des boutons, se referme vide quand on la quitte */
+.toolrow { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px 10px; min-height: 30px; }
+.toolrow .actions { padding: 0; justify-content: center; }
+.toolrow .qbtn { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; }
+.toolrow .qbtn:hover { color: var(--text); border-color: var(--accent); }
+.toolrow .search { display: none; padding: 0; }
+.toolrow.searching { justify-content: stretch; }
+.toolrow.searching .actions, .toolrow.searching .qbtn { display: none; }
+.toolrow.searching .search { display: block; flex: 1; animation: qopen .16s ease-out; }
+@keyframes qopen { from { opacity: 0; transform: scaleX(.6); transform-origin: left; } to { opacity: 1; transform: none; } }
+/* Lignes de session v3 (18/11, « affreux, trop haut, trait a gauche ») : grille compacte 2 lignes, aucun trait,
+   boutons seulement avec Maj + survol (par-dessus, sans decaler), Fermer visible si finie ou jamais commencee */
+#open .item, #later .item { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 9px; row-gap: 0;
+  align-items: center; padding: 5px 10px; margin: 0; border-radius: 8px; box-shadow: none !important; background: transparent; }
+#open .item .dot, #later .item .dot { grid-column: 1; grid-row: 1 / 3; margin: 0; align-self: center; }
+#open .item .t, #later .item .t { grid-column: 2; grid-row: 1 / 3; display: flex; flex-direction: column; gap: 0; min-width: 0; }
+#open .item .tt { font-size: 13px; line-height: 1.35; }
+#open .item .s { font-size: 11px; line-height: 1.3; gap: 4px; margin: 0; min-height: 0; }
+#open .item .when { grid-column: 3; grid-row: 1; align-self: start; margin: 1px 0 0; font-size: 10.5px; color: var(--muted); }
+#open .item .fclose { grid-column: 3; grid-row: 2; justify-self: end; padding: 1px 9px; border-radius: 999px; font-size: 10.5px; line-height: 1.5; }
+#open .item.st-work, #open .item.st-wait, #open .item.st-done, #open .item.st-bg, #open .item.st-none { background: transparent; box-shadow: none !important; }
+#open .item.st-wait { background: color-mix(in srgb, var(--err) 8%, transparent); }
+#open .item:hover { background: color-mix(in srgb, var(--line) 45%, transparent); }
+#open .item.sel { background: var(--panel) !important; margin-right: 0; padding-right: 10px; border-radius: 8px; box-shadow: 0 1px 2px rgba(0,0,0,.06) !important; }
+#open .item.sel::after { display: none; }
+#open .item.sel .tt { font-weight: 650; }
+/* boutons : SEULEMENT en tenant Maj + survol, poses par-dessus a droite */
+#open .item .pin, #open .item .lt, #open .item .x, #open .item kbd, #later .item .pin, #later .item .x, #later .item .rea { display: none !important; }
+body.shift-held #open .item:hover .pin, body.shift-held #open .item:hover .lt, body.shift-held #open .item:hover .x,
+body.shift-held #later .item:hover .pin, body.shift-held #later .item:hover .x, body.shift-held #later .item:hover .rea { display: inline-grid !important; place-items: center; }
+#open .item .pin.on { display: inline-block !important; }
+body.shift-held #open .item:hover .when { visibility: hidden; }
+body.shift-held #open .item:hover::before { content: ''; }
+#open .item { position: relative; }
+body.shift-held #open .item:hover .pin, body.shift-held #open .item:hover .lt, body.shift-held #open .item:hover .x { position: relative; z-index: 2; }
+#open .item .acts { display: none; }
+body.alt-held #open .item kbd { display: inline-block !important; }
+#open .item .s { flex-wrap: nowrap !important; white-space: nowrap; overflow: hidden; }
+#open .item .s > span { flex: none; white-space: nowrap; }
+#open .item .s > .stx { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#open .item .s > .stx.go { color: #1f9d55; font-weight: 650; } /* 19/11 : « Attend ton GO » */
+#open .item .s .msep { color: var(--line); margin: 0; }
+/* Maj + survol : la ligne devient 3 boutons egaux, Favori | Plus tard | Fermer (18/11) */
+body.shift-held #open .item:hover .pin, body.shift-held #open .item:hover .lt, body.shift-held #open .item:hover .x {
+  position: absolute !important; top: 2px; bottom: 2px; width: calc((100% - 16px) / 3); margin: 0; z-index: 3; display: flex !important; align-items: center; justify-content: center; gap: 5px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: 600 12px var(--sans); cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+body.shift-held #open .item:hover .pin { left: 4px; } body.shift-held #open .item:hover .lt { left: calc(4px + (100% - 16px) / 3 + 4px); } body.shift-held #open .item:hover .x { left: calc(4px + 2 * ((100% - 16px) / 3 + 4px)); }
+body.shift-held #open .item:hover .pin::after { content: 'Favori'; } body.shift-held #open .item:hover .pin.on::after { content: 'Retirer'; }
+body.shift-held #open .item:hover .lt::after { content: 'Plus tard'; }
+body.shift-held #open .item:hover .x:not(.armed)::after { content: ' Fermer'; }
+body.shift-held #open .item:hover .pin:hover { border-color: var(--accent); color: var(--accent); }
+body.shift-held #open .item:hover .lt:hover { border-color: var(--warn); color: var(--warn); }
+body.shift-held #open .item:hover .x:hover, body.shift-held #open .item:hover .x.armed { border-color: var(--err); color: #fff; background: var(--err); }
+body.shift-held #open .item:hover .lt svg { width: 13px; height: 13px; }
+body.shift-held #open .item:hover .fclose { visibility: hidden; }
+/* Maj + survol v2 (18/11) : les 3 boutons s'ajoutent EN DESSOUS du nom (la ligne s'agrandit), plus par-dessus */
+body.shift-held #open .item:hover { grid-template-columns: 9px repeat(3, minmax(0, 1fr)) auto; grid-template-rows: auto auto auto; }
+body.shift-held #open .item:hover .t { grid-column: 2 / 5; }
+body.shift-held #open .item:hover .when, body.shift-held #open .item:hover .fclose { grid-column: 5; }
+body.shift-held #open .item:hover .dot { grid-row: 1 / 3; }
+body.shift-held #open .item:hover .pin, body.shift-held #open .item:hover .lt, body.shift-held #open .item:hover .x {
+  position: static !important; grid-row: 3; width: auto; height: 26px; margin: 5px 3px 1px; top: auto; bottom: auto; left: auto !important; }
+body.shift-held #open .item:hover .pin { grid-column: 2; } body.shift-held #open .item:hover .lt { grid-column: 3; } body.shift-held #open .item:hover .x { grid-column: 4 / 6; }
+body.shift-held #open .item:hover .when { visibility: visible; }
+body.shift-held #open .item:hover .fclose { visibility: visible; }
+/* Maj + survol : le « Fermer » vert fait doublon avec le 3e bouton -> masque pendant ce temps (18/11) */
+body.shift-held #open .item:hover .fclose { display: none !important; }
+/* 3 boutons sur une ligne chacun, largeurs egales (18/11 : « Plus tard » passait sur 2 lignes) */
+body.shift-held #open .item:hover .pin, body.shift-held #open .item:hover .lt, body.shift-held #open .item:hover .x { white-space: nowrap; gap: 4px; padding: 0 6px; font-size: 11.5px; }
+body.shift-held #open .item:hover .x { grid-column: 4 / 6; }
+body.shift-held #open .item:hover { grid-template-columns: 9px minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr) auto; }
+
+/* Clic droit sur une session = les 3 boutons pendant 3 s (18/11) : memes regles que Maj + survol */
+/* Maj + survol v2 (18/11) : les 3 boutons s'ajoutent EN DESSOUS du nom (la ligne s'agrandit), plus par-dessus */
+#open .item.acts-on { grid-template-columns: 9px repeat(3, minmax(0, 1fr)) auto; grid-template-rows: auto auto auto; }
+#open .item.acts-on .t { grid-column: 2 / 5; }
+#open .item.acts-on .when, #open .item.acts-on .fclose { grid-column: 5; }
+#open .item.acts-on .dot { grid-row: 1 / 3; }
+#open .item.acts-on .pin, #open .item.acts-on .lt, #open .item.acts-on .x {
+  position: static !important; grid-row: 3; width: auto; height: 26px; margin: 5px 3px 1px; top: auto; bottom: auto; left: auto !important; }
+#open .item.acts-on .pin { grid-column: 2; } #open .item.acts-on .lt { grid-column: 3; } #open .item.acts-on .x { grid-column: 4 / 6; }
+#open .item.acts-on .when { visibility: visible; }
+#open .item.acts-on .fclose { visibility: visible; }
+/* Maj + survol : le « Fermer » vert fait doublon avec le 3e bouton -> masque pendant ce temps (18/11) */
+#open .item.acts-on .fclose { display: none !important; }
+/* 3 boutons sur une ligne chacun, largeurs egales (18/11 : « Plus tard » passait sur 2 lignes) */
+#open .item.acts-on .pin, #open .item.acts-on .lt, #open .item.acts-on .x { white-space: nowrap; gap: 4px; padding: 0 6px; font-size: 11.5px; }
+#open .item.acts-on .x { grid-column: 4 / 6; }
+#open .item.acts-on { grid-template-columns: 9px minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr) auto; }
+
+#open .item.acts-on .pin, #open .item.acts-on .lt, #open .item.acts-on .x { display: flex !important; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: 600 11.5px var(--sans); cursor: pointer; }
+#open .item.acts-on .pin::after { content: 'Favori'; } #open .item.acts-on .pin.on::after { content: 'Retirer'; } #open .item.acts-on .lt::after { content: 'Plus tard'; } #open .item.acts-on .x:not(.armed)::after { content: ' Fermer'; }
+#open .item.acts-on .x:hover, #open .item.acts-on .x.armed { border-color: var(--err); color: #fff; background: var(--err); }
+/* Modele en couleur + jauge de contexte par session (19/11 : « le modele de chacun », « joliment son contexte ») */
+#open .item .s .mdl { font-weight: 650; letter-spacing: .01em; }
+#open .item .s .mdl.opus { color: var(--opus); } #open .item .s .mdl.sonnet { color: var(--sonnet); } #open .item .s .mdl.codex { color: var(--codex); }
+#open .item .s .mdl.fable { color: var(--fable, #8a5cc2); } #open .item .s .mdl.haiku { color: #7a8794; }
+.item .s .cxr { display: inline-flex !important; align-items: center; gap: 3px; flex: none; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; margin-inline-start: 2px; }
+.item .s .cxr i { width: 10px; height: 10px; border-radius: 50%; flex: none; --c: var(--ok);
+  background: conic-gradient(var(--c) calc(var(--p) * 1%), color-mix(in srgb, var(--muted) 25%, transparent) 0);
+  -webkit-mask: radial-gradient(circle, transparent 2.6px, #000 3.1px); mask: radial-gradient(circle, transparent 2.6px, #000 3.1px); }
+.item .s .cxr.warn i { --c: var(--warn); } .item .s .cxr.bad i { --c: var(--err); } .item .s .cxr.bad { color: var(--err); }
+
+/* Glisser-deposer des sessions (22/11) : trait bleu avant / apres la ligne visee */
+#open .item.drop-before, #open .item.sel.drop-before { box-shadow: 0 -2px 0 0 var(--accent) !important; }
+#open .item.drop-after, #open .item.sel.drop-after { box-shadow: 0 2px 0 0 var(--accent) !important; }
+/* 30/11 : boutons des modeles Google (abonnement, agy) : meme habillage que les autres (pastille de couleur sur fond du panneau) */
+.launch .lbtn.gg-neon { --c: #4285f4; } .launch .lbtn.gg-hydrogen { --c: #1ea362; } .launch .lbtn.gg-opus { --c: #d97757; } .launch .lbtn.gg-sonnet { --c: #b9824f; }
+#open .item .s .mdl.google { color: #4285f4; }
+
+/* Palier de puissance (05/12) : meme couleur pour le meme palier dans toutes les familles, boutons du haut et accueil compris */
+.launch .lbtn.t1 { --c: var(--t1); } .launch .lbtn.t2 { --c: var(--t2); } .launch .lbtn.t3 { --c: var(--t3); }

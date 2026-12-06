@@ -1,0 +1,34 @@
+# /etc/systemd/system/klonidesk.service — KloniDesk sur le serveur (ecoute 127.0.0.1 seulement ; acces par le tunnel Cloudflare)
+[Unit]
+Description=KloniDesk (enveloppe web de Claude Code)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=klonidesk
+WorkingDirectory=/home/klonidesk/dev/SOFTWARES/KloniDesk
+Environment=HOME=/home/klonidesk
+Environment=DISPLAY=:99
+ExecStart=/usr/local/bin/node /home/klonidesk/dev/SOFTWARES/KloniDesk/kloni.js --no-open --restart --port=47999
+Restart=always
+RestartSec=1
+# Relais (17/11) : une relance pour mise a jour laisse vivre les relais et leurs Claude (tools/relay.js) -> systemd ne doit
+# tuer QUE le processus principal. Arret complet (systemctl stop) : KloniDesk recoit SIGTERM et ferme lui-meme ses Claude.
+# Bonus : le Chrome de SUPERCHROME survit aussi aux relances.
+KillMode=process
+TimeoutStopSec=20
+# Filet memoire (18/11, pi6 gele a 99 % de RAM, SSH impossible) : KloniDesk passe APRES ssh pour le processeur et le disque,
+# et sa memoire est freinee a 13 Go (sur 16) pour que le systeme reste joignable. MemoryHigh exige le controleur memoire :
+# sur Raspberry Pi il est coupe par defaut (cgroup_disable=memory) -> ajouter cgroup_enable=memory a /boot/firmware/cmdline.txt
+# (fait sur pi6 le 18/11, effectif au prochain redemarrage). Garde applicative : src/22-garde-memoire.js.
+# 29/11 : MemoryHigh=13G comptait aussi le CACHE disque (9 Go sur 13) -> recuperation synchrone DANS les processus KloniDesk
+# (423 k freinages en 1 h 30, 2,2 M relectures de la carte SD) = boutons lents. Plus de frein doux : le noyau vide le cache en
+# arriere-plan ; MemoryMax (plafond dur) garde le systeme joignable (au pire une session est tuee, jamais le Pi gele).
+# Admin sur pi6 depuis une session : `ssh pi6` (compte yhe, sudo sans mot de passe), cf. DOCS/kb/klonidesk.md (depot ICALL).
+CPUWeight=50
+IOWeight=50
+MemoryHigh=infinity
+MemoryMax=15G
+
+[Install]
+WantedBy=multi-user.target

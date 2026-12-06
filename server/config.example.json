@@ -1,0 +1,54 @@
+{
+  "_comment": "A copier dans ~/.local/share/klonidesk/config.json sur le serveur (serveur). Sur le PC Windows : inutile.",
+  "devRoot": "/home/vous/dev",
+  "defaultCwd": "/home/vous/dev/projet",
+  "publicHost": "desk.example.com",
+  "chrome": true,
+  "extraArgs": [
+    "--mcp-config",
+    "/home/vous/.config/klonidesk/browser-mcp.json"
+  ],
+  "presets": [
+    {
+      "id": "opus",
+      "name": "Opus 5.5",
+      "model": "claude-opus-5-5",
+      "mode": "bypassPermissions",
+      "multi": 5
+    },
+    {
+      "id": "sonnet",
+      "name": "Sonnet 5.5",
+      "model": "claude-sonnet-5-5",
+      "mode": "bypassPermissions",
+      "multi": 5
+    }
+  ],
+  "models": [
+    {
+      "key": "fable",
+      "id": "claude-fable-5-2",
+      "name": "Fable 5.2"
+    },
+    {
+      "key": "opus",
+      "id": "claude-opus-5-5",
+      "name": "Opus 5.5"
+    },
+    {
+      "key": "sonnet",
+      "id": "claude-sonnet-5-5",
+      "name": "Sonnet 5.5"
+    },
+    {
+      "key": "haiku",
+      "id": "claude-haiku-5-5",
+      "name": "Haiku 5.5"
+    }
+  ],
+  "accessTeam": "projet",
+  "accessAud": "VOTRE_AUD",
+  "allowedEmails": [
+    "vous@example.com"
+  ]
+}

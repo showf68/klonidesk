@@ -1,0 +1,60 @@
+'use strict';
+// Test « Commande a autoriser » (src/39-commande-autorisee.js + tools/commande-kloni), serveur isole.
+// Temoins : autorise -> sortie + code rendus ; refuse -> RIEN n'a tourne (fichier temoin absent) ; sans jeton local -> 403 ;
+// mot destructeur -> danger:true.  Usage : node test/commande-autorisee.js
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const { spawn } = require('child_process');
+const ROOT = path.join(__dirname, '..'), PORT = 47000 + Math.floor(Math.random() * 900);
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-data-')), WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-work-'));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let TOKEN = '', fail = 0;
+const ok = (n, c, d) => { console.log((c ? 'OK    ' : 'ECHEC ') + n + (d ? ' : ' + d : '')); if (!c) fail++; };
+function req(method, p, body, headers) {
+  return new Promise((resolve, reject) => {
+    const data = body ? Buffer.from(JSON.stringify(body)) : null;
+    const r = http.request({ host: '127.0.0.1', port: PORT, path: p, method, headers: Object.assign({ 'Content-Type': 'application/json' }, headers || { 'X-Kloni-Token': TOKEN }, data ? { 'Content-Length': data.length } : {}) }, res => {
+      let s = ''; res.on('data', c => s += c); res.on('end', () => resolve({ code: res.statusCode, body: s }));
+    });
+    r.on('error', reject); if (data) r.write(data); r.end();
+  });
+}
+function ask(cmd, why, nowait) {
+  const f = path.join(WORK, 'c' + Math.random().toString(36).slice(2) + '.txt'); fs.writeFileSync(f, cmd);
+  const p = spawn(process.execPath, [path.join(ROOT, 'tools', 'commande-kloni'), '--why', why, '--cwd', WORK, '--file', f].concat(nowait ? [] : ['--wait']), { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA }) });
+  let out = ''; p.stdout.on('data', d => out += d);
+  return new Promise(resolve => p.on('close', rc => resolve({ rc, out })));
+}
+async function pending() { for (let i = 0; i < 40; i++) { const x = JSON.parse((await req('GET', '/api/cmdok/pending')).body); if (x.list && x.list.length) return x.list[0]; await sleep(150); } return null; }
+(async () => {
+  const srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--restart', '--port=' + PORT], { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1' }) });
+  for (let i = 0; i < 80 && !TOKEN; i++) { await sleep(250); try { const st = JSON.parse(fs.readFileSync(path.join(DATA, 'server.json'), 'utf8')); if (st.pid === srv.pid) TOKEN = st.token; } catch (e) { /* pas encore */ } }
+  try {
+    // 1. autorisee : sortie et code retour rendus
+    let job = ask('echo bonjour-$((40+2)); exit 7', 'Test : dire bonjour');
+    let p = await pending();
+    ok('carte en attente', p && p.why === 'Test : dire bonjour' && /echo bonjour/.test(p.cmd) && p.danger === false, p && p.cmd);
+    await req('POST', '/api/cmdok/answer', { id: p.id, ok: true });
+    let r = await job; ok('autorisee -> sortie rendue', r.out.trim() === 'bonjour-42', r.out.trim()); ok('autorisee -> code retour 7', r.rc === 7, String(r.rc));
+    // 2. refusee : rien ne tourne
+    const marker = path.join(WORK, 'temoin');
+    job = ask('touch ' + marker, 'Test : ne doit pas tourner');
+    p = await pending(); await req('POST', '/api/cmdok/answer', { id: p.id, ok: false });
+    r = await job; ok('refusee -> code 3', r.rc === 3, String(r.rc)); ok('refusee -> commande NON lancee', !fs.existsSync(marker));
+    // 3. mot destructeur signale
+    job = ask('rm -rf ' + path.join(WORK, 'rien'), 'Test : danger');
+    p = await pending(); ok('rm -rf -> danger signale', p && p.danger === true);
+    await req('POST', '/api/cmdok/answer', { id: p.id, ok: false }); await job;
+    // 4. sans --wait : la main revient tout de suite, le resultat est LIVRE par le serveur (ici session inconnue -> journal)
+    const t0 = Date.now(); job = ask('echo livre', 'Test : livraison', true); r = await job;
+    ok('sans --wait -> rend la main tout de suite', r.rc === 0 && Date.now() - t0 < 5000 && /arrivera tout seul/.test(r.out), r.out.trim());
+    p = await pending(); await req('POST', '/api/cmdok/answer', { id: p.id, ok: true });
+    let logged = false; for (let i = 0; i < 30 && !logged; i++) { await sleep(200); try { logged = /resultat (livre|non livre)/.test(fs.readFileSync(path.join(DATA, 'kloni.log'), 'utf8')); } catch (e) { /* pas encore */ } }
+    ok('sans --wait -> livraison tentee par le serveur', logged);
+    // 5. sans jeton local : refuse
+    const x = await req('POST', '/api/cmdok/ask', { why: 'x', cmd: 'id' }, { 'X-Kloni-Pin': 'faux' });
+    ok('jeton local faux -> 403', x.code === 403, String(x.code));
+    const y = await req('POST', '/api/cmdok/answer', { id: 'inexistant', ok: true });
+    ok('reponse a une demande inconnue -> 409', y.code === 409, String(y.code));
+  } finally { srv.kill(); await sleep(300); for (const d of [DATA, WORK]) try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { /* deja */ } } // 29/11 : sur serveur /tmp = RAM, le test y laissait ses dossiers
+  console.log(fail ? fail + ' ECHEC(S)' : 'TOUT OK'); process.exit(fail ? 1 : 0);
+})();

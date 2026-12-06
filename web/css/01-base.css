@@ -1,0 +1,25 @@
+/* Drapeaux : Windows ne les dessine pas (il ecrit « FR ») -> Noto Color Emoji, morceau drapeaux seulement, servi par KloniDesk */
+@font-face { font-family: "Noto Flags"; src: url("/fonts/noto-flags.woff2") format("woff2"); unicode-range: U+1F1E6-1F1FF; font-display: swap; }
+:root {
+  --bg: #f7f6f3; --panel: #ffffff; --side: #efede8; --line: #e2dfd8; --text: #24221f; --muted: #77726a;
+  --accent: #c2603f; --accent-soft: #f6e4dc; --user: #2d4a6b; --user-bg: #e6edf5; --code-bg: #f1efea;
+  --ok: #3f8f5a; --warn: #b7791f; --err: #b23b3b; --tool: #faf9f6;
+  --mono: "Noto Flags", "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+  --sans: "Noto Flags", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1b1a18; --panel: #232220; --side: #161514; --line: #34322e; --text: #e9e6e0; --muted: #9a958c;
+    --accent: #e08463; --accent-soft: #3a2a23; --user: #cfe0f3; --user-bg: #263445; --code-bg: #2b2a27;
+    --ok: #6cc08a; --warn: #e0a84a; --err: #ec7a7a; --tool: #1f1e1c;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1b1a18; --panel: #232220; --side: #161514; --line: #34322e; --text: #e9e6e0; --muted: #9a958c;
+  --accent: #e08463; --accent-soft: #3a2a23; --user: #cfe0f3; --user-bg: #263445; --code-bg: #2b2a27;
+  --ok: #6cc08a; --warn: #e0a84a; --err: #ec7a7a; --tool: #1f1e1c;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 15px/1.55 var(--sans); display: flex; overflow: hidden; }
+button { font: inherit; color: inherit; cursor: pointer; }
