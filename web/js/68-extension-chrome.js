@@ -44,7 +44,7 @@ async function kextPaint() {
   let st = null; try { st = await api('/api/ext/status'); } catch (e) { small.textContent = 'Serveur injoignable'; return; }
   const h = await kextMsg({ op: 'hello', serverId: st.serverId });
   const live = st.browsers.filter(b => b.connected).map(b => b.pc || 'Chrome');
-  small.textContent = !h ? 'Extension pas installée dans ce Chrome (chrome://extensions → Mode développeur → Charger l’extension non empaquetée → dossier KloniDesk\\extension)'
+  small.textContent = !h ? 'Extension pas installée dans ce Chrome (chrome://extensions → Mode développeur → Charger l’extension non empaquetée → dossier C:\\dev\\EXTENSIONS\\klonidesk-chrome)'
     : (live.length ? 'Relié : ' + live.join(', ') : 'Installée, en cours de liaison…') + (st.on ? ' · les nouvelles sessions l’utilisent' : ' · les sessions utilisent encore Claude in Chrome');
   optsSet(box, st.engine || 'auto', async v => { const r = await api('/api/ext/engine', { engine: v }).catch(() => null); if (r && r.ok) { toast(v === 'claude' ? 'Claude in Chrome pour les prochaines sessions' : 'Extension KloniDesk pour les prochaines sessions'); kextPaint(); } });
   if (h && !live.length) kextLink(true).then(() => setTimeout(kextPaint, 1500));

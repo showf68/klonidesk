@@ -267,6 +267,19 @@ export function pageAgent(op, a) {
     for (const t of ['dragenter', 'dragover', 'drop']) el.dispatchEvent(new DragEvent(t, o));
     return { text: files.length + ' fichier(s) deposes sur ' + el.tagName.toLowerCase() + ' en ' + a.x + ',' + a.y };
   }
+  // Clic par evenements de PAGE (non « de confiance ») : seulement pour mesurer / en dernier recours
+  if (op === 'jsClick') {
+    const el = document.elementFromPoint(a.x, a.y); if (!el) return { error: 'Rien a ce point (' + a.x + ',' + a.y + ')' };
+    const o = { bubbles: true, cancelable: true, composed: true, clientX: a.x, clientY: a.y, button: a.button || 0, view: window };
+    for (let i = 1; i <= (a.count || 1); i++) {
+      el.dispatchEvent(new PointerEvent('pointerdown', o)); el.dispatchEvent(new MouseEvent('mousedown', Object.assign({ detail: i }, o)));
+      if (i === 1 && el.focus) el.focus();
+      el.dispatchEvent(new PointerEvent('pointerup', o)); el.dispatchEvent(new MouseEvent('mouseup', Object.assign({ detail: i }, o)));
+      el.dispatchEvent(new MouseEvent(a.button === 2 ? 'contextmenu' : 'click', Object.assign({ detail: i }, o)));
+      if (i === 2) el.dispatchEvent(new MouseEvent('dblclick', Object.assign({ detail: 2 }, o)));
+    }
+    return { text: 'clic page sur ' + el.tagName.toLowerCase() };
+  }
   if (op === 'info') return { url: location.href, title: document.title, w: innerWidth, h: innerHeight, dpr: devicePixelRatio, sx: scrollX, sy: scrollY };
   return { error: 'op inconnue ' + op };
 }

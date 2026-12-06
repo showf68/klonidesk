@@ -35,7 +35,7 @@ async function browser(errors) {
     if (o.id && wait.has(o.id)) { wait.get(o.id)(o); wait.delete(o.id); return; }
     if (o.method === 'Runtime.exceptionThrown') { const d = o.params.exceptionDetails; errors.push(where + ' : ' + ((d.exception && d.exception.description) || d.text || '?').split('\n').slice(0, 3).join(' | ').slice(0, 300)); }
     // console.error de la page ; les echecs de chargement d'une ressource (404 d'un apercu d'image) n'en sont pas
-    if (o.method === 'Runtime.consoleAPprojeted' && o.params.type === 'error') errors.push(where + ' : console.error ' + o.params.args.map(a => a.value || a.description || '').join(' ').slice(0, 300));
+    if (o.method === 'Runtime.consoleAPICalled' && o.params.type === 'error') errors.push(where + ' : console.error ' + o.params.args.map(a => a.value || a.description || '').join(' ').slice(0, 300));
   };
   const send = (method, params) => new Promise((ok, ko) => { const id = ++n; wait.set(id, ok); ws.send(JSON.stringify({ id, method, params: params || {} })); setTimeout(() => { if (wait.delete(id)) ko(new Error('CDP sans reponse : ' + method)); }, 20000); });
   const ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.result && r.result.exceptionDetails) throw new Error('page : ' + JSON.stringify(r.result.exceptionDetails).slice(0, 300)); return r.result && r.result.result ? r.result.result.value : undefined; };

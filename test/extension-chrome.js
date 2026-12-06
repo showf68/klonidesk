@@ -8,8 +8,21 @@ const { spawnChromium } = require('./fixtures/chromium.js');
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), crypto = require('crypto');
 const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..');
+// l'extension vit dans le depot EXTENSIONS (dossier klonidesk-chrome), a cote de SOFTWARES ; KLONI_EXT_DIR passe devant
+const EXT_DIR = process.env.KLONI_EXT_DIR || [path.join(ROOT, 'extension'), path.join(ROOT, '..', '..', 'EXTENSIONS', 'klonidesk-chrome')].find(d => fs.existsSync(path.join(d, 'manifest.json'))) || path.join(ROOT, '..', '..', 'EXTENSIONS', 'klonidesk-chrome'); // depot public : extension/ a la racine
+if (!fs.existsSync(path.join(EXT_DIR, 'manifest.json'))) { console.error('extension introuvable : ' + EXT_DIR + ' (KLONI_EXT_DIR=...)'); process.exit(2); }
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-data-'));
 fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ lockBypass: false, chromeEngine: 'kloni' }));
+// Depot temoin (mise a jour automatique du dossier, extAutoPull) : origine nue + clone A (extDir du serveur) + clone B qui pousse 0.0.2 (versions BASSES : jamais plus recentes que l'extension testee, sinon elle se rechargerait en plein test)
+const { execFileSync } = require('child_process');
+const GIT = path.join(DATA, 'git'); fs.mkdirSync(GIT);
+const g = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: 'pipe' }).toString();
+g(GIT, 'init', '-q', '--bare', 'o.git'); g(GIT, 'clone', '-q', 'o.git', 'A');
+for (const d of ['A']) { g(path.join(GIT, d), 'config', 'user.email', 't@t'); g(path.join(GIT, d), 'config', 'user.name', 't'); }
+fs.writeFileSync(path.join(GIT, 'A', 'manifest.json'), '{"version": "0.0.1"}'); g(path.join(GIT, 'A'), 'add', '.'); g(path.join(GIT, 'A'), 'commit', '-q', '-m', 'v1'); g(path.join(GIT, 'A'), 'push', '-q', 'origin', 'HEAD');
+g(GIT, 'clone', '-q', 'o.git', 'B'); g(path.join(GIT, 'B'), 'config', 'user.email', 't@t'); g(path.join(GIT, 'B'), 'config', 'user.name', 't');
+fs.writeFileSync(path.join(GIT, 'B', 'manifest.json'), '{"version": "0.0.2"}'); g(path.join(GIT, 'B'), 'commit', '-q', '-am', 'v9'); g(path.join(GIT, 'B'), 'push', '-q', 'origin', 'HEAD');
+fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ extDir: path.join(GIT, 'A') }));
 const PORT = 45000 + Math.floor(Math.random() * 900), CDP = 9400 + Math.floor(Math.random() * 400), WEBP = 46000 + Math.floor(Math.random() * 900);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let TOKEN = '', fails = 0, passes = 0;
@@ -31,6 +44,8 @@ const PAGE = `<!doctype html><html><head><title>Page de test Kloni</title></head
 </body></html>`;
 const web = http.createServer((req, res) => {
   if (req.url.startsWith('/api/data')) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":1}'); return; }
+  if (req.url === '/img-lente') { setTimeout(() => { try { res.writeHead(200, { 'Content-Type': 'image/gif' }); res.end(Buffer.from('R0lGODlhAQABAAAAACw=', 'base64')); } catch (e) { /* parti */ } }, 20000); return; }
+  if (req.url === '/lente') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page lente</title><p>deja lisible</p><img src="/img-lente">'); return; }
   if (req.url === '/b') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page B</title><p>B</p>'); return; }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(PAGE);
 });
@@ -55,7 +70,7 @@ async function rpc(sid, key, method, params) {
     srv = await startServer();
     prof = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-chr-'));
     ch = spawnChromium(['--headless=new', '--no-sandbox', '--disable-gpu', '--window-size=1280,900', '--remote-debugging-port=' + CDP, '--user-data-dir=' + prof,
-      '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + path.join(ROOT, 'extension'), 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN]);
+      '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + EXT_DIR, 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN]);
     console.log('1. Liaison automatique par la page KloniDesk');
     let st = null;
     for (let i = 0; i < 60; i++) { await sleep(500); st = await api('/api/ext/status').catch(() => null); if (st && st.browsers.some(b => b.connected)) break; }
@@ -87,6 +102,11 @@ async function rpc(sid, key, method, params) {
     check(Number.isInteger(tab) && ctx.tabGroupId != null, 'groupe d\'onglets de la session cree, onglet ' + tab);
     r = await call('navigate', { url: SITE, tabId: tab });
     check(!r.isError && /Page de test Kloni/.test(text(r)), 'navigate vers la page de test', text(r));
+    r = await call('read_network_requests', { tabId: tab });
+    check(new RegExp('GET 200 Document ' + SITE.replace(/[./]/g, '\\$&')).test(text(r)), 'reseau : le chargement de la page lui-meme est capture (1re visite)', text(r));
+    r = await call('_diag', { tabId: tab });
+    const dg = JSON.parse(text(r));
+    check(dg.v === JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8')).version && dg.focusEmu === true, '_diag : version ' + dg.v + ', focus emule', text(r));
     r = await call('tabs_context_mcp', {});
     check(JSON.parse(text(r)).availableTabs.length === 1, 'tabs_context_mcp relit le meme groupe (pas de 2e groupe)');
 
@@ -108,6 +128,11 @@ async function rpc(sid, key, method, params) {
     console.log('5. Agir : clics, clavier, formulaires');
     r = await call('computer', { action: 'left_click', coordinate: [380, 225], tabId: tab });
     check(!r.isError && (await js(tab, 'document.getElementById("n").textContent')) === '1', 'clic par coordonnees : compteur a 1', text(r));
+    for (const [m, want] of [['await', '2'], ['js', '3'], ['nofocus', '4']]) {
+      r = await call('computer', { action: 'left_click', coordinate: [380, 225], tabId: tab, _clickMode: m });
+      check((await js(tab, 'document.getElementById("n").textContent')) === want, 'clic methode ' + m + ' (' + (/\[\w+ (\d+) ms\]/.exec(text(r)) || [])[1] + ' ms)', text(r));
+    }
+    await js(tab, 'document.getElementById("n").textContent = "1"');
     r = await call('computer', { action: 'double_click', ref: refGo, tabId: tab });
     check((await js(tab, 'document.getElementById("n").textContent')) === '3', 'double-clic par ref : compteur a 3', await js(tab, 'document.getElementById("n").textContent'));
     await call('computer', { action: 'left_click', ref: refQ, tabId: tab });
@@ -195,6 +220,8 @@ async function rpc(sid, key, method, params) {
     await call('navigate', { url: SITE + 'b', tabId: tab });
     r = await call('navigate', { url: 'back', tabId: tab });
     check(new RegExp('Onglet ' + tab + ' : ' + SITE.replace(/[./]/g, '\\$&') + '\\n').test(text(r)), 'navigate back (retour a la page de test, pas /b)', text(r));
+    let t0n = Date.now(); r = await call('navigate', { url: SITE + 'lente', tabId: Number(t2) }); const dn = Date.now() - t0n;
+    check(dn < 13000 && /Titre : Page lente/.test(text(r)) && /encore en chargement/.test(text(r)), 'navigate : page lisible rendue en ' + Math.round(dn / 100) / 10 + ' s malgre une image a 20 s (avant : 20 s)', text(r));
     r = await call('navigate', { url: 'data:text/html,<title>Donnees</title><p>ok</p>', tabId: Number(t2) });
     check(/Titre : Donnees/.test(text(r)), 'navigate vers une adresse data: (refusee par tabs.update, passee par DevTools)', text(r));
     r = await call('tabs_close_mcp', { tabId: Number(t2) });
@@ -205,7 +232,18 @@ async function rpc(sid, key, method, params) {
     const r2 = await call('computer', { action: 'screenshot', tabId: tab });
     check(r2.isError && /interdit|inaccessible|Impossible/i.test(text(r2)), 'TEMOIN page interne de Chrome = refus clair', text(r2));
 
-    console.log('10. Canal de l\'extension');
+    console.log('10. Fermeture de session, mise a jour automatique');
+    const s2 = await api('/api/new', { engine: 'codex', title: 'Test fermeture' });
+    const key2 = crypto.createHmac('sha256', secret).update(s2.id).digest('hex').slice(0, 40);
+    const rs2 = await rpc(s2.id, key2, 'tools/call', { name: 'tabs_context_mcp', arguments: { createIfEmpty: true } });
+    const tab2 = JSON.parse(rs2.body.result.content[0].text).availableTabs[0].tabId;
+    const exists = async id => !/introuvable/.test(text(await call('javascript_tool', { action: 'javascript_exec', text: '1', tabId: id })));
+    check(await exists(tab2), 'session 2 : son onglet existe');
+    await api('/api/close', { id: s2.id }); await sleep(2500);
+    check(!(await exists(tab2)), 'session fermee dans KloniDesk => son onglet Chrome est ferme');
+    let pulled = false; for (let i = 0; i < 30 && !pulled; i++) { await sleep(1000); pulled = /0\.0\.2/.test(fs.readFileSync(path.join(GIT, 'A', 'manifest.json'), 'utf8')); }
+    check(pulled && /avance de 1 commit\(s\), version [\d.]* -> 0\.0\.2/.test(fs.readFileSync(path.join(DATA, 'kloni.log'), 'utf8')), 'dossier de l\'extension avance tout seul (fetch + avance rapide) : 0.0.1 -> 0.0.2');
+    console.log('11. Canal de l\'extension');
     const pr = await fetch('http://127.0.0.1:' + PORT + '/api/ext/poll', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kloni-Ext': 'ab'.repeat(32), Origin: 'chrome-extension://' + 'a'.repeat(32) }, body: '{}' });
     check(pr.status === 401, 'TEMOIN mauvaise cle d\'extension refusee (401)', pr.status);
     const pr2 = await fetch('http://127.0.0.1:' + PORT + '/api/ext/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });

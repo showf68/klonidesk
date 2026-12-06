@@ -2,7 +2,7 @@
 // ---------- Extension « KloniDesk Chrome » : notre Claude in Chrome (06/12/2026) ----------
 // Pourquoi (l’auteur, 06/12) : Claude in Chrome passe par le COMPTE claude.ai de l'extension officielle. Quand KloniDesk bascule de
 // compte (quota plein, 910 -> la boite), la session ne retrouve plus le navigateur ; et Codex / Google n'ont aucun navigateur.
-// Principe : l'extension (KloniDesk/extension) se relie a KloniDesk lui-meme (cle de navigateur, aucune notion de compte) et
+// Principe : l'extension (depot EXTENSIONS, dossier klonidesk-chrome : C:\dev\EXTENSIONS\klonidesk-chrome) se relie a KloniDesk lui-meme (cle de navigateur, aucune notion de compte) et
 // KloniDesk sert les MEMES outils que Claude in Chrome (memes noms, memes parametres) a toutes ses sessions, par un serveur MCP
 // HTTP maison : /mcp/<cle de session>. Claude (tout compte) : --mcp-config ; Codex : -c mcp_servers.chrome.url ; Google (agy) :
 // pont stdio tools/chrome-mcp.js.
@@ -72,13 +72,30 @@ function extPrompt(s) {
     'Pas besoin de choisir le navigateur ; list_connected_browsers / select_browser seulement si ' + USER_NAME + ' le demande. N utilise PAS les outils mcp__claude-in-chrome__* (ancienne extension).';
 }
 
-// Version de l'extension sur le disque de CE serveur (extension/manifest.json) : l'extension chargee « non empaquetee » se recharge
-// d'elle-meme quand une version plus recente existe (apres un git pull du PC), voir extension/sw.js
+// Dossier de l'extension : <dev>/EXTENSIONS/klonidesk-chrome (rangee avec les autres extensions de l'auteur, 06/12) ; CONFIG.extDir passe devant.
+function extDir() {
+  for (const d of [CONFIG.extDir, path.join(__dirname, 'extension'), path.join(__dirname, '..', '..', 'EXTENSIONS', 'klonidesk-chrome'), typeof DEV_ROOT === 'string' ? path.join(DEV_ROOT, 'EXTENSIONS', 'klonidesk-chrome') : '']) if (d && fs.existsSync(path.join(d, 'manifest.json'))) return d;
+  return '';
+}
+// Version de l'extension sur le disque de CE serveur : l'extension chargee « non empaquetee » se recharge d'elle-meme quand une version
+// plus recente existe (apres un git pull du PC), voir sw.js
 let extDiskV = { at: 0, v: '' };
 function extDiskVersion() {
   if (Date.now() - extDiskV.at < 60000) return extDiskV.v;
-  let v = ''; try { v = JSON.parse(fs.readFileSync(path.join(__dirname, 'extension', 'manifest.json'), 'utf8')).version || ''; } catch (e) { /* absente */ }
+  let v = ''; try { const d = extDir(); if (d) v = JSON.parse(fs.readFileSync(path.join(d, 'manifest.json'), 'utf8')).version || ''; } catch (e) { /* absente */ }
   extDiskV = { at: Date.now(), v }; return v;
+}
+
+// Version ANNONCEE a un navigateur. Une extension ne tente un rechargement qu'une fois par chaine annoncee (sw.js maybeReload) : si elle
+// l'a tente avant que le dossier de SON PC soit a jour (mesure 06/12 : PC-A a recharge a 21h26 sans le nouveau dossier, puis ne
+// retentait plus avant 6 h), elle restait en retard. Tant qu'elle est en retard ET qu'aucune session ne l'a utilisee depuis 10 min,
+// on annonce « <version>.<creneau de 15 min> » : une chaine neuve par creneau = un nouvel essai toutes les 15 min, jamais en plein travail.
+const verLt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
+function extAnnounce(l) {
+  const d = extDiskVersion(); if (!d) return '';
+  const v = l && l.info && l.info.v;
+  if (!v || !verLt(v, d) || Date.now() - (l.lastCmdAt || 0) < 10 * 60000) return d;
+  return d + '.' + Math.floor(Date.now() / (15 * 60000));
 }
 
 // ---------- canal de l'extension ----------
@@ -86,7 +103,7 @@ function extRespond(l) {
   const p = l.poller; if (!p) return;
   l.poller = null; clearTimeout(p.timer);
   const cmds = l.queue.splice(0, l.queue.length);
-  try { json(p.res, 200, { cmds, name: p.name, browserId: p.id, extVersion: extDiskVersion() }); } catch (e) { l.queue.unshift(...cmds); }
+  try { json(p.res, 200, { cmds, name: p.name, browserId: p.id, extVersion: extAnnounce(l) }); } catch (e) { l.queue.unshift(...cmds); }
 }
 function extDispatch(browserId, tool, input, s, ms) {
   return new Promise(resolve => {
@@ -99,6 +116,7 @@ function extDispatch(browserId, tool, input, s, ms) {
     extPending.set(id, { resolve, timer, browserId });
     const l = extLiveOf(browserId);
     l.queue.push({ id, tool, input, sid: s ? s.id : 'default', stitle: s ? String(s.title || s.id).slice(0, 60) : '' });
+    if (tool !== 'close_group') l.lastCmdAt = Date.now();
     extRespond(l);
   });
 }
@@ -123,6 +141,9 @@ async function extRoute(req, res, u) {
     ua: String(inf.ua || '').slice(0, 160), idle: String(inf.idle || '').slice(0, 10), active: Math.min(Date.now(), Number(inf.active) || 0), paused: !!inf.paused };
   const first = !extConnected(b.id);
   l.seenAt = Date.now();
+  // ancienne liaison du MEME PC, muette depuis plus de 6 h alors que celle-ci parle : installation remplacee (memoire effacee), elle ne
+  // reviendra jamais ; un autre profil Chrome ferme du meme PC se relierait seul a sa prochaine ouverture de KloniDesk.
+  if (first && b.pc) { const B0 = extLoad().browsers; let gone = 0; for (const [oid, ob] of Object.entries(B0)) if (oid !== b.id && String(ob.pc || '').toUpperCase() === String(b.pc).toUpperCase() && !extConnected(oid) && Date.now() - (ob.lastSeen || ob.paired || 0) > 6 * 3600000) { delete B0[oid]; extLive.delete(oid); gone++; log('chrome ancienne liaison retiree', oid, b.pc); } if (gone) extSave(); }
   const B = extLoad().browsers[b.id];
   if (B && (Date.now() - (B.lastSeen || 0) > 600000 || (l.info.pc && B.pc !== l.info.pc))) { B.lastSeen = Date.now(); if (l.info.pc) B.pc = l.info.pc; extSave(); }
   const name = extName({ pc: (l.info.pc || b.pc || '').toUpperCase(), os: l.info.os });
@@ -147,6 +168,9 @@ async function extPageRoute(req, res, u) {
     let id = /^[0-9a-f]{12}$/.test(String(body.browserId || '')) && B[body.browserId] ? body.browserId : crypto.randomBytes(6).toString('hex');
     const key = crypto.randomBytes(32).toString('hex');
     B[id] = Object.assign(B[id] || { created: Date.now() }, { keyHash: sha256(key), pc: pc || (B[id] && B[id].pc) || '', paired: Date.now() });
+    // meme PC, plus joignable : ancienne installation (extension rechargee = memoire effacee = nouvelle liaison). Un autre profil
+    // Chrome ferme du meme PC partirait aussi : il se relie seul a sa prochaine ouverture de KloniDesk.
+    if (pc) for (const [oid, ob] of Object.entries(B)) if (oid !== id && String(ob.pc || '').toUpperCase() === pc && !extConnected(oid)) { delete B[oid]; extLive.delete(oid); log('chrome ancienne liaison retiree', oid, pc); }
     // au plus 20 navigateurs : les plus anciens jamais revus partent
     const ids = Object.keys(B).sort((a, b) => (B[b].lastSeen || B[b].paired || 0) - (B[a].lastSeen || B[a].paired || 0));
     for (const old of ids.slice(20)) delete B[old];
@@ -214,7 +238,7 @@ const EXT_TOOLS = [
   { name: 'file_upload', description: 'Put one or more files into a file input (or drop zone) of the page, by ref from read_page / find. Do not click file inputs (a native dialog would open). Paths are files of the machine where this session runs; 10 MB in total max.', inputSchema: { type: 'object', properties: { paths: { type: 'array', items: { type: 'string' } }, ref: { type: 'string' }, tabId: TAB }, required: ['paths', 'ref', 'tabId'] } },
   { name: 'upload_image', description: 'Upload a screenshot taken with computer (its imageId, given with the screenshot, valid 10 minutes) to a file input (ref) or a drag & drop target (coordinate).', inputSchema: { type: 'object', properties: { imageId: { type: 'string' }, ref: { type: 'string' }, coordinate: { type: 'array', items: { type: 'number' } }, filename: { type: 'string', description: 'Default "image.jpg".' }, tabId: TAB }, required: ['imageId', 'tabId'] } },
   { name: 'gif_creator', description: 'Record browser actions as an animated GIF: start_recording (then take a screenshot), stop_recording (take a screenshot just before), export (writes the GIF on the KloniDesk machine and returns its path; download: true also saves it in Chrome downloads), clear.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['start_recording', 'stop_recording', 'export', 'clear'] }, tabId: TAB, download: { type: 'boolean' }, filename: { type: 'string' }, options: { type: 'object', properties: { quality: { type: 'number' } } } }, required: ['action', 'tabId'] } },
-  { name: 'list_connected_browsers', description: 'List the Chrome browsers linked to KloniDesk (one per PC), whether they are reachable now, and which one this session uses (inUse). Not needed before using the browser: the right Chrome is chosen automatprojety.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'list_connected_browsers', description: 'List the Chrome browsers linked to KloniDesk (one per PC), whether they are reachable now, and which one this session uses (inUse). Not needed before using the browser: the right Chrome is chosen automatically.', inputSchema: { type: 'object', properties: {} } },
   { name: 'select_browser', description: 'Use a specific Chrome (deviceId from list_connected_browsers) for the rest of this session.', inputSchema: { type: 'object', properties: { deviceId: { type: 'string' } }, required: ['deviceId'] } },
   { name: 'switch_browser', description: 'Ask in every connected Chrome (a notification with a button) which one to use, and wait up to 2 minutes for the user to click "Utiliser ce Chrome".', inputSchema: { type: 'object', properties: {} } },
   { name: 'browser_batch', description: 'Execute several browser tool calls in ONE round trip, sequentially, stopping at the first error. Each item is {name, input} exactly as for the standalone tool (explicit tabId required). Screenshots are returned interleaved.', inputSchema: { type: 'object', properties: { actions: { type: 'array', minItems: 1, items: { type: 'object', properties: { name: { type: 'string' }, input: { type: 'object' } }, required: ['name', 'input'] } } }, required: ['actions'] } },
@@ -268,7 +292,7 @@ async function extGifExport(s, inp, v) {
 // Un appel d'outil d'une session
 async function extCall(s, name, inp) {
   inp = inp && typeof inp === 'object' ? inp : {};
-  if (!EXT_TOOL_NAMES.has(name)) return bad('Outil inconnu : ' + name);
+  if (!EXT_TOOL_NAMES.has(name) && name !== '_diag') return bad('Outil inconnu : ' + name); // _diag : diagnostic interne (pas dans tools/list)
   if (name === 'browser_batch') {
     const acts = Array.isArray(inp.actions) ? inp.actions : [];
     if (!acts.length) return bad('actions vide');
@@ -333,6 +357,7 @@ async function extCall(s, name, inp) {
     if (!inp.ref && !(Array.isArray(inp.coordinate) && inp.coordinate.length === 2)) return bad('ref OU coordinate');
     tool = 'set_files'; input = { tabId: inp.tabId, ref: inp.ref, coordinate: inp.coordinate, files: [{ name: String(inp.filename || 'image.jpg'), mime: 'image/jpeg', b64: sh.data }] }; ms = 60000;
   } else if (name === 'computer' && inp.action === 'wait') ms = (Math.min(10, Number(inp.duration) || 1) + 20) * 1000;
+  (s.extUsed || (s.extUsed = new Set())).add(v.id); // pour fermer ses onglets quand la session se ferme (extSessionClosed)
   const r = await extDispatch(v.id, tool, input, s, ms);
   if (r.error) return bad(r.error);
   const content = Array.isArray(r.content) ? r.content : [{ type: 'text', text: 'ok' }];
@@ -400,6 +425,36 @@ async function extMcpRoute(req, res, u) {
   json(res, 200, r);
   return true;
 }
+
+// ---------- session fermee : ses onglets aussi (06/12, « ameliore-le a mort ») ----------
+function extSessionClosed(s) {
+  if (!s || !s.extUsed) return;
+  for (const id of s.extUsed) if (extConnected(id)) extDispatch(id, 'close_group', {}, s, 15000).then(r => { if (r && r.error) log('chrome fermeture groupe', s.id, r.error); });
+}
+
+// ---------- dossier de l'extension a jour tout seul (06/12) ----------
+// L'extension « non empaquetee » relit SES fichiers quand KloniDesk annonce une version plus recente (sw.js maybeReload). Sur chaque
+// machine, KloniDesk avance donc le depot EXTENSIONS (fetch + avance rapide SEULEMENT : jamais de fusion, jamais d'ecrasement d'un
+// fichier modifie ici) toutes les 15 min. Plus de « pull » a la main pour l'extension. Coupe : SETTINGS.extAutoPull === false.
+let extPullBusy = false;
+function extAutoPull() {
+  const d = extDir(); if (!d || extPullBusy || SETTINGS.extAutoPull === false) return;
+  extPullBusy = true;
+  const { execFile } = require('child_process');
+  const git = (args, cb) => execFile('git', ['-C', d].concat(args), { timeout: 60000, windowsHide: true }, (e, out, err) => cb(e, String(out || '').trim(), String(err || '').trim()));
+  const before = extDiskV.v || '';
+  git(['fetch', '-q', 'origin'], e1 => {
+    if (e1) { extPullBusy = false; return; } // hors ligne, depot sans origin : rien
+    git(['rev-list', '--count', 'HEAD..@{u}'], (e2, n) => {
+      if (e2 || !(Number(n) > 0)) { extPullBusy = false; return; }
+      git(['merge', '-q', '--ff-only', '@{u}'], (e3, o3, er3) => {
+        extPullBusy = false; extDiskV.at = 0; // version relue au prochain poll
+        log('extension : depot EXTENSIONS', e3 ? 'avance rapide refusee (' + er3.slice(0, 160) + ')' : 'avance de ' + n + ' commit(s), version ' + before + ' -> ' + extDiskVersion());
+      });
+    });
+  });
+}
+setTimeout(extAutoPull, 20000).unref(); setInterval(extAutoPull, 15 * 60000).unref();
 
 // ---------- branchement des moteurs ----------
 // Claude : arguments a ajouter (config MCP en ligne) ; Codex : surcharges -c ; agy : entree dans mcp_config.json du compte + variable

@@ -138,6 +138,7 @@ function stopIdle(s) {
 }
 
 function closeSession(s) {
+  if (typeof extSessionClosed === 'function') { try { extSessionClosed(s); } catch (e) { /* jamais bloquant */ } } // ses onglets Chrome partent aussi (47-extension-chrome.js)
   if (s.proc) { try { s.proc.stdin.end(); } catch (e) { /* deja ferme */ } const p = s.proc; setTimeout(() => killTree(p), 3000); }
   for (const r of s.clients) { try { r.end(); } catch (e) { /* parti */ } }
   sessions.delete(s.id);

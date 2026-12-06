@@ -6,12 +6,15 @@ Chrome de l'utilisateur. Memes outils que Claude in Chrome (memes noms, memes pa
 
 ## Installer (une fois par Chrome)
 1. `chrome://extensions` -> activer **Mode developpeur** (en haut a droite).
-2. **Charger l'extension non empaquetee** -> choisir le dossier `C:\dev\SOFTWARES\KloniDesk\extension`.
+2. **Charger l'extension non empaquetee** -> choisir le dossier `C:\dev\EXTENSIONS\klonidesk-chrome` (depot EXTENSIONS : `git pull` d'abord).
 3. Ouvrir KloniDesk (desk.example.com ou KloniDesk du PC) dans ce Chrome : la liaison se fait toute seule (aucune saisie).
 
 Identifiant fixe de l'extension : `dfllllblmaaialjfpidgemjfajjmihdo` (cle publique dans `manifest.json`).
 Mise a jour : quand le serveur KloniDesk a une version plus recente sur son disque, l'extension se recharge d'elle-meme
-(une fois le dossier de ce PC a jour par `git pull`).
+(une fois le dossier de ce PC a jour par `git pull` du depot EXTENSIONS).
+Cote serveur : `SOFTWARES/KloniDesk/src/47-extension-chrome.js` (il lit la version dans `<dev>/EXTENSIONS/klonidesk-chrome`).
+
+Remplace, pour KloniDesk, l'essai `../pilote/` (relais Native Messaging Windows : local au PC seulement, outils `pilote_*`).
 
 ## Comment ca marche
 - `sw.js` : liaison a chaque KloniDesk par requetes en attente (`POST /api/ext/poll`, resultats par `/api/ext/reply`), avec le
@@ -24,5 +27,5 @@ Mise a jour : quand le serveur KloniDesk a une version plus recente sur son disq
   derniere action. Cliquer « Annuler » coupe seulement l'onglet en cours (il se rebranche a la prochaine action).
 
 ## Tester
-- `node test/extension-chrome.js` : gratuit, 51 controles (chaque outil + effet verifie dans la page + temoins d'echec).
+- (depuis `SOFTWARES/KloniDesk`) `node test/extension-chrome.js` : gratuit, 51 controles (chaque outil + effet verifie dans la page + temoins d'echec).
 - `node test/extension-moteurs.js` : petit cout (~0,01 $), Claude + Codex + Google lances par KloniDesk lisent une page.

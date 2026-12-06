@@ -166,7 +166,7 @@ function restoreOpen() {
   for (const x of list) {
     try {
       const s = createSession(Object.assign({}, x, { fork: !!x.fork }));
-      s.renamed = !!x.renamed; s.rcOff = !!x.rcOff; s.rcOn = x.rcOn === true; s.effort = EFFORTS.includes(x.effort) || x.effort === 'auto' || x.effort === 'ultra' ? x.effort : ''; s.later = !!x.later; if (x.reviewNote) { s.reviewNote = String(x.reviewNote).slice(0, 300); s.reviewAt = x.reviewAt || 0; } // 29/11 : avis du relecteur garde a travers une relance s.laterAt = x.laterAt || 0; s.napped = !!x.napped;
+      s.renamed = !!x.renamed; s.rcOff = !!x.rcOff; s.rcOn = x.rcOn === true; s.effort = EFFORTS.includes(x.effort) || x.effort === 'auto' || x.effort === 'ultra' ? x.effort : ''; s.later = !!x.later; s.laterAt = x.laterAt || 0; s.napped = !!x.napped; if (x.reviewNote) { s.reviewNote = String(x.reviewNote).slice(0, 300); s.reviewAt = x.reviewAt || 0; } // 29/11 : avis du relecteur garde a travers une relance ; 06/12 : laterAt et napped etaient tombes DANS ce commentaire le 29/11 => sessions au repos reveillees a chaque relance (test/pause-auto.js)
       if (x.forceAccount) s.forceAccount = x.forceAccount;
       if (Array.isArray(x.tasks) && x.tasks.length && x.relay) s.tasks = new Map(x.tasks); // agents de fond : le relais a garde Claude (et eux) vivant
       if (Array.isArray(x.queue) && x.queue.length) s.queue = x.queue; // messages en attente : gardes a travers une relance (18/11)

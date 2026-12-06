@@ -87,7 +87,7 @@ async function loop(srv) {
       wait = 1000;
       await setState(srv.url, { ok: true, err: '', name: r.json.name || '', browserId: r.json.browserId || '' });
       for (const c of r.json.cmds || []) execute(srv, c); // en parallele : chaque session a son onglet
-      if (r.json.extVersion && newer(r.json.extVersion, VERSION) && !(r.json.cmds || []).length) await maybeReload(r.json.extVersion);
+      if (r.json.extVersion && newer(r.json.extVersion, VERSION) && !(r.json.cmds || []).length) await maybeReload(r.json.extVersion, /^http:\/\/(127\.0\.0\.1|localhost):/.test(srv.url));
       continue;
     }
     const err = r.unknown ? 'cle refusee : rouvre KloniDesk dans ce Chrome pour relier a nouveau' : r.cf ? 'connexion Cloudflare a refaire : ouvre ' + srv.url + ' une fois' : r.http ? 'erreur HTTP ' + r.http : 'injoignable (' + r.net + ')';
@@ -100,11 +100,12 @@ async function loop(srv) {
 }
 
 // Mise a jour : KloniDesk a une version plus recente de l'extension sur son disque => on se recharge (une extension « non
-// empaquetee » relit alors ses fichiers ; si le dossier de CE PC n'est pas encore a jour, rien ne change : 1 essai par version et par 6 h)
+// empaquetee » relit alors ses fichiers). Le KloniDesk de CE PC (127.0.0.1) lit le MEME dossier que Chrome : on le croit (essai toutes
+// les 10 min) ; celui de serveur peut etre en avance sur le dossier du PC (pas encore tire) : 1 essai par version et par heure.
 const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
-async function maybeReload(v) {
+async function maybeReload(v, local) {
   const { reloadTry = {} } = await chrome.storage.local.get('reloadTry');
-  if (Date.now() - (reloadTry[v] || 0) < 6 * 3600000) return;
+  if (Date.now() - (reloadTry[v] || 0) < (local ? 10 * 60000 : 3600000)) return;
   reloadTry[v] = Date.now(); await chrome.storage.local.set({ reloadTry });
   if (chrome.runtime.getManifest().update_url) return; // version du Store : Chrome la met a jour lui-meme
   chrome.runtime.reload();

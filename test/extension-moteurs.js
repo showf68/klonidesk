@@ -9,6 +9,9 @@ const { spawnChromium } = require('./fixtures/chromium.js');
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..');
+// l'extension vit dans le depot EXTENSIONS (dossier klonidesk-chrome), a cote de SOFTWARES ; KLONI_EXT_DIR passe devant
+const EXT_DIR = process.env.KLONI_EXT_DIR || [path.join(ROOT, 'extension'), path.join(ROOT, '..', '..', 'EXTENSIONS', 'klonidesk-chrome')].find(d => fs.existsSync(path.join(d, 'manifest.json'))) || path.join(ROOT, '..', '..', 'EXTENSIONS', 'klonidesk-chrome'); // depot public : extension/ a la racine
+if (!fs.existsSync(path.join(EXT_DIR, 'manifest.json'))) { console.error('extension introuvable : ' + EXT_DIR + ' (KLONI_EXT_DIR=...)'); process.exit(2); }
 const REAL = process.env.KLONIDESK_DATA_REAL || (process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA || '', 'KloniDesk') : path.join(os.homedir(), '.local', 'share', 'klonidesk'));
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-data-'));
 fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ lockBypass: true, chromeEngine: 'kloni', recap: false }));
@@ -44,7 +47,7 @@ const api = async (p, b) => (await fetch('http://127.0.0.1:' + PORT + p, { metho
     srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--port=' + PORT], { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1', KLONIDESK_LOGIN_GATE: 'off' }), stdio: 'ignore' });
     for (let i = 0; i < 80 && !TOKEN; i++) { await sleep(250); try { const st = JSON.parse(fs.readFileSync(path.join(DATA, 'server.json'), 'utf8')); if (st.pid === srv.pid) TOKEN = st.token; } catch (e) { /* pas encore */ } }
     prof = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-chr-'));
-    ch = spawnChromium(['--headless=new', '--no-sandbox', '--disable-gpu', '--user-data-dir=' + prof, '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + path.join(ROOT, 'extension'), 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN]);
+    ch = spawnChromium(['--headless=new', '--no-sandbox', '--disable-gpu', '--user-data-dir=' + prof, '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + EXT_DIR, 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN]);
     let ok = false; for (let i = 0; i < 90 && !ok; i++) { await sleep(1000); const st = await api('/api/ext/status').catch(() => null); ok = !!(st && st.browsers.some(b => b.connected)); }
     check(ok, 'extension reliee');
     const prompt = 'Test automatique. Avec les outils navigateur mcp__chrome__ (serveur MCP « chrome ») : tabs_context_mcp avec createIfEmpty true, puis navigate vers http://127.0.0.1:' + WEBP + '/ dans cet onglet, puis get_page_text, puis tabs_close_mcp. Reponds UNIQUEMENT le mot secret affiche sur la page.';

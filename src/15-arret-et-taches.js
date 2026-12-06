@@ -100,7 +100,8 @@ setInterval(() => {
 function pcAutoUpdate() {
   if (!IS_WIN || CONFIG.autoUpdate === false || pcAutoUpdate.busy) return;
   pcAutoUpdate.busy = true;
-  const repo = path.join(__dirname, '..'), git = (args) => new Promise(ok => require('child_process').execFile('git', ['-C', repo].concat(args), { windowsHide: true, timeout: 60000 }, (e, out) => ok(e ? null : String(out).trim())));
+  // 06/12 : git lance DEPUIS le dossier de kloni.js (chemins relatifs a lui) : marche dans SOFTWARES/KloniDesk comme a la racine du depot public.
+  const repo = __dirname, git = (args) => new Promise(ok => require('child_process').execFile('git', ['-C', repo].concat(args), { windowsHide: true, timeout: 60000 }, (e, out) => ok(e ? null : String(out).trim())));
   (async () => {
     try {
       if (await git(['rev-parse', '--abbrev-ref', 'HEAD']) !== 'main') return;
@@ -108,9 +109,9 @@ function pcAutoUpdate() {
       const oldH = await git(['rev-parse', 'HEAD']), newH = await git(['rev-parse', 'origin/main']);
       if (!oldH || !newH || oldH === newH) return;
       if ((await git(['merge', '-q', '--ff-only', 'origin/main'])) === null) { log('maj auto', 'avance rapide impossible (changement local) : rien touche'); return; }
-      const chg = (await git(['diff', '--name-only', oldH, newH, '--', 'KloniDesk/'])) || '';
+      const chg = (await git(['diff', '--name-only', oldH, newH, '--', 'kloni.js', 'src', 'tools'])) || '';
       log('maj auto', oldH.slice(0, 7), '->', newH.slice(0, 7));
-      if (/^KloniDesk\/(kloni\.js|src\/|tools\/)/m.test(chg)) spawn(process.execPath, [path.join(__dirname, 'tools', 'restart-when-idle.js')], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      if (chg) spawn(process.execPath, [path.join(__dirname, 'tools', 'restart-when-idle.js')], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } catch (e) { log('maj auto', e.message); } finally { pcAutoUpdate.busy = false; }
   })();
 }
@@ -155,7 +156,9 @@ function napIdle() {
   for (const s of sessions.values()) {
     if (!s.proc || s.later || s.napped || s.status === 'working' || s.status === 'waiting' || s.status === 'starting') continue;
     if (typeof bgBusy === 'function' && bgBusy(s)) continue;
-    if (s.rc && (s.rc.state === 'ready' || s.rc.state === 'connected')) continue;
+    // 06/12 soir : seulement si Remote Control est VOULU (bouton RC, ou rcDefault). Les processus lances avant le passage a « RC eteint
+    // par defaut » gardaient leur RC automatique : la pause ne les touchait jamais (serveur : 0 pause en 25 min, 18 processus vivants).
+    if (s.rc && (s.rc.state === 'ready' || s.rc.state === 'connected') && rcWanted(s)) continue;
     if (pins.has(s.claudeSession || s.id)) continue;
     if (Date.now() - (s.updated || 0) < min * 60000) continue;
     s.napped = true; log('pause auto ' + s.id + ' (' + Math.round((Date.now() - s.updated) / 60000) + ' min sans activite)');

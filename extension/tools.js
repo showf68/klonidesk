@@ -34,7 +34,7 @@ function pushCapped(arr, x, n) { arr.push(x); if (arr.length > n) arr.splice(0, 
 
 chrome.debugger.onEvent.addListener((src, method, p) => {
   const st = dbg.get(src.tabId); if (!st) return;
-  if (method === 'Runtime.consoleAPprojeted') {
+  if (method === 'Runtime.consoleAPICalled') {
     const top = p.stackTrace && p.stackTrace.callFrames && p.stackTrace.callFrames[0];
     pushCapped(st.console, { type: p.type, text: (p.args || []).map(argText).join(' '), at: Date.now(), src: top ? top.url + ':' + (top.lineNumber + 1) : '', origin: st.origin }, 2000);
   } else if (method === 'Runtime.exceptionThrown') {
@@ -76,6 +76,10 @@ async function attach(tabId) {
   const st = { console: [], net: new Map(), origin: originOf(t.url), lastUse: Date.now() };
   dbg.set(tabId, st);
   for (const m of ['Page.enable', 'Runtime.enable', 'Log.enable', 'Network.enable']) { try { await chrome.debugger.sendCommand({ tabId }, m); } catch (e) { /* page speciale */ } }
+  // Mesure 06/12 (PC-A, Windows) : fenetre de la session RECOUVERTE par celle de l'utilisateur => chaque clic de souris attendait ~5 s
+  // (touches et saisie : 50-110 ms). La page croit etre au premier plan avec le focus emule ; et les clics n'attendent plus l'accuse
+  // au-dela de MOUSE_ACK_MS (voir mouse()).
+  try { await chrome.debugger.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: true }); st.focusEmu = true; } catch (e) { /* ancien Chrome */ }
   return st;
 }
 async function cdp(tabId, method, params, timeoutMs) {
@@ -110,6 +114,7 @@ async function createGroup(sid, stitle) {
   await chrome.tabGroups.update(groupId, { title: groupTitle(stitle), color: 'orange', collapsed: false });
   const g = { groupId, windowId: win.id, fresh: tabId };
   await saveGroup(sid, g);
+  try { await attach(tabId); } catch (e) { /* rien */ }
   return g;
 }
 async function groupTabs(g) { return (await chrome.tabs.query({ groupId: g.groupId })).sort((a, b) => a.index - b.index); }
@@ -129,6 +134,8 @@ async function openDataUrl(tabId, url) {
   const r = await cdp(tabId, 'Runtime.evaluate', { expression: 'document.open();document.write(' + JSON.stringify(html) + ');document.close();true', awaitPromise: false, returnByValue: true }, 15000);
   if (r && r.exceptionDetails) fail('Contenu data: : ' + ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text));
 }
+// Attente du chargement : « complete », OU au-dela de 8 s une page deja LISIBLE (DOM pret : readyState interactive) — mesure 06/12,
+// une navigation reelle a pris 18,6 s a attendre la fin de toutes les images/publicites d'une page deja utilisable.
 async function waitLoad(tabId, ms) {
   const t0 = Date.now();
   await sleep(250);
@@ -136,6 +143,10 @@ async function waitLoad(tabId, ms) {
     const t = await chrome.tabs.get(tabId).catch(() => null);
     if (!t) return null;
     if (t.status === 'complete') return t;
+    if (Date.now() - t0 > 8000) {
+      let rs = ''; try { const r = await chrome.scripting.executeScript({ target: { tabId }, func: () => document.readyState }); rs = r[0] && r[0].result; } catch (e) { /* pas encore de document */ }
+      if (rs === 'interactive' || rs === 'complete') return t;
+    }
     await sleep(200);
   }
   return chrome.tabs.get(tabId).catch(() => null);
@@ -193,17 +204,31 @@ async function capture(tabId, region, scale) {
 }
 
 // ---------- souris / clavier ----------
-async function mouse(tabId, type, x, y, extra) { await cdp(tabId, 'Input.dispatchMouseEvent', Object.assign({ type, x, y, button: 'none', pointerType: 'mouse' }, extra || {}), 10000); }
+const MOUSE_ACK_MS = 600;
+// Evenement souris. Mode 'await' = attendre l'accuse de Chrome (ancien comportement) ; sinon on attend au plus MOUSE_ACK_MS :
+// l'evenement est deja parti, seul l'accuse traine quand la fenetre est recouverte (Windows). Duree reelle de l'accuse notee (diagnostic).
+async function mouse(tabId, type, x, y, extra, mode) {
+  await attach(tabId);
+  const t0 = Date.now();
+  const p = chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', Object.assign({ type, x, y, button: 'none', pointerType: 'mouse' }, extra || {}));
+  const st = dbg.get(tabId);
+  p.then(() => { if (st) { st.lastAck = Date.now() - t0; st.acks = (st.acks || []).concat(st.lastAck).slice(-20); } }, () => {});
+  if (mode === 'await') { await p; return; }
+  let to, err = null;
+  await Promise.race([p.catch(e => { err = e; }), new Promise(r => { to = setTimeout(r, MOUSE_ACK_MS); })]);
+  clearTimeout(to);
+  if (err) throw new ToolError('Souris : ' + err.message);
+}
 async function pointFor(tabId, inp, what) {
   if (inp.ref) { const p = await agent(tabId, 'point', { ref: inp.ref }); return [p.x, p.y, p]; }
   if (Array.isArray(inp.coordinate) && inp.coordinate.length === 2) return [Number(inp.coordinate[0]), Number(inp.coordinate[1])];
   fail((what || 'Cette action') + ' demande coordinate [x, y] ou ref.');
 }
-async function click(tabId, x, y, button, count, mods) {
-  await mouse(tabId, 'mouseMoved', x, y, { modifiers: mods });
+async function click(tabId, x, y, button, count, mods, mode) {
+  await mouse(tabId, 'mouseMoved', x, y, { modifiers: mods }, mode);
   for (let i = 1; i <= count; i++) {
-    await mouse(tabId, 'mousePressed', x, y, { button, clickCount: i, buttons: button === 'right' ? 2 : 1, modifiers: mods });
-    await mouse(tabId, 'mouseReleased', x, y, { button, clickCount: i, buttons: 0, modifiers: mods });
+    await mouse(tabId, 'mousePressed', x, y, { button, clickCount: i, buttons: button === 'right' ? 2 : 1, modifiers: mods }, mode);
+    await mouse(tabId, 'mouseReleased', x, y, { button, clickCount: i, buttons: 0, modifiers: mods }, mode);
   }
 }
 async function key(tabId, combo) {
@@ -229,9 +254,14 @@ async function computer(inp, ctx) {
     }
     case 'left_click': case 'right_click': case 'double_click': case 'triple_click': {
       const [x, y] = await pointFor(tabId, inp, a);
-      await click(tabId, x, y, a === 'right_click' ? 'right' : 'left', a === 'double_click' ? 2 : a === 'triple_click' ? 3 : 1, mods);
+      const t0 = Date.now(), mode = inp._clickMode || 'race';
+      if (mode === 'nofocus') { try { await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false }); } catch (e) { /* rien */ } }
+      if (mode === 'js') await agent(tabId, 'jsClick', { x, y, count: a === 'double_click' ? 2 : a === 'triple_click' ? 3 : 1, button: a === 'right_click' ? 2 : 0 });
+      else await click(tabId, x, y, a === 'right_click' ? 'right' : 'left', a === 'double_click' ? 2 : a === 'triple_click' ? 3 : 1, mods, mode === 'nofocus' ? 'race' : mode);
+      if (mode === 'nofocus') { try { await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true }); } catch (e) { /* rien */ } }
+      ctx.ms = Date.now() - t0;
       ctx.frame = { kind: 'click', x, y, label: a.replace('_', ' ') };
-      return { content: [txt((a === 'left_click' ? 'Clic' : a === 'right_click' ? 'Clic droit' : a === 'double_click' ? 'Double-clic' : 'Triple-clic') + ' en (' + Math.round(x) + ', ' + Math.round(y) + ')' + (inp.ref ? ' sur ' + inp.ref : ''))] };
+      return { content: [txt((a === 'left_click' ? 'Clic' : a === 'right_click' ? 'Clic droit' : a === 'double_click' ? 'Double-clic' : 'Triple-clic') + ' en (' + Math.round(x) + ', ' + Math.round(y) + ')' + (inp.ref ? ' sur ' + inp.ref : '') + (inp._clickMode ? ' [' + inp._clickMode + ' ' + ctx.ms + ' ms]' : ''))] };
     }
     case 'hover': {
       const [x, y] = await pointFor(tabId, inp, 'hover');
@@ -330,6 +360,7 @@ export async function runTool(cmd) {
       if (!g) { g = await createGroup(sid, cmd.stitle); const t = await chrome.tabs.get(g.fresh); return { content: [txt('Nouvel onglet ' + t.id + ' (groupe neuf de la session).\n' + tabsJson(g, await groupTabs(g)))] }; }
       const t = await chrome.tabs.create({ windowId: g.windowId, url: 'about:blank', active: true });
       await chrome.tabs.group({ tabIds: [t.id], groupId: g.groupId });
+      try { await attach(t.id); } catch (e) { /* rien */ }
       return { content: [txt('Nouvel onglet ' + t.id + '.\n' + tabsJson(g, await groupTabs(g)))] };
     }
     case 'tabs_close_mcp': {
@@ -356,7 +387,7 @@ export async function runTool(cmd) {
         // data: : Chrome refuse qu'une extension y envoie un onglet, par tabs.update (l'onglet reste sur about:blank) comme par le
         // protocole DevTools (net::ERR_ABORTED), mesure 06/12. => page vierge, puis on y ECRIT le contenu (scripts compris).
         if (/^data:/i.test(url)) await openDataUrl(tabId, url);
-        else await chrome.tabs.update(tabId, { url });
+        else { try { await attach(tabId); } catch (e) { /* page interne : pas de journal */ } await chrome.tabs.update(tabId, { url }); }
       }
       const t = await waitLoad(tabId, 30000);
       ctx.frame = { kind: 'nav', label: 'aller a ' + (t ? t.url : url).slice(0, 60) };
@@ -397,6 +428,19 @@ export async function runTool(cmd) {
     case 'download': { // gif_creator export : GIF fabrique par KloniDesk, enregistre dans les Telechargements de ce PC
       const id = await chrome.downloads.download({ url: 'data:' + (inp.mime || 'application/octet-stream') + ';base64,' + inp.b64, filename: String(inp.filename || 'klonidesk.gif').replace(/[\\/:*?"<>|]/g, '_'), saveAs: false });
       return { content: [txt('Telechargement lance (id ' + id + ') : ' + inp.filename)] };
+    }
+    case 'close_group': { // session fermee dans KloniDesk : ses onglets (et sa fenetre, si elle n'a plus rien) partent
+      const g = await groupOf(sid); if (!g) return { content: [txt('aucun groupe')] };
+      const tabs = await groupTabs(g); for (const t of tabs) dbg.delete(t.id);
+      if (tabs.length) await chrome.tabs.remove(tabs.map(t => t.id));
+      await saveGroup(sid, null);
+      return { content: [txt(tabs.length + ' onglet(s) ferme(s)')] };
+    }
+    case '_diag': { // diagnostic (pas un outil des modeles) : etat de l'onglet, de sa fenetre, accuses de souris
+      const t = await tabOf(inp.tabId); const w = await chrome.windows.get(t.windowId); const st = dbg.get(t.id) || {};
+      let vis = null; try { const r = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: () => [document.visibilityState, document.hasFocus()] }); vis = r[0].result; } catch (e) { vis = String(e.message); }
+      const lf = await chrome.windows.getLastFocused().catch(() => null);
+      return { content: [txt(JSON.stringify({ v: chrome.runtime.getManifest().version, url: t.url, active: t.active, win: { state: w.state, focused: w.focused, top: w.top, left: w.left, width: w.width, height: w.height }, lastFocusedWin: lf && lf.id === w.id ? 'celle-ci' : 'une autre', vis, focusEmu: !!st.focusEmu, lastAck: st.lastAck, acks: st.acks || [] }))] };
     }
     case 'shot_after': { // image d'enregistrement GIF apres une action
       const c = await capture(inp.tabId, null, 0.6);
