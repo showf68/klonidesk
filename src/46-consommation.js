@@ -63,7 +63,7 @@ const CLOK_FILE = path.join(DATA_DIR, 'clok-usage.json');
 let clokWarned = false;
 function clokRefresh() {
   if (IS_WIN) return;
-  require('child_process').execFile('php', [path.join(__dirname, 'tools', 'clok-usage.php')], { encoding: 'utf8', timeout: 25000, maxBuffer: 4 * 1048576 }, (e, out) => {
+  require('child_process').execFile('php', [appTool('clok-usage.php')], { encoding: 'utf8', timeout: 25000, maxBuffer: 4 * 1048576 }, (e, out) => {
     let j = null; try { j = JSON.parse(out); } catch (x) { /* sortie illisible */ }
     if (!j || !j.ok) { if (!clokWarned) { clokWarned = true; log('conso : usage de CLOK illisible', (j && j.error) || (e && e.message) || '?'); } return; }
     clokWarned = false;
@@ -81,7 +81,7 @@ function consoLoad() {
     try { const d = JSON.parse(l), p = d.p || 'claude'; led.push({ at: Date.parse(d.at), p, acc: d.acc || '', fam: d.fam != null ? d.fam : consoFam(p, d.m), sid: d.sid, est: !!d.est, w: consoW(p, d) }); } catch (e) { /* ligne coupee */ }
   }
   try {
-    const cj = JSON.parse(fs.readFileSync(CLOK_FILE, 'utf8')), accD = String((typeof CONFIG !== 'undefined' && CONFIG.clokAccount) || 'l’auteur');
+    const cj = JSON.parse(fs.readFileSync(CLOK_FILE, 'utf8')), accD = String((typeof CONFIG !== 'undefined' && CONFIG.clokAccount) || USER_NAME);
     for (const r of cj.rows || []) led.push({ at: r.t * 1000, p: 'claude', acc: r.acc || accD, fam: '', sid: '__clok', est: false, w: Number(r.cost) || 0, clok: true });
   } catch (e) { /* pas encore de fichier CLOK */ }
   for (const l of readTailText(QH_FILE, 8 * 1048576).split('\n')) {

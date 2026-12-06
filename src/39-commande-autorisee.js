@@ -81,7 +81,7 @@ function cmdPage(u, b) {
     const r = cmdReqs.get(String(b.id || ''));
     if (!r || r.state !== 'pending') return { error: 'demande expiree ou deja traitee' };
     if (b.ok !== true) { r.state = 'refused'; r.at = Date.now(); log('commande refusee', r.id); cmdFinish(r); return { ok: true }; }
-    log('commande AUTORISEE par l’auteur', r.id, r.cmd.slice(0, 200));
+    log('commande AUTORISEE par ' + USER_NAME, r.id, r.cmd.slice(0, 200));
     cmdRun(r);
     return { ok: true };
   }

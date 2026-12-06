@@ -75,7 +75,13 @@ let appUpd = { at: 0, v: null }, appUpdState = { running: false, ok: null, ended
 //  - garde-fous du jeton : appli connectee ET c'est LE telephone du tunnel (reglage adbPhone), version = la derniere publiee, mise a jour proposee a CET appareil depuis moins de 15 min, un jeton par minute, journal.
 const appUpdAsked = new Map(), appTokAt = new Map();
 let appPushedCode = 0; try { appPushedCode = Number(fs.readFileSync(path.join(DATA_DIR, 'app-update-pushed.txt'), 'utf8')) || 0; } catch (e) { /* jamais pousse */ }
-async function appatelierToken(dev, b) {
+// 06/12 (depot unique) : l'atelier (appli de blocage + jeton de mise a jour du telephone) est propre a l'auteur : dossier, coffre et nom de la
+// route viennent de personal.json (« atelier »), valeurs neutres sinon. Les outils prives (scripts du telephone) sont cherches dans le dossier
+// perso designe par config.json (personalDir), sinon a cote du code ; le depot qui porte la branche `klonidesk-apk` aussi (apkRepo).
+const ATELIER = Object.assign({ dir: 'ATELIER', conf: '/var/conf/atelier', route: 'atelier' }, (typeof CONFIG !== 'undefined' && CONFIG.atelier) || {});
+function appTool(name) { return personalFile(path.join('tools', name)) || path.join(__dirname, 'tools', name); }
+function apkRepo() { return CONFIG.apkRepo || CONFIG.personalDir || path.join(__dirname, '..'); } // a l'appel seulement (les tests chargent ce module sans __dirname)
+async function appAtelierToken(dev, b) {
   if (!dev) throw new Error('reserve a l\u2019appli');
   if (adbAllowedIds().length && !adbAllowed(dev.id)) throw new Error('appareil non autorise');
   const L = await appLatest(); if (!L || Number(b.code) !== L.code) throw new Error('version inconnue');
@@ -83,16 +89,16 @@ async function appatelierToken(dev, b) {
   const k = String(b.k || ''); if (!/^[A-Za-z0-9_+\/=.:-]{8,200}$/.test(k)) throw new Error('identifiant invalide');
   if (Date.now() - (appTokAt.get(dev.id) || 0) < 60000) throw new Error('trop rapproche : reessaie dans une minute');
   appTokAt.set(dev.id, Date.now());
-  const pem = '/var/conf/atelier/liberation-privee.pem', php = path.join(DEV_ROOT, 'ATELIER', 'tools', 'signer-jeton.php');
+  const pem = ATELIER.conf + '/liberation-privee.pem', php = path.join(DEV_ROOT, ATELIER.dir, 'tools', 'signer-jeton.php');
   if (!fs.existsSync(pem) || !fs.existsSync(php)) throw new Error('signature indisponible sur ce serveur');
   const grant = 'maj-' + new Date().toISOString().replace(/\D/g, '').slice(0, 12);
   const sig = await new Promise((ok, ko) => require('child_process').execFile('php', [php, 'RELEASE', k, grant, pem], { timeout: 15000 }, (e, out) => e ? ko(new Error('signature refusee')) : ok(String(out).trim())));
   if (!sig) throw new Error('signature vide');
-  log('appli : jeton de mise a jour ATELIER signe pour', dev.name, grant);
+  log('appli : jeton de mise a jour ' + ATELIER.dir + ' signe pour', dev.name, grant);
   return { g: grant, sig };
 }
-function appUpdTools() { return !IS_WIN && fs.existsSync(path.join(__dirname, 'tools', 'phone-pose.sh')) && fs.existsSync(path.join(HOME, 'bin', 'phone')) && fs.existsSync(path.join(DEV_ROOT, 'ATELIER', 'tools', 'atelier.sh')); }
-function appGit(args) { return new Promise(r => require('child_process').execFile('git', ['-C', path.join(__dirname, '..')].concat(args), { timeout: 30000 }, (e, out) => r(e ? null : String(out).trim()))); }
+function appUpdTools() { return !IS_WIN && fs.existsSync(appTool('phone-pose.sh')) && fs.existsSync(path.join(HOME, 'bin', 'phone')) && fs.existsSync(path.join(DEV_ROOT, ATELIER.dir, 'tools', 'atelier.sh')); }
+function appGit(args) { return new Promise(r => require('child_process').execFile('git', ['-C', apkRepo()].concat(args), { timeout: 30000 }, (e, out) => r(e ? null : String(out).trim()))); }
 async function appLatest() {
   if (Date.now() - appUpd.at < 5 * 60000) return appUpd.v;
   appUpd.at = Date.now();
@@ -116,7 +122,7 @@ let appApkCache = { code: 0, file: '', sha: '', size: 0 };
 async function appApk() {
   const L = await appLatest(); if (!L) throw new Error('aucune version publiee');
   if (appApkCache.code === L.code && fs.existsSync(appApkCache.file)) return appApkCache;
-  const buf = await new Promise((ok, ko) => require('child_process').execFile('git', ['-C', path.join(__dirname, '..'), 'show', 'origin/klonidesk-apk:klonidesk.apk'], { encoding: 'buffer', maxBuffer: 64 * 1048576, timeout: 60000 }, (e, out) => e ? ko(e) : ok(out)));
+  const buf = await new Promise((ok, ko) => require('child_process').execFile('git', ['-C', apkRepo(), 'show', 'origin/klonidesk-apk:klonidesk.apk'], { encoding: 'buffer', maxBuffer: 64 * 1048576, timeout: 60000 }, (e, out) => e ? ko(e) : ok(out)));
   const want = String((await appGit(['show', 'origin/klonidesk-apk:SHA256'])) || '').trim().split(/\s+/)[0], got = crypto.createHash('sha256').update(buf).digest('hex');
   if (!want || want !== got) throw new Error('empreinte differente : APK refuse');
   const dir = path.join(DATA_DIR, 'apk'); fs.mkdirSync(dir, { recursive: true });
@@ -128,7 +134,7 @@ function appUpdateStart() {
   if (!appUpdTools()) throw new Error('mise a jour a distance indisponible sur ce serveur');
   if (appUpdState.running) return { started: false, running: true };
   const out = fs.openSync(APP_UPD_LOG, 'w');
-  const p = spawn('bash', [path.join(__dirname, 'tools', 'phone-pose.sh'), '--attendre', '2'], { detached: true, stdio: ['ignore', out, out], env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA_DIR }) });
+  const p = spawn('bash', [appTool('phone-pose.sh'), '--attendre', '2'], { detached: true, stdio: ['ignore', out, out], env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA_DIR }) });
   fs.closeSync(out);
   appUpdState = { running: true, ok: null, endedAt: 0 };
   p.on('exit', c => { appUpdState = { running: false, ok: c === 0, endedAt: Date.now() }; appUpd.at = 0; log('appli : mise a jour terminee, code', c); });
