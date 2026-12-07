@@ -58,9 +58,11 @@ function taskRun(t, why) {
     send(s, head + t.prompt);
     t.sessionId = s.id; t.launchedAt = Date.now(); t.state = 'lancee'; t.live = 'en_cours'; t.doneAt = 0; t.last = ''; t.error = '';
     log('tache lancee : ' + t.title + ' -> session ' + s.id);
-    if (t.repeat === 'jour' || t.repeat === 'semaine') { // la suivante, meme heure le lendemain / 7 jours plus tard (jamais dans le passe) ; « semaine » : 06/12 (veille Claude Code)
+    if (t.repeat === 'jour' || t.repeat === 'semaine' || t.repeat === 'mois') { // la suivante, meme heure le lendemain / 7 jours plus tard / le mois suivant (jamais dans le passe) ; « semaine » : 06/12, « mois » : 07/12 (compta)
       const step = (t.repeat === 'semaine' ? 7 : 1) * 24 * 3600 * 1000;
-      let w = t.when; while (w <= Date.now()) w += step;
+      let w = t.when;
+      if (t.repeat === 'mois') { const d = new Date(w); while (d.getTime() <= Date.now()) { const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + 1); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); } w = d.getTime(); } // meme jour (28-31 : dernier jour du mois court), meme heure
+      else while (w <= Date.now()) w += step;
       tasks.push({ id: crypto.randomBytes(5).toString('hex'), title: t.title, when: w, prompt: t.prompt, model: t.model, cwd: t.cwd, repeat: t.repeat, state: 'attente', created: Date.now(), by: t.by });
     }
   } catch (e) { t.state = 'echec'; t.error = e.message; log('tache en echec : ' + t.title + ' : ' + e.message); }
@@ -86,7 +88,7 @@ function taskOp(b) {
     if (!Number.isFinite(when)) throw new Error('heure illisible (ex. 2026-11-25T10:00:00+01:00)');
     if (prompt.length > 20000) throw new Error('prompt trop long (20 000 caracteres max)');
     const t = { id: crypto.randomBytes(5).toString('hex'), title, when, prompt, model: 'sonnet', // toujours Sonnet (03/12), quel que soit `b.model`
-      cwd: typeof b.cwd === 'string' ? b.cwd : '', repeat: b.repeat === 'jour' || b.repeat === 'semaine' ? b.repeat : '', state: 'attente', created: Date.now(), by: String(b.by || '').slice(0, 60) };
+      cwd: typeof b.cwd === 'string' ? b.cwd : '', repeat: b.repeat === 'jour' || b.repeat === 'semaine' || b.repeat === 'mois' ? b.repeat : '', state: 'attente', created: Date.now(), by: String(b.by || '').slice(0, 60) };
     tasks.push(t); saveTasks(); return taskView(t);
   }
   const t = tasks.find(x => x.id === String(b.id || '')); if (!t) throw new Error('tache introuvable');
