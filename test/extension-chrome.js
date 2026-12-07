@@ -301,7 +301,7 @@ async function rpc(sid, key, method, params) {
       check(v && v[0] >= 10 && /navigate/.test(v[1]) && /Site interdit/.test(v[1]), 'journal des actions dans le bouton de l\'extension (' + (v && v[0]) + ' lignes, refus compris)', JSON.stringify(v));
     }
     console.log('12. Memoire des sites, banques permises');
-    { const d0 = await api('/api/ext/blocked', { reset: true }); check(!d0.list.some(x => /leumi|hapoalim|discountbank|mizrahi/.test(x)) && d0.list.includes('paypal.com'), 'banques PERMISES par defaut (cartes, paiements, dons, impots restent interdits)', JSON.stringify(d0.list)); }
+    { const d0 = await api('/api/ext/blocked', { reset: true }); check(d0.list.length === 0 && d0.custom === false, 'AUCUN site interdit par defaut (decision de l\'utilisateur, 08/12)', JSON.stringify(d0.list)); }
     r = await call('site_notes', { action: 'add', site: SITE + 'page', section: 'connexion', text: 'Connexion par le bouton Google en haut a droite, compte principal (jamais de mot de passe ici).' });
     check(!r.isError && /enregistree/.test(text(r)), 'site_notes add : note enregistree', text(r));
     r = await call('site_notes', { action: 'add', site: '127.0.0.1', section: 'piege', text: 'mot de passe: hunter22' });
