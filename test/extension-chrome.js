@@ -104,7 +104,7 @@ async function rpc(sid, key, method, params) {
     check(init.body && init.body.result && init.body.result.serverInfo.name === 'klonidesk-chrome', 'initialize');
     const tl = await rpc(s.id, key, 'tools/list');
     const names = tl.body.result.tools.map(t => t.name);
-    check(names.length === 23 && ['computer', 'read_page', 'find', 'navigate', 'tabs_context_mcp', 'javascript_tool', 'browser_batch', 'downloads', 'show_tab', 'site_notes'].every(n => names.includes(n)), 'tools/list : les 20 outils de Claude in Chrome (memes noms) + downloads + show_tab + site_notes', names.join(','));
+    check(names.length === 24 && ['computer', 'read_page', 'find', 'navigate', 'tabs_context_mcp', 'javascript_tool', 'browser_batch', 'downloads', 'show_tab', 'site_notes', 'site_recipe'].every(n => names.includes(n)), 'tools/list : les 20 outils de Claude in Chrome (memes noms) + downloads + show_tab + site_notes + site_recipe', names.join(','));
     const call = async (name, args) => { const r = await rpc(s.id, key, 'tools/call', { name, arguments: args || {} }); return r.body.result; };
     const text = r => (r.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
     const js = async (tabId, code) => text(await call('javascript_tool', { action: 'javascript_exec', text: code, tabId }));
@@ -319,7 +319,32 @@ async function rpc(sid, key, method, params) {
     check(/📒 Notes KloniDesk sur 127\.0\.0\.1/.test(text(r)) && /bouton Google/.test(text(r)), 'navigate montre tout seul les notes du site', text(r));
     r = await call('navigate', { url: SITE + 'b', tabId: tab });
     check(!/📒/.test(text(r)), 'notes pas repetees a chaque navigation (1 fois / 30 min)', text(r));
-    console.log('13. Canal de l\'extension');
+    console.log('13. Recettes rejouables');
+    r = await call('site_recipe', { action: 'save', site: SITE, name: 'Commande test', description: 'valider, chercher, telecharger la facture', steps: [
+      { name: 'navigate', input: { url: SITE } }, { name: 'wait_for', input: { text: 'Bonjour Kloni', timeout: 10 } },
+      { name: 'click_text', input: { query: 'Valider la commande' } }, { name: 'type_into', input: { query: 'Chercher un produit', text: '{{produit}}' } },
+      { name: 'javascript_tool', input: { action: 'javascript_exec', text: 'setTimeout(() => { location.href = "/fichier.txt"; }, 300); 1' } }, { name: 'save_download' } ] });
+    check(!r.isError && /enregistree/.test(text(r)), 'site_recipe save', text(r));
+    const rf = path.join(DATA, 'sites', '127.0.0.1.recettes.json');
+    check(fs.existsSync(rf) && JSON.parse(fs.readFileSync(rf, 'utf8')).recettes['commande-test'].steps.length === 6, 'recette stockee (nom normalise, sans tabId)');
+    r = await call('site_recipe', { action: 'run', site: '127.0.0.1', name: 'commande-test', params: { produit: 'chaussures' } });
+    const rtab = JSON.parse(text(await call('tabs_context_mcp', {})).slice(0)).availableTabs[0].tabId;
+    const recFile = (/fichier\(s\) : (\/\S*?facture-test(?: \(\d+\))?\.txt)/.exec(text(r)) || [])[1]; // 2e telechargement : Chrome nomme « facture-test (1).txt »
+    check(!r.isError && recFile && fs.readFileSync(recFile, 'utf8') === 'FACTURE 42 shekels', 'site_recipe run : 6 etapes rejouees par KloniDesk, facture recuperee', text(r).slice(-400));
+    check((await js(rtab, 'document.getElementById("q").value')) === 'chaussures', 'recette : parametre {{produit}} tape dans le bon champ', await js(rtab, 'document.getElementById("q").value'));
+    r = await call('site_recipe', { action: 'save', site: SITE, name: 'cassee', steps: [{ name: 'navigate', input: { url: SITE } }, { name: 'wait_for', input: { text: 'texte-qui-n-existe-pas', timeout: 2 } }] });
+    r = await call('site_recipe', { action: 'run', site: SITE, name: 'cassee' });
+    check(r.isError && /#2 wait_for ECHEC/.test(text(r)), 'TEMOIN recette cassee : arret a l etape 2, dit laquelle', text(r));
+    r = await call('site_recipe', { action: 'list', site: SITE });
+    check(/commande-test.*1 rejeux, dernier OK/.test(text(r)) && /cassee.*dernier ECHEC : .* etape 2/.test(text(r)), 'site_recipe list : rejeux, dernier OK / dernier ECHEC', text(r));
+    r = await call('site_recipe', { action: 'save', site: SITE, name: 'secret', steps: [{ name: 'type_into', input: { query: 'mot de passe', text: 'password: hunter22' } }] });
+    check(r.isError && /secret/.test(text(r)), 'TEMOIN recette avec un mot de passe refusee', text(r));
+    r = await call('site_recipe', { action: 'save', site: SITE, name: 'mauvais-outil', steps: [{ name: 'tabs_close_mcp', input: {} }] });
+    check(r.isError && /non permis/.test(text(r)), 'TEMOIN outil non permis dans une recette', text(r));
+    { const s9 = await api('/api/new', { engine: 'codex', title: 'Autre session' }); const k9 = crypto.createHmac('sha256', secret).update(s9.id).digest('hex').slice(0, 40);
+      const nav = await rpc(s9.id, k9, 'tools/call', { name: 'navigate', arguments: { url: SITE } });
+      check(/Recettes rejouables ici \(site_recipe run\) : .*commande-test/.test(JSON.stringify(nav.body)), 'une AUTRE session voit les recettes du site des son arrivee', JSON.stringify(nav.body).slice(0, 400)); }
+    console.log('14. Canal de l\'extension');
     const pr = await fetch('http://127.0.0.1:' + PORT + '/api/ext/poll', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kloni-Ext': 'ab'.repeat(32), Origin: 'chrome-extension://' + 'a'.repeat(32) }, body: '{}' });
     check(pr.status === 401, 'TEMOIN mauvaise cle d\'extension refusee (401)', pr.status);
     const pr2 = await fetch('http://127.0.0.1:' + PORT + '/api/ext/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });

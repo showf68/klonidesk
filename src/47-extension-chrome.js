@@ -69,7 +69,7 @@ function extPrompt(s) {
   return 'Navigateur : les outils mcp__chrome__* (memes noms et parametres que Claude in Chrome) pilotent le VRAI Chrome de ' + USER_NAME +
     ' par l extension KloniDesk Chrome, quel que soit le compte ou le modele. ' + (s && s.browser ? USER_NAME + ' est sur le PC ' + s.browser + ' : c est son Chrome qui est utilise. ' : '') +
     'Commence par tabs_context_mcp {createIfEmpty:true} (un groupe d onglets par session, en arriere-plan dans la fenetre de l utilisateur), ferme tes onglets a la fin. ' +
-    'Memoire des sites : les notes d un site s affichent apres navigate ; des que tu apprends une particularite utile (comment se connecter : quel compte, quel bouton ; ou se trouve une fonction ; comment telecharger ; un piege), enregistre-la tout de suite avec site_notes action add (jamais de mot de passe ni de code). ' +
+    'Memoire des sites : les notes d un site s affichent apres navigate ; des que tu apprends une particularite utile (comment se connecter : quel compte, quel bouton ; ou se trouve une fonction ; comment telecharger ; un piege), enregistre-la tout de suite avec site_notes action add (jamais de mot de passe ni de code). Une tache repetable reussie (telecharger une facture, un releve) = enregistre ses etapes avec site_recipe save (etapes robustes : click_text, wait_for, save_download) ; si une recette existe, rejoue-la (site_recipe run) au lieu de tout refaire. ' +
     'Pas besoin de choisir le navigateur ; list_connected_browsers / select_browser seulement si ' + USER_NAME + ' le demande. N utilise PAS les outils mcp__claude-in-chrome__* (ancienne extension).';
 }
 
@@ -268,6 +268,7 @@ const EXT_TOOLS = [
   { name: 'browser_batch', description: 'Execute several browser tool calls in ONE round trip, sequentially, stopping at the first error. Each item is {name, input} exactly as for the standalone tool (explicit tabId required). Screenshots are returned interleaved.', inputSchema: { type: 'object', properties: { actions: { type: 'array', minItems: 1, items: { type: 'object', properties: { name: { type: 'string' }, input: { type: 'object' } }, required: ['name', 'input'] } } }, required: ['actions'] } },
   { name: 'downloads', description: 'Files downloaded in this Chrome since the session started. action "list" = the downloads (id, name, state, size); action "get" with id = copy the file to the KloniDesk machine and return its path (then read it, attach it to a mail...). 25 MB max.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'get'] }, id: { type: 'number', description: 'Download id from action list (for get).' } }, required: ['action'] } },
   { name: 'site_notes', description: 'Shared memory of website particularities (all sessions, all machines). action "read" (site = host or URL) = what is known about this site: how to log in (which account / which button, NEVER passwords), where things are, how to download, traps to avoid. action "add" (site, section, text) = save ONE useful fact you just learned, right away, so no session falls into the same trap again. action "list" = sites with notes. Notes of a site are also shown automatically after navigate. Never store passwords, codes, card or account numbers.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['read', 'add', 'list'] }, site: { type: 'string', description: 'Host (kore.co.il) or URL.' }, section: { type: 'string', enum: ['connexion', 'navigation', 'telechargement', 'piege', 'divers'] }, text: { type: 'string', description: 'One fact, short and concrete (500 characters max).' } }, required: ['action'] } },
+  { name: 'site_recipe', description: 'Replayable recipes per website (all sessions): once you have SUCCEEDED at a repeatable task on a site (download an invoice, export a statement...), save the exact steps with action "save" so that KloniDesk can replay them itself next time with action "run" (fast, no thinking, no quota). Steps = list of {name, input} like browser_batch, without tabId (KloniDesk fills it); prefer robust steps: {"name":"click_text","input":{"query":"Factures"}} (find + click), {"name":"type_into","input":{"query":"search field","text":"..."}}, {"name":"wait_for","input":{"text":"Total","timeout":15}}, {"name":"save_download"} (copies the newest download of the run to the KloniDesk machine), plus any browser tool (navigate, computer, get_page_text...). Parameters: write {{name}} in a step and pass params at run time ({{yyyy}}, {{mm}}, {{yyyy_mm}} = current month are built in). Actions: save (site, name, description, steps), run (site, name, params), list (site optional), delete (site, name). A failed run says which step broke: repair the steps and save again.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['save', 'run', 'list', 'delete'] }, site: { type: 'string' }, name: { type: 'string', description: 'Short id, e.g. factures-mensuelles' }, description: { type: 'string' }, steps: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, input: { type: 'object' } }, required: ['name'] } }, params: { type: 'object', description: 'Values for {{placeholders}} at run time.' } }, required: ['action'] } },
   { name: 'show_tab', description: 'Bring a tab of this session to the front of the user\'s Chrome so he can SEE it. Only when the user asks to see / show the page, or must act himself (login, code): never otherwise, it changes the tab he is looking at.', inputSchema: { type: 'object', properties: { tabId: TAB }, required: ['tabId'] } },
 ];
 const EXT_TOOL_NAMES = new Set(EXT_TOOLS.map(t => t.name));
@@ -297,7 +298,8 @@ function siteFile(host) {
   return null;
 }
 function siteSecretLike(t) {
-  return /(mot de passe|password|passwd|pwd|mdp|סיסמה|code|otp|pin|token|secret|cl[ée] d.api|api key)\s*[:=]\s*\S{3,}/i.test(t) || /\b\d[\d -]{11,}\d\b/.test(t) || /\b(sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,})/.test(t);
+  // valeur = un chiffre dedans, ou 12 caracteres d'un seul tenant (« mot de passe : geste de l'utilisateur » n'est pas un secret)
+  return /(?:^|[^a-z])(mot de passe|password|passwd|pwd|mdp|סיסמה|code|otp|pin|token|secret|cl[ée] d.api|api key)\s*[:=]\s*(\S*\d\S*|\S{12,})/i.test(t) || /\b\d[\d -]{11,}\d\b/.test(t) || /\b(sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,})/.test(t);
 }
 let sitesDirty = new Set(), sitesTimer = null;
 function sitesCommitSoon(f) {
@@ -335,6 +337,69 @@ function siteNotesAdd(site, section, text, who) {
   sitesCommitSoon(f);
   return { ok: true, file: f };
 }
+// ---------- Recettes rejouables (07/12) : <sitesDir>/<site>.recettes.json, rejouees par KloniDesk sans le modele ----------
+function recipesFile(site) { const h = siteKey(site); return h ? path.join(sitesDir(), h + '.recettes.json') : ''; }
+function recipesLoad(site) {
+  let h = siteKey(site);
+  while (h && h.split('.').length >= 2) { const f = path.join(sitesDir(), h + '.recettes.json'); try { return { file: f, site: h, data: JSON.parse(fs.readFileSync(f, 'utf8')) }; } catch (e) { /* parent */ } h = h.split('.').slice(1).join('.'); }
+  return { file: recipesFile(site), site: siteKey(site), data: { recettes: {} } };
+}
+function recipesSave(r) {
+  fs.mkdirSync(path.dirname(r.file), { recursive: true });
+  fs.writeFileSync(r.file + '.tmp', JSON.stringify(r.data, null, 1) + '\n'); fs.renameSync(r.file + '.tmp', r.file);
+  sitesCommitSoon(r.file);
+}
+const RECIPE_TOOLS = new Set(['navigate', 'computer', 'read_page', 'find', 'form_input', 'get_page_text', 'javascript_tool', 'read_console_messages', 'read_network_requests', 'file_upload', 'downloads', 'click_text', 'type_into', 'wait_for', 'save_download']);
+function recipeFill(x, vars) {
+  if (typeof x === 'string') return x.replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] !== undefined ? String(vars[k]) : m);
+  if (Array.isArray(x)) return x.map(y => recipeFill(y, vars));
+  if (x && typeof x === 'object') { const o = {}; for (const [k, v] of Object.entries(x)) o[k] = recipeFill(v, vars); return o; }
+  return x;
+}
+async function recipeRun(s, rec, params) {
+  const now = new Date(), pad = n => String(n).padStart(2, '0');
+  const vars = Object.assign({ yyyy: now.getFullYear(), mm: pad(now.getMonth() + 1), yyyy_mm: now.getFullYear() + '-' + pad(now.getMonth() + 1) }, params || {});
+  const ctx = await extCall(s, 'tabs_context_mcp', { createIfEmpty: true });
+  if (ctx.isError) return ctx;
+  let tab; try { tab = JSON.parse(ctx.content[0].text).availableTabs[0].tabId; } catch (e) { return bad('pas d onglet pour la recette'); }
+  const t0 = Date.now(), out = [], files = [];
+  for (let i = 0; i < rec.steps.length; i++) {
+    const st = recipeFill(rec.steps[i], vars), nm = String(st.name || ''), inp = Object.assign({}, st.input || {});
+    const left = JSON.stringify(st).match(/\{\{\w+\}\}/);
+    if (left) return { content: out.concat([{ type: 'text', text: 'Etape ' + (i + 1) + ' : parametre manquant ' + left[0] }]), isError: true };
+    if (!RECIPE_TOOLS.has(nm)) return { content: out.concat([{ type: 'text', text: 'Etape ' + (i + 1) + ' : outil non permis dans une recette : ' + nm }]), isError: true };
+    inp.tabId = tab;
+    let r;
+    if (nm === 'click_text' || nm === 'type_into') {
+      const f = await extCall(s, 'find', { query: String(inp.query || ''), tabId: tab });
+      const ref = !f.isError && (/\[(ref_\d+)\]/.exec((f.content[0] || {}).text || '') || [])[1];
+      r = !ref ? { content: [{ type: 'text', text: 'introuvable : « ' + inp.query + ' »' }], isError: true } : await extCall(s, 'computer', { action: 'left_click', ref, tabId: tab });
+      if (!r.isError && nm === 'type_into') r = await extCall(s, 'computer', { action: 'type', text: String(inp.text || ''), tabId: tab });
+    } else if (nm === 'wait_for') {
+      const lim = Date.now() + Math.min(60, Number(inp.timeout) || 15) * 1000, want = String(inp.text || '');
+      r = { content: [{ type: 'text', text: 'texte jamais apparu : « ' + want + ' »' }], isError: true };
+      while (Date.now() < lim) { const g = await extCall(s, 'get_page_text', { tabId: tab }); if (!g.isError && ((g.content[0] || {}).text || '').includes(want)) { r = { content: [{ type: 'text', text: 'vu : « ' + want + ' »' }] }; break; } await new Promise(z => setTimeout(z, 1500)); }
+    } else if (nm === 'save_download') {
+      r = { content: [{ type: 'text', text: 'aucun telechargement termine pendant la recette' }], isError: true };
+      for (let k = 0; k < 20; k++) {
+        const v = extPick(s); if (v.error) { r = bad(v.error); break; }
+        const l = await extDispatch(v.id, 'downloads_list', { since: t0 }, s, 20000);
+        let items = []; try { items = JSON.parse(((l.content || [])[0] || {}).text || '[]'); } catch (e) { /* aucun */ }
+        const d = Array.isArray(items) && items.find(x => x.etat === 'complete');
+        if (d) { r = await extCall(s, 'downloads', { action: 'get', id: d.id }); const fp = (/copie ici : (.+?) \(\d+ Ko/.exec((r.content[0] || {}).text || '') || [])[1]; if (fp) files.push(fp); /* le nom peut contenir des espaces (« facture (1).pdf ») */ break; }
+        await new Promise(z => setTimeout(z, 1500));
+      }
+    } else {
+      delete inp.tabId; if (!(nm === 'downloads')) inp.tabId = tab;
+      r = await extCall(s, nm, inp);
+    }
+    const txt = (r.content || []).filter(c => c.type === 'text').map(c => c.text).join(' ').slice(0, 300);
+    out.push({ type: 'text', text: '#' + (i + 1) + ' ' + nm + (r.isError ? ' ECHEC' : ' ok') + ' : ' + txt });
+    if (r.isError) return { content: out, isError: true, failedStep: i + 1 };
+  }
+  return { content: out.concat([{ type: 'text', text: 'Recette terminee en ' + Math.round((Date.now() - t0) / 1000) + ' s' + (files.length ? ' ; fichier(s) : ' + files.join(' | ') : '') + '.' }]), files };
+}
+
 function siteNotesRead(site, max) {
   const f = siteFile(site); if (!f) return '';
   let t = ''; try { t = fs.readFileSync(f, 'utf8'); } catch (e) { return ''; }
@@ -422,6 +487,34 @@ async function extCall(s, name, inp) {
     }
     return { content: out };
   }
+  if (name === 'site_recipe') {
+    const R = recipesLoad(inp.site), id = String(inp.name || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+    if (inp.action === 'list') {
+      if (inp.site) { const ks = Object.entries(R.data.recettes || {}); return ok(ks.length ? ks.map(([k, v]) => '- ' + k + ' : ' + (v.description || '') + ' (' + (v.steps || []).length + ' etapes, ' + (v.runs || 0) + ' rejeux, dernier ' + (v.lastOk ? 'OK ' + v.lastOk.slice(0, 10) : v.lastError ? 'ECHEC : ' + v.lastError.slice(0, 80) : 'jamais') + ')').join('\n') : 'Aucune recette pour ' + R.site + '.'); }
+      let l = []; try { l = fs.readdirSync(sitesDir()).filter(f => f.endsWith('.recettes.json')).map(f => f.replace(/\.recettes\.json$/, '')); } catch (e) { /* aucun */ }
+      return ok(l.length ? 'Sites avec recettes : ' + l.join(', ') : 'Aucune recette pour le moment.');
+    }
+    if (!R.site) return bad('site invalide');
+    if (!id) return bad('name obligatoire');
+    if (inp.action === 'delete') { if (!R.data.recettes[id]) return bad('recette inconnue'); delete R.data.recettes[id]; recipesSave(R); return ok('Recette supprimee.'); }
+    if (inp.action === 'save') {
+      const steps = Array.isArray(inp.steps) ? inp.steps.slice(0, 60) : [];
+      if (!steps.length) return bad('steps vide');
+      for (const [i, st] of steps.entries()) { if (!st || !RECIPE_TOOLS.has(String(st.name))) return bad('etape ' + (i + 1) + ' : outil non permis (' + (st && st.name) + '). Permis : ' + [...RECIPE_TOOLS].join(', ')); if (siteSecretLike(JSON.stringify(st.input || {}))) return bad('etape ' + (i + 1) + ' : ressemble a un secret (mot de passe, code, numero) : jamais dans une recette'); }
+      const prev = R.data.recettes[id] || {};
+      R.data.recettes[id] = { description: String(inp.description || prev.description || '').slice(0, 300), steps: steps.map(st => ({ name: st.name, input: Object.assign({}, st.input || {}, { tabId: undefined }) })), saved: new Date().toISOString(), by: String(s.title || '').slice(0, 60), runs: prev.runs || 0, lastOk: prev.lastOk, lastError: prev.lastError };
+      recipesSave(R);
+      return ok('Recette « ' + id + ' » enregistree pour ' + R.site + ' (' + steps.length + ' etapes). Rejeu : site_recipe action run.');
+    }
+    if (inp.action === 'run') {
+      const rec = R.data.recettes[id]; if (!rec) return bad('recette inconnue : site_recipe action list');
+      const r = await recipeRun(s, rec, inp.params);
+      rec.runs = (rec.runs || 0) + 1; if (r.isError) rec.lastError = new Date().toISOString().slice(0, 16) + ' etape ' + (r.failedStep || '?') + ' : ' + String(((r.content || []).slice(-1)[0] || {}).text || '').slice(0, 160); else { rec.lastOk = new Date().toISOString(); rec.lastError = undefined; }
+      recipesSave(R);
+      return { content: r.content, isError: r.isError };
+    }
+    return bad('action : save | run | list | delete');
+  }
   if (name === 'site_notes') {
     if (inp.action === 'list') { let l = []; try { l = fs.readdirSync(sitesDir()).filter(f => f.endsWith('.md') && !/^readme/i.test(f)).map(f => f.slice(0, -3)).sort(); } catch (e) { /* aucun */ } return ok(l.length ? l.length + ' site(s) : ' + l.join(', ') : 'Aucune note de site pour le moment.'); }
     if (inp.action === 'add') { const r = siteNotesAdd(inp.site, inp.section, inp.text, s.title); return r.error ? bad(r.error) : ok(r.dup ? 'Deja note.' : 'Note enregistree (' + path.basename(r.file) + ') : toutes les sessions la verront.'); }
@@ -499,10 +592,12 @@ async function extCall(s, name, inp) {
   const r = await extDispatch(v.id, tool, input, s, ms);
   if (r.error) return bad(r.error);
   const content = Array.isArray(r.content) ? r.content : [{ type: 'text', text: 'ok' }];
+  // navigate sans tabId : l'extension ne renvoie pas l'onglet, on le lit dans sa reponse (« Onglet <id> : <adresse> »)
+  if (!r.tab && name === 'navigate') { const m = /^Onglet (\d+) : (\S+)/.exec(((content.find(x => x.type === 'text') || {}).text) || ''); if (m) r.tab = { id: Number(m[1]), url: m[2], title: ((/\nTitre : (.*)/.exec(content[0].text) || [])[1]) || '' }; }
   if (r.tab) s.extLast = { browserId: v.id, pc: v.pc, tabId: r.tab.id, url: r.tab.url, title: r.tab.title, at: Date.now(), login: r.ctx && r.ctx.login ? r.ctx.login.host : '' };
   if (name === 'navigate' && r.tab && r.tab.url) {
     const k = siteKey(r.tab.url), seen = s.extSiteSeen || (s.extSiteSeen = {});
-    if (k && (!seen[k] || Date.now() - seen[k] > 30 * 60000)) { const nt = siteNotesRead(k, 2500); if (nt) { seen[k] = Date.now(); const t = content.find(x => x.type === 'text'); const add = '\n\n📒 Notes KloniDesk sur ' + k + ' (lis-les avant d agir) :\n' + nt; if (t) t.text += add; else content.push({ type: 'text', text: add.trim() }); } }
+    if (k && (!seen[k] || Date.now() - seen[k] > 30 * 60000)) { const rc = Object.keys(recipesLoad(k).data.recettes || {}); const nt = siteNotesRead(k, 2500) + (rc.length ? '\n\nRecettes rejouables ici (site_recipe run) : ' + rc.join(', ') : ''); if (nt.trim()) { seen[k] = Date.now(); const t = content.find(x => x.type === 'text'); const add = '\n\n📒 Notes KloniDesk sur ' + k + ' (lis-les avant d agir) :\n' + nt; if (t) t.text += add; else content.push({ type: 'text', text: add.trim() }); } }
   }
   if (r.ctx && r.ctx.login) { const t = content.find(x => x.type === 'text'); const add = extLoginNotify(s, r.ctx.login, v); if (t) t.text += add; else content.push({ type: 'text', text: add.trim() }); }
   // captures : identifiant (upload_image), fichier si demande, image d'enregistrement GIF
