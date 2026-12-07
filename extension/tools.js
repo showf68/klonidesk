@@ -4,10 +4,19 @@ import { pageAgent } from './page-agent.js';
 import { parseCombo, parseModifiers } from './keys.js';
 
 const MAX_EDGE = 1568;              // cote le plus long d'une capture rendue (budget image des modeles)
-const IDLE_DETACH_MS = 10 * 60000;  // debogueur rendu apres 10 min sans action (le bandeau « ... debogue ce navigateur » disparait)
-const dbg = new Map();              // tabId -> { console: [], net: Map, origin, lastUse }
+const IDLE_DETACH_MS = 2 * 60000;   // debogueur rendu 2 min apres la derniere action (le bandeau « ... debogue ce navigateur » disparait ; 10 min avant le 07/12)
+const dbg = new Map();              // tabId -> { console: [], net: Map, origin, lastUse, attached } (journaux gardes apres debranchement)
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Sites interdits (liste du serveur KloniDesk, Parametres) : aucune session n'agit sur un onglet de ces sites, ni n'y va
+let BLOCKED = [];
+export function setBlocked(list) { if (Array.isArray(list)) BLOCKED = list.map(x => String(x).toLowerCase().trim().replace(/^\*?\.?/, '')).filter(Boolean).slice(0, 500); }
+export function blockedHost(u) {
+  let h = ''; try { h = new URL(u).hostname.toLowerCase(); } catch (e) { return ''; }
+  for (const b of BLOCKED) if (h === b || h.endsWith('.' + b)) return h;
+  return '';
+}
+const refuseBlocked = h => fail('⛔ Site interdit aux sessions (' + h + ') : liste « Sites interdits » de KloniDesk (Parametres). Demande a l\'utilisateur de le faire lui-meme.');
 const txt = t => ({ type: 'text', text: String(t) });
 export class ToolError extends Error {}
 const fail = m => { throw new ToolError(m); };
@@ -59,12 +68,12 @@ chrome.debugger.onEvent.addListener((src, method, p) => {
     st.origin = o || st.origin;
   }
 });
-chrome.debugger.onDetach.addListener(src => { dbg.delete(src.tabId); });
+chrome.debugger.onDetach.addListener(src => { const st = dbg.get(src.tabId); if (st) st.attached = false; });
 chrome.tabs.onRemoved.addListener(tabId => { dbg.delete(tabId); });
 
 async function attach(tabId) {
   const st0 = dbg.get(tabId);
-  if (st0) { st0.lastUse = Date.now(); return st0; }
+  if (st0 && st0.attached) { st0.lastUse = Date.now(); return st0; }
   const t = await tabOf(tabId);
   if (/^(chrome|edge|about|chrome-extension|devtools|view-source):/i.test(t.url || '') && !/^about:blank/.test(t.url || '') || /chromewebstore\.google\.com|chrome\.google\.com\/webstore/.test(t.url || ''))
     fail('Chrome interdit aux extensions de piloter cette page (' + (t.url || '').slice(0, 60) + '). Navigue d\'abord vers un site web.');
@@ -73,7 +82,8 @@ async function attach(tabId) {
     if (/already attached/i.test(e.message)) { try { await chrome.debugger.detach({ tabId }); await chrome.debugger.attach({ tabId }, '1.3'); } catch (e2) { fail('Un autre outil de debogage tient deja cet onglet (DevTools ?) : ' + e2.message); } }
     else fail('Impossible de piloter cet onglet : ' + e.message);
   }
-  const st = { console: [], net: new Map(), origin: originOf(t.url), lastUse: Date.now() };
+  const st = st0 || { console: [], net: new Map(), origin: originOf(t.url) }; // rebranche : on garde ce qui a ete note avant
+  st.lastUse = Date.now(); st.attached = true;
   dbg.set(tabId, st);
   for (const m of ['Page.enable', 'Runtime.enable', 'Log.enable', 'Network.enable']) { try { await chrome.debugger.sendCommand({ tabId }, m); } catch (e) { /* page speciale */ } }
   // Mesure 06/12 (PC-A, Windows) : fenetre de la session RECOUVERTE par celle de l'utilisateur => chaque clic de souris attendait ~5 s
@@ -91,7 +101,7 @@ async function cdp(tabId, method, params, timeoutMs) {
 }
 /** Rend le debogueur des onglets inactifs (appele par l'alarme) */
 export async function detachIdle() {
-  for (const [tabId, st] of dbg) if (Date.now() - st.lastUse > IDLE_DETACH_MS) { dbg.delete(tabId); try { await chrome.debugger.detach({ tabId }); } catch (e) { /* deja parti */ } }
+  for (const [tabId, st] of dbg) if (st.attached && Date.now() - st.lastUse > IDLE_DETACH_MS) { st.attached = false; try { await chrome.debugger.detach({ tabId }); } catch (e) { /* deja parti */ } }
 }
 
 // ---------- onglets et groupe de la session ----------
@@ -106,13 +116,24 @@ async function groupOf(sid) {
   try { await chrome.tabGroups.get(g.groupId); return g; } catch (e) { await saveGroup(sid, null); return null; }
 }
 function groupTitle(stitle) { const t = String(stitle || 'session').replace(/\s+/g, ' ').trim(); return 'Kloni · ' + (t.length > 22 ? t.slice(0, 21) + '…' : t); }
+// Ou ouvrir les onglets d'une session (reglage du bouton de l'extension, chrome.storage.local placement) :
+//  'same'   (defaut, l’auteur 06/12 : « je veux dans la meme fenetre que mon chrome deja ouvert ») : groupe « Kloni · ... » dans SA
+//           fenetre, onglet en arriere-plan (l'onglet qu'il regarde ne change pas) ;
+//  'window' : une fenetre a part (comme Claude in Chrome), sans lui prendre le clavier.
+async function placement() { const { placement: p = 'same' } = await chrome.storage.local.get('placement'); return p === 'window' ? 'window' : 'same'; }
+async function userWindow() {
+  try { const w = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }); if (w && w.type === 'normal' && !w.incognito) return w; } catch (e) { /* aucune */ }
+  const all = (await chrome.windows.getAll({ windowTypes: ['normal'] })).filter(w => !w.incognito);
+  return all[0] || null;
+}
 async function createGroup(sid, stitle) {
-  // Comme Claude in Chrome : une fenetre a part pour la session, sans voler le clavier a l'utilisateur
-  const win = await chrome.windows.create({ url: 'about:blank', focused: false, width: 1280, height: 860 });
-  const tabId = win.tabs[0].id;
-  const groupId = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: win.id } });
+  let tabId, windowId;
+  const w = (await placement()) === 'same' ? await userWindow() : null;
+  if (w) { const t = await chrome.tabs.create({ windowId: w.id, url: 'about:blank', active: false }); tabId = t.id; windowId = w.id; }
+  else { const win = await chrome.windows.create({ url: 'about:blank', focused: false, width: 1280, height: 860 }); tabId = win.tabs[0].id; windowId = win.id; }
+  const groupId = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId } });
   await chrome.tabGroups.update(groupId, { title: groupTitle(stitle), color: 'orange', collapsed: false });
-  const g = { groupId, windowId: win.id, fresh: tabId };
+  const g = { groupId, windowId, fresh: tabId };
   await saveGroup(sid, g);
   try { await attach(tabId); } catch (e) { /* rien */ }
   return g;
@@ -136,6 +157,10 @@ async function openDataUrl(tabId, url) {
 }
 // Attente du chargement : « complete », OU au-dela de 8 s une page deja LISIBLE (DOM pret : readyState interactive) — mesure 06/12,
 // une navigation reelle a pris 18,6 s a attendre la fin de toutes les images/publicites d'une page deja utilisable.
+// Page de connexion / code ? (mot de passe visible, champ code a usage unique) : KloniDesk previent l'utilisateur
+async function loginCheck(tabId) {
+  try { const r = await agent(tabId, 'loginCheck'); return r && (r.password || r.otp) ? r : null; } catch (e) { return null; }
+}
 async function waitLoad(tabId, ms) {
   const t0 = Date.now();
   await sleep(250);
@@ -156,9 +181,17 @@ async function waitLoad(tabId, ms) {
 async function agent(tabId, op, args) {
   await tabOf(tabId);
   let r;
-  try { r = await chrome.scripting.executeScript({ target: { tabId }, func: pageAgent, args: [op, args || {}], world: 'ISOLATED' }); }
-  catch (e) { fail('Page inaccessible (' + e.message + '). Page Chrome interne ou en cours de chargement ?'); }
-  const v = r && r[0] && r[0].result;
+  let v;
+  try { r = await chrome.scripting.executeScript({ target: { tabId }, func: pageAgent, args: [op, args || {}], world: 'ISOLATED' }); v = r && r[0] && r[0].result; }
+  catch (e) {
+    // Mesure 06/12 (PC-C) : une page ouverte depuis une adresse data: (about:blank ecrit par l'extension) herite de l'ORIGINE de
+    // l'extension => « Cannot access contents of url chrome-extension://... ». Le protocole DevTools, lui, peut y executer l'agent.
+    let ev;
+    try { ev = await cdp(tabId, 'Runtime.evaluate', { expression: '(' + pageAgent.toString() + ')(' + JSON.stringify(op) + ',' + JSON.stringify(args || {}) + ')', returnByValue: true, awaitPromise: true }, 30000); }
+    catch (e2) { fail('Page inaccessible (' + e.message + '). Page Chrome interne ou en cours de chargement ?'); }
+    if (ev.exceptionDetails) fail('Page inaccessible : ' + ((ev.exceptionDetails.exception && ev.exceptionDetails.exception.description) || ev.exceptionDetails.text));
+    v = ev.result && ev.result.value;
+  }
   if (!v) fail('Pas de reponse de la page (en cours de chargement ?)');
   if (v.error) fail(v.error);
   return v;
@@ -184,7 +217,8 @@ async function capture(tabId, region, scale) {
     // fenetre cachee / reduite : Chrome ne dessine plus la page. On la montre SANS lui donner le clavier, puis on reessaie.
     const t = await tabOf(tabId);
     try { const w = await chrome.windows.get(t.windowId); if (w.state === 'minimized') await chrome.windows.update(t.windowId, { state: 'normal', focused: false }); } catch (e2) { /* rien */ }
-    if (!t.active) await chrome.tabs.update(tabId, { active: true });
+    // fenetre a part : on peut montrer l'onglet ; dans la fenetre de l'utilisateur, JAMAIS lui changer l'onglet qu'il regarde
+    if (!t.active && (await placement()) === 'window') await chrome.tabs.update(tabId, { active: true });
     r = await cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 85, clip: { x: vv.pageX + rx, y: vv.pageY + ry, width: rw, height: rh, scale: 1 }, captureBeyondViewport: false }, 15000);
   }
   // taille rendue : cadre CSS (1 px image = 1 px CSS) borne a MAX_EDGE ; zoom = agrandi jusqu'a 4x pour voir les details
@@ -266,6 +300,7 @@ async function computer(inp, ctx) {
     case 'hover': {
       const [x, y] = await pointFor(tabId, inp, 'hover');
       await mouse(tabId, 'mouseMoved', x, y, { modifiers: mods });
+      const tb = await chrome.tabs.get(tabId); if (!tb.active) { try { await agent(tabId, 'hover', { x, y }); } catch (e) { /* page sans agent */ } } // onglet en arriere-plan : survol de secours
       return { content: [txt('Souris sur (' + Math.round(x) + ', ' + Math.round(y) + ')')] };
     }
     case 'left_click_drag': {
@@ -345,6 +380,7 @@ function readNet(st, inp) {
 // cmd = { tool, input, sid, stitle } -> { content: [...] } ; erreur = ToolError (message clair pour le modele)
 export async function runTool(cmd) {
   const inp = cmd.input || {}, sid = String(cmd.sid || 'default'), ctx = {};
+  if (typeof inp.tabId === 'number' && !/^(tabs_close_mcp|close_group|show_tab|navigate)$/.test(cmd.tool)) { const tb = await chrome.tabs.get(inp.tabId).catch(() => null); const h = tb && blockedHost(tb.url || tb.pendingUrl || ''); if (h) refuseBlocked(h); }
   switch (cmd.tool) {
     case 'tabs_context_mcp': {
       let g = await groupOf(sid);
@@ -358,7 +394,7 @@ export async function runTool(cmd) {
     case 'tabs_create_mcp': {
       let g = await groupOf(sid);
       if (!g) { g = await createGroup(sid, cmd.stitle); const t = await chrome.tabs.get(g.fresh); return { content: [txt('Nouvel onglet ' + t.id + ' (groupe neuf de la session).\n' + tabsJson(g, await groupTabs(g)))] }; }
-      const t = await chrome.tabs.create({ windowId: g.windowId, url: 'about:blank', active: true });
+      const t = await chrome.tabs.create({ windowId: g.windowId, url: 'about:blank', active: (await placement()) === 'window' });
       await chrome.tabs.group({ tabIds: [t.id], groupId: g.groupId });
       try { await attach(t.id); } catch (e) { /* rien */ }
       return { content: [txt('Nouvel onglet ' + t.id + '.\n' + tabsJson(g, await groupTabs(g)))] };
@@ -384,16 +420,57 @@ export async function runTool(cmd) {
       else {
         if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url;
         if (/^javascript:/i.test(url)) fail('javascript: interdit dans navigate : utilise javascript_tool');
+        { const h = blockedHost(url); if (h) refuseBlocked(h); }
         // data: : Chrome refuse qu'une extension y envoie un onglet, par tabs.update (l'onglet reste sur about:blank) comme par le
         // protocole DevTools (net::ERR_ABORTED), mesure 06/12. => page vierge, puis on y ECRIT le contenu (scripts compris).
         if (/^data:/i.test(url)) await openDataUrl(tabId, url);
         else { try { await attach(tabId); } catch (e) { /* page interne : pas de journal */ } await chrome.tabs.update(tabId, { url }); }
       }
       const t = await waitLoad(tabId, 30000);
+      { const h = t && blockedHost(t.url || ''); if (h) { await chrome.tabs.update(tabId, { url: 'about:blank' }).catch(() => {}); refuseBlocked(h + ', atteint par redirection'); } }
       ctx.frame = { kind: 'nav', label: 'aller a ' + (t ? t.url : url).slice(0, 60) };
+      ctx.login = await loginCheck(tabId);
       return { content: [txt('Onglet ' + tabId + ' : ' + (t ? t.url : url) + (t && t.title ? '\nTitre : ' + t.title : '') + (t && t.status !== 'complete' ? '\n(encore en chargement)' : '') + extra)], ctx };
     }
-    case 'computer': { const r = await computer(inp, ctx); r.ctx = ctx; return r; }
+    case 'computer': {
+      const r = await computer(inp, ctx); r.ctx = ctx;
+      if (/click|key/.test(inp.action || '')) { await sleep(400); ctx.login = await loginCheck(inp.tabId); }
+      return r;
+    }
+    case 'show_tab': { // « montre-moi » : l'onglet passe devant, sa fenetre aussi (seulement a la demande de l'utilisateur)
+      const t = await tabOf(inp.tabId);
+      await chrome.tabs.update(t.id, { active: true }); await chrome.windows.update(t.windowId, { focused: true, drawAttention: true });
+      return { content: [txt('Onglet ' + t.id + ' affiche a l\'utilisateur (' + (t.title || t.url || '').slice(0, 80) + ')')] };
+    }
+    case 'downloads_list': { // 1. fichiers telecharges depuis le debut de la session (date en ms)
+      const since = Number(inp.since) || Date.now() - 3600000;
+      const items = (await chrome.downloads.search({ orderBy: ['-startTime'], limit: 40 })).filter(d => Date.parse(d.startTime) >= since - 5000);
+      return { content: [txt(items.length ? JSON.stringify(items.map(d => ({ id: d.id, nom: (d.filename || '').split(/[\\/]/).pop(), etat: d.state, octets: d.fileSize || d.totalBytes || d.bytesReceived, type: d.mime, depuis: redact(d.finalUrl || d.url).slice(0, 200), heure: d.startTime })), null, 1) : 'Aucun telechargement depuis le debut de la session.')] };
+    }
+    case 'download_get': { // 1. contenu d'un telechargement, pour KloniDesk (25 Mo max)
+      const [d] = await chrome.downloads.search({ id: Number(inp.id) });
+      if (!d) fail('Telechargement ' + inp.id + ' introuvable : downloads action list');
+      if (d.state !== 'complete') fail('Telechargement ' + inp.id + ' pas fini (' + d.state + ')');
+      const name = (d.filename || 'fichier').split(/[\\/]/).pop();
+      const tries = [];
+      const src = d.finalUrl || d.url;
+      if (!/^blob:/i.test(src)) tries.push(src);
+      if (d.filename) { const pth = d.filename.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:'); tries.push(pth.startsWith('/') ? 'file://' + pth : 'file:///' + pth); }
+      let buf = null; const why = [];
+      for (const u of tries) {
+        const disk = u.startsWith('file:');
+        try {
+          const r = await fetch(u, { credentials: 'include', cache: 'no-store' });
+          if (!r.ok && !disk) { why.push('lien ' + r.status); continue; }
+          const b = await r.arrayBuffer();
+          if (d.fileSize > 0 && b.byteLength !== d.fileSize && !disk) { why.push('lien : ' + b.byteLength + ' octets au lieu de ' + d.fileSize); continue; }
+          buf = b; break;
+        } catch (e) { why.push((disk ? 'disque' : 'lien') + ' : ' + e.message); }
+      }
+      if (!buf) fail('Impossible de relire « ' + name + ' » (' + why.join(' ; ') + '). Si le lien etait a usage unique : dans chrome://extensions, KloniDesk Chrome → Details → « Autoriser l\'acces aux URL de fichier ».');
+      if (buf.byteLength > 25 * 1024 * 1024) fail('Fichier trop gros (' + Math.round(buf.byteLength / 1048576) + ' Mo, 25 Mo max)');
+      return { content: [txt('ok')], file: { name, mime: d.mime || 'application/octet-stream', b64: b64OfBuf(buf) } };
+    }
     case 'read_page': { const r = await agent(inp.tabId, 'read', inp); return { content: [txt(r.text)] }; }
     case 'find': { if (!inp.query) fail('query manquante'); const r = await agent(inp.tabId, 'find', { query: inp.query }); return { content: [txt(r.text)] }; }
     case 'form_input': { if (!inp.ref) fail('ref manquante'); const r = await agent(inp.tabId, 'formInput', { ref: inp.ref, value: inp.value }); ctx.frame = { kind: 'type', label: 'formulaire' }; return { content: [txt(r.text)], ctx }; }
@@ -417,6 +494,11 @@ export async function runTool(cmd) {
       const t = await tabOf(inp.tabId);
       const w = Math.round(Number(inp.width)), h = Math.round(Number(inp.height));
       if (!(w >= 200 && h >= 200)) fail('width / height invalides');
+      // onglet dans la fenetre de l'utilisateur : on ne touche JAMAIS a sa fenetre, on emule la taille de la page de cet onglet
+      if ((await placement()) === 'same' || !(await chrome.tabs.query({ windowId: t.windowId })).every(x => x.groupId === t.groupId)) {
+        await cdp(t.id, 'Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 0, mobile: false }, 10000); // mobile:false = largeur de mise en page = largeur demandee, comme une vraie fenetre (mobile:true mettrait 980 px sans balise viewport)
+        return { content: [txt('Page de l\'onglet ' + t.id + ' affichee en ' + w + 'x' + h + ' (emulation : la fenetre de l\'utilisateur ne bouge pas' + ')')] };
+      }
       await chrome.windows.update(t.windowId, { state: 'normal' });
       const win = await chrome.windows.update(t.windowId, { width: w, height: h });
       return { content: [txt('Fenetre ' + win.width + 'x' + win.height)] };

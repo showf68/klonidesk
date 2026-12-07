@@ -68,13 +68,15 @@ function extSessionOfReq(req, u) {
 function extPrompt(s) {
   return 'Navigateur : les outils mcp__chrome__* (memes noms et parametres que Claude in Chrome) pilotent le VRAI Chrome de ' + USER_NAME +
     ' par l extension KloniDesk Chrome, quel que soit le compte ou le modele. ' + (s && s.browser ? USER_NAME + ' est sur le PC ' + s.browser + ' : c est son Chrome qui est utilise. ' : '') +
-    'Commence par tabs_context_mcp {createIfEmpty:true} (un groupe d onglets par session, dans une fenetre a part), ferme tes onglets a la fin. ' +
+    'Commence par tabs_context_mcp {createIfEmpty:true} (un groupe d onglets par session, en arriere-plan dans la fenetre de l utilisateur), ferme tes onglets a la fin. ' +
+    'Memoire des sites : les notes d un site s affichent apres navigate ; des que tu apprends une particularite utile (comment se connecter : quel compte, quel bouton ; ou se trouve une fonction ; comment telecharger ; un piege), enregistre-la tout de suite avec site_notes action add (jamais de mot de passe ni de code). ' +
     'Pas besoin de choisir le navigateur ; list_connected_browsers / select_browser seulement si ' + USER_NAME + ' le demande. N utilise PAS les outils mcp__claude-in-chrome__* (ancienne extension).';
 }
 
 // Dossier de l'extension : <dev>/EXTENSIONS/klonidesk-chrome (rangee avec les autres extensions de l'auteur, 06/12) ; CONFIG.extDir passe devant.
 function extDir() {
-  for (const d of [CONFIG.extDir, path.join(__dirname, 'extension'), path.join(__dirname, '..', '..', 'EXTENSIONS', 'klonidesk-chrome'), typeof DEV_ROOT === 'string' ? path.join(DEV_ROOT, 'EXTENSIONS', 'klonidesk-chrome') : '']) if (d && fs.existsSync(path.join(d, 'manifest.json'))) return d;
+  // le dossier que Chrome charge (CONFIG.extDir, ou <dev>/EXTENSIONS/klonidesk-chrome) passe devant la copie du depot (extension/)
+  for (const d of [CONFIG.extDir, typeof DEV_ROOT === 'string' ? path.join(DEV_ROOT, 'EXTENSIONS', 'klonidesk-chrome') : '', path.join(__dirname, '..', 'EXTENSIONS', 'klonidesk-chrome'), path.join(__dirname, 'extension')]) if (d && fs.existsSync(path.join(d, 'manifest.json'))) return d;
   return '';
 }
 // Version de l'extension sur le disque de CE serveur : l'extension chargee « non empaquetee » se recharge d'elle-meme quand une version
@@ -103,7 +105,7 @@ function extRespond(l) {
   const p = l.poller; if (!p) return;
   l.poller = null; clearTimeout(p.timer);
   const cmds = l.queue.splice(0, l.queue.length);
-  try { json(p.res, 200, { cmds, name: p.name, browserId: p.id, extVersion: extAnnounce(l) }); } catch (e) { l.queue.unshift(...cmds); }
+  try { json(p.res, 200, { cmds, name: p.name, browserId: p.id, extVersion: extAnnounce(l), blocked: extBlocked() }); } catch (e) { l.queue.unshift(...cmds); }
 }
 function extDispatch(browserId, tool, input, s, ms) {
   return new Promise(resolve => {
@@ -183,6 +185,28 @@ async function extPageRoute(req, res, u) {
     const B = extLoad().browsers; if (B[body.browserId]) { delete B[body.browserId]; extSave(); extLive.delete(body.browserId); }
     return json(res, 200, { ok: true });
   }
+  if (u.pathname === '/api/ext/shot' || (u.pathname === '/api/ext/show' && req.method === 'POST')) { // pastille 🌐 : apercu en direct / Montrer
+    let id = u.searchParams.get('id'); if (req.method === 'POST') { const b = await readBody(req).catch(() => ({})); id = b.id; }
+    const s = sessions.get(String(id || '')); const e = s && s.extLast;
+    if (!e) return json(res, 404, { error: 'cette session n\'a pas de page ouverte dans Chrome' });
+    if (!extConnected(e.browserId)) return json(res, 409, { error: 'le Chrome de ' + (e.pc || '?') + ' n\'est pas joignable' });
+    if (u.pathname === '/api/ext/show') { const r = await extDispatch(e.browserId, 'show_tab', { tabId: e.tabId }, s, 15000); return json(res, r.error ? 409 : 200, r.error ? { error: r.error } : { ok: true }); }
+    const r = await extDispatch(e.browserId, 'shot_after', { tabId: e.tabId }, s, 20000);
+    const im = r && Array.isArray(r.content) && r.content.find(c => c.type === 'image');
+    if (!im) return json(res, 409, { error: (r && r.error) || 'capture impossible' });
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(Buffer.from(im.data, 'base64')); return;
+  }
+  if (u.pathname === '/api/ext/sitenotes') return json(res, 200, { site: siteKey(u.searchParams.get('site')), text: siteNotesRead(u.searchParams.get('site')) });
+  if (u.pathname === '/api/ext/blocked') {
+    if (req.method === 'POST') {
+      const b = await readBody(req).catch(() => ({}));
+      if (b.reset) { delete SETTINGS.extBlocked; saveSettings(); for (const l of extLive.values()) extRespond(l); return json(res, 200, { list: extBlocked(), custom: false }); }
+      const list = String(b.text || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^\*?\.?/, '')).filter(x => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(x));
+      SETTINGS.extBlocked = [...new Set(list)].slice(0, 500); saveSettings();
+      for (const l of extLive.values()) extRespond(l); // tout de suite : chaque releve en attente repart avec la nouvelle liste
+    }
+    return json(res, 200, { list: extBlocked(), custom: Array.isArray(SETTINGS.extBlocked) });
+  }
   if (u.pathname === '/api/ext/engine' && req.method === 'POST') {
     const body = await readBody(req).catch(() => ({}));
     if (!/^(auto|kloni|claude)$/.test(String(body.engine || ''))) return json(res, 400, { error: 'auto | kloni | claude' });
@@ -242,8 +266,100 @@ const EXT_TOOLS = [
   { name: 'select_browser', description: 'Use a specific Chrome (deviceId from list_connected_browsers) for the rest of this session.', inputSchema: { type: 'object', properties: { deviceId: { type: 'string' } }, required: ['deviceId'] } },
   { name: 'switch_browser', description: 'Ask in every connected Chrome (a notification with a button) which one to use, and wait up to 2 minutes for the user to click "Utiliser ce Chrome".', inputSchema: { type: 'object', properties: {} } },
   { name: 'browser_batch', description: 'Execute several browser tool calls in ONE round trip, sequentially, stopping at the first error. Each item is {name, input} exactly as for the standalone tool (explicit tabId required). Screenshots are returned interleaved.', inputSchema: { type: 'object', properties: { actions: { type: 'array', minItems: 1, items: { type: 'object', properties: { name: { type: 'string' }, input: { type: 'object' } }, required: ['name', 'input'] } } }, required: ['actions'] } },
+  { name: 'downloads', description: 'Files downloaded in this Chrome since the session started. action "list" = the downloads (id, name, state, size); action "get" with id = copy the file to the KloniDesk machine and return its path (then read it, attach it to a mail...). 25 MB max.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'get'] }, id: { type: 'number', description: 'Download id from action list (for get).' } }, required: ['action'] } },
+  { name: 'site_notes', description: 'Shared memory of website particularities (all sessions, all machines). action "read" (site = host or URL) = what is known about this site: how to log in (which account / which button, NEVER passwords), where things are, how to download, traps to avoid. action "add" (site, section, text) = save ONE useful fact you just learned, right away, so no session falls into the same trap again. action "list" = sites with notes. Notes of a site are also shown automatically after navigate. Never store passwords, codes, card or account numbers.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['read', 'add', 'list'] }, site: { type: 'string', description: 'Host (kore.co.il) or URL.' }, section: { type: 'string', enum: ['connexion', 'navigation', 'telechargement', 'piege', 'divers'] }, text: { type: 'string', description: 'One fact, short and concrete (500 characters max).' } }, required: ['action'] } },
+  { name: 'show_tab', description: 'Bring a tab of this session to the front of the user\'s Chrome so he can SEE it. Only when the user asks to see / show the page, or must act himself (login, code): never otherwise, it changes the tab he is looking at.', inputSchema: { type: 'object', properties: { tabId: TAB }, required: ['tabId'] } },
 ];
 const EXT_TOOL_NAMES = new Set(EXT_TOOLS.map(t => t.name));
+
+// Sites interdits aux sessions (07/12) : cartes, paiements, dons, impots (les banques sont permises). Modifiable dans Parametres (SETTINGS.extBlocked).
+const EXT_BLOCKED_DEFAULT = ['isracard.co.il', 'cal-online.co.il', 'max.co.il', 'americanexpress.co.il', 'paypal.com', 'payoneer.com',
+  'nedarimplus.co.il', 'nedarim.org.il', 'impots.gouv.fr']; // 07/12 : banques PERMISES (demande de l'utilisateur) ; le reste se regle dans Parametres
+// ---------- Memoire des sites (07/12) : les particularites de chaque site, partagees par toutes les sessions ----------
+// Un fichier Markdown par site : <sitesDir>/<site>.md, sections Connexion / Navigation / Telechargements / Pieges / Divers.
+// sitesDir : CONFIG.sitesDir (« {dev} » = dossier des depots : un depot partage entre les machines), sinon DATA_DIR/sites.
+// Si le dossier est dans un depot git qui a .claude/scripts/git-safe.sh, chaque ajout est enregistre et publie (2 min de regroupement).
+const SITE_SECTIONS = { connexion: 'Connexion', navigation: 'Navigation', telechargement: 'Telechargements', piege: 'Pieges', divers: 'Divers' };
+function sitesDir() {
+  const c = String(CONFIG.sitesDir || '').replace(/\{dev\}/g, typeof DEV_ROOT === 'string' ? DEV_ROOT : '');
+  return c || path.join(DATA_DIR, 'sites');
+}
+function siteKey(x) {
+  let h = String(x || '').trim().toLowerCase();
+  try { if (/^[a-z][a-z0-9+.-]*:/.test(h)) h = new URL(h).hostname; } catch (e) { /* tel quel */ }
+  h = h.replace(/^www\./, '').replace(/[^a-z0-9.-]/g, '');
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h) ? h : '';
+}
+// notes d'un site : le site exact, sinon le domaine parent (app.exemple.co.il -> exemple.co.il)
+function siteFile(host) {
+  let h = siteKey(host); const dir = sitesDir();
+  while (h && h.split('.').length >= 2) { const f = path.join(dir, h + '.md'); if (fs.existsSync(f)) return f; h = h.split('.').slice(1).join('.'); }
+  return null;
+}
+function siteSecretLike(t) {
+  return /(mot de passe|password|passwd|pwd|mdp|סיסמה|code|otp|pin|token|secret|cl[ée] d.api|api key)\s*[:=]\s*\S{3,}/i.test(t) || /\b\d[\d -]{11,}\d\b/.test(t) || /\b(sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,})/.test(t);
+}
+let sitesDirty = new Set(), sitesTimer = null;
+function sitesCommitSoon(f) {
+  sitesDirty.add(f); if (sitesTimer) return;
+  sitesTimer = setTimeout(() => {
+    sitesTimer = null; const files = [...sitesDirty]; sitesDirty = new Set();
+    const { execFile } = require('child_process');
+    execFile('git', ['-C', sitesDir(), 'rev-parse', '--show-toplevel'], { timeout: 15000, windowsHide: true }, (e, top) => {
+      top = String(top || '').trim(); const gs = top && path.join(top, '.claude', 'scripts', 'git-safe.sh');
+      if (e || !gs || !fs.existsSync(gs)) return; // pas un depot partage : rien a publier
+      const names = files.map(x => path.basename(x, '.md')).join(', ').slice(0, 120);
+      execFile('bash', [gs, 'save', 'docs(sites): notes de sites (' + names + ')'].concat(files), { cwd: top, timeout: 120000, windowsHide: true }, (e2, o2, er2) => {
+        if (e2) { log('notes de sites : enregistrement refuse', String(er2 || e2.message).slice(-200)); return; }
+        execFile('bash', [gs, 'publish'], { cwd: top, timeout: 300000, windowsHide: true }, e3 => log('notes de sites', e3 ? 'publication en echec' : 'publiees', names));
+      });
+    });
+  }, 120000);
+}
+function siteNotesAdd(site, section, text, who) {
+  const h = siteKey(site); if (!h) return { error: 'site invalide (ex. kore.co.il ou une adresse https://...)' };
+  const sec = SITE_SECTIONS[section] || SITE_SECTIONS.divers;
+  text = String(text || '').replace(/\s+/g, ' ').trim();
+  if (text.length < 8) return { error: 'texte trop court : un fait concret' };
+  if (text.length > 500) return { error: 'texte trop long (500 caracteres max) : un fait a la fois' };
+  if (siteSecretLike(text)) return { error: 'refuse : ressemble a un mot de passe, un code ou un numero de carte/compte. Note la METHODE (quel compte, quel bouton), jamais le secret.' };
+  const dir = sitesDir(); fs.mkdirSync(dir, { recursive: true });
+  const f = siteFile(h) || path.join(dir, h + '.md');
+  let md = ''; try { md = fs.readFileSync(f, 'utf8'); } catch (e) { md = '# ' + h + '\n\nParticularites de ce site, notees par les sessions KloniDesk (jamais de mot de passe ni de code).\n'; }
+  if (md.toLowerCase().includes(text.toLowerCase())) return { ok: true, dup: true, file: f };
+  const line = '- (' + new Date().toISOString().slice(0, 10) + (who ? ', ' + String(who).slice(0, 40) : '') + ') ' + text;
+  const head = '\n## ' + sec + '\n';
+  if (md.includes(head)) { const i = md.indexOf(head) + head.length; let j = md.indexOf('\n## ', i); if (j < 0) j = md.length; md = md.slice(0, j).replace(/\n*$/, '\n') + line + '\n' + md.slice(j).replace(/^\n*/, '\n'); }
+  else md = md.replace(/\n*$/, '\n') + head + line + '\n';
+  fs.writeFileSync(f + '.tmp', md); fs.renameSync(f + '.tmp', f);
+  sitesCommitSoon(f);
+  return { ok: true, file: f };
+}
+function siteNotesRead(site, max) {
+  const f = siteFile(site); if (!f) return '';
+  let t = ''; try { t = fs.readFileSync(f, 'utf8'); } catch (e) { return ''; }
+  t = t.replace(/^# .*\n+/, '').replace(/^Particularites de ce site.*\n+/m, '').trim();
+  return max && t.length > max ? t.slice(0, max) + '\n[… suite : site_notes action read]' : t;
+}
+
+function extBlocked() { return Array.isArray(SETTINGS.extBlocked) ? SETTINGS.extBlocked : EXT_BLOCKED_DEFAULT; }
+
+// Derniere page pilotee par la session (pastille 🌐 de la page, apercu, bouton Montrer)
+function extInfo(s) {
+  const e = s && s.extLast; if (!e || Date.now() - e.at > 60 * 60000) return undefined;
+  return { pc: e.pc, tabId: e.tabId, url: String(e.url || '').slice(0, 300), title: String(e.title || '').slice(0, 120), at: e.at, login: e.login || undefined };
+}
+// Page de connexion atteinte : prevenir l'utilisateur (une fois par session et par site toutes les 15 min) et le dire au modele
+function extLoginNotify(s, login, v) {
+  const k = (s.extLoginSeen || (s.extLoginSeen = {})), host = String(login.host || '?');
+  const first = !k[host] || Date.now() - k[host] > 15 * 60000; k[host] = Date.now();
+  if (first) {
+    const body = 'Connexion a faire sur ' + host + ' (' + extName(v) + ') : ouvre l\'onglet orange « Kloni » de ce Chrome';
+    try { emit(s, { type: 'kloni', subtype: 'error_note', text: '🔐 ' + body + '. La session attend ; elle reprend quand tu as fini.' }); } catch (e) { /* rien */ }
+    try { const m = { title: String(s.title || 'Session').slice(0, 60), body, id: s.id, tag: 'kloni-login-' + s.id }; if (pushSubs.length) pushSend(m); if (typeof fcmSend === 'function') fcmSend(Object.assign({ kind: 'wait' }, m)); } catch (e) { log('chrome connexion push', e.message); }
+  }
+  return '\n🔐 Page de CONNEXION (' + host + (login.otp ? ', code a usage unique' : '') + ') : ne tape JAMAIS de mot de passe ni de code. ' + USER_NAME + (first ? ' vient d\'etre prevenu' : ' est prevenu') + ' (KloniDesk) ; attends (computer wait, plusieurs fois, 10 min max) puis verifie s\'il a fini avant de continuer.';
+}
 
 // Images de la session (upload_image) et enregistrements GIF
 const extShots = new Map(); // sid -> [{ id, data, at }]
@@ -306,6 +422,11 @@ async function extCall(s, name, inp) {
     }
     return { content: out };
   }
+  if (name === 'site_notes') {
+    if (inp.action === 'list') { let l = []; try { l = fs.readdirSync(sitesDir()).filter(f => f.endsWith('.md') && !/^readme/i.test(f)).map(f => f.slice(0, -3)).sort(); } catch (e) { /* aucun */ } return ok(l.length ? l.length + ' site(s) : ' + l.join(', ') : 'Aucune note de site pour le moment.'); }
+    if (inp.action === 'add') { const r = siteNotesAdd(inp.site, inp.section, inp.text, s.title); return r.error ? bad(r.error) : ok(r.dup ? 'Deja note.' : 'Note enregistree (' + path.basename(r.file) + ') : toutes les sessions la verront.'); }
+    const t = siteNotesRead(inp.site); return ok(t || 'Rien de note sur ' + (siteKey(inp.site) || inp.site) + '. Si tu decouvres une particularite utile, enregistre-la (action add).');
+  }
   if (name === 'list_connected_browsers') {
     const cur = extPick(s);
     return ok(JSON.stringify(extView().map(v => ({ deviceId: v.id, name: extName(v), connected: v.connected, lastActive: v.active ? new Date(v.active).toISOString() : null, extensionVersion: v.version, paused: v.paused || undefined, inUse: !cur.error && cur.id === v.id })), null, 1));
@@ -330,6 +451,23 @@ async function extCall(s, name, inp) {
   }
   const v = extPick(s);
   if (v.error) return bad(v.error);
+  if (name === 'downloads') {
+    if (inp.action === 'get') {
+      if (!Number.isFinite(Number(inp.id))) return bad('id obligatoire (downloads action list)');
+      (s.extUsed || (s.extUsed = new Set())).add(v.id);
+      const r = await extDispatch(v.id, 'download_get', { id: Number(inp.id) }, s, 120000);
+      if (r.error) return bad(r.error);
+      if (!r.file || !r.file.b64) return bad('fichier vide');
+      try {
+        const dir = path.join(os.tmpdir(), 'klonidesk-telechargements', String(s.id).replace(/[^\w-]/g, '_')); fs.mkdirSync(dir, { recursive: true });
+        const f = path.join(dir, String(r.file.name || 'fichier').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 150) || 'fichier');
+        const buf = Buffer.from(r.file.b64, 'base64'); fs.writeFileSync(f, buf);
+        return ok('Fichier copie ici : ' + f + ' (' + Math.round(buf.length / 1024) + ' Ko, ' + (r.file.mime || '?') + ').');
+      } catch (e) { return bad('Ecriture impossible : ' + e.message); }
+    }
+    const r = await extDispatch(v.id, 'downloads_list', { since: s.created || (Date.now() - 3600000) }, s, 20000);
+    return r.error ? bad(r.error) : { content: r.content };
+  }
   if (name === 'gif_creator') {
     const g = extGif.get(s.id) || { rec: false, frames: [] }; extGif.set(s.id, g);
     if (inp.action === 'start_recording') { g.rec = true; return ok('Enregistrement demarre : prends une capture maintenant (1re image).'); }
@@ -361,6 +499,12 @@ async function extCall(s, name, inp) {
   const r = await extDispatch(v.id, tool, input, s, ms);
   if (r.error) return bad(r.error);
   const content = Array.isArray(r.content) ? r.content : [{ type: 'text', text: 'ok' }];
+  if (r.tab) s.extLast = { browserId: v.id, pc: v.pc, tabId: r.tab.id, url: r.tab.url, title: r.tab.title, at: Date.now(), login: r.ctx && r.ctx.login ? r.ctx.login.host : '' };
+  if (name === 'navigate' && r.tab && r.tab.url) {
+    const k = siteKey(r.tab.url), seen = s.extSiteSeen || (s.extSiteSeen = {});
+    if (k && (!seen[k] || Date.now() - seen[k] > 30 * 60000)) { const nt = siteNotesRead(k, 2500); if (nt) { seen[k] = Date.now(); const t = content.find(x => x.type === 'text'); const add = '\n\n📒 Notes KloniDesk sur ' + k + ' (lis-les avant d agir) :\n' + nt; if (t) t.text += add; else content.push({ type: 'text', text: add.trim() }); } }
+  }
+  if (r.ctx && r.ctx.login) { const t = content.find(x => x.type === 'text'); const add = extLoginNotify(s, r.ctx.login, v); if (t) t.text += add; else content.push({ type: 'text', text: add.trim() }); }
   // captures : identifiant (upload_image), fichier si demande, image d'enregistrement GIF
   for (const c of content) if (c.type === 'image' && c.data) {
     const id = extKeepShot(s, c.data);

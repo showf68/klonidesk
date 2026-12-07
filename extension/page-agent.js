@@ -280,6 +280,26 @@ export function pageAgent(op, a) {
     }
     return { text: 'clic page sur ' + el.tagName.toLowerCase() };
   }
+  // Survol de secours : Chrome ne met a jour le survol (mouseover, :hover) que pour l'onglet AFFICHE ; l'onglet d'une session dans la
+  // fenetre de l'utilisateur est en arriere-plan (mesure 06/12 : le survol CDP n'y declenche rien). Evenements de page, chaine d'ancetres.
+  if (op === 'hover') {
+    const el = document.elementFromPoint(a.x, a.y); if (!el) return { text: 'rien a ce point' };
+    const o = { bubbles: true, cancelable: true, composed: true, clientX: a.x, clientY: a.y, view: window };
+    const prev = K.hov && K.hov.deref && K.hov.deref();
+    const chain = n => { const c = []; for (let x = n; x; x = x.parentElement) c.push(x); return c; };
+    const now = chain(el), before = prev && prev.isConnected ? chain(prev) : [];
+    if (prev && prev !== el && prev.isConnected) { prev.dispatchEvent(new PointerEvent('pointerout', o)); prev.dispatchEvent(new MouseEvent('mouseout', o)); for (const x of before) if (!now.includes(x)) { x.dispatchEvent(new PointerEvent('pointerleave', Object.assign({}, o, { bubbles: false }))); x.dispatchEvent(new MouseEvent('mouseleave', Object.assign({}, o, { bubbles: false }))); } }
+    if (prev !== el) { el.dispatchEvent(new PointerEvent('pointerover', o)); el.dispatchEvent(new MouseEvent('mouseover', o)); for (const x of now.slice().reverse()) if (!before.includes(x)) { x.dispatchEvent(new PointerEvent('pointerenter', Object.assign({}, o, { bubbles: false }))); x.dispatchEvent(new MouseEvent('mouseenter', Object.assign({}, o, { bubbles: false }))); } }
+    el.dispatchEvent(new PointerEvent('pointermove', o)); el.dispatchEvent(new MouseEvent('mousemove', o));
+    K.hov = new WeakRef(el);
+    return { text: el.tagName.toLowerCase() };
+  }
+  if (op === 'loginCheck') {
+    const vis = el => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 4 && r.height > 4 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+    const pw = [...document.querySelectorAll('input[type=password]')].some(vis);
+    const otp = [...document.querySelectorAll('input[autocomplete=one-time-code], input[name*=otp i], input[id*=otp i], input[name*=code i][inputmode=numeric], input[maxlength="1"][inputmode=numeric]')].some(vis);
+    return { password: pw, otp, host: location.hostname };
+  }
   if (op === 'info') return { url: location.href, title: document.title, w: innerWidth, h: innerHeight, dpr: devicePixelRatio, sx: scrollX, sy: scrollY };
   return { error: 'op inconnue ' + op };
 }

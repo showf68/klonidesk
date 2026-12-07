@@ -44,6 +44,9 @@ const PAGE = `<!doctype html><html><head><title>Page de test Kloni</title></head
 </body></html>`;
 const web = http.createServer((req, res) => {
   if (req.url.startsWith('/api/data')) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":1}'); return; }
+  if (req.url === '/fichier.txt') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename="facture-test.txt"' }); res.end('FACTURE 42 shekels'); return; }
+  if (req.url === '/login') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Connexion</title><form><input name=u><input type=password name=p><button>Entrer</button></form>'); return; }
+  if (req.url === '/redir') { res.writeHead(302, { Location: 'http://interdit.test:' + WEBP + '/' }); res.end(); return; }
   if (req.url === '/img-lente') { setTimeout(() => { try { res.writeHead(200, { 'Content-Type': 'image/gif' }); res.end(Buffer.from('R0lGODlhAQABAAAAACw=', 'base64')); } catch (e) { /* parti */ } }, 20000); return; }
   if (req.url === '/lente') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page lente</title><p>deja lisible</p><img src="/img-lente">'); return; }
   if (req.url === '/b') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page B</title><p>B</p>'); return; }
@@ -56,6 +59,15 @@ async function startServer() {
   srv.kill(); throw new Error('serveur non demarre');
 }
 const api = async (p, body) => (await fetch('http://127.0.0.1:' + PORT + p, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: body ? JSON.stringify(body) : undefined })).json();
+// /api/list est un FLUX (SSE) : premier message seulement, puis on coupe
+async function listOnce() {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 5000);
+  try {
+    const r = await fetch('http://127.0.0.1:' + PORT + '/api/list?t=' + TOKEN, { signal: ac.signal }); const rd = r.body.getReader(), dec = new TextDecoder(); let b = '';
+    for (;;) { const { value, done } = await rd.read(); if (done) break; b += dec.decode(value); const i = b.indexOf('\n\n'); if (i > 0) { ac.abort(); const j = JSON.parse(b.slice(0, i).replace(/^data: /, '')); return Array.isArray(j) ? j : (j.list || j.sessions || []); } }
+  } catch (e) { /* coupe */ } finally { clearTimeout(t); }
+  return [];
+}
 let rpcN = 0;
 async function rpc(sid, key, method, params) {
   const r = await fetch('http://127.0.0.1:' + PORT + '/mcp/' + sid, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: 'Bearer ' + key }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcN, method, params: params || {} }) });
@@ -69,7 +81,9 @@ async function rpc(sid, key, method, params) {
     const SITE = 'http://127.0.0.1:' + WEBP + '/';
     srv = await startServer();
     prof = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-chr-'));
-    ch = spawnChromium(['--headless=new', '--no-sandbox', '--disable-gpu', '--window-size=1280,900', '--remote-debugging-port=' + CDP, '--user-data-dir=' + prof,
+    const DL = path.join(DATA, 'telechargements'); fs.mkdirSync(DL); fs.mkdirSync(path.join(prof, 'Default'));
+    fs.writeFileSync(path.join(prof, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: DL, prompt_for_download: false, directory_upgrade: true } }));
+    ch = spawnChromium(['--headless=new', '--no-sandbox', '--disable-gpu', '--window-size=1280,900', '--remote-debugging-port=' + CDP, '--user-data-dir=' + prof, '--host-resolver-rules=MAP interdit.test 127.0.0.1',
       '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + EXT_DIR, 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN]);
     console.log('1. Liaison automatique par la page KloniDesk');
     let st = null;
@@ -90,7 +104,7 @@ async function rpc(sid, key, method, params) {
     check(init.body && init.body.result && init.body.result.serverInfo.name === 'klonidesk-chrome', 'initialize');
     const tl = await rpc(s.id, key, 'tools/list');
     const names = tl.body.result.tools.map(t => t.name);
-    check(names.length === 20 && ['computer', 'read_page', 'find', 'navigate', 'tabs_context_mcp', 'javascript_tool', 'browser_batch'].every(n => names.includes(n)), 'tools/list : 20 outils, memes noms que Claude in Chrome', names.join(','));
+    check(names.length === 23 && ['computer', 'read_page', 'find', 'navigate', 'tabs_context_mcp', 'javascript_tool', 'browser_batch', 'downloads', 'show_tab', 'site_notes'].every(n => names.includes(n)), 'tools/list : les 20 outils de Claude in Chrome (memes noms) + downloads + show_tab + site_notes', names.join(','));
     const call = async (name, args) => { const r = await rpc(s.id, key, 'tools/call', { name, arguments: args || {} }); return r.body.result; };
     const text = r => (r.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
     const js = async (tabId, code) => text(await call('javascript_tool', { action: 'javascript_exec', text: code, tabId }));
@@ -100,6 +114,8 @@ async function rpc(sid, key, method, params) {
     const ctx = JSON.parse(text(r));
     const tab = ctx.availableTabs[0].tabId;
     check(Number.isInteger(tab) && ctx.tabGroupId != null, 'groupe d\'onglets de la session cree, onglet ' + tab);
+    { const d0 = JSON.parse(text(await call('_diag', { tabId: tab })));
+      check(d0.active === false && d0.win && d0.win.focused !== undefined, 'onglet de la session dans la fenetre DEJA OUVERTE, en arriere-plan (l\'onglet regarde ne change pas)', JSON.stringify(d0)); }
     r = await call('navigate', { url: SITE, tabId: tab });
     check(!r.isError && /Page de test Kloni/.test(text(r)), 'navigate vers la page de test', text(r));
     r = await call('read_network_requests', { tabId: tab });
@@ -207,8 +223,8 @@ async function rpc(sid, key, method, params) {
     r = await call('gif_creator', { action: 'export', filename: 'essai.gif', tabId: tab });
     const gif = (/GIF : (\S+\.gif)/.exec(text(r)) || [])[1];
     check(gif && fs.existsSync(gif) && fs.readFileSync(gif).slice(0, 3).toString() === 'GIF' && /3 images/.test(text(r)), 'gif_creator : 3 images -> GIF', text(r));
-    r = await call('resize_window', { width: 700, height: 600, tabId: tab });
-    check(!r.isError, 'resize_window', text(r));
+    r = await call('resize_window', { width: 500, height: 700, tabId: tab });
+    check(!r.isError && /emulation/.test(text(r)) && Number(await js(tab, 'innerWidth')) === 500, 'resize_window : taille de la PAGE emulee (500 px), la fenetre de l\'utilisateur ne bouge pas', text(r));
     r = await call('list_connected_browsers');
     const lb = JSON.parse(text(r));
     check(lb.length === 1 && lb[0].connected && lb[0].inUse, 'list_connected_browsers : 1 Chrome, utilise');
@@ -224,6 +240,8 @@ async function rpc(sid, key, method, params) {
     check(dn < 13000 && /Titre : Page lente/.test(text(r)) && /encore en chargement/.test(text(r)), 'navigate : page lisible rendue en ' + Math.round(dn / 100) / 10 + ' s malgre une image a 20 s (avant : 20 s)', text(r));
     r = await call('navigate', { url: 'data:text/html,<title>Donnees</title><p>ok</p>', tabId: Number(t2) });
     check(/Titre : Donnees/.test(text(r)), 'navigate vers une adresse data: (refusee par tabs.update, passee par DevTools)', text(r));
+    r = await call('get_page_text', { tabId: Number(t2) });
+    check(!r.isError && /ok/.test(text(r)), 'page data: LISIBLE (repli DevTools : Chrome refuse l\'injection dans une page heritee de l\'extension)', text(r));
     r = await call('tabs_close_mcp', { tabId: Number(t2) });
     check(!r.isError && JSON.parse(text(r).slice(text(r).indexOf('{'))).availableTabs.length === 1, 'tabs_close_mcp');
     r = await call('computer', { action: 'screenshot', tabId: 987654 });
@@ -243,7 +261,65 @@ async function rpc(sid, key, method, params) {
     check(!(await exists(tab2)), 'session fermee dans KloniDesk => son onglet Chrome est ferme');
     let pulled = false; for (let i = 0; i < 30 && !pulled; i++) { await sleep(1000); pulled = /0\.0\.2/.test(fs.readFileSync(path.join(GIT, 'A', 'manifest.json'), 'utf8')); }
     check(pulled && /avance de 1 commit\(s\), version [\d.]* -> 0\.0\.2/.test(fs.readFileSync(path.join(DATA, 'kloni.log'), 'utf8')), 'dossier de l\'extension avance tout seul (fetch + avance rapide) : 0.0.1 -> 0.0.2');
-    console.log('11. Canal de l\'extension');
+    console.log('11. Telechargements, connexion, Montrer, apercu, sites interdits, journal');
+    r = await call('tabs_context_mcp', { createIfEmpty: true }); const tb = JSON.parse(text(r)).availableTabs[0].tabId;
+    await call('navigate', { url: SITE, tabId: tb });
+    await call('javascript_tool', { action: 'javascript_exec', text: 'location.href = "/fichier.txt"; 1', tabId: tb }); await sleep(2500);
+    r = await call('downloads', { action: 'list' });
+    const dl = (() => { try { return JSON.parse(text(r)).find(x => x.nom === 'facture-test.txt'); } catch (e) { return null; } })();
+    check(dl && dl.etat === 'complete', 'downloads list : le fichier telecharge par la page est vu', text(r));
+    r = await call('downloads', { action: 'get', id: dl ? dl.id : -1 });
+    const fp = (/copie ici : (\S+facture-test\.txt)/.exec(text(r)) || [])[1];
+    check(fp && fs.readFileSync(fp, 'utf8') === 'FACTURE 42 shekels', 'downloads get : le fichier arrive sur la machine KloniDesk, contenu exact', text(r));
+    r = await call('navigate', { url: SITE + 'login', tabId: tb });
+    check(/Page de CONNEXION/.test(text(r)) && /JAMAIS de mot de passe/.test(text(r)), 'page de connexion detectee : consigne au modele (jamais de mot de passe, attendre)', text(r));
+    const lst = await listOnce(); const me = lst.find(x => x.id === s.id);
+    check(me && me.ext && me.ext.tabId === tb && me.ext.login, 'pastille : la liste des sessions dit quelle page Chrome (et la connexion a faire)', JSON.stringify(me && me.ext));
+    const shot = await fetch('http://127.0.0.1:' + PORT + '/api/ext/shot?id=' + s.id + '&t=' + TOKEN);
+    check(shot.status === 200 && /jpeg/.test(shot.headers.get('content-type') || '') && (await shot.arrayBuffer()).byteLength > 1000, 'apercu en direct de la page de la session (/api/ext/shot)');
+    const sh = await api('/api/ext/show', { id: s.id }); const dshow = JSON.parse(text(await call('_diag', { tabId: tb })));
+    check(sh.ok && dshow.active === true, 'Montrer : l\'onglet passe devant', JSON.stringify(sh) + ' ' + JSON.stringify(dshow));
+    await call('navigate', { url: 'http://interdit.test:' + WEBP + '/', tabId: tb });
+    const bl = await api('/api/ext/blocked', { text: 'interdit.test\nhttps://www.exemple-banque.co.il/compte' });
+    check(bl.list.includes('interdit.test') && bl.list.includes('www.exemple-banque.co.il'), 'liste des sites interdits enregistree (adresse nettoyee)', JSON.stringify(bl));
+    await sleep(1500);
+    r = await call('get_page_text', { tabId: tb });
+    check(r.isError && /Site interdit/.test(text(r)), 'onglet deja SUR un site interdit : plus aucune action', text(r));
+    r = await call('navigate', { url: SITE, tabId: tb });
+    check(!r.isError, 'on peut quand meme le faire partir du site interdit', text(r));
+    r = await call('navigate', { url: 'http://interdit.test:' + WEBP + '/', tabId: tb });
+    check(r.isError && /Site interdit/.test(text(r)), 'navigate vers un site interdit : refuse', text(r));
+    r = await call('navigate', { url: SITE + 'redir', tabId: tb });
+    check(r.isError && /redirection/.test(text(r)) && !/interdit\.test/.test(await js(tb, 'location.href')), 'redirection vers un site interdit : refusee, onglet ramene a vide', text(r));
+    await api('/api/ext/blocked', { text: '' });
+    { // journal des actions, lu dans la fenetre de l'extension
+      const t = await (await fetch('http://127.0.0.1:' + CDP + '/json/new?chrome-extension://dfllllblmaaialjfpidgemjfajjmihdo/popup.html', { method: 'PUT' })).json();
+      const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(ok => { ws.onopen = ok; });
+      await sleep(1500);
+      const v = await new Promise(ok => { ws.onmessage = m => { const o = JSON.parse(m.data); if (o.id === 1) ok(o.result && o.result.result && o.result.result.value); }; ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: '[document.querySelectorAll("#journal li").length, document.querySelector("#journal").textContent.slice(0, 400)]', returnByValue: true } })); });
+      ws.close(); await fetch('http://127.0.0.1:' + CDP + '/json/close/' + t.id);
+      check(v && v[0] >= 10 && /navigate/.test(v[1]) && /Site interdit/.test(v[1]), 'journal des actions dans le bouton de l\'extension (' + (v && v[0]) + ' lignes, refus compris)', JSON.stringify(v));
+    }
+    console.log('12. Memoire des sites, banques permises');
+    { const d0 = await api('/api/ext/blocked', { reset: true }); check(!d0.list.some(x => /leumi|hapoalim|discountbank|mizrahi/.test(x)) && d0.list.includes('paypal.com'), 'banques PERMISES par defaut (cartes, paiements, dons, impots restent interdits)', JSON.stringify(d0.list)); }
+    r = await call('site_notes', { action: 'add', site: SITE + 'page', section: 'connexion', text: 'Connexion par le bouton Google en haut a droite, compte principal (jamais de mot de passe ici).' });
+    check(!r.isError && /enregistree/.test(text(r)), 'site_notes add : note enregistree', text(r));
+    r = await call('site_notes', { action: 'add', site: '127.0.0.1', section: 'piege', text: 'mot de passe: hunter22' });
+    check(r.isError && /mot de passe/.test(text(r)), 'TEMOIN site_notes refuse un secret (mot de passe)', text(r));
+    r = await call('site_notes', { action: 'add', site: '127.0.0.1', section: 'piege', text: 'numero de carte 4580 1234 5678 9012 pour payer' });
+    check(r.isError, 'TEMOIN site_notes refuse un numero de carte', text(r));
+    r = await call('site_notes', { action: 'add', site: 'https://www.exemple-banque.co.il/compte', section: 'telechargement', text: 'Releves : menu Comptes > Releves > PDF, le bouton n apparait qu apres 2 s.' });
+    const nf = path.join(DATA, 'sites', 'exemple-banque.co.il.md');
+    check(fs.existsSync(nf) && /## Telechargements\n- \(\d{4}-\d\d-\d\d, [^)]*\) Releves/.test(fs.readFileSync(nf, 'utf8')), 'fichier du site (www. retire), section et date', fs.existsSync(nf) ? fs.readFileSync(nf, 'utf8') : 'absent');
+    r = await call('site_notes', { action: 'read', site: 'app.exemple-banque.co.il' });
+    check(/Releves : menu Comptes/.test(text(r)), 'site_notes read : un sous-domaine lit les notes du domaine', text(r));
+    r = await call('site_notes', { action: 'list' });
+    check(/2 site\(s\)/.test(text(r)) && /exemple-banque\.co\.il/.test(text(r)), 'site_notes list', text(r));
+    r = await call('navigate', { url: SITE, tabId: tab });
+    check(/📒 Notes KloniDesk sur 127\.0\.0\.1/.test(text(r)) && /bouton Google/.test(text(r)), 'navigate montre tout seul les notes du site', text(r));
+    r = await call('navigate', { url: SITE + 'b', tabId: tab });
+    check(!/📒/.test(text(r)), 'notes pas repetees a chaque navigation (1 fois / 30 min)', text(r));
+    console.log('13. Canal de l\'extension');
     const pr = await fetch('http://127.0.0.1:' + PORT + '/api/ext/poll', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kloni-Ext': 'ab'.repeat(32), Origin: 'chrome-extension://' + 'a'.repeat(32) }, body: '{}' });
     check(pr.status === 401, 'TEMOIN mauvaise cle d\'extension refusee (401)', pr.status);
     const pr2 = await fetch('http://127.0.0.1:' + PORT + '/api/ext/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });

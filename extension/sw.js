@@ -2,7 +2,7 @@
 // les outils navigateur demandes par leurs sessions (Claude de n'importe quel compte, Codex, Google).
 // Transport = requetes HTTP en attente (long-poll) : mesure 06/12, depuis une extension un WebSocket n'emporte PAS le cookie
 // Cloudflare Access (SameSite=Lax), un fetch si. Un seul chemin de code pour serveur et le PC.
-import { runTool, detachIdle, ToolError } from './tools.js';
+import { runTool, detachIdle, ToolError, setBlocked } from './tools.js';
 
 const VERSION = chrome.runtime.getManifest().version;
 const POLL_MS = 25000;
@@ -65,13 +65,28 @@ async function execute(srv, c) {
     if (paused) throw new ToolError('KloniDesk Chrome est en PAUSE sur ce PC (bouton de l\'extension). Demande a l\'utilisateur de la reprendre.');
     if (c.tool === 'ask') out = await ask(c);
     else out = await runTool(c);
+    if (c.input && typeof c.input.tabId === 'number' && !/^(tabs_close_mcp|close_group)$/.test(c.tool)) { const tb = await chrome.tabs.get(c.input.tabId).catch(() => null); if (tb) out.tab = { id: tb.id, url: tb.url || '', title: tb.title || '' }; }
   } catch (e) {
     out = { error: e instanceof ToolError ? e.message : 'Erreur de l\'extension : ' + (e && e.message || e) };
   }
+  journal(c, out);
   for (let i = 0; i < 3; i++) {
     try { const r = await call(srv, '/api/ext/reply', { id: c.id, out }, 30000); if (r.json || r.unknown) return; } catch (e) { /* reseau : on reessaie */ }
     await new Promise(r => setTimeout(r, 1000 * (i + 1)));
   }
+}
+
+// ---------- 6. journal des actions (bouton de l'extension) : qui a fait quoi dans ce Chrome, et quand ----------
+const NOJOURNAL = /^(shot_after|ask|_diag)$/;
+async function journal(c, out) {
+  if (NOJOURNAL.test(c.tool)) return;
+  try {
+    const { journal: j = [] } = await chrome.storage.local.get('journal');
+    const inp = c.input || {};
+    let host = ''; try { host = new URL((out && out.tab && out.tab.url) || inp.url || '').hostname; } catch (e) { /* aucun */ }
+    j.push({ at: Date.now(), s: String(c.stitle || c.sid || '').slice(0, 40), t: c.tool + (inp.action && inp.action !== 'javascript_exec' ? ':' + inp.action : ''), h: host, e: out && out.error ? String(out.error).slice(0, 80) : '' });
+    await chrome.storage.local.set({ journal: j.slice(-300) });
+  } catch (e) { /* journal jamais bloquant */ }
 }
 
 async function loop(srv) {
@@ -86,6 +101,7 @@ async function loop(srv) {
     if (r.json) {
       wait = 1000;
       await setState(srv.url, { ok: true, err: '', name: r.json.name || '', browserId: r.json.browserId || '' });
+      if (Array.isArray(r.json.blocked)) { setBlocked(r.json.blocked); chrome.storage.local.set({ blocked: r.json.blocked }); }
       for (const c of r.json.cmds || []) execute(srv, c); // en parallele : chaque session a son onglet
       if (r.json.extVersion && newer(r.json.extVersion, VERSION) && !(r.json.cmds || []).length) await maybeReload(r.json.extVersion, /^http:\/\/(127\.0\.0\.1|localhost):/.test(srv.url));
       continue;
@@ -175,9 +191,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.op === 'status') {
       const { servers = [] } = await chrome.storage.local.get('servers');
       const { state = {} } = await chrome.storage.session.get('state');
-      const { pc = '', paused = false } = await chrome.storage.local.get(['pc', 'paused']);
+      const { pc = '', paused = false, placement = 'same' } = await chrome.storage.local.get(['pc', 'paused', 'placement']);
       const { groups = {} } = await chrome.storage.session.get('groups');
-      return sendResponse({ version: VERSION, pc, paused, groups: Object.keys(groups).length, servers: servers.map(s => ({ url: s.url, name: s.name, state: state[s.url] || {} })) });
+      const { journal: jr = [] } = await chrome.storage.local.get('journal');
+      return sendResponse({ journal: jr.slice(-40).reverse(), version: VERSION, pc, paused, placement, groups: Object.keys(groups).length, servers: servers.map(s => ({ url: s.url, name: s.name, state: state[s.url] || {} })) });
     }
     if (msg.op === 'pause') { await chrome.storage.local.set({ paused: !!msg.paused }); badge(); return sendResponse({ ok: true }); }
     if (msg.op === 'forget') {
@@ -197,4 +214,5 @@ chrome.alarms.create('kloni', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(a => { if (a.name === 'kloni') { ensureLoops(); detachIdle(); } });
 chrome.runtime.onStartup.addListener(ensureLoops);
 chrome.runtime.onInstalled.addListener(ensureLoops);
+chrome.storage.local.get('blocked').then(({ blocked }) => setBlocked(blocked || []));
 ensureLoops();
