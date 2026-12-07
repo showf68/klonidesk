@@ -318,6 +318,14 @@ function sitesCommitSoon(f) {
     });
   }, 120000);
 }
+// Au demarrage : ce qui etait en attente de publication (compte a rebours perdu par une relance, mesure 07/12) repart
+setTimeout(() => {
+  const dir = sitesDir(); if (!fs.existsSync(dir)) return;
+  require('child_process').execFile('git', ['-C', dir, 'status', '--porcelain', '--', '.'], { timeout: 15000, windowsHide: true }, (e, out) => {
+    if (e) return;
+    for (const l of String(out || '').split('\n')) { const f = l.slice(3).trim().replace(/^"|"$/g, ''); if (/\.(md|recettes\.json)$/.test(f) && !/readme/i.test(f)) { const full = path.join(dir, path.basename(f)); /* porcelain = chemin depuis la racine du depot */ if (fs.existsSync(full)) sitesCommitSoon(full); } }
+  });
+}, 60000).unref();
 function siteNotesAdd(site, section, text, who) {
   const h = siteKey(site); if (!h) return { error: 'site invalide (ex. kore.co.il ou une adresse https://...)' };
   const sec = SITE_SECTIONS[section] || SITE_SECTIONS.divers;
