@@ -275,7 +275,7 @@ const EXT_TOOL_NAMES = new Set(EXT_TOOLS.map(t => t.name));
 
 // Sites interdits aux sessions (07/12) : cartes, paiements, dons, impots (les banques sont permises). Modifiable dans Parametres (SETTINGS.extBlocked).
 const EXT_BLOCKED_DEFAULT = ['isracard.co.il', 'cal-online.co.il', 'max.co.il', 'americanexpress.co.il', 'paypal.com', 'payoneer.com',
-  'nedarimplus.co.il', 'nedarim.org.il', 'impots.gouv.fr']; // 07/12 : banques PERMISES (demande de l'utilisateur) ; le reste se regle dans Parametres
+  'nedarimplus.co.il', 'nedarim.org.il']; // impots.gouv.fr retire le 08/12 : consultation, pas paiement (mis par erreur) // 07/12 : banques PERMISES (demande de l'utilisateur) ; le reste se regle dans Parametres
 // ---------- Memoire des sites (07/12) : les particularites de chaque site, partagees par toutes les sessions ----------
 // Un fichier Markdown par site : <sitesDir>/<site>.md, sections Connexion / Navigation / Telechargements / Pieges / Divers.
 // sitesDir : CONFIG.sitesDir (« {dev} » = dossier des depots : un depot partage entre les machines), sinon DATA_DIR/sites.
