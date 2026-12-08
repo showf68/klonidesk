@@ -4,7 +4,7 @@ const IS_WIN = process.platform === 'win32';
 // Meme dossier que kloni.js ; sur un serveur (serveur) c'est systemd (Restart=always) qui relance apres /api/quit
 const LD = process.env.KLONIDESK_DATA || (IS_WIN ? path.join(process.env.LOCALAPPDATA, 'KloniDesk') : path.join(require('os').homedir(), '.local', 'share', 'klonidesk'));
 const CANCEL = path.join(LD, 'restart.cancel');
-try { fs.unlinkSync(CANCEL); } catch (e) { /* aucun marqueur d'annulation precedent */ }
+if (process.env.KLONIDESK_FROM_SERVER !== '1') { try { fs.unlinkSync(CANCEL); } catch (e) { /* aucun marqueur d'annulation precedent */ } }
 const st = JSON.parse(fs.readFileSync(path.join(LD, 'server.json'), 'utf8'));
 const get = (p) => new Promise((res, rej) => { const r = http.get({ host: '127.0.0.1', port: st.port, path: p, headers: { 'X-Kloni-Token': st.token } }, x => { let d = ''; x.on('data', c => { d += c; if (d.includes('\n\n')) { x.destroy(); res(d); } }); x.on('end', () => res(d)); }); r.on('error', rej); });
 const post = (p, body) => new Promise((res) => { const r = http.request({ host: '127.0.0.1', port: st.port, path: p, method: 'POST', headers: { 'X-Kloni-Token': st.token, 'Content-Type': 'application/json' } }, x => { x.resume(); x.on('end', res); }); r.on('error', res); r.end(JSON.stringify(body || {})); });

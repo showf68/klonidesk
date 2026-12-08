@@ -36,17 +36,21 @@ function rlBanner(html, spin) {
   b.innerHTML = (spin ? '<span class="rlspin"></span>' : '') + '<span>' + html + '</span>'; b.classList.add('on');
   return b;
 }
-function rlCloseBtn(b) {
-  const x = el('button', 'rlcancel', '×'); x.type = 'button'; x.title = 'Annuler la relance'; x.setAttribute('aria-label', 'Annuler la relance');
-  x.onclick = () => cancelReload();
+function rlCloseBtn(b, onClose) {
+  const x = el('button', 'rlcancel', '×'); x.type = 'button';
+  x.title = onClose ? 'Fermer' : 'Annuler la relance'; x.setAttribute('aria-label', x.title);
+  x.onclick = onClose || (() => cancelReload());
   b.appendChild(x);
   return x;
 }
-async function cancelReload() {
+function rlDismiss() {
   ++reloadGen; clearTimeout(reloadTimer); reloadTimer = null;
   reloading = false; reloadServer.late = false;
   const btn = $('#reloadbtn'); if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
   const b = $('#rlbanner'); if (b) b.classList.remove('on');
+}
+async function cancelReload() {
+  rlDismiss();
   try { await api('/api/reload-server', { cancel: true }); } catch (e) { /* deja arrete */ }
   if (typeof toast === 'function') toast('Relance annulee');
 }
@@ -87,7 +91,7 @@ async function reloadServer(force) {
       if (gen !== reloadGen) return;
       if (v.server !== v0 || down || (pid0 && v.pid && v.pid !== pid0)) {
         saveDraft();
-        if (input.value.trim()) { const b = rlBanner('Serveur relance. Votre texte en cours est garde.', false); const go = el('button', 'rlnow', 'Recharger la page'); go.onclick = () => location.reload(); b.appendChild(go); rlCloseBtn(b); return; }
+        if (input.value.trim()) { const b = rlBanner('Serveur relance. Votre texte en cours est garde.', false); const go = el('button', 'rlnow', 'Recharger la page'); go.onclick = () => { saveDraft(); location.reload(); }; b.appendChild(go); rlCloseBtn(b, () => { rlDismiss(); checkVersion(); }); return; }
         rlBanner('Serveur relance : rechargement de la page…', true); setTimeout(() => location.reload(), 400); return;
       } // revenu (nouvelle version, ou meme version apres une coupure)
       if (down) rlCloseBtn(rlBanner('Redemarrage du serveur KloniDesk…', true));

@@ -135,7 +135,7 @@ const server = http.createServer(async (req, res) => {
       // relais : les sessions Claude et Google (agy acp) passent la relance sans coupure ; seul un tour Codex direct (ou sans relais) la retient
       const busy = [...sessions.values()].filter(s => s.status === 'working' && ((s.engine === 'codex' && !s.agy) || !relayOn())).length;
       // force : relance TOUT DE SUITE (2e clic sur le bouton) ; sinon on attend que les sessions aient fini leur tour
-      const child = spawn(process.execPath, [path.join(__dirname, 'tools', 'restart-when-idle.js')], { detached: true, stdio: 'ignore', windowsHide: true, env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA_DIR }, (b && b.force) || !busy ? { KLONIDESK_FORCE: '1' } : {}) });
+      const child = spawn(process.execPath, [path.join(__dirname, 'tools', 'restart-when-idle.js')], { detached: true, stdio: 'ignore', windowsHide: true, env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA_DIR, KLONIDESK_FROM_SERVER: '1' }, (b && b.force) || !busy ? { KLONIDESK_FORCE: '1' } : {}) });
       child.unref();
       (global._kloniReloadProcs = global._kloniReloadProcs || new Set()).add(child);
       child.once('exit', () => { if (global._kloniReloadProcs) global._kloniReloadProcs.delete(child); });
