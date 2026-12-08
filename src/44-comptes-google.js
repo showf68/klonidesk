@@ -17,7 +17,7 @@ function findAgy() {
   const cands = [path.join(HOME, '.local', 'bin', 'agy'), '/usr/local/bin/agy', '/usr/bin/agy', path.join(localApp, 'agy', 'bin', 'agy.exe'), path.join(HOME, 'AppData', 'Local', 'agy', 'bin', 'agy.exe')];
   for (const p of cands) if (fs.existsSync(p)) return p;
   try {
-    const lines = execFileSync(IS_WIN ? 'where' : 'which', ['agy'], { encoding: 'utf8', timeout: 3000 }).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const lines = execFileSync(IS_WIN ? 'where' : 'which', ['agy'], { encoding: 'utf8', timeout: 3000, windowsHide: true }).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const hit = IS_WIN ? lines.find(l => /\.exe$/i.test(l)) : lines[0];
     if (hit && fs.existsSync(hit)) return hit;
   } catch (e) { /* absent du PATH */ }
@@ -168,11 +168,32 @@ const ggLogins = new Map();
 function ggLogin(a) {
   const old = ggLogins.get(a.alias); if (old && !old.done) { try { killTree(old.p); } catch (e) { /* fini */ } }
   const home = ggHome(a); fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', SSH_CONNECTION: '1', NO_COLOR: '1' });
-  const p = spawn(AGY, ['-p', 'ok'], { cwd: os.tmpdir(), env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] });
+  const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', AGY_CLI_DISABLE_AUTO_UPDATE: '1', SSH_CONNECTION: '1', SSH_TTY: '1', NO_COLOR: '1' });
+  // 08/12 : `agy -p ok` verifie term.isTerminal(stdin) et IGNORE completement un pipe simple (timeout 60 s).
+  // On le lance dans un vrai PTY (ConPTY natif sous Windows via tools/agy-login-pty.ps1, pty Python sous Linux/macOS).
+  const pyWrap = path.join(__dirname, 'tools', 'agy-login-pty.py');
+  const psWrap = path.join(__dirname, 'tools', 'agy-login-pty.ps1');
+  let p;
+  if (IS_WIN && fs.existsSync(psWrap)) {
+    p = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psWrap, AGY], { cwd: os.tmpdir(), env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  } else if (!IS_WIN && fs.existsSync(pyWrap)) {
+    p = spawn('python3', [pyWrap, AGY, '-p', 'ok'], { cwd: os.tmpdir(), env, windowsHide: true, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  } else {
+    p = spawn(AGY, ['-p', 'ok'], { cwd: os.tmpdir(), env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] });
+  }
   const L = { p, out: '', url: '', done: false, ok: false, at: Date.now() };
   ggLogins.set(a.alias, L);
-  const onData = d => { L.out = (L.out + String(d).replace(ANSI_RE, '')).slice(-8000); const u = L.out.match(/https:\/\/accounts\.google\.com\/\S+/); if (u && !L.url) L.url = u[0]; };
+  const stripVt = s => String(s).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(ANSI_RE, '');
+  const onData = d => {
+    L.out = (L.out + stripVt(d)).slice(-8000);
+    // ConPTY / PTY peut couper une longue URL sur plusieurs lignes avec \r\n : on recolle les morceaux d'URL
+    const flat = L.out.replace(/\r/g, '');
+    const u = flat.match(/https:\/\/accounts\.google\.com\/[^\s"'<>]+(?:\n[A-Za-z0-9\-._~/%+=&?:]+)*/);
+    if (u && !L.url) {
+      const cand = u[0].replace(/\n/g, '');
+      if (/state=/.test(cand)) L.url = cand;
+    }
+  };
   p.stdout.on('data', onData); p.stderr.on('data', onData);
   p.stdin.on('error', () => { /* agy deja parti */ });
   // des que le jeton est ecrit, on arrete agy : le message « ok » de sa premiere course n'est pas envoye
@@ -203,7 +224,7 @@ async function ggOp(b) {
     let acc = ggGet(alias); if (acc && !acc.pending) return [400, { error: 'nom deja pris' }];
     if (!acc) { acc = { alias, id: crypto.randomBytes(6).toString('hex'), pending: true, auto }; GG.list.push(acc); ggSave(); }
     const L = ggLogin(acc);
-    for (let i = 0; i < 40 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 250));
+    for (let i = 0; i < 80 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 250));
     return L.url ? [200, { url: L.url, alias: acc.alias, expires: L.at + 58000 }] : [500, { error: 'pas de lien de connexion : ' + L.out.slice(-200) }];
   }
   if (b.op === 'gg-code') {
@@ -214,7 +235,7 @@ async function ggOp(b) {
     }
     if (!L || L.done) return [400, { error: 'le lien a expire (60 s) : demander un nouveau lien' }];
     if (!/^[\w\-./~%+=:@]{8,1200}$/.test(code)) return [400, { error: 'code invalide' }];
-    try { L.p.stdin.write(code + (IS_WIN ? '\r\n' : '\n')); } catch (e) { return [400, { error: 'agy ne repond plus' }]; }
+    try { L.p.stdin.write(code + '\r\n'); } catch (e) { return [400, { error: 'agy ne repond plus' }]; }
     return [200, { ok: true }];
   }
   return [400, { error: 'operation inconnue' }];
