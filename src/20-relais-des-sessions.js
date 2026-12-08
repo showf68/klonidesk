@@ -71,7 +71,12 @@ function relaySpawn(s, cmd, args, env) {
 function relayReattach(s, x) {
   const p = new RelayProc(x.relay);
   s.proc = p; s.status = x.status === 'working' || x.status === 'waiting' ? x.status : 'idle'; s.pending = !!x.pending;
-  wireProc(s, p);
+  if (s.agy && typeof agyWireProc === 'function') {
+    s.acpProc = p; s.acpReady = true; s.acpSeq = 1000; s.acpWait = new Map();
+    s.acpBusy = s.status === 'working' || s.status === 'waiting';
+    if (s.acpBusy) s.cxLive = p;
+    agyWireProc(s, p);
+  } else wireProc(s, p);
   p.once('attached', () => {
     log('relais rebranche', s.id, x.relay);
     // questions / accords en attente : remis tels quels (la page et l'appli les reaffichent)
@@ -79,8 +84,10 @@ function relayReattach(s, x) {
     if (s.perms.size) s.status = 'waiting';
     // Remote Control (19/11) : l'etat n'etait pas garde => apres chaque relance du serveur la page affichait « RC coupe »
     // et rien ne le rallumait. On reprend l'adresse gardee ; sinon (ancienne sauvegarde) on le rallume, sauf si coupe expres.
-    if (x.rc && x.rc.url) s.rc = { state: 'ready', url: x.rc.url };
-    else if (rcWanted(s) && !process.env.KLONIDESK_NO_RC) setTimeout(() => { if (s.proc === p && !s.rc) enableRc(s, true, true); }, 800);
+    if (!s.agy) {
+      if (x.rc && x.rc.url) s.rc = { state: 'ready', url: x.rc.url };
+      else if (rcWanted(s) && !process.env.KLONIDESK_NO_RC) setTimeout(() => { if (s.proc === p && !s.rc) enableRc(s, true, true); }, 800);
+    }
     broadcastList();
   });
   p.on('error', () => { if (x.status === 'working' || x.status === 'waiting') emit(s, { type: 'kloni', subtype: 'error_note', text: 'KloniDesk a ete relance et cette session n’a pas pu etre reprise : ecris « continue ».' }); });

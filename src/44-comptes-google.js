@@ -485,7 +485,23 @@ function agyOnAcp(s, o) {
   // Reponse a une de nos requetes (initialize, session/new, session/resume, session/set_config_option, session/prompt)
   if (o.id !== undefined && !o.method) {
     const w = s.acpWait && s.acpWait.get(o.id);
-    if (w) { s.acpWait.delete(o.id); if (o.error) w.reject(new Error(o.error.message || JSON.stringify(o.error))); else w.resolve(o.result); }
+    if (w) { s.acpWait.delete(o.id); if (o.error) w.reject(new Error(o.error.message || JSON.stringify(o.error))); else w.resolve(o.result); return; }
+    // Reponse d'un tour lance AVANT une relance du serveur (rebranche par le relais) : on conclut le tour proprement
+    if (s.acpBusy && ((o.result && o.result.stopReason) || o.error)) {
+      agyFlushStream(s);
+      s.acpBusy = false; s.cxLive = null;
+      if (!s.cxEnded) {
+        s.cxEnded = true;
+        if (o.error) cxFinish(s, true, String(o.error.message || o.error));
+        else {
+          const aborted = s.cxAborted || o.result.stopReason === 'cancelled';
+          if (typeof consoGoogle === 'function') consoGoogle(s, s.ggPromptChars || 0, String(s.cxLast || '').length, o.result.usage);
+          cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
+          const a2 = ggGet(s.cxAccount); if (a2) ggUsage(a2, true).then(() => broadcastList()).catch(() => {});
+        }
+      }
+      broadcastList();
+    }
     return;
   }
   // Demande de permission venant d'Antigravity
@@ -561,7 +577,50 @@ function agyOnAcp(s, o) {
   }
 }
 
-// Demarre (ou reutilise) le processus `agy acp` de la session
+// Branche les flux stdout/stderr/exit d'un processus `agy acp` (direct OU relais rebranche apres relance serveur)
+function agyWireProc(s, p) {
+  let buf = '', errTail = '', ended = false;
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', d => {
+    buf += d; let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const l = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (!l.trim()) continue;
+      let o; try { o = JSON.parse(l); } catch (e) { continue; }
+      agyOnAcp(s, o);
+    }
+  });
+  p.stderr.setEncoding('utf8');
+  p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
+  p.stdin.on('error', () => { /* agy deja parti */ });
+  p.on('error', e => {
+    if (s.acpWait) { for (const w of s.acpWait.values()) w.reject(e); s.acpWait.clear(); }
+  });
+  const onDone = code => {
+    if (ended) return; ended = true;
+    if (buf.trim()) { try { agyOnAcp(s, JSON.parse(buf)); } catch (e) { /* tronque */ } buf = ''; }
+    if (s.acpProc === p) { s.acpProc = null; s.acpReady = false; }
+    if (s.proc === p) s.proc = null;
+    if (s.cxLive === p) s.cxLive = null;
+    for (const id of s.perms.keys()) emit(s, { type: 'kloni', subtype: 'perm_done', reqId: id, decision: 'annule' });
+    s.perms.clear();
+    const err = new Error('agy acp arrete (code ' + code + ') ' + errTail.replace(/\s+/g, ' ').slice(-250));
+    if (s.acpWait) { for (const w of s.acpWait.values()) w.reject(err); s.acpWait.clear(); }
+    if (s.acpBusy && !s.cxEnded) {
+      s.acpBusy = false; s.cxEnded = true;
+      agyFlushStream(s);
+      cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : err.message, s.cxAborted);
+      s.cxAborted = false;
+    } else if (s.status === 'idle') {
+      s.status = 'stopped';
+    }
+    broadcastList();
+  };
+  p.on('close', onDone);
+  p.on('exit', onDone);
+}
+
+// Demarre (ou reutilise) le processus `agy acp` de la session (par le relais quand actif : survit aux relances du serveur)
 async function agyEnsureAcp(s, acc) {
   if (s.acpProc && s.acpReady && s.codexThread) return;
   if (s.acpStarting) return s.acpStarting;
@@ -570,47 +629,12 @@ async function agyEnsureAcp(s, acc) {
     const ggEnv = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, NO_COLOR: '1' });
     if (typeof extOn === 'function' && extOn()) extAgyPrepare(home, s, ggEnv);
     const { acpServers, initMcp } = agyMcpConfig(home, s);
-    const p = spawn(AGY, ['acp'], { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: ggEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = typeof relayOn === 'function' && relayOn()
+      ? relaySpawn(s, AGY, ['acp'], ggEnv)
+      : spawn(AGY, ['acp'], { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: ggEnv, stdio: ['pipe', 'pipe', 'pipe'] });
     s.proc = p; s.acpProc = p; s.acpReady = false; s.acpSeq = 0; s.acpWait = new Map();
     s.acpAppliedModel = ''; s.acpAppliedEffort = ''; s.acpAppliedMode = '';
-    let buf = '', errTail = '';
-    p.stdout.setEncoding('utf8');
-    p.stdout.on('data', d => {
-      buf += d; let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const l = buf.slice(0, i); buf = buf.slice(i + 1);
-        if (!l.trim()) continue;
-        let o; try { o = JSON.parse(l); } catch (e) { continue; }
-        agyOnAcp(s, o);
-      }
-    });
-    p.stderr.setEncoding('utf8');
-    p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
-    p.stdin.on('error', () => { /* agy deja parti */ });
-    p.on('error', e => {
-      for (const w of s.acpWait.values()) w.reject(e);
-      s.acpWait.clear();
-    });
-    p.on('close', code => {
-      if (buf.trim()) { try { agyOnAcp(s, JSON.parse(buf)); } catch (e) { /* tronque */ } buf = ''; }
-      if (s.acpProc === p) { s.acpProc = null; s.acpReady = false; }
-      if (s.proc === p) s.proc = null;
-      if (s.cxLive === p) s.cxLive = null;
-      for (const id of s.perms.keys()) emit(s, { type: 'kloni', subtype: 'perm_done', reqId: id, decision: 'annule' });
-      s.perms.clear();
-      const err = new Error('agy acp arrete (code ' + code + ') ' + errTail.replace(/\s+/g, ' ').slice(-250));
-      for (const w of s.acpWait.values()) w.reject(err);
-      s.acpWait.clear();
-      if (s.acpBusy && !s.cxEnded) {
-        s.acpBusy = false; s.cxEnded = true;
-        agyFlushStream(s);
-        cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : err.message, s.cxAborted);
-        s.cxAborted = false;
-      } else if (s.status === 'idle') {
-        s.status = 'stopped';
-      }
-      broadcastList();
-    });
+    agyWireProc(s, p);
     await agyReq(s, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
     const sysMeta = { antigravity: { systemPrompt: { append: agySystemPrompt(s) } } };
     let res;
