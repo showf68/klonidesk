@@ -73,10 +73,11 @@ function openFilePane(raw, kind) {
 function fpClose() { document.body.classList.remove('fp-on'); fp.stack = []; fp.i = -1; if (typeof renderInfo === 'function') renderInfo(); }
 function fpBack() { if (fp.i <= 0) return fpClose(); fp.i--; fp.src = false; fpRender(); }
 function fpCrumbs(p, isDir) {
-  const parts = p.split('/').filter(Boolean), keep = parts.slice(-4), skip = parts.length - keep.length;
+  const norm = String(p || '').replace(/\\/g, '/'), lead = norm.startsWith('/') ? '/' : '';
+  const parts = norm.split('/').filter(Boolean), keep = parts.slice(-4), skip = parts.length - keep.length;
   let h = skip > 0 ? '<span class="fpsep">…</span>' : '';
   keep.forEach((seg, k) => {
-    const full = '/' + parts.slice(0, skip + k + 1).join('/'), last = k === keep.length - 1;
+    const full = lead + parts.slice(0, skip + k + 1).join('/'), last = k === keep.length - 1;
     h += (k || skip > 0 ? '<span class="fpsep">/</span>' : '') + (last && !isDir ? '<b title="' + esc(p) + '">' + esc(seg) + '</b>' : '<button class="fpcr" data-d="' + esc(full) + '">' + esc(seg) + '</button>');
   });
   return h;

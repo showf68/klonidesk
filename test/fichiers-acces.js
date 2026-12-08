@@ -56,6 +56,7 @@ async function run() {
   const fOauth = path.join(gHome, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
   const fDotClaude = path.join(gHome, '.claude.json');
   const fHomeConf = path.join(HOME_CONF, 'secret.txt');
+  const fEnvLocal = path.join(HOME_TMP, '.env.local');
   const fSymlink = path.join(brainScratch, 'leak.txt');
 
   fs.writeFileSync(fBrain, '%PDF-1.4 test');
@@ -65,6 +66,7 @@ async function run() {
   fs.writeFileSync(fOauth, 'SECRET_OAUTH');
   fs.writeFileSync(fDotClaude, '{"secret":1}');
   fs.writeFileSync(fHomeConf, 'SECRET_CONF');
+  fs.writeFileSync(fEnvLocal, 'SECRET=1');
   try { fs.symlinkSync(fOauth, fSymlink); } catch (e) { /* win */ }
 
   const { srv, token } = await startServer();
@@ -105,6 +107,7 @@ async function run() {
     check('TEMOIN REFUS : HOME/.ssh/id_rsa -> 404', (await getF(path.join(HOME_DIR, '.ssh', 'id_rsa'))).status === 404);
     check('TEMOIN REFUS : HOME/.bashrc -> 404', (await getF(path.join(HOME_DIR, '.bashrc'))).status === 404);
     check('TEMOIN REFUS : HOME/var-conf-* -> 404', (await getF(fHomeConf)).status === 404);
+    check('TEMOIN REFUS : .env.local -> 404', (await getF(fEnvLocal)).status === 404);
     check('TEMOIN REFUS : DATA_DIR/server.json -> 404', (await getF(path.join(DATA, 'server.json'))).status === 404);
     if (fs.existsSync(fSymlink)) check('TEMOIN REFUS : symlink dans brain -> oauth-token -> 404', (await getF(fSymlink)).status === 404);
     if (process.platform !== 'win32') check('TEMOIN REFUS : /etc/passwd -> 404', (await getF('/etc/passwd')).status === 404);
@@ -117,6 +120,12 @@ async function run() {
     check('fpParse #L10-L20 -> chemin propre + ligne 10', pRange.p === '/home/klonidesk/dev/ICALL/CLAUDE.md' && pRange.line === 10, pRange);
     const pWin = fpParse('file:///C:/dev/ICALL/notes.md#L5');
     check('fpParse file:///C:/... -> C:/... sans slash initial', pWin.p === 'C:/dev/ICALL/notes.md' && pWin.line === 5, pWin);
+    const crSrc = fpSrc.match(/function fpCrumbs\(p, isDir\)[\s\S]*?\n\}/)[0];
+    const fpCrumbs = new Function('esc', crSrc + '; return fpCrumbs;')(s => String(s));
+    const crTilde = fpCrumbs('~/bd-huile/L-huile.pdf', false);
+    check('fpCrumbs ~/... sans slash initial devant ~', crTilde.includes('data-d="~/bd-huile"') && !crTilde.includes('data-d="/~/'), crTilde);
+    const crWin = fpCrumbs('C:\\dev\\ICALL\\CLAUDE.md', false);
+    check('fpCrumbs Windows C:\\... coupe sur \\ sans slash initial', crWin.includes('data-d="C:/dev/ICALL"') && !crWin.includes('data-d="/C:'), crWin);
   } finally {
     try { srv.kill(); } catch (e) { /* arrete */ }
     try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) { /* tmp */ }

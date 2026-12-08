@@ -287,6 +287,8 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/img') {
       // Apercu des images que Claude lit ou genere (chemin absolu, images bitmap seulement : pas de SVG = pas de script)
       let p = u.searchParams.get('p') || '';
+      if (p.startsWith('~/')) p = path.join(HOME, p.slice(2));
+      if (IS_WIN && /^\/[a-z]:[\\/]/i.test(p)) p = p.slice(1);
       if (IS_WIN && /^\/[a-z]\//i.test(p)) p = p[1] + ':' + p.slice(2); // chemin Git Bash /c/... -> C:/...
       const IMG_EXT = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
       const type = IMG_EXT[path.extname(p).toLowerCase()];

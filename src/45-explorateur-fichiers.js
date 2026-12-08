@@ -12,12 +12,21 @@ function memoryRoots() {
   return out.filter(d => { try { return fs.statSync(d).isDirectory(); } catch (e) { return false; } });
 }
 function brainRoots() {
-  const out = [path.join(HOME, '.gemini', 'antigravity-cli', 'brain')];
+  const raw = [path.join(HOME, '.gemini', 'antigravity-cli', 'brain')];
   try {
     const gh = path.join(DATA_DIR, 'google-homes');
-    for (const n of fs.readdirSync(gh)) out.push(path.join(gh, n, '.gemini', 'antigravity-cli', 'brain'));
+    for (const n of fs.readdirSync(gh)) raw.push(path.join(gh, n, '.gemini', 'antigravity-cli', 'brain'));
   } catch (e) { /* absent */ }
-  return out.filter(d => { try { return fs.statSync(d).isDirectory(); } catch (e) { return false; } });
+  const out = [];
+  for (const d of raw) {
+    try {
+      if (!fs.statSync(d).isDirectory()) continue;
+      out.push(d);
+      const r = fsRealOf(d);
+      if (r !== d) out.push(r); // ex. agy-ram-sync.py : brain/ -> /dev/shm/.../brain
+    } catch (e) { /* absent */ }
+  }
+  return out;
 }
 function homeSafeBases() {
   const out = [path.resolve(HOME)];
@@ -30,8 +39,8 @@ function homeSafeBases() {
   } catch (e) { /* absent */ }
   return out;
 }
-const FS_SECRET_RE = /[\\/](\.git|\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.bank-mcp|conf|var-conf[^\\/]*|secrets?|\.env|credentials?|oauth|antigravity-oauth-token|\.claude\.json|server\.json|pin\.token|app-devices\.json|google-accounts\.json)([\\/]|$)/i;
-const FS_DIR_HIDE_RE = /[\\/](\.git|\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.bank-mcp|conf|var-conf[^\\/]*|secrets?|\.env|credentials?|oauth|antigravity-oauth-token|\.claude\.json|server\.json|pin\.token|app-devices\.json|google-accounts\.json|node_modules)([\\/]|$)/i;
+const FS_SECRET_RE = /[\\/](\.git|\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.bank-mcp|conf|var-conf[^\\/]*|secrets?|\.env(?:\.[^\\/]*)?|credentials?|oauth|antigravity-oauth-token|\.claude\.json|server\.json|pin\.token|app-devices\.json|google-accounts\.json)([\\/]|$)/i;
+const FS_DIR_HIDE_RE = /[\\/](\.git|\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.bank-mcp|conf|var-conf[^\\/]*|secrets?|\.env(?:\.[^\\/]*)?|credentials?|oauth|antigravity-oauth-token|\.claude\.json|server\.json|pin\.token|app-devices\.json|google-accounts\.json|node_modules)([\\/]|$)/i;
 const FS_HOME_BLOCK_TOP = /^(appdata|application data|library|ntuser\.dat.*)$/i;
 function fsRealOf(x) { try { return fs.realpathSync(x); } catch (e) { return x; } }
 function fsUnderSafeHome(target, bases) {
