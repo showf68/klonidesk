@@ -210,32 +210,18 @@ async function extMailLaunch(body, browser) {
   const accountEmail = String(b.accountEmail || '').trim();
   const note = String(b.note || '').trim().slice(0, 4000);
   const rawText = String(b.text || '').trim().slice(0, 120000);
-  let promptText = '', subj = String(b.subject || '').trim(), source = 'page', msgCount = Number(b.messages) || 0;
   const canApi = typeof MAIL_API === 'string' && !!MAIL_API && typeof MAIL_ID_RE !== 'undefined' && MAIL_ID_RE.test(threadId) && (!accountEmail || !MAIL_ACCOUNT || accountEmail.toLowerCase() === MAIL_ACCOUNT.toLowerCase());
-  if (canApi) {
-    try {
-      const t = await mailThread(threadId, true);
-      if (t && Array.isArray(t.messages) && t.messages.length) {
-        promptText = mailCopyText(t);
-        subj = t.subject || subj || 'sans objet';
-        source = 'api';
-        msgCount = t.messages.length;
-      }
-    } catch (e) {
-      log('ext mail-launch api fallback', threadId, e.message);
-    }
+  if (!canApi && !rawText) {
+    const err = new Error('Impossible de lire ce fil (ni par API Gmail, ni depuis la page).');
+    err.needText = true;
+    throw err;
   }
-  if (!promptText) {
-    if (!rawText) throw new Error('Impossible de lire ce fil (ni par API Gmail, ni depuis la page).');
-    promptText = rawText;
-    if (!subj) subj = promptText.split('\n')[0].trim().slice(0, 80) || 'sans objet';
-    source = 'page';
-  }
-  if (note) promptText += '\n\n---\n\nMa consigne pour ce mail : ' + note;
   const view = extModelsView();
   const reqKey = String(b.modelKey || '').trim();
   const picked = view.models.find(m => m.key === reqKey) || (b.engine && b.model ? { key: reqKey || b.model, label: String(b.modelLabel || b.model), engine: String(b.engine), model: String(b.model), preset: b.preset } : null) || view.models.find(m => m.key === 'opus') || view.models[0];
   if (!picked) throw new Error('Aucun modele disponible sur ce serveur');
+  let subj = String(b.subject || '').trim();
+  if (!subj && rawText) subj = rawText.split('\n')[0].trim().slice(0, 80);
   const title = 'Mail : ' + (subj || 'sans objet').replace(/^\s*((re|tr|fwd?|רע|הועבר)\s*:\s*)+/i, '').slice(0, 50);
   const p0 = wtPresets()[0];
   const cwd = p0 && p0.cwd && fs.existsSync(p0.cwd) ? p0.cwd : DEFAULT_CWD;
@@ -261,9 +247,48 @@ async function extMailLaunch(body, browser) {
   const l = browser && extLive.get(browser.id);
   const pc = String((l && l.info && l.info.pc) || (browser && browser.pc) || '').toUpperCase();
   if (pc) ns.browser = pc;
-  send(ns, promptText);
-  log('ext mail-launch', ns.id, picked.key, source, 'chars=' + promptText.length);
-  return { id: ns.id, title: ns.title, modelKey: picked.key, modelLabel: picked.label, source, messages: msgCount, chars: promptText.length };
+  const noteTail = note ? '\n\n---\n\nMa consigne pour ce mail : ' + note : '';
+  const source = canApi ? 'api' : 'page';
+  // Reponse HTTP immediate (< 20 ms) : la lecture Gmail API et le spawn tournent juste apres sans bloquer Gmail
+  setImmediate(async () => {
+    try {
+      let promptText = '', usedSrc = 'page', msgCount = Number(b.messages) || 0;
+      if (canApi) {
+        try {
+          const cached = typeof mailThreadCache !== 'undefined' && mailThreadCache.get(threadId);
+          const fresh = !(cached && Date.now() - cached.t < 30000);
+          const t = await mailThread(threadId, fresh);
+          if (t && Array.isArray(t.messages) && t.messages.length) {
+            promptText = mailCopyText(t);
+            usedSrc = 'api';
+            msgCount = t.messages.length;
+            if (!subj && t.subject) {
+              ns.title = 'Mail : ' + t.subject.replace(/^\s*((re|tr|fwd?|רע|הועבר)\s*:\s*)+/i, '').slice(0, 50);
+              broadcastList();
+            }
+          }
+        } catch (e) {
+          log('ext mail-launch api fallback', threadId, e.message);
+        }
+      }
+      if (!promptText) promptText = rawText;
+      if (!promptText) {
+        emit(ns, { type: 'result', is_error: true, result: 'Impossible de recuperer ce fil depuis Gmail (Thread-ID ' + threadId + ').' });
+        ns.status = 'idle';
+        broadcastList();
+        return;
+      }
+      const fullPrompt = promptText + noteTail;
+      send(ns, fullPrompt);
+      log('ext mail-launch', ns.id, picked.key, usedSrc, 'msgs=' + msgCount, 'chars=' + fullPrompt.length);
+    } catch (e) {
+      log('ext mail-launch async err', ns.id, e.message);
+      emit(ns, { type: 'result', is_error: true, result: 'Erreur au lancement du mail : ' + e.message });
+      ns.status = 'idle';
+      broadcastList();
+    }
+  });
+  return { id: ns.id, title: ns.title, modelKey: picked.key, modelLabel: picked.label, source, messages: Number(b.messages) || 0, chars: rawText.length };
 }
 
 // Routes de l'extension (AVANT le controle du jeton de la page) : renvoie true si traite
@@ -282,7 +307,7 @@ async function extRoute(req, res, u) {
   if (op === 'mail-launch') {
     l.seenAt = Date.now();
     try { json(res, 200, Object.assign({ ok: true }, await extMailLaunch(body, b))); }
-    catch (e) { json(res, 400, { error: e.message || String(e) }); }
+    catch (e) { json(res, 400, { error: e.message || String(e), needText: !!(e && e.needText) }); }
     return true;
   }
   if (op === 'reply') {

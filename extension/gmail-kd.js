@@ -4,8 +4,14 @@
 // Tout le CSS vit dans des Shadow DOM isoles (aucune interference avec gmail.css de Vmail Plus).
 (() => {
   'use strict';
-  if (window.__kdGmailLoaded) return;
-  window.__kdGmailLoaded = true;
+  // Nettoyage d'un ancien bouton / panneau laisse par une version precedente apres mise a jour de l'extension
+  try {
+    const oldH = document.getElementById('kd-mail-host'); if (oldH) oldH.remove();
+    const oldO = document.getElementById('kd-mail-overlay'); if (oldO) oldO.remove();
+  } catch (e) { /* rien */ }
+  if (typeof window.__kdGmailCleanup === 'function') { try { window.__kdGmailCleanup(); } catch (e) { /* rien */ } }
+
+  const ctxAlive = () => { try { return !!(chrome && chrome.runtime && chrome.runtime.id); } catch (e) { return false; } };
 
   const DEFAULT_MODEL = { key: 'opus', label: 'Opus', tier: 2, engine: 'claude', model: 'opus', preset: '', account: '' };
   const TIER_COLORS = { 1: '#8a5cc2', 2: '#c2603f', 3: '#3c6db0' };
@@ -19,6 +25,7 @@
   let savedModel = Object.assign({}, DEFAULT_MODEL);
   let serverInfo = null;
   let modelsData = null;
+  let modelsFetchedAt = 0;
   let busy = false;
   let hostEl = null;
   let hostShadow = null;
@@ -33,33 +40,50 @@
   let toastTimer = 0;
   let sentTimer = 0;
   let placeTimer = 0;
-  let placeRaf = 0;
+  let lastHash = '';
+  let cachedDark = null;
+  let lastToolbar = null;
+  let lastVmpCopy = null;
+  let lastPaintSig = '';
+  let cachedIk = '';
+  let cachedAccountEmail = '';
 
   // ---------- helpers ----------
   function sendBg(msg) {
+    if (!ctxAlive()) return Promise.resolve({ ok: false, invalidated: true, error: 'Extension mise à jour — clique Recharger pour activer la nouvelle version.' });
     return new Promise((resolve) => {
       try {
         chrome.runtime.sendMessage(msg, (res) => {
-          if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message || 'extension deconnectee' });
-          else resolve(res || { ok: false, error: 'reponse vide' });
+          if (chrome.runtime.lastError) {
+            const m = chrome.runtime.lastError.message || 'extension deconnectee';
+            const inv = /context invalidated/i.test(m);
+            resolve({ ok: false, invalidated: inv, error: inv ? 'Extension mise à jour — clique Recharger pour activer la nouvelle version.' : m });
+          } else resolve(res || { ok: false, error: 'reponse vide' });
         });
       } catch (e) {
-        resolve({ ok: false, error: e && e.message || 'extension rechargee' });
+        const m = (e && e.message) || 'extension rechargee';
+        const inv = /context invalidated/i.test(m);
+        resolve({ ok: false, invalidated: inv, error: inv ? 'Extension mise à jour — clique Recharger pour activer la nouvelle version.' : m });
       }
     });
   }
 
-  function isDark() {
+  function isDark(force) {
+    if (!force && cachedDark !== null) return cachedDark;
     // Mesure reelle sur la barre du fil (un theme photo sombre de Gmail peut garder une barre claire aux icones foncees)
     try {
       const ref = (hostEl && hostEl.nextElementSibling) || (hostEl && hostEl.parentElement) || document.querySelector('.G-atb .G-tF');
       if (ref) {
         const col = getComputedStyle(ref).color || '';
         const mc = col.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-        if (mc) return (Number(mc[1]) * 0.299 + Number(mc[2]) * 0.587 + Number(mc[3]) * 0.114) > 155;
+        if (mc) {
+          cachedDark = (Number(mc[1]) * 0.299 + Number(mc[2]) * 0.587 + Number(mc[3]) * 0.114) > 155;
+          return cachedDark;
+        }
       }
     } catch (e) { /* repli classe */ }
-    return document.documentElement.classList.contains('vmrr-th-dark');
+    cachedDark = document.documentElement.classList.contains('vmrr-th-dark');
+    return cachedDark;
   }
 
   function escHtml(s) {
@@ -91,21 +115,26 @@
   }
 
   function activeAccountEmail() {
+    if (cachedAccountEmail) return cachedAccountEmail;
     const mTitle = (document.title || '').match(/\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b/);
-    if (mTitle) return mTitle[1].toLowerCase();
+    if (mTitle) { cachedAccountEmail = mTitle[1].toLowerCase(); return cachedAccountEmail; }
     const accBtn = document.querySelector('a[aria-label*="@"][href*="SignOutOptions"], a[aria-label*="@"][href*="accounts.google"]');
     if (accBtn) {
       const m = (accBtn.getAttribute('aria-label') || '').match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
-      if (m) return m[1].toLowerCase();
+      if (m) { cachedAccountEmail = m[1].toLowerCase(); return cachedAccountEmail; }
     }
     return '';
   }
 
   function gmailIk() {
+    if (cachedIk) return cachedIk;
+    // Ne jamais scanner les gros bundles JS de Gmail (> 80 Ko) sur le thread principal
     for (const s of document.scripts) {
+      if (s.src) continue;
       const txt = s.textContent || '';
+      if (!txt || txt.length > 80000) continue;
       const m = txt.match(/GM_ID_KEY\s*=\s*["']([0-9a-f]+)["']/) || txt.match(/"ik"\s*:\s*"([0-9a-f]{10,16})"/i);
-      if (m) return m[1];
+      if (m) { cachedIk = m[1]; return cachedIk; }
     }
     return '';
   }
@@ -113,6 +142,25 @@
   function gmailAccountPath() {
     const m = location.pathname.match(/^\/mail\/u\/\d+\//);
     return m ? m[0] : '/mail/u/0/';
+  }
+
+  function nodePlainText(root) {
+    // Extraction sans innerText (evite tout reflow synchrone sur le DOM de Gmail)
+    const parts = [];
+    const walk = (n) => {
+      if (n.nodeType === 3) { parts.push(n.nodeValue || ''); return; }
+      if (n.nodeType !== 1) return;
+      const tag = n.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'BLOCKQUOTE') return;
+      if (n.classList && (n.classList.contains('gmail_quote') || n.classList.contains('gmail_attr'))) return;
+      if (tag === 'BR') { parts.push('\n'); return; }
+      const block = tag === 'DIV' || tag === 'P' || tag === 'LI' || tag === 'TR' || tag === 'H1' || tag === 'H2' || tag === 'H3';
+      if (block && parts.length && !parts[parts.length - 1].endsWith('\n')) parts.push('\n');
+      for (let c = n.firstChild; c; c = c.nextSibling) walk(c);
+      if (block && parts.length && !parts[parts.length - 1].endsWith('\n')) parts.push('\n');
+    };
+    walk(root);
+    return parts.join('').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
   function cleanQuotes(text) {
@@ -142,12 +190,7 @@
       const dateEl = m.querySelector('span.g3');
       const date = dateEl ? (dateEl.getAttribute('title') || dateEl.textContent.trim()) : '';
       const bodyEl = m.querySelector('.a3s.aiL') || m.querySelector('.a3s');
-      let body = '';
-      if (bodyEl) {
-        const clone = bodyEl.cloneNode(true);
-        clone.querySelectorAll('.gmail_quote, .gmail_attr, blockquote, script, style').forEach(x => x.remove());
-        body = (clone.innerText || clone.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
-      }
+      const body = bodyEl ? cleanQuotes(nodePlainText(bodyEl)) : '';
       if (email) { lastFrom = email; lastFromName = name; }
       if (body) blocks.push((name || email) + ' <' + email + '> ' + date + '\n' + body);
     }
@@ -207,7 +250,8 @@
     if (hostEl) return;
     hostEl = document.createElement('span');
     hostEl.id = 'kd-mail-host';
-    hostEl.style.cssText = 'display:inline-flex;align-items:center;align-self:center;flex:none;margin:0 6px 0 4px;vertical-align:middle;';
+    // position:relative + z-index:3 indispensables : Gmail pose un ::before en position:absolute sur .G-atb qui avale les clics (cf. vmailplus/gmail.css L1711)
+    hostEl.style.cssText = 'position:relative;z-index:3;display:inline-flex;align-items:center;align-self:center;flex:none;margin:0 6px 0 4px;vertical-align:middle;pointer-events:auto;';
     hostShadow = hostEl.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
     style.textContent = `
@@ -321,7 +365,12 @@
 
   function paintButton(state, customText) {
     if (!splitEl || !btnEl) return;
-    const dark = isDark();
+    const dark = isDark(false);
+    const txt = customText || savedModel.label || 'Opus';
+    const srvName = serverInfo && serverInfo.url ? serverInfo.url.replace(/^https?:\/\//, '') : 'KDC';
+    const sig = (state || '') + '|' + txt + '|' + savedModel.key + '|' + savedModel.tier + '|' + (dark ? 1 : 0) + '|' + (ctrlHeld ? 1 : 0) + '|' + srvName;
+    if (sig === lastPaintSig) return;
+    lastPaintSig = sig;
     splitEl.classList.toggle('dark', dark);
     splitEl.classList.toggle('busy', state === 'busy');
     splitEl.classList.toggle('sent', state === 'sent');
@@ -329,8 +378,7 @@
     splitEl.classList.toggle('ctrl-held', ctrlHeld);
     splitEl.style.setProperty('--c', tierColor(savedModel.tier));
     const lbl = btnEl.querySelector('.lbl');
-    if (lbl) lbl.textContent = customText || savedModel.label || 'Opus';
-    const srvName = serverInfo && serverInfo.url ? serverInfo.url.replace(/^https?:\/\//, '') : 'KDC';
+    if (lbl && lbl.textContent !== txt) lbl.textContent = txt;
     btnEl.title = 'Envoyer ce fil à ' + srvName + ' (' + (savedModel.label || 'Opus') + ') · Ctrl+clic, clic droit ou flèche : choisir le modèle';
   }
 
@@ -601,21 +649,27 @@
       document.addEventListener('mousedown', closeOutside, true);
       document.addEventListener('keydown', closeEsc, true);
     }, 0);
-    // Rafraichit les modeles en direct depuis KDC
-    const r = await sendBg({ op: 'gmail_models' });
-    if (!panelEl) return;
-    if (r && r.ok && r.data) {
-      modelsData = r.data;
-      if (r.url) serverInfo = Object.assign(serverInfo || {}, { url: r.url, connected: true });
-      renderPanelBody();
-      positionPanel();
-    } else if (!modelsData) {
-      renderPanelBody((r && r.error) || 'KDC injoignable', !!(r && r.cf), r && r.url);
-      positionPanel();
+    // Rafraichit les modeles en arriere-plan seulement si cache absent ou vieux (> 2 min), sans clignoter si identique
+    if (!modelsData || Date.now() - modelsFetchedAt > 120000) {
+      const prevSig = modelsData ? JSON.stringify(modelsData.models || []) : '';
+      const r = await sendBg({ op: 'gmail_models' });
+      if (!panelEl) return;
+      if (r && r.ok && r.data) {
+        modelsData = r.data;
+        modelsFetchedAt = Date.now();
+        if (r.url) serverInfo = Object.assign(serverInfo || {}, { url: r.url, connected: true });
+        if (JSON.stringify(r.data.models || []) !== prevSig) {
+          renderPanelBody();
+          positionPanel();
+        }
+      } else if (!modelsData) {
+        renderPanelBody((r && r.error) || 'KDC injoignable', !!(r && r.cf), r && r.url);
+        positionPanel();
+      }
     }
   }
 
-  // ---------- Envoi du fil a KDC ----------
+  // ---------- Envoi du fil a KDC (0 ms de travail dans Gmail sur la boite principale) ----------
   async function launchMail(chosen, note) {
     if (busy) return;
     const threadId = threadIdShown();
@@ -630,19 +684,12 @@
     paintButton('busy', 'Envoi…');
     try {
       const m = chosen || savedModel || DEFAULT_MODEL;
-      const mailApiMatches = !!(modelsData && modelsData.mailsReady && modelsData.mailAccount && accountEmail && accountEmail.toLowerCase() === modelsData.mailAccount.toLowerCase());
-      let text = '', messages = 0;
-      if (!mailApiMatches || !threadId) {
-        const ext = await extractThreadFromGmail(threadId, subject, accountEmail);
-        text = ext.text;
-        messages = ext.count;
-      }
       const payload = {
         threadId,
         accountEmail,
         subject,
-        text,
-        messages,
+        text: '',
+        messages: 0,
         modelKey: m.key,
         modelLabel: m.label,
         engine: m.engine,
@@ -651,9 +698,13 @@
         account: m.account || '',
         note: note || '',
       };
-      let res = await sendBg({ op: 'gmail_launch', payload });
-      // Si l'API Gmail cote KDC a echoue et qu'on n'avait pas encore extrait le texte de la page, repli automatique
-      if ((!res || !res.ok) && !text && !res?.cf && threadId) {
+      // Chemin rapide : on envoie seulement le Thread-ID (~300 octets) sans jamais figer Gmail.
+      // Repli extraction DOM/impression UNIQUEMENT si pas de threadId ou si KDC dit needText (autre boite Gmail).
+      let res;
+      if (threadId) {
+        res = await sendBg({ op: 'gmail_launch', payload });
+      }
+      if (!threadId || (res && !res.ok && res.needText && !res.cf)) {
         const ext = await extractThreadFromGmail(threadId, subject, accountEmail);
         if (ext.text) {
           payload.text = ext.text;
@@ -663,31 +714,48 @@
       }
       if (res && res.ok) {
         paintButton('sent', '✓ ' + (res.modelLabel || m.label));
-        sentTimer = setTimeout(() => paintButton(), 2500);
+        sentTimer = setTimeout(() => paintButton(), 2200);
         const srvUrl = res.serverUrl || (serverInfo && serverInfo.url) || '';
         showToast('Envoyé à KDC (' + (res.modelLabel || m.label) + ') · ' + (res.title || subject || 'Mail'), 'ok', 'Ouvrir', () => {
           sendBg({ op: 'gmail_open', id: res.id, url: srvUrl });
-        }, 7000);
+        }, 6500);
       } else {
         paintButton('err', 'Erreur');
         sentTimer = setTimeout(() => paintButton(), 3000);
         const err = (res && res.error) || 'Envoi impossible';
         const srvUrl = (res && res.serverUrl) || (serverInfo && serverInfo.url) || '';
-        showToast(err, 'err', (res && res.cf && srvUrl) ? 'Ouvrir KDC' : null, () => {
-          sendBg({ op: 'gmail_open', url: srvUrl });
-        }, 8000);
+        if (res && res.invalidated) {
+          showToast(err, 'err', 'Recharger Gmail', () => location.reload(), 12000);
+        } else {
+          showToast(err, 'err', (res && res.cf && srvUrl) ? 'Ouvrir KDC' : null, () => {
+            sendBg({ op: 'gmail_open', url: srvUrl });
+          }, 8000);
+        }
       }
     } finally {
       busy = false;
     }
   }
 
-  // ---------- Placement sans conflit avec Vmail Plus ----------
+  // ---------- Placement sans conflit avec Vmail Plus (chemin rapide 0,005 ms) ----------
+  function isAnchored() {
+    if (!hostEl || !hostEl.isConnected || location.hash !== lastHash) return false;
+    const nx = hostEl.nextElementSibling;
+    if (!nx) return false;
+    if (nx.classList.contains('vmrr-expbtn')) return !!(nx.nextElementSibling && nx.nextElementSibling.classList.contains('vmrr-copybtn'));
+    if (nx.classList.contains('vmrr-copybtn')) return true;
+    return false;
+  }
+
   function placeButton() {
-    placeRaf = 0;
+    placeTimer = 0;
+    if (isAnchored()) return;
     const head = visibleOne(document.querySelectorAll('h2[data-legacy-thread-id]'));
     if (!head) {
       if (hostEl && hostEl.parentElement) hostEl.remove();
+      lastToolbar = null;
+      lastVmpCopy = null;
+      lastHash = location.hash;
       return;
     }
     const bars = [...document.querySelectorAll('.G-atb')].filter(el => el.querySelector('.G-tF'));
@@ -695,20 +763,22 @@
     const toolbar = bar && bar.querySelector('.G-tF');
     if (!toolbar) return;
     ensureButton();
-    // Vmail Plus : orderedSib saute tout element tiers devant copyButton.
-    // Hors fil sur une ligne, placeExpandButton veut rester colle juste avant copyButton => si .vmrr-expbtn est juste devant, on s'ancre devant lui.
     const vmpCopy = toolbar.querySelector('.vmrr-copybtn:not(.vmrr-pdfbtn):not(.vmrr-daybtn):not(.vmrr-printbtn):not(.vmrr-archbtn)');
     if (vmpCopy) {
       const anchor = (vmpCopy.previousElementSibling && vmpCopy.previousElementSibling.classList.contains('vmrr-expbtn')) ? vmpCopy.previousElementSibling : vmpCopy;
-      try {
-        const ord = getComputedStyle(vmpCopy).order;
-        if (ord && ord !== '0') hostEl.style.order = ord;
-        else if (hostEl.style.order) hostEl.style.order = '';
-      } catch (e) { /* rien */ }
+      if (vmpCopy !== lastVmpCopy) {
+        lastVmpCopy = vmpCopy;
+        try {
+          const ord = getComputedStyle(vmpCopy).order;
+          if (ord && ord !== '0') hostEl.style.order = ord;
+          else if (hostEl.style.order) hostEl.style.order = '';
+        } catch (e) { /* rien */ }
+      }
       if (hostEl.parentElement !== toolbar || hostEl.nextElementSibling !== anchor) {
         toolbar.insertBefore(hostEl, anchor);
       }
     } else {
+      lastVmpCopy = null;
       const nfGroup = toolbar.querySelector('.nf') && toolbar.querySelector('.nf').closest('.G-Ni');
       if (nfGroup && nfGroup.parentElement === toolbar) {
         if (hostEl.parentElement !== toolbar || hostEl.nextElementSibling !== nfGroup) toolbar.insertBefore(hostEl, nfGroup);
@@ -716,14 +786,19 @@
         toolbar.appendChild(hostEl);
       }
     }
+    lastHash = location.hash;
+    if (toolbar !== lastToolbar) {
+      lastToolbar = toolbar;
+      cachedDark = null;
+      isDark(true);
+    }
     if (!busy && splitEl && !splitEl.classList.contains('sent') && !splitEl.classList.contains('err')) paintButton();
   }
 
   function schedulePlace() {
-    if (placeRaf) return;
-    placeRaf = requestAnimationFrame(placeButton);
-    clearTimeout(placeTimer);
-    placeTimer = setTimeout(placeButton, 220);
+    if (isAnchored()) return;
+    if (placeTimer) return;
+    placeTimer = setTimeout(placeButton, 80);
   }
 
   // ---------- Synchronisation entre onglets Gmail ----------
@@ -736,6 +811,7 @@
       }
       if (changes.gmailModelsCache && changes.gmailModelsCache.newValue && changes.gmailModelsCache.newValue.data) {
         modelsData = changes.gmailModelsCache.newValue.data;
+        modelsFetchedAt = changes.gmailModelsCache.newValue.at || Date.now();
       }
     });
   } catch (e) { /* sans storage */ }
@@ -745,12 +821,20 @@
     if (r && r.ok) {
       serverInfo = r.server || null;
       if (r.saved) savedModel = Object.assign({}, DEFAULT_MODEL, r.saved);
-      if (r.models) modelsData = r.models;
+      if (r.models) { modelsData = r.models; modelsFetchedAt = Date.now(); }
     }
     schedulePlace();
   });
 
+  const onHash = () => { if (!ctxAlive()) { cleanup(); return; } lastHash = null; cachedDark = null; closePanel(); schedulePlace(); };
+  const onKeyDown = (e) => { if (e.key === 'Control' || e.key === 'Meta') setCtrlHeld(true); };
+  const onKeyUp = (e) => { if (e.key === 'Control' || e.key === 'Meta') setCtrlHeld(false); };
+  const onBlur = () => setCtrlHeld(false);
+  const onVis = () => { if (document.hidden) setCtrlHeld(false); };
+
   const obs = new MutationObserver((muts) => {
+    if (!ctxAlive()) { cleanup(); return; }
+    if (isAnchored()) return;
     for (const m of muts) {
       if (hostEl && (m.target === hostEl || hostEl.contains(m.target))) continue;
       if (overlayEl && (m.target === overlayEl || overlayEl.contains(m.target))) continue;
@@ -758,11 +842,23 @@
       return;
     }
   });
+  function cleanup() {
+    try { obs.disconnect(); } catch (e) { /* rien */ }
+    clearTimeout(placeTimer); clearTimeout(toastTimer); clearTimeout(sentTimer);
+    window.removeEventListener('hashchange', onHash);
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('keyup', onKeyUp, true);
+    window.removeEventListener('blur', onBlur);
+    document.removeEventListener('visibilitychange', onVis);
+    closePanel();
+  }
+  window.__kdGmailCleanup = cleanup;
+
   obs.observe(document.documentElement, { childList: true, subtree: true });
-  window.addEventListener('hashchange', () => { closePanel(); schedulePlace(); });
+  window.addEventListener('hashchange', onHash);
   // Maintien de Ctrl : masque la fleche et transforme tout le bouton en ouverture de la liste des modeles
-  window.addEventListener('keydown', (e) => { if (e.key === 'Control' || e.key === 'Meta') setCtrlHeld(true); }, true);
-  window.addEventListener('keyup', (e) => { if (e.key === 'Control' || e.key === 'Meta') setCtrlHeld(false); }, true);
-  window.addEventListener('blur', () => setCtrlHeld(false));
-  document.addEventListener('visibilitychange', () => { if (document.hidden) setCtrlHeld(false); });
+  window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('keyup', onKeyUp, true);
+  window.addEventListener('blur', onBlur);
+  document.addEventListener('visibilitychange', onVis);
 })();

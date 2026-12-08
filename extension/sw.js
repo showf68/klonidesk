@@ -250,7 +250,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try { r = await call(srv, '/api/ext/mail-launch', msg.payload || {}, 30000); } catch (e) { r = { net: e.message }; }
       if (r && r.json && r.json.ok) return sendResponse(Object.assign({ ok: true, serverUrl: srv.url }, r.json));
       const err = (r && r.json && r.json.error) || extErrText(r, srv.url);
-      return sendResponse({ ok: false, error: err, cf: !!(r && r.cf), serverUrl: srv.url });
+      return sendResponse({ ok: false, error: err, needText: !!(r && r.json && r.json.needText), cf: !!(r && r.cf), serverUrl: srv.url });
     }
     if (msg.op === 'gmail_open') {
       const { srv } = await pickRemoteServer();
@@ -288,10 +288,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
+// ---------- reinjection Gmail apres mise a jour (evite « Extension context invalidated » sans F5) ----------
+async function injectOpenGmailTabs() {
+  try {
+    const tabs = await chrome.tabs.query({ url: 'https://mail.google.com/*' });
+    for (const tb of tabs) if (tb.id) chrome.scripting.executeScript({ target: { tabId: tb.id }, files: ['gmail-kd.js'] }).catch(() => {});
+  } catch (e) { /* aucun onglet */ }
+}
+
 // ---------- reveil ----------
 chrome.alarms.create('kloni', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(a => { if (a.name === 'kloni') { ensureLoops(); detachIdle(); } });
 chrome.runtime.onStartup.addListener(ensureLoops);
-chrome.runtime.onInstalled.addListener(ensureLoops);
+chrome.runtime.onInstalled.addListener(() => { ensureLoops(); injectOpenGmailTabs(); });
 chrome.storage.local.get('blocked').then(({ blocked }) => setBlocked(blocked || []));
 ensureLoops();

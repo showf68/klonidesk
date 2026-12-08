@@ -84,9 +84,11 @@ function makeGmailPage(modelsJson) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>Ticket test 42 - user@example.com - Gmail</title>
 <style>
   body { margin: 0; font: 14px sans-serif; background: #fff; color: #222; }
-  .G-atb { display: flex; padding: 8px 16px; border-bottom: 1px solid #ddd; }
+  .G-atb { position: relative; display: flex; padding: 8px 16px; border-bottom: 1px solid #ddd; }
+  /* Reproduction du ::before absolu de Gmail (vmailplus/gmail.css L1711) qui avale les clics si z-index < 2 */
+  .G-atb::before { content: ""; position: absolute; inset: 0; z-index: 1; }
   .G-tF { display: flex; align-items: center; gap: 6px; width: 100%; }
-  .vmrr-copybtn, .vmrr-chatbtn, .vmrr-expbtn { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #ccc; border-radius: 50%; }
+  .vmrr-copybtn, .vmrr-chatbtn, .vmrr-expbtn { position: relative; z-index: 2; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #ccc; border-radius: 50%; }
   .G-Ni { display: inline-flex; }
   h2.hP { margin: 16px; font-size: 18px; }
 </style></head><body>
@@ -115,13 +117,14 @@ function makeGmailPage(modelsJson) {
   window.chrome = {
     storage: { onChanged: { addListener: (fn) => _listeners.push(fn) } },
     runtime: {
+      id: 'dfllllblmaaialjfpidgemjfajjmihdo',
       lastError: null,
       sendMessage: (msg, cb) => {
         if (msg.op === 'gmail_init') return setTimeout(() => cb({ ok: true, server: { url: 'https://desk.example.com', name: 'KDC', connected: true }, saved: { key: 'opus', label: 'Opus', tier: 2, engine: 'claude', model: 'opus' }, models: window.__modelsData }), 5);
         if (msg.op === 'gmail_models') return setTimeout(() => cb({ ok: true, url: 'https://desk.example.com', data: window.__modelsData }), 5);
         if (msg.op === 'gmail_save_model') { window.__testLog.saved.push(msg.model); return setTimeout(() => cb({ ok: true, saved: msg.model }), 5); }
         if (msg.op === 'gmail_launch') {
-          window.__testLog.launches.push(msg.payload);
+          window.__testLog.launches.push(Object.assign({}, msg.payload));
           fetch('/proxy-launch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(msg.payload) })
             .then(r => r.json())
             .then(j => cb(j))
@@ -214,7 +217,8 @@ async function cdpClient(wsUrl) {
     const emptyL = await extApi('/api/ext/mail-launch', EXT_KEY, { modelKey: 'opus' });
     check(emptyL.status === 400 && /Impossible de lire/.test(emptyL.body && emptyL.body.error || ''), 'temoin echec : mail-launch vide -> 400');
 
-    // Lancement reel Opus + consigne
+    // Lancement reel Opus + consigne + mesure de latence (< 250 ms grace au traitement asynchrone)
+    const tLaunch0 = Date.now();
     const l1 = await extApi('/api/ext/mail-launch', EXT_KEY, {
       threadId: '19a1b2c3d4e5f601',
       subject: 'Re: Ticket urgent #42',
@@ -223,7 +227,9 @@ async function cdpClient(wsUrl) {
       note: 'Verifier la facture avant de repondre',
       account: 'CousinInterdit',
     });
-    check(l1.status === 200 && l1.body && l1.body.ok && l1.body.id, 'mail-launch Opus -> session creee (' + (l1.body && l1.body.id) + ')');
+    const launchMs = Date.now() - tLaunch0;
+    check(l1.status === 200 && l1.body && l1.body.ok && l1.body.id, 'mail-launch Opus -> session creee (' + (l1.body && l1.body.id) + ', ' + launchMs + ' ms)');
+    check(launchMs < 250, 'reponse /api/ext/mail-launch instantanee (' + launchMs + ' ms < 250 ms)');
     check(l1.body.title === 'Mail : Ticket urgent #42', 'titre nettoye de Re: -> ' + l1.body.title);
     check(l1.body.source === 'page' && l1.body.modelLabel === 'Opus', 'source=page, label=Opus');
     const ls1 = await listOnce();
@@ -260,14 +266,17 @@ async function cdpClient(wsUrl) {
     const cdp = await cdpClient(tab.webSocketDebuggerUrl);
     await sleep(400);
 
-    // Bouton present juste avant copyButton
+    // Bouton present juste avant copyButton ET cliquable au-dessus du ::before absolu de .G-atb
     const placed = await cdp.evalJs(`(() => {
       const h = document.getElementById('kd-mail-host');
       const cp = document.getElementById('vmp-copy');
+      const r = h ? h.getBoundingClientRect() : null;
+      const hit = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
       const lbl = h && h.shadowRoot && h.shadowRoot.querySelector('.lbl') ? h.shadowRoot.querySelector('.lbl').textContent : '';
-      return { exists: !!h, beforeCopy: !!(h && h.nextElementSibling === cp), lbl };
+      return { exists: !!h, beforeCopy: !!(h && h.nextElementSibling === cp), clickableAboveBefore: !!(h && (hit === h || h.contains(hit))), hitTag: hit && hit.className, lbl };
     })()`);
     check(placed.exists && placed.beforeCopy && placed.lbl === 'Opus', 'bouton pose juste avant Copier avec libelle Opus', JSON.stringify(placed));
+    check(placed.clickableAboveBefore, 'elementFromPoint touche le bouton au-dessus de .G-atb::before', JSON.stringify(placed));
 
     // 0 conflit avec Vmail Plus (mode normal + mode expandButton)
     const moves1 = await cdp.evalJs('window.__vmpCheck(false)');
@@ -321,7 +330,9 @@ async function cdpClient(wsUrl) {
     })()`);
     check(ctrlRes.opened && ctrlRes.hadSonnet, 'Ctrl+clic ouvre le panneau de modeles (Sonnet present)');
     check(ctrlRes.saved.length === 1 && ctrlRes.saved[0].key === 'sonnet', 'modele Sonnet memorise', JSON.stringify(ctrlRes.saved));
-    check(ctrlRes.launches.length === 1 && ctrlRes.launches[0].modelKey === 'sonnet' && ctrlRes.launches[0].note === 'Note depuis panneau', 'clic modele dans panneau lance le mail avec note');
+    // Sur serveur test sans MAIL_API : 1er envoi leger (text vide) -> needText -> 2e envoi avec extraction page
+    const withText = ctrlRes.launches.filter(x => x.text);
+    check(ctrlRes.launches[0] && ctrlRes.launches[0].text === '' && withText.length === 1 && withText[0].modelKey === 'sonnet' && withText[0].note === 'Note depuis panneau', 'chemin rapide text="" puis repli needText avec note', JSON.stringify(ctrlRes.launches));
     check(/Envoyé à KDC \(Sonnet\)/.test(ctrlRes.toastTxt) && ctrlRes.hasOpen, 'toast succes + bouton Ouvrir affiches', ctrlRes.toastTxt);
 
     // Clic normal -> relance avec le nouveau modele memorise (Sonnet)
@@ -329,9 +340,10 @@ async function cdpClient(wsUrl) {
       const btn = document.getElementById('kd-mail-host').shadowRoot.querySelector('.kd-btn');
       btn.click();
       await new Promise(r => setTimeout(r, 400));
-      return { launches: window.__testLog.launches.length, lastKey: window.__testLog.launches.slice(-1)[0].modelKey };
+      const wt = window.__testLog.launches.filter(x => x.text);
+      return { withTextCount: wt.length, lastKey: wt.slice(-1)[0].modelKey };
     })()`);
-    check(clickRes.launches === 2 && clickRes.lastKey === 'sonnet', 'clic normal reutilise le dernier modele memorise (Sonnet)', JSON.stringify(clickRes));
+    check(clickRes.withTextCount === 2 && clickRes.lastKey === 'sonnet', 'clic normal reutilise le dernier modele memorise (Sonnet)', JSON.stringify(clickRes));
 
     // Shift+clic dans le panneau (ouvert par clic droit) -> memorise Opus SANS lancer
     const shiftRes = await cdp.evalJs(`(async () => {
@@ -342,9 +354,9 @@ async function cdpClient(wsUrl) {
       const op = ov.querySelector('.panel .mbtn[data-key="opus"]');
       if (op) op.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
       await new Promise(r => setTimeout(r, 200));
-      return { launches: window.__testLog.launches.length, lastSaved: window.__testLog.saved.slice(-1)[0].key, lbl: btn.querySelector('.lbl').textContent };
+      return { withTextCount: window.__testLog.launches.filter(x => x.text).length, lastSaved: window.__testLog.saved.slice(-1)[0].key, lbl: btn.querySelector('.lbl').textContent };
     })()`);
-    check(shiftRes.launches === 2 && shiftRes.lastSaved === 'opus' && shiftRes.lbl === 'Opus', 'clic droit + Shift+clic memorise Opus sans envoyer', JSON.stringify(shiftRes));
+    check(shiftRes.withTextCount === 2 && shiftRes.lastSaved === 'opus' && shiftRes.lbl === 'Opus', 'clic droit + Shift+clic memorise Opus sans envoyer', JSON.stringify(shiftRes));
 
     // Retour a la liste (fil ferme) -> bouton retire proprement
     const hiddenRes = await cdp.evalJs(`(async () => {
