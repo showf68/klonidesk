@@ -160,9 +160,13 @@ async function mailToAI(id, to, note) {
   if (!t.messages.length) throw new Error('fil vide ou introuvable');
   const title = 'Mail : ' + (t.subject || 'sans objet').slice(0, 50);
   let ns;
-  if (to === 'codex' || /^(astra|sol|terra)$/.test(to)) {
+  const GG_MAP = { neon: 'gemini-4-neon-high', carbon: 'gemini-3-carbon-high', orchestrator: 'gemini-orchestrator', hydrogen: 'gemini-4-hydrogen-medium', 'opus-g': 'claude-opus-5-5-medium', 'sonnet-g': 'claude-sonnet-5-5-medium' };
+  if (GG_MAP[to] || /^gemini-|^claude-(?:opus|sonnet)-5-5/i.test(to)) {
+    if (typeof ggReady !== 'function' || !ggReady()) throw new Error('Google (agy) n’est pas configure sur ce serveur');
+    ns = createSession({ cwd: DEFAULT_CWD, engine: 'codex', agy: true, model: GG_MAP[to] || to, title, autoTitle: false });
+  } else if (to === 'codex' || /^(astra|sol|terra|luna)$/.test(to)) {
     if (!CODEX) throw new Error('Codex n’est pas installe sur ce serveur');
-    // 22/11 : les 3 familles Codex (comme les boutons de la page) : le modele le plus recent de la famille
+    // 22/11 : les familles Codex (comme les boutons de la page) : le modele le plus recent de la famille
     const ver = m => (m.slug.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1] * 1;
     const fam = to === 'codex' ? null : (cxModels() || []).filter(m => new RegExp('-' + to + '$', 'i').test(m.slug)).sort((a, b) => ver(b) - ver(a))[0];
     ns = createSession({ cwd: DEFAULT_CWD, engine: 'codex', model: fam ? fam.slug : '', title, autoTitle: false });
