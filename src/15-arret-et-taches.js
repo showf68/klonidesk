@@ -13,9 +13,11 @@ function shutdown(keep) {
       if (s.proc && s.proc.sock && s.proc.c && !s.proc.c.destroyed) { try { s.proc.c.destroy(); } catch (e) { /* ferme */ } }
       else if (s.proc && !s.proc.sock) { try { s.proc.stdin.end(); } catch (e) { /* ferme */ } } // Codex : processus direct
     }
+    if (typeof agyRamSyncNow === 'function') agyRamSyncNow(false);
     setTimeout(() => process.exit(0), 300);
     return;
   }
+  if (typeof agyRamSyncNow === 'function') agyRamSyncNow(true);
   try { const busy = [...sessions.values()].filter(s => s.status === 'working' || s.status === 'waiting').map(s => s.id); if (busy.length) fs.writeFileSync(INTERRUPTED_FILE, JSON.stringify(busy)); } catch (e) { /* best effort */ }
   for (const s of sessions.values()) { try { s.proc && s.proc.stdin.end(); } catch (e) { /* ferme */ } }
   setTimeout(() => {

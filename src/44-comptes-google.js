@@ -9,6 +9,21 @@
 // Pas de session KloniDesk sur agy ici : seulement comptes + jauges (+ alertes de fin de semaine non prevues).
 const GG_FILE = path.join(DATA_DIR, 'google-accounts.json');
 const GG_DIR = path.join(DATA_DIR, 'google-homes');
+const GG_RAM_DIR = (!IS_WIN && CONFIG.googleRamDir) ? String(CONFIG.googleRamDir) : '';
+const GG_RAM_SYNC = typeof __dirname !== 'undefined' ? path.join(__dirname, 'tools', 'agy-ram-sync.py') : '';
+function agyRamInit(accId) {
+  if (!GG_RAM_DIR || !fs.existsSync(GG_RAM_SYNC)) return;
+  if (accId && fs.existsSync(path.join(GG_RAM_DIR, accId, '.ready'))) return;
+  try { execFileSync('python3', [GG_RAM_SYNC, 'init', GG_DIR, GG_RAM_DIR].concat(accId ? [accId] : []), { stdio: 'ignore', timeout: 30000 }); } catch (e) { log('google ram init', e.message); }
+}
+function agyRamSyncNow(blocking) {
+  if (!GG_RAM_DIR || !fs.existsSync(GG_RAM_SYNC)) return;
+  try {
+    if (blocking) execFileSync('python3', [GG_RAM_SYNC, 'sync', GG_DIR, GG_RAM_DIR], { stdio: 'ignore', timeout: 15000 });
+    else spawn('python3', [GG_RAM_SYNC, 'sync', GG_DIR, GG_RAM_DIR], { detached: true, stdio: 'ignore' }).unref();
+  } catch (e) { log('google ram sync', e.message); }
+}
+agyRamInit();
 const GG_SRC = path.join(HOME, '.gemini', 'antigravity-cli');
 const GG_TOK = path.join('.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 function findAgy() {
@@ -671,6 +686,7 @@ async function agyEnsureAcp(s, acc) {
   if (s.acpStarting) return s.acpStarting;
   s.acpStarting = (async () => {
     const home = ggHome(acc);
+    agyRamInit(acc.id);
     try {
       const sf = path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
       let sj = {}; try { sj = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') sj = null; }
@@ -683,6 +699,10 @@ async function agyEnsureAcp(s, acc) {
       }
     } catch (e) { /* reglages best effort */ }
     const ggEnv = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', NO_COLOR: '1' });
+    if (!IS_WIN) {
+      const ggCache = path.join(os.tmpdir(), 'kloni-ram', 'gg-cache-' + acc.id);
+      try { fs.mkdirSync(ggCache, { recursive: true }); ggEnv.XDG_CACHE_HOME = ggCache; } catch (e) { /* best effort */ }
+    }
     if (typeof extOn === 'function' && extOn()) extAgyPrepare(home, s, ggEnv);
     const { acpServers, initMcp } = agyMcpConfig(home, s);
     const p = typeof relayOn === 'function' && relayOn()
