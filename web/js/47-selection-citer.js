@@ -61,6 +61,7 @@ if (!EMBED) {
   scrollEl.addEventListener('scroll', () => { if (!held) hide(); else bub.classList.remove('on'); }, { passive: true });
   // 1) la frappe va dans la saisie meme quand une selection est active dans la conversation
   document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && (bub.classList.contains('on') || held)) { drop(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return; // Ctrl+C, raccourcis : inchanges
     const a = document.activeElement;
     if (a && (a === input || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable)) return;

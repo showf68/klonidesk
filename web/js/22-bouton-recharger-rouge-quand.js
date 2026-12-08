@@ -95,6 +95,15 @@ async function reloadServer(force) {
         rlBanner('Serveur relance : rechargement de la page…', true); setTimeout(() => location.reload(), 400); return;
       } // revenu (nouvelle version, ou meme version apres une coupure)
       if (down) rlCloseBtn(rlBanner('Redemarrage du serveur KloniDesk…', true));
+      else if (r.busy && !force && typeof sessions !== 'undefined' && Array.isArray(sessions)) {
+        const curBusy = sessions.filter(s => s.status === 'working' && s.engine === 'codex' && !s.agy).length;
+        const bEl = $('#rlbanner');
+        if (bEl && bEl.classList.contains('on')) {
+          const sp = bEl.querySelector('span:not(.rlspin)');
+          if (sp && curBusy > 0) sp.innerHTML = 'Relance de KloniDesk des que <b>' + curBusy + ' session' + (curBusy > 1 ? 's' : '') + '</b> auront fini leur tour…';
+          else if (sp && curBusy === 0) sp.textContent = 'Redemarrage du serveur KloniDesk…';
+        }
+      }
     } catch (e) { if (gen !== reloadGen) return; down = true; rlCloseBtn(rlBanner('Redemarrage du serveur KloniDesk… (il revient dans quelques secondes)', true)); }
     if (gen !== reloadGen) return;
     if ((!r.busy || force) && Date.now() - t0 > 60000 && !reloadServer.late) { // filet : jamais une ligne qui tourne sans rien dire

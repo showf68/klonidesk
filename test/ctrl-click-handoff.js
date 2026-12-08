@@ -56,8 +56,12 @@ async function browser(errors) {
     const url = 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN;
     await br.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await br.send('Page.navigate', { url });
-    await sleep(2500);
-    const ready = await br.ev('typeof engHandoff === "function" && Array.isArray(launchItems) && launchItems.length > 0');
+    let ready = false;
+    for (let i = 0; i < 40; i++) {
+      ready = await br.ev('typeof engHandoff === "function" && Array.isArray(launchItems) && launchItems.length > 0').catch(() => false);
+      if (ready) break;
+      await sleep(200);
+    }
     check(ready, 'page KloniDesk chargee avec engHandoff et launchItems');
 
     // On cree une vraie session initiale (engine=codex) + un faux transcript pour tester la reprise reelle du texte sans appeler d'API IA
