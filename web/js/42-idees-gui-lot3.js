@@ -37,7 +37,7 @@ function renderAgentsDash() {
     const fam = famOf(a.model || '') || (/sonnet/i.test(a.model || '') ? 'sonnet' : 'opus');
     return '<button class="agc ' + fam + '" data-i="' + i + '" title="' + esc((a.title || '') + '\n' + (a.prompt || '').slice(0, 300)) + '"><span class="agi">' + ic + '</span><b>' + esc(a.label) + '</b><small>' + esc(fam[0].toUpperCase() + fam.slice(1)) + '</small></button>';
   }).join('') + '</div>';
-  box.onclick = e => { const b = e.target.closest('.agc'); if (!b) return; const a = acts[Number(b.dataset.i)], p = presetFor(a.model); if (p) newSessions(p.id, 1, a.prompt); };
+  box.onclick = e => { const b = e.target.closest('.agc'); if (!b) return; runAction(acts[Number(b.dataset.i)]); };
   const dash = w.querySelector('#dash'); (dash || w).appendChild(box);
 }
 { const prev = renderDash; renderDash = function () { prev(); renderAgentsDash(); }; } // eslint-disable-line no-func-assign

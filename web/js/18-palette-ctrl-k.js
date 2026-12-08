@@ -12,7 +12,7 @@ async function palSearch(q) {
 function palCommands() {
   const L = [];
   for (const p of (meta.presets || [])) L.push({ k: 'Nouvelle', t: 'Session ' + p.name, run: () => newSessions(p.id, 1) });
-  (meta.actions || []).forEach(a => L.push({ k: 'Action', t: a.label + ' \u2014 ' + (a.title || a.prompt), run: () => { const p = presetFor(a.model); if (p) newSessions(p.id, 1, a.prompt); } }));
+  (meta.actions || []).forEach(a => L.push({ k: 'Action', t: a.label + ' \u2014 ' + (a.title || a.prompt), run: () => runAction(a) }));
   for (const s2 of sessions) L.push({ k: 'Session', t: s2.title, run: () => openSession(s2.id) });
   for (const l of liveList) L.push({ k: 'Terminal', t: l.title, run: () => openLive(l) });
   for (const h of histList) L.push({ k: 'Recente', t: h.title, run: () => resume(h, meta.defaultCwd) });

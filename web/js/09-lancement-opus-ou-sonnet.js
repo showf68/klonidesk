@@ -119,6 +119,16 @@ function openLaunchPanel(anchor) {
 function actionsHtml() {
   return (meta.actions || []).map((a, i) => '<button class="abtn ' + (a.model === 'opus' ? 'opus' : 'sonnet') + '" draggable="true" data-a="' + i + '" title="' + esc((a.title || a.prompt) + ' \u2014 clic : ' + (a.model === 'opus' ? 'Opus' : 'Sonnet') + ' ; glisser sur Opus / Sonnet pour choisir') + '">' + esc(a.label) + '</button>').join('');
 }
+// Lancement d'une action : reuseEmpty = une session ouverte VIDE (l'affichee d'abord, sinon la 1re) la recoit, quel que soit son modele ;
+// sinon nouvelle session (modele de l'action, Sonnet par defaut).
+function runAction(a) {
+  if (a.reuseEmpty) {
+    const live = x => x && x.empty && !x.done && (x.engine || 'claude') === 'claude';
+    const t = sessions.find(x => x.id === cur && live(x)) || sessions.find(live);
+    if (t) { openSession(t.id); return api('/api/send', { id: t.id, text: a.prompt }); }
+  }
+  const p = presetFor(a.model); if (p) return newSessions(p.id, 1, a.prompt);
+}
 function presetFor(model) { return (meta.presets || []).find(p => presetCls(p) === (model === 'opus' ? 'opus' : 'sonnet')); }
 function bindLaunch(root) {
   root.querySelectorAll('.lmore').forEach(b => { b.onclick = () => openLaunchPanel(b); });
@@ -134,7 +144,7 @@ function bindLaunch(root) {
   });
   root.querySelectorAll('.abtn').forEach(b => {
     const a = (meta.actions || [])[Number(b.dataset.a)];
-    b.onclick = () => { const p = presetFor(a.model); if (p) newSessions(p.id, 1, a.prompt); };
+    b.onclick = () => runAction(a);
     b.addEventListener('dragstart', e => { e.dataTransfer.setData('text/kloni-action', b.dataset.a); e.dataTransfer.effectAllowed = 'copy'; document.body.classList.add('dragging'); });
     b.addEventListener('dragend', () => document.body.classList.remove('dragging'));
   });
