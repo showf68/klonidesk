@@ -82,8 +82,12 @@ function rlCreditHtml(c) {
 }
 async function loadAcc() {
   try {
-    const was = codexPaid(), wasRl = rlActive(), wasGg = JSON.stringify((accData && accData.google && accData.google.models) || null); accData = await api('/api/accounts'); renderAcc();
-    if ((codexPaid() !== was || rlActive() !== wasRl || JSON.stringify((accData.google && accData.google.models) || null) !== wasGg) && $('#launch')) { $('#launch').innerHTML = launchHtml(false); bindLaunch($('#launch')); } // ligne Codex payant
+    const was = codexPaid(), wasRl = rlActive(), wasGg = JSON.stringify((accData && accData.google && accData.google.models) || null), wasGgOn = !!(typeof meta !== 'undefined' && meta && meta.google);
+    accData = await api('/api/accounts');
+    const nowGgOn = !!(accData && accData.google && accData.google.available && (accData.google.list || []).some(a => !a.pending));
+    if (typeof meta !== 'undefined' && meta && nowGgOn !== wasGgOn) meta.google = nowGgOn;
+    renderAcc();
+    if ((codexPaid() !== was || rlActive() !== wasRl || nowGgOn !== wasGgOn || JSON.stringify((accData.google && accData.google.models) || null) !== wasGg) && $('#launch')) { $('#launch').innerHTML = launchHtml(false); bindLaunch($('#launch')); } // ligne Codex payant / Google
   } catch (e) { /* hors ligne */ }
 }
 $('#accbtn').onclick = e => { e.stopPropagation(); accOpen = null; accPanel.classList.toggle('on'); if (accPanel.classList.contains('on')) { renderAcc(); loadAcc(); } };
@@ -125,11 +129,23 @@ function accForm(kind) {
   const msg = (t, err) => { const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = t; } };
   const back = '<div class="row"><button id="acccancel">Annuler</button></div><div class="msg"></div>';
   if (kind === 'token') {
-    f.innerHTML = '<label>Jeton (commande <b>claude setup-token</b>, commence par sk-ant-oat01-)</label><input id="acctok" type="password" autocomplete="off" placeholder="coller le jeton : ajout automatique">' + back;
+    f.innerHTML = '<div class="msg">Copie le jeton de <b>claude setup-token</b> (<code>sk-ant-oat01-…</code>) puis clique sur <b>Coller</b>.</div>'
+      + '<div class="paste-wrap"><button type="button" id="acctokpaste" class="paste-btn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Coller</button></div>'
+      + '<div id="acctokfb" style="display:none"><input id="acctok" type="password" autocomplete="off" placeholder="Ctrl+V"></div>' + back;
     $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
-    const inp = $('#acctok'); inp.focus();
-    const go = async () => { const v = inp.value.trim(); if (!/^sk-ant-oat01-/.test(v)) return; inp.disabled = true; const r = await api('/api/account', { op: 'add-token', token: v }); if (r.error) { inp.disabled = false; return msg(esc(r.error), true); } toast('Compte ajouté : ' + r.alias); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); };
-    inp.addEventListener('paste', () => setTimeout(go, 50)); inp.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Enter') go(); };
+    const pbtn = $('#acctokpaste'), inp = $('#acctok'), fb = $('#acctokfb');
+    const go = async raw => {
+      const v = String(raw || '').trim();
+      if (!/^sk-ant-oat01-/.test(v)) return msg('Le presse-papiers ne contient pas un jeton Claude (sk-ant-oat01-…).', true);
+      pbtn.disabled = true; inp.disabled = true; pbtn.textContent = 'Envoi…';
+      const r = await api('/api/account', { op: 'add-token', token: v });
+      if (r.error) { pbtn.disabled = false; inp.disabled = false; pbtn.textContent = 'Coller'; return msg(esc(r.error), true); }
+      toast('Compte ajouté : ' + r.alias); f.classList.remove('on'); f.innerHTML = ''; loadAcc();
+    };
+    pbtn.onclick = async () => {
+      try { await go(await navigator.clipboard.readText()); } catch (e) { fb.style.display = 'block'; inp.focus(); msg('Presse-papiers bloqué : fais Ctrl+V ci-dessous.', true); }
+    };
+    inp.addEventListener('paste', () => setTimeout(() => go(inp.value), 50)); inp.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Enter') go(inp.value); };
     return;
   }
   const w = preOpen();
@@ -152,25 +168,32 @@ function accForm(kind) {
       }
       return;
     }
-    f.innerHTML = '<div class="msg">' + (opened ? '1. La page de connexion Claude s’est ouverte dans un nouvel onglet : choisis le <b>bon compte</b> (en haut à droite de claude.ai) puis autorise.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page de connexion Claude</a>, choisir le <b>bon compte</b>, autoriser.') + '<br>2. Colle ici le code affiché : la validation est automatique.</div>'
-      + '<input id="acccode" autocomplete="off" placeholder="code" style="margin-top:8px">' + back;
+    f.innerHTML = '<div class="msg">' + (opened ? '1. La page de connexion Claude s’est ouverte dans un nouvel onglet : choisis le <b>bon compte</b> (en haut à droite de claude.ai), autorise et copie le code.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page de connexion Claude</a>, choisir le <b>bon compte</b>, autoriser et copier le code.') + '<br>2. Reviens ici et clique sur <b>Coller</b>.</div>'
+      + '<div class="paste-wrap"><button type="button" id="accpaste" class="paste-btn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Coller</button></div>'
+      + '<div id="acccodefb" style="display:none"><input id="acccode" autocomplete="off" placeholder="Ctrl+V" style="margin-top:8px"></div>' + back;
     $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
-    const inp = $('#acccode'); inp.focus(); let busy = false;
-    const go = async () => {
-      const v = inp.value.trim(); if (busy || v.length < 10) return; busy = true; inp.disabled = true; msg('Vérification…');
+    const pbtn = $('#accpaste'), inp = $('#acccode'), fb = $('#acccodefb'); let busy = false;
+    const go = async raw => {
+      const v = String(raw || '').trim();
+      if (busy) return;
+      if (v.length < 10) return msg('Presse-papiers vide ou code trop court : copie d’abord le code Claude puis clique Coller.', true);
+      busy = true; pbtn.disabled = true; inp.disabled = true; pbtn.textContent = 'Vérification…'; msg('Vérification…');
       const c = await api('/api/account', { op: 'code', alias, code: v });
-      if (c.error) { busy = false; inp.disabled = false; return msg(esc(c.error), true); }
+      if (c.error) { busy = false; pbtn.disabled = false; inp.disabled = false; pbtn.textContent = 'Coller'; return msg(esc(c.error), true); }
       for (let i = 0; i < 40; i++) {
         await new Promise(res => setTimeout(res, 1000));
         const st = await api('/api/account/login?alias=' + encodeURIComponent(alias));
         if (st.done) {
           if (st.ok) { toast('Compte Claude connecté'); f.classList.remove('on'); f.innerHTML = ''; return loadAcc(); }
-          busy = false; inp.disabled = false; return msg('Échec de la connexion : ' + esc(st.tail || '?') + '<br>Recommence : ferme ce cadre et clique « Ajouter un compte ».', true);
+          busy = false; pbtn.disabled = false; inp.disabled = false; pbtn.textContent = 'Coller'; return msg('Échec de la connexion : ' + esc(st.tail || '?') + '<br>Recommence : ferme ce cadre et clique « Ajouter un compte ».', true);
         }
       }
-      busy = false; inp.disabled = false; msg('Toujours en attente : vérifie le code', true);
+      busy = false; pbtn.disabled = false; inp.disabled = false; pbtn.textContent = 'Coller'; msg('Toujours en attente : vérifie le code', true);
     };
-    inp.addEventListener('paste', () => setTimeout(go, 60)); inp.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Enter') go(); };
+    pbtn.onclick = async () => {
+      try { await go(await navigator.clipboard.readText()); } catch (e) { fb.style.display = 'block'; inp.focus(); msg('Presse-papiers bloqué : fais Ctrl+V ci-dessous.', true); }
+    };
+    inp.addEventListener('paste', () => setTimeout(() => go(inp.value), 60)); inp.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Enter') go(inp.value); };
   })();
 }
 // 22/11 : « Supprimer » n'apparait QUE quand on edite un compte (crayon). mousedown annule le blur : sinon le champ valide

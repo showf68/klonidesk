@@ -1,7 +1,7 @@
 'use strict';
 // ---------- Centre de mises a jour & outils CLI (KloniDesk, Claude Code, Codex, Antigravity / agy) ----------
 // Menu ... > Page > « Mises a jour & outils » + raccourci dans Parametres + bouton direct depuis « Ajouter un compte ».
-let updData = null, updRunning = new Set(), updMsgs = {};
+let updData = null, updRunning = new Set(), updMsgs = {}, updChecking = false;
 
 function updCountIssues(d) {
   if (!d) return { total: 0, missing: 0, updates: 0 };
@@ -23,10 +23,7 @@ function updPaintMenuBtn() {
   b.classList.toggle('has-miss', c.missing > 0 && c.updates === 0);
   const old = b.querySelector('.updbadge');
   if (old) old.remove();
-  if (c.total > 0) {
-    const sp = el('span', 'updbadge', String(c.total));
-    b.appendChild(sp);
-  }
+  if (c.total > 0) b.appendChild(el('span', 'updbadge', String(c.total)));
   b.title = c.total > 0
     ? (c.updates ? c.updates + ' mise(s) à jour' : '') + (c.updates && c.missing ? ' · ' : '') + (c.missing ? c.missing + ' outil(s) manquant(s)' : '')
     : 'Mettre à jour KloniDesk et vérifier Claude Code, Codex et Antigravity';
@@ -39,8 +36,8 @@ function updEnsureModal() {
   m.innerHTML = '<div class="ucard"><div class="uhead"><h3>Mises à jour et outils</h3>'
     + '<button type="button" id="updcheck">Vérifier</button>'
     + '<button type="button" id="updall" class="uprim">Tout mettre à jour</button>'
-    + '<button type="button" id="updclose">Fermer</button>'
-    + '</div><div class="ubody" id="updbody"></div></div>';
+    + '<button type="button" id="updclose" class="ux" title="Fermer">&#x2715;</button>'
+    + '</div><div class="usum" id="updsum"></div><div class="ubody" id="updbody"></div></div>';
   document.body.appendChild(m);
   m.onclick = e => { if (e.target === m) m.classList.remove('on'); };
   m.querySelector('#updclose').onclick = () => m.classList.remove('on');
@@ -49,39 +46,70 @@ function updEnsureModal() {
   return m;
 }
 
+const UPD_ICONS = {
+  klonidesk: ['KD', 'ic-kloni'],
+  claude: ['A', 'ic-claude'],
+  codex: ['O', 'ic-codex'],
+  agy: ['G', 'ic-agy'],
+};
+
 function updRenderModal() {
   const m = updEnsureModal();
   const body = m.querySelector('#updbody');
+  const sum = m.querySelector('#updsum');
   const allBtn = m.querySelector('#updall');
   const chkBtn = m.querySelector('#updcheck');
   const anyBusy = updRunning.size > 0 || !!(updData && updData.busy);
-  chkBtn.disabled = anyBusy;
+  chkBtn.disabled = anyBusy || updChecking;
+  chkBtn.textContent = updChecking ? 'Vérification…' : 'Vérifier';
   if (!updData) {
     allBtn.disabled = true;
-    body.innerHTML = '<div class="unote">Vérification de KloniDesk et des outils installés…</div>';
+    sum.className = 'usum warn';
+    sum.innerHTML = '<span>Vérification de KloniDesk et des outils installés…</span>';
+    body.innerHTML = '';
     return;
   }
   const k = updData.klonidesk || {};
   const tools = updData.tools || [];
+  const cnt = updCountIssues(updData);
   const hasUpd = (k.canUpdate && (k.behind > 0 || k.serverPending)) || tools.some(t => t.installed && t.outdated && t.canUpdate);
   allBtn.disabled = anyBusy || !hasUpd;
+  allBtn.style.display = hasUpd || updRunning.has('all') ? '' : 'none';
   allBtn.textContent = updRunning.has('all') ? 'Mise à jour…' : 'Tout mettre à jour';
+
+  const when = updData.at ? 'Vérifié ' + (typeof ago === 'function' ? ago(updData.at) : 'à l’instant') : '';
+  if (cnt.total === 0) {
+    sum.className = 'usum';
+    sum.innerHTML = '<span>Tout est installé et à jour</span><small>' + esc(when) + '</small>';
+  } else {
+    const bits = [];
+    if (cnt.updates) bits.push(cnt.updates + ' mise' + (cnt.updates > 1 ? 's' : '') + ' à jour disponible' + (cnt.updates > 1 ? 's' : ''));
+    if (cnt.missing) bits.push(cnt.missing + ' outil' + (cnt.missing > 1 ? 's' : '') + ' manquant' + (cnt.missing > 1 ? 's' : ''));
+    sum.className = 'usum ' + (cnt.missing && !cnt.updates ? 'miss' : 'warn');
+    sum.innerHTML = '<span>' + esc(bits.join(' · ')) + '</span><small>' + esc(when) + '</small>';
+  }
 
   const parts = [];
   // 1. Carte KloniDesk
   const kBusy = updRunning.has('klonidesk') || k.busy;
   let kPill = '<span class="upill ok">À jour</span>';
-  let kAct = 'Mettre à jour', kPrim = false;
+  let kAct = 'Vérifier / MAJ', kPrim = false, kShowBtn = true;
   if (k.frozen) { kPill = '<span class="upill warn">Ancien dossier</span>'; kAct = 'Dossier gelé'; }
-  else if (k.behind > 0) { kPill = '<span class="upill upd">' + k.behind + ' mise' + (k.behind > 1 ? 's' : '') + ' à jour</span>'; kPrim = true; }
+  else if (k.behind > 0) { kPill = '<span class="upill upd">' + k.behind + ' mise' + (k.behind > 1 ? 's' : '') + ' à jour</span>'; kAct = 'Mettre à jour'; kPrim = true; }
   else if (k.serverPending) { kPill = '<span class="upill upd">Relance prête</span>'; kAct = 'Relancer'; kPrim = true; }
-  const kVer = k.head ? 'Version locale : <strong>' + esc(k.head) + '</strong>' + (k.headDate ? ' (' + esc(k.headDate) + ')' : '') + (k.origin && k.origin !== k.head ? ' -> distante : <strong>' + esc(k.origin) + '</strong>' : '') : '';
+  else { kAct = 'Mettre à jour'; kShowBtn = true; }
+  const kVer = k.head
+    ? '<strong>' + esc(k.head) + '</strong>' + (k.headDate ? '<span>(' + esc(k.headDate) + ')</span>' : '') + (k.origin && k.origin !== k.head ? '<span>→</span><span class="unew">' + esc(k.origin) + '</span>' : '')
+    : '';
   const kMsg = updMsgs.klonidesk;
-  parts.push('<div class="uitem ukloni"><div class="utop"><div class="uinfo">'
-    + '<div class="uname"><b>KloniDesk</b>' + kPill + '</div>'
+  parts.push('<div class="uitem ukloni' + (kBusy ? ' busy' : '') + '"><div class="utop">'
+    + '<span class="uico ic-kloni">KD</span>'
+    + '<div class="uinfo"><div class="uname"><b>KloniDesk</b>' + kPill + '</div>'
     + '<div class="udesc">Interface web et serveur local</div>'
     + (kVer ? '<div class="uver">' + kVer + '</div>' : '')
-    + '</div><button type="button" class="uact' + (kPrim ? ' prim' : '') + '" data-t="klonidesk" data-a="update"' + (kBusy || !k.canUpdate ? ' disabled' : '') + '>' + (kBusy ? 'Mise à jour…' : kAct) + '</button></div>'
+    + '</div>'
+    + (kShowBtn ? '<button type="button" class="uact' + (kPrim ? ' prim' : '') + '" data-t="klonidesk" data-a="update"' + (kBusy || !k.canUpdate ? ' disabled' : '') + '>' + (kBusy ? 'Mise à jour…' : kAct) + '</button>' : '')
+    + '</div>'
     + (k.note ? '<div class="unote">' + esc(k.note) + '</div>' : '')
     + (kMsg ? '<div class="unote ' + (kMsg.ok ? 'ok' : 'err') + '">' + esc(kMsg.text) + '</div>' : '')
     + '</div>');
@@ -90,42 +118,65 @@ function updRenderModal() {
   parts.push('<div class="usec">Outils CLI sur cette machine</div>');
   for (const t of tools) {
     const tBusy = updRunning.has(t.id) || t.busy;
+    const [mon, icls] = UPD_ICONS[t.id] || ['?', ''];
     let pill = '<span class="upill ok">À jour</span>';
-    let actLabel = 'Mettre à jour', actName = 'update', prim = false, canAct = t.canUpdate;
+    let rightHtml = '';
     if (!t.installed) {
       pill = '<span class="upill miss">Manquant</span>';
-      actLabel = 'Installer'; actName = 'install'; prim = true; canAct = t.canInstall;
+      rightHtml = '<button type="button" class="uact prim" data-t="' + esc(t.id) + '" data-a="install"' + (tBusy || !t.canInstall ? ' disabled' : '') + '>' + (tBusy ? 'Installation…' : 'Installer') + '</button>';
     } else if (t.outdated) {
-      pill = '<span class="upill upd">Mise à jour dispo</span>';
-      prim = true;
+      pill = '<span class="upill upd">Mise à jour</span>';
+      rightHtml = '<button type="button" class="uact prim" data-t="' + esc(t.id) + '" data-a="update"' + (tBusy || !t.canUpdate ? ' disabled' : '') + '>' + (tBusy ? 'Mise à jour…' : 'Mettre à jour') + '</button>';
+    } else if (tBusy) {
+      rightHtml = '<button type="button" class="uact" disabled>En cours…</button>';
+    } else {
+      rightHtml = '<span class="uoktag">&#10003; À jour</span>';
     }
     const verLine = t.installed
-      ? 'Installé : <strong>' + esc(t.current || '?') + '</strong>' + (t.latest ? ' · dernière : <strong>' + esc(t.latest) + '</strong>' : '') + (t.method ? ' (' + esc(t.method) + ')' : '')
-      : (t.latest ? 'Dernière version disponible : <strong>' + esc(t.latest) + '</strong>' : 'Non détecté sur cette machine');
+      ? '<strong>' + esc(t.current || '?') + '</strong>'
+        + (t.outdated && t.latest ? '<span>→</span><span class="unew">' + esc(t.latest) + '</span>' : '')
+        + (t.method ? '<span class="umeth">' + esc(t.method) + '</span>' : '')
+      : (t.latest ? '<span>Disponible :</span><strong>' + esc(t.latest) + '</strong>' : '<span>Non détecté sur cette machine</span>');
     const tMsg = updMsgs[t.id];
-    parts.push('<div class="uitem"><div class="utop"><div class="uinfo">'
-      + '<div class="uname"><b>' + esc(t.name) + '</b>' + pill + '</div>'
+    const openAccBtn = tMsg && tMsg.ok && tMsg.justInstalled && (t.id === 'agy' || t.id === 'codex')
+      ? '<button type="button" class="ulink" data-openacc="' + esc(t.id) + '">Ajouter un compte</button>'
+      : '';
+    parts.push('<div class="uitem' + (!t.installed ? ' miss' : '') + (tBusy ? ' busy' : '') + '"' + (t.path ? ' title="' + esc(t.path) + '"' : '') + '><div class="utop">'
+      + '<span class="uico ' + icls + '">' + mon + '</span>'
+      + '<div class="uinfo"><div class="uname"><b>' + esc(t.name) + '</b>' + pill + '</div>'
       + '<div class="udesc">' + esc(t.desc) + '</div>'
       + '<div class="uver">' + verLine + '</div>'
-      + '</div><button type="button" class="uact' + (prim ? ' prim' : '') + '" data-t="' + esc(t.id) + '" data-a="' + actName + '"' + (tBusy || !canAct ? ' disabled' : '') + '>' + (tBusy ? (actName === 'install' ? 'Installation…' : 'Mise à jour…') : actLabel) + '</button></div>'
+      + '</div>' + rightHtml + '</div>'
       + (t.note ? '<div class="unote">' + esc(t.note) + '</div>' : '')
-      + (tMsg ? '<div class="unote ' + (tMsg.ok ? 'ok' : 'err') + '">' + esc(tMsg.text) + '</div>' : '')
+      + (tMsg ? '<div class="unote ' + (tMsg.ok ? 'ok' : 'err') + '"><span>' + esc(tMsg.text) + '</span>' + openAccBtn + '</div>' : '')
       + '</div>');
   }
   if (updMsgs.all) parts.push('<div class="unote ' + (updMsgs.all.ok ? 'ok' : 'err') + '">' + esc(updMsgs.all.text) + '</div>');
-  if (updData.at) parts.push('<div class="ufoot">Vérifié ' + esc(typeof ago === 'function' ? ago(updData.at) : 'à l’instant') + '</div>');
 
   body.innerHTML = parts.join('');
   body.querySelectorAll('.uact[data-t]').forEach(btn => {
     btn.onclick = () => updRunAction(btn.dataset.t, btn.dataset.a);
   });
+  body.querySelectorAll('.ulink[data-openacc]').forEach(btn => {
+    btn.onclick = () => {
+      m.classList.remove('on');
+      const ab = document.getElementById('accbtn');
+      if (ab) ab.click();
+      setTimeout(() => { if (typeof accChooser === 'function') accChooser(); }, 180);
+    };
+  });
 }
 
 async function updRefresh(fresh) {
+  updChecking = true;
+  const m0 = document.getElementById('updmodal');
+  if (m0 && m0.classList.contains('on')) updRenderModal();
   try {
     updData = await api('/api/updates' + (fresh ? '?fresh=1' : ''));
   } catch (e) {
     if (!updData) updMsgs.all = { ok: false, text: 'Impossible de vérifier les mises à jour.' };
+  } finally {
+    updChecking = false;
   }
   updPaintMenuBtn();
   const m = document.getElementById('updmodal');
@@ -139,7 +190,7 @@ async function updRunAction(target, action) {
   updRenderModal();
   try {
     const r = await api('/api/updates', { target, action });
-    updMsgs[target] = { ok: !!(r && r.ok), text: (r && (r.message || r.error)) || 'Terminé.' };
+    updMsgs[target] = { ok: !!(r && r.ok), text: (r && (r.message || r.error)) || 'Terminé.', justInstalled: action === 'install' };
     if (r && r.ok) {
       if (typeof toast === 'function') toast(r.message || 'Mise à jour effectuée');
       if (target !== 'klonidesk' && typeof loadAcc === 'function') loadAcc();

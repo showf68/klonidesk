@@ -77,24 +77,48 @@ function ggForm() {
     const r = await api('/api/account', { op: 'gg-add' });
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; $('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
-    f.innerHTML = '<div class="msg">' + (opened ? '1. La page Google s’est ouverte dans un nouvel onglet : choisis le <b>compte de l’abonnement</b>.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page Google</a> et choisir le <b>compte de l’abonnement</b>.')
-      + '<br>2. Google affiche un <b>code</b> : copie-le et colle-le ici <b>dans la minute</b> (Google coupe après 60 s).<br><span class="note" id="ggleft"></span></div>'
-      + '<label>Code</label><input id="ggcode" autocomplete="off" spellcheck="false" placeholder="coller le code ici"><div class="row"><button id="acccancel">Annuler</button></div>';
+    f.innerHTML = '<div class="msg">' + (opened ? '1. La page Google s’est ouverte dans un nouvel onglet : choisis le <b>compte de l’abonnement</b> et copie le code affiché.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page Google</a>, choisir le <b>compte de l’abonnement</b> et copier le code affiché.')
+      + '<br>2. Reviens ici et clique sur <b>Coller</b> (valable 60 s).<br><span class="note" id="ggleft"></span></div>'
+      + '<div class="paste-wrap"><button type="button" id="ggpaste" class="paste-btn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Coller</button></div>'
+      + '<div id="ggfb" style="display:none"><input id="ggcode" autocomplete="off" spellcheck="false" placeholder="Ctrl+V"></div>'
+      + '<div class="row"><button id="acccancel">Annuler</button></div>';
     $('#acccancel').onclick = async () => { close(); await api('/api/account', { op: 'gg-remove', alias }); loadAcc(); };
-    const inp = $('#ggcode'); inp.focus();
+    const pbtn = $('#ggpaste'), inp = $('#ggcode'), fb = $('#ggfb');
     let sent = false;
-    const send = async () => {
-      const code = inp.value.trim(); if (sent || code.length < 12) return; sent = true;
+    const sendCode = async raw => {
+      const code = String(raw || '').trim();
+      if (sent) return;
+      if (code.length < 8) return msg('Presse-papiers vide ou code trop court : copie d’abord le code Google puis clique Coller.', true);
+      sent = true; pbtn.disabled = true; pbtn.textContent = 'Connexion…';
       const x = await api('/api/account', { op: 'gg-code', alias, code });
-      if (x.error) { sent = false; return msg(esc(x.error), true); }
+      if (x.error) { sent = false; pbtn.disabled = false; pbtn.textContent = 'Coller'; return msg(esc(x.error), true); }
       msg('Code envoyé : connexion en cours…');
     };
-    inp.onpaste = () => setTimeout(send, 50); inp.onkeydown = ev => { if (ev.key === 'Enter') send(); ev.stopPropagation(); };
+    pbtn.onclick = async () => {
+      if (sent) return;
+      try {
+        const txt = await navigator.clipboard.readText();
+        await sendCode(txt);
+      } catch (e) {
+        fb.style.display = 'block'; inp.focus();
+        msg('Presse-papiers bloqué par le navigateur : fais Ctrl+V dans le champ ci-dessous.', true);
+      }
+    };
+    inp.onpaste = () => setTimeout(() => sendCode(inp.value), 50);
+    inp.onkeydown = ev => { if (ev.key === 'Enter') sendCode(inp.value); ev.stopPropagation(); };
     for (let i = 0; i < 100 && f.classList.contains('on'); i++) {
       await new Promise(res => setTimeout(res, 1500));
       const left = Math.round((r.expires - Date.now()) / 1000), lf = $('#ggleft'); if (lf && !sent) lf.textContent = left > 0 ? 'Temps restant : ' + left + ' s' : 'Lien expiré : fermer et recommencer.';
       const st = await api('/api/account/gg-login?alias=' + encodeURIComponent(alias));
-      if (st.done) { if (st.ok) { toast('Compte Google connecté'); close(); return loadAcc(); } return msg('Échec de la connexion (lien expiré ou code refusé). Fermer et recommencer.', true); }
+      if (st.done) {
+        if (st.ok) {
+          toast('Compte Google connecté'); close();
+          try { meta = await api('/api/meta'); } catch (e) { /* loadAcc met a jour */ }
+          return loadAcc();
+        }
+        const tail = st.tail ? '<br><small>' + esc(st.tail.trim().slice(-180)) + '</small>' : '';
+        return msg('Échec de la connexion (lien expiré ou code refusé). Fermer et recommencer.' + tail, true);
+      }
     }
   })();
 }

@@ -84,7 +84,7 @@ let ggBusy = false;
 function ggProbe(a) {
   return new Promise(resolve => {
     const home = ggHome(a), logDir = path.join(home, '.gemini', 'antigravity-cli', 'log'), t0 = Date.now(), csrf = 'kloni-' + crypto.randomBytes(8).toString('hex');
-    const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, ANTIGRAVITY_CSRF_TOKEN: csrf, ANTIGRAVITY_SERVER_CSRF_TOKEN: csrf });
+    const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ANTIGRAVITY_CSRF_TOKEN: csrf, ANTIGRAVITY_SERVER_CSRF_TOKEN: csrf });
     let err = '', done = false, logFile = '';
     const p = spawn(AGY, ['--input-format', 'stream-json', '--output-format', 'stream-json', '--print='], { cwd: os.tmpdir(), env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] });
     p.stderr.setEncoding('utf8'); p.stderr.on('data', d => { err = (err + d).slice(-1000); });
@@ -126,7 +126,7 @@ function ggProbe(a) {
 function ggModelsOf(a) {
   return new Promise(resolve => {
     const home = ggHome(a); let out = '', done = false;
-    const p = spawn(AGY, ['models'], { cwd: os.tmpdir(), env: Object.assign({}, process.env, { HOME: home, USERPROFILE: home, NO_COLOR: '1' }), windowsHide: true, detached: !IS_WIN, stdio: ['ignore', 'pipe', 'ignore'] });
+    const p = spawn(AGY, ['models'], { cwd: os.tmpdir(), env: Object.assign({}, process.env, { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', NO_COLOR: '1' }), windowsHide: true, detached: !IS_WIN, stdio: ['ignore', 'pipe', 'ignore'] });
     const fin = () => { if (done) return; done = true; clearTimeout(tm); killTree(p); const ids = out.split('\n').map(l => (/^([\w.-]+)\t/.exec(l) || [])[1]).filter(Boolean); resolve(ids.length ? ids : null); };
     const tm = setTimeout(fin, 25000);
     p.stdout.setEncoding('utf8'); p.stdout.on('data', d => { out += d; }); p.on('error', fin); p.on('close', fin);
@@ -168,7 +168,7 @@ const ggLogins = new Map();
 function ggLogin(a) {
   const old = ggLogins.get(a.alias); if (old && !old.done) { try { killTree(old.p); } catch (e) { /* fini */ } }
   const home = ggHome(a); fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, NO_COLOR: '1' });
+  const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', SSH_CONNECTION: '1', NO_COLOR: '1' });
   const p = spawn(AGY, ['-p', 'ok'], { cwd: os.tmpdir(), env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] });
   const L = { p, out: '', url: '', done: false, ok: false, at: Date.now() };
   ggLogins.set(a.alias, L);
@@ -207,10 +207,14 @@ async function ggOp(b) {
     return L.url ? [200, { url: L.url, alias: acc.alias, expires: L.at + 58000 }] : [500, { error: 'pas de lien de connexion : ' + L.out.slice(-200) }];
   }
   if (b.op === 'gg-code') {
-    const L = a && ggLogins.get(a.alias); const code = String(b.code || '').trim();
+    const L = a && ggLogins.get(a.alias);
+    let code = String(b.code || '').trim();
+    if (/^https?:\/\//i.test(code)) {
+      try { const u = new URL(code); const c = u.searchParams.get('code'); if (c) code = c.trim(); } catch (e) { /* garder tel quel */ }
+    }
     if (!L || L.done) return [400, { error: 'le lien a expire (60 s) : demander un nouveau lien' }];
-    if (!/^[\w\-./~%]{8,600}$/.test(code)) return [400, { error: 'code invalide' }];
-    try { L.p.stdin.write(code + '\n'); } catch (e) { return [400, { error: 'agy ne repond plus' }]; }
+    if (!/^[\w\-./~%+=:@]{8,1200}$/.test(code)) return [400, { error: 'code invalide' }];
+    try { L.p.stdin.write(code + (IS_WIN ? '\r\n' : '\n')); } catch (e) { return [400, { error: 'agy ne repond plus' }]; }
     return [200, { ok: true }];
   }
   return [400, { error: 'operation inconnue' }];
@@ -650,7 +654,7 @@ async function agyEnsureAcp(s, acc) {
         if (ch) { fs.mkdirSync(path.dirname(sf), { recursive: true, mode: 0o700 }); fs.writeFileSync(sf, JSON.stringify(sj, null, 2) + '\n', { mode: 0o600 }); }
       }
     } catch (e) { /* reglages best effort */ }
-    const ggEnv = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, NO_COLOR: '1' });
+    const ggEnv = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', NO_COLOR: '1' });
     if (typeof extOn === 'function' && extOn()) extAgyPrepare(home, s, ggEnv);
     const { acpServers, initMcp } = agyMcpConfig(home, s);
     const p = typeof relayOn === 'function' && relayOn()
