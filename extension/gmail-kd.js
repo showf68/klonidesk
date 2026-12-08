@@ -22,7 +22,10 @@
   let busy = false;
   let hostEl = null;
   let hostShadow = null;
+  let splitEl = null;
   let btnEl = null;
+  let arrowEl = null;
+  let ctrlHeld = false;
   let overlayEl = null;
   let overlayShadow = null;
   let panelEl = null;
@@ -209,64 +212,78 @@
     const style = document.createElement('style');
     style.textContent = `
       :host { all: initial; display: inline-flex; align-items: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-      button.kd-btn {
+      .kd-split {
         --c: #c2603f;
-        display: inline-flex; align-items: center; gap: 5px;
-        height: 26px; padding: 0 10px 0 8px;
-        border-radius: 999px;
+        display: inline-flex; align-items: stretch;
+        height: 26px; border-radius: 999px; overflow: hidden;
         border: 1px solid color-mix(in srgb, var(--c) 42%, transparent);
         background: color-mix(in srgb, var(--c) 11%, #ffffff);
         color: color-mix(in srgb, var(--c) 88%, #1a1a1a);
-        font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        letter-spacing: 0.01em;
-        cursor: pointer; user-select: none; white-space: nowrap;
-        transition: background .14s ease, border-color .14s ease, transform .08s ease, box-shadow .14s ease;
         box-shadow: 0 1px 2px rgba(0,0,0,.05);
+        transition: background .14s ease, border-color .14s ease, box-shadow .14s ease;
       }
-      button.kd-btn.dark {
+      .kd-split.dark {
         background: color-mix(in srgb, var(--c) 22%, #232428);
         color: #f3f1ec;
         border-color: color-mix(in srgb, var(--c) 55%, transparent);
       }
-      button.kd-btn:hover {
-        background: color-mix(in srgb, var(--c) 20%, #ffffff);
+      .kd-split:hover {
         border-color: color-mix(in srgb, var(--c) 72%, transparent);
         box-shadow: 0 2px 6px color-mix(in srgb, var(--c) 22%, transparent);
       }
-      button.kd-btn.dark:hover {
-        background: color-mix(in srgb, var(--c) 34%, #232428);
+      .kd-split.busy { opacity: .82; }
+      .kd-split.sent { --c: #1e8e3e; background: #e6f4ea; color: #137333; border-color: #81c995; }
+      .kd-split.dark.sent { background: #1c3a26; color: #81c995; border-color: #34a853; }
+      .kd-split.err { --c: #c5221f; background: #fce8e6; color: #a50e0e; border-color: #f28b82; }
+      .kd-split.dark.err { background: #3f1d1d; color: #f6aea9; border-color: #ea4335; }
+      button.kd-btn, button.kd-arrow {
+        display: inline-flex; align-items: center; justify-content: center;
+        border: 0; margin: 0; background: transparent; color: inherit;
+        font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        letter-spacing: 0.01em; cursor: pointer; user-select: none; white-space: nowrap;
+        transition: background .12s ease, transform .08s ease;
       }
-      button.kd-btn:active { transform: translateY(0.5px) scale(.98); }
-      button.kd-btn.busy { opacity: .82; cursor: wait; }
-      button.kd-btn.sent {
-        --c: #1e8e3e;
-        background: #e6f4ea; color: #137333; border-color: #81c995;
+      button.kd-btn { gap: 5px; padding: 0 7px 0 8px; }
+      button.kd-arrow {
+        padding: 0 7px 0 5px;
+        border-left: 1px solid color-mix(in srgb, var(--c) 28%, transparent);
       }
-      button.kd-btn.dark.sent { background: #1c3a26; color: #81c995; border-color: #34a853; }
-      button.kd-btn.err {
-        --c: #c5221f;
-        background: #fce8e6; color: #a50e0e; border-color: #f28b82;
+      .kd-split.dark button.kd-arrow { border-left-color: color-mix(in srgb, var(--c) 40%, transparent); }
+      button.kd-btn:hover, button.kd-arrow:hover {
+        background: color-mix(in srgb, var(--c) 14%, transparent);
       }
-      button.kd-btn.dark.err { background: #3f1d1d; color: #f6aea9; border-color: #ea4335; }
+      .kd-split.dark button.kd-btn:hover, .kd-split.dark button.kd-arrow:hover {
+        background: color-mix(in srgb, var(--c) 24%, transparent);
+      }
+      button.kd-btn:active, button.kd-arrow:active { transform: translateY(0.5px); }
+      .kd-split.busy button { cursor: wait; }
+      .kd-split.ctrl-held button.kd-arrow,
+      .kd-split.busy button.kd-arrow,
+      .kd-split.sent button.kd-arrow { display: none; }
+      .kd-split.ctrl-held button.kd-btn,
+      .kd-split.busy button.kd-btn,
+      .kd-split.sent button.kd-btn { padding-right: 10px; }
       .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
       .spin {
         width: 11px; height: 11px; border: 2px solid color-mix(in srgb, var(--c) 30%, transparent);
         border-top-color: var(--c); border-radius: 50%; animation: kdspin .65s linear infinite; flex: none; display: none;
       }
-      button.kd-btn.busy .dot { display: none; }
-      button.kd-btn.busy .spin { display: inline-block; }
+      .kd-split.busy .dot { display: none; }
+      .kd-split.busy .spin { display: inline-block; }
       .lbl { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
-      .caret { opacity: .55; font-size: 9px; margin-left: 1px; }
+      .caret { opacity: .72; font-size: 9px; line-height: 1; }
       @keyframes kdspin { to { transform: rotate(360deg); } }
     `;
+    splitEl = document.createElement('div');
+    splitEl.className = 'kd-split';
     btnEl = document.createElement('button');
     btnEl.type = 'button';
     btnEl.className = 'kd-btn';
-    btnEl.innerHTML = '<span class="dot"></span><span class="spin"></span><span class="lbl"></span><span class="caret" aria-hidden="true">&#9662;</span>';
+    btnEl.innerHTML = '<span class="dot"></span><span class="spin"></span><span class="lbl"></span>';
     btnEl.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (e.ctrlKey || e.metaKey) { openModelPanel(); return; }
+      if (e.ctrlKey || e.metaKey || ctrlHeld) { openModelPanel(); return; }
       launchMail(savedModel, '');
     });
     btnEl.addEventListener('contextmenu', (e) => {
@@ -274,22 +291,47 @@
       e.stopPropagation();
       openModelPanel();
     });
-    hostShadow.append(style, btnEl);
+    arrowEl = document.createElement('button');
+    arrowEl.type = 'button';
+    arrowEl.className = 'kd-arrow';
+    arrowEl.setAttribute('aria-label', 'Choisir le modèle KloniDesk');
+    arrowEl.title = 'Choisir le modèle KloniDesk';
+    arrowEl.innerHTML = '<span class="caret" aria-hidden="true">&#9662;</span>';
+    arrowEl.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openModelPanel();
+    });
+    arrowEl.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openModelPanel();
+    });
+    splitEl.append(btnEl, arrowEl);
+    hostShadow.append(style, splitEl);
     paintButton();
   }
 
+  function setCtrlHeld(on) {
+    const v = !!on;
+    if (ctrlHeld === v) return;
+    ctrlHeld = v;
+    if (splitEl) splitEl.classList.toggle('ctrl-held', ctrlHeld);
+  }
+
   function paintButton(state, customText) {
-    if (!btnEl) return;
+    if (!splitEl || !btnEl) return;
     const dark = isDark();
-    btnEl.classList.toggle('dark', dark);
-    btnEl.classList.toggle('busy', state === 'busy');
-    btnEl.classList.toggle('sent', state === 'sent');
-    btnEl.classList.toggle('err', state === 'err');
-    btnEl.style.setProperty('--c', tierColor(savedModel.tier));
+    splitEl.classList.toggle('dark', dark);
+    splitEl.classList.toggle('busy', state === 'busy');
+    splitEl.classList.toggle('sent', state === 'sent');
+    splitEl.classList.toggle('err', state === 'err');
+    splitEl.classList.toggle('ctrl-held', ctrlHeld);
+    splitEl.style.setProperty('--c', tierColor(savedModel.tier));
     const lbl = btnEl.querySelector('.lbl');
     if (lbl) lbl.textContent = customText || savedModel.label || 'Opus';
     const srvName = serverInfo && serverInfo.url ? serverInfo.url.replace(/^https?:\/\//, '') : 'KDC';
-    btnEl.title = 'Envoyer ce fil à ' + srvName + ' (' + (savedModel.label || 'Opus') + ') · Ctrl+clic ou clic droit : choisir le modèle';
+    btnEl.title = 'Envoyer ce fil à ' + srvName + ' (' + (savedModel.label || 'Opus') + ') · Ctrl+clic, clic droit ou flèche : choisir le modèle';
   }
 
   // ---------- Shadow DOM panneau modeles + toast sur documentElement ----------
@@ -674,7 +716,7 @@
         toolbar.appendChild(hostEl);
       }
     }
-    if (!busy && btnEl && !btnEl.classList.contains('sent') && !btnEl.classList.contains('err')) paintButton();
+    if (!busy && splitEl && !splitEl.classList.contains('sent') && !splitEl.classList.contains('err')) paintButton();
   }
 
   function schedulePlace() {
@@ -718,4 +760,9 @@
   });
   obs.observe(document.documentElement, { childList: true, subtree: true });
   window.addEventListener('hashchange', () => { closePanel(); schedulePlace(); });
+  // Maintien de Ctrl : masque la fleche et transforme tout le bouton en ouverture de la liste des modeles
+  window.addEventListener('keydown', (e) => { if (e.key === 'Control' || e.key === 'Meta') setCtrlHeld(true); }, true);
+  window.addEventListener('keyup', (e) => { if (e.key === 'Control' || e.key === 'Meta') setCtrlHeld(false); }, true);
+  window.addEventListener('blur', () => setCtrlHeld(false));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) setCtrlHeld(false); });
 })();

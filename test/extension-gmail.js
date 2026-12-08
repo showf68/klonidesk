@@ -282,6 +282,26 @@ async function cdpClient(wsUrl) {
     })()`);
     check(moves2.m2 === 0 && moves2.beforeExp, '0 conflit avec vmrr-expbtn (hors fil sur une ligne)', JSON.stringify(moves2));
 
+    // Fleche cliquable sans Ctrl -> ouvre le panneau ; maintien Ctrl -> masque la fleche
+    const arrowRes = await cdp.evalJs(`(async () => {
+      const sr = document.getElementById('kd-mail-host').shadowRoot;
+      const arrow = sr.querySelector('.kd-arrow');
+      const visBefore = getComputedStyle(arrow).display !== 'none';
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', bubbles: true }));
+      const hiddenCtrl = getComputedStyle(arrow).display === 'none';
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', bubbles: true }));
+      const visAfter = getComputedStyle(arrow).display !== 'none';
+      arrow.click();
+      await new Promise(r => setTimeout(r, 200));
+      const ov = document.getElementById('kd-mail-overlay').shadowRoot;
+      const openedByArrow = !!ov.querySelector('.panel');
+      if (openedByArrow) ov.querySelector('.p-x').click();
+      await new Promise(r => setTimeout(r, 100));
+      return { visBefore, hiddenCtrl, visAfter, openedByArrow, launches: window.__testLog.launches.length };
+    })()`);
+    check(arrowRes.visBefore && arrowRes.hiddenCtrl && arrowRes.visAfter, 'touche Ctrl masque puis re-affiche la fleche', JSON.stringify(arrowRes));
+    check(arrowRes.openedByArrow && arrowRes.launches === 0, 'clic simple sur la fleche ouvre le panneau sans Ctrl', JSON.stringify(arrowRes));
+
     // Ctrl+clic -> ouvre le panneau de modeles -> clic Sonnet -> memorise + lance
     const ctrlRes = await cdp.evalJs(`(async () => {
       const btn = document.getElementById('kd-mail-host').shadowRoot.querySelector('.kd-btn');
