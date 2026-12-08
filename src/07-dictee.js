@@ -29,7 +29,7 @@ function voiceStart(lang) {
   ws.onmessage = m => {
     let o; try { o = JSON.parse(String(m.data)); } catch (e) { return; }
     if (o.type === 'TranscriptText' || o.type === 'TranscriptInterim') { v.text = o.data || ''; send({ type: 'text', text: (v.done ? v.done + ' ' : '') + v.text }); }
-    else if (o.type === 'TranscriptEndpoint') { if (v.text) v.done = (v.done ? v.done + ' ' : '') + v.text; v.text = ''; send({ type: 'text', text: v.done, final: true }); }
+    else if (o.type === 'TranscriptEndpoint') { if (v.text) v.done = (v.done ? v.done + ' ' : '') + v.text; v.text = ''; send({ type: 'text', text: v.done, final: true }); if (v.ending) setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 120); }
     else if (o.type === 'TranscriptError' || o.type === 'error') send({ type: 'error', text: o.description || o.message || o.error_code || 'erreur' });
   };
   ws.onerror = e => { log('dictee', id, 'erreur ws', (e && (e.message || (e.error && e.error.message))) || ''); send({ type: 'error', text: 'Connexion au service vocal impossible' }); };
@@ -48,10 +48,13 @@ function voiceStop(v) {
   if (v.ending) return;
   v.ending = true;
   clearInterval(v.keep);
-  const fin = () => { try { v.ws.send(JSON.stringify({ type: 'CloseStream' })); } catch (e) { /* ferme */ } };
-  // 0,6 s de grace : a travers Cloudflare, les derniers morceaux de voix peuvent arriver APRES l'ordre d'arret
-  setTimeout(() => { if (v.ws.readyState === 1) fin(); else v.ws.addEventListener('open', fin); }, 600);
-  setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 6000);
+  const fin = () => {
+    try { v.ws.send(JSON.stringify({ type: 'CloseStream' })); } catch (e) { /* ferme */ }
+    // 08/12 : si tout le texte est deja finalise (v.text vide et v.done non vide), on ferme vite (~250 ms) au lieu d'attendre 6 s
+    if (!v.text && v.done) setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 250);
+  };
+  setTimeout(() => { if (v.ws.readyState === 1) fin(); else v.ws.addEventListener('open', fin); }, 220);
+  setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 1800);
 }
 
 const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];

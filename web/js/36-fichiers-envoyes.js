@@ -18,7 +18,9 @@ const fileName = p => p.split(/[\\/]/).pop();
 
 function aiFiles(b) {
   const wrap = b.e.parentNode; if (!wrap) return;
-  const paths = [...new Set((b.text.match(FILE_RE) || []))].slice(0, 6);
+  // 08/12 : ignorer les chemins deja dans un lien [nom](file:///...) (ils ont deja leur pastille cliquable dans le texte) et les fichiers internes (.claude, .gemini, CLAUDE.md, settings.json)
+  const clean = String(b.text || '').replace(/\[[^\]\n]{1,200}\]\((?:file:\/\/\/?[^\s)]+|\/[^\s)]+)\)/g, '');
+  const paths = [...new Set((clean.match(FILE_RE) || []))].filter(p => !/(?:^|[\\/])(?:\.claude|\.gemini|CLAUDE\.md|anti-patterns\.md|settings\.json)(?:$|[\\/])/i.test(p)).slice(0, 6);
   if (!paths.length) return;
   if (!b.fl) { b.fl = el('div', 'fcards'); wrap.insertBefore(b.fl, (b.th || b.e).nextSibling); }
   addFileCards(b.fl, paths);

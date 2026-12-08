@@ -158,7 +158,7 @@ function appToolSum(name, inp) {
 const APP_IMG_Q_RE = /[`"']((?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\/)[^`"'\n<>|*?]+?\.(?:png|jpe?g|gif|webp))[`"']/gi;
 const APP_IMG_RE = /(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|(?<![\w.:\/])\/)[^\s"'`<>|*?()\[\]]+?\.(?:png|jpe?g|gif|webp)(?!\w)/gi;
 function appImgPaths(text) {
-  const out = []; const add = p => { p = p.replace(/\\\\/g, '\\'); if (!out.some(x => x === p || x.includes(p))) out.push(p); };
+  const out = []; const add = p => { p = p.replace(/\\\\/g, '\\'); if (/(?:^|[\\/])kloni-(?:gg|cx)-[0-9a-f]+\.|[\\/]\.user_uploaded[\\/]/i.test(p)) return; if (!out.some(x => x === p || x.includes(p))) out.push(p); };
   for (const m of String(text || '').matchAll(APP_IMG_Q_RE)) add(m[1]);
   for (const m of String(text || '').matchAll(APP_IMG_RE)) add(m[0]);
   return out.slice(0, 12);
@@ -232,13 +232,13 @@ function appItems(o, st) {
   }
   if (o.type === 'stream_event') {
     if (o.parent_tool_use_id) return out;
-    const e = o.event || {};
-    if (e.type === 'message_start') { st.cur = e.message && e.message.id; if (st.cur) st.streamed.add(st.cur); out.push({ k: 'status', working: true, text: 'Claude ecrit…' }); }
+    const e = o.event || {}, who = st.ai || 'Claude';
+    if (e.type === 'message_start') { st.cur = e.message && e.message.id; if (st.cur) st.streamed.add(st.cur); out.push({ k: 'status', working: true, text: who + ' écrit…' }); }
     else if (!st.cur) return out;
     else if (e.type === 'content_block_start' && e.content_block) {
       const cb = e.content_block;
       if (cb.type === 'tool_use') out.push({ k: 'tool', id: cb.id, name: appShort(cb.name), sum: '' }, { k: 'status', working: true, text: 'Outil : ' + appShort(cb.name) });
-      else if (cb.type === 'thinking') out.push({ k: 'status', working: true, text: 'Claude reflechit…' });
+      else if (cb.type === 'thinking') out.push({ k: 'status', working: true, text: who + ' réfléchit…' });
     } else if (e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta') out.push({ k: 'ai', key: st.cur + ':' + e.index, add: e.delta.text });
     return out;
   }
@@ -281,7 +281,7 @@ function appItems(o, st) {
 // SSE de l'appli : meme source que /api/events (historique + tampon + direct), elements allegés
 function appEvents(req, res, s, full) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
-  const st = { streamed: new Set(), cur: null };
+  const st = { streamed: new Set(), cur: null, ai: s.agy ? 'Google' : s.engine === 'codex' ? 'Codex' : 'Claude' };
   const put = o => { let c = ''; for (const it of appItems(o, st)) c += 'data: ' + JSON.stringify(it) + '\n\n'; return c; };
   const head = put({ type: 'kloni', subtype: 'reset', info: sessionInfo(s), slash: slashView(s) });
   const parts = [];

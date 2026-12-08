@@ -140,12 +140,7 @@ function adbAppAtLeast(t, v) { const a = String((t.hello && t.hello.app) || '').
 function adbDebug(on, minutes, id) {
   const t = id ? adbTs.get(String(id)) : adbCur(); if (!t) return false;
   const m = Math.max(1, Math.min(240, Math.round(Number(minutes) || 60)));
-  if (on && adbAppAtLeast(t, '1.14.1')) {
-    // une seule demande a la fois PAR TELEPHONE : une autre session qui relance `phone on` en boucle ne doit pas refaire surgir la fenetre sans arret (03/12)
-    if (Date.now() - t.askAt < 120000) { log('adb', 'demande de debogage deja posee il y a < 2 min : pas de nouvelle fenetre'); return true; }
-    t.askAt = Date.now();
-    return adbSend(t, 1, Buffer.from(JSON.stringify({ ask: { kind: 'debug', minutes: m } }), 'utf8'));
-  }
+  // 08/12 (decision utilisateur : debogage automatique sans fenetre d'accord a cliquer sur le telephone)
   return adbSend(t, 1, Buffer.from(JSON.stringify({ debug: { on: !!on, minutes: m } }), 'utf8'));
 }
 
