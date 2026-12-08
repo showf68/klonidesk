@@ -20,7 +20,7 @@ function engAccounts(g) {
   return ((a.google || {}).list || []).filter(x => !x.pending).map(x => { const w = x[fam]; return { alias: x.alias, pct: w ? mx(w.d7, w.h5) : null, sub: (g === 'GClaude' ? 'Claude + GPT' : 'Gemini') + ' : ' + (win(w) || 'pas de limite lue'), off: x.on === false }; });
 }
 let engAccOpen = false, engSig = '', engAsk = ''; // engAsk : compte a permission en attente de confirmation
-const engNote = vg => 'Choisir un modèle <b>' + esc(ENG.find(x => x[0] === vg)[1]) + '</b> ouvre une <b>nouvelle discussion</b> avec la conversation jusqu’ici (<b>Ctrl+clic / clic droit / clic milieu</b> : ferme celle-ci en même temps).' + (engAcc[vg] ? '' : ' Compte : le moins entamé.');
+const engNote = vg => 'Choisir un modèle <b>' + esc(ENG.find(x => x[0] === vg)[1]) + '</b> ouvre une <b>nouvelle discussion</b> avec la conversation jusqu’ici (<b>Ctrl+clic</b> : ferme celle-ci en même temps).' + (engAcc[vg] ? '' : ' Compte : le moins entamé.');
 function engPaint() {
   const tabs = $('#provtabs'), row = $('#accrow'); if (!tabs || !row) return;
   const s = sessions.find(x => x.id === cur);

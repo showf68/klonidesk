@@ -183,35 +183,33 @@ async function browser(errors) {
 
     await sleep(1400);
 
-    // 5) Clic droit (contextmenu) sur un modele du panneau « ... » (#lpanel .lpr) -> reprend + ferme l'ancienne
+    // 5) GARDE : Clic droit (contextmenu) sur #launch .lbtn ou #lpanel .lpr NE DOIT PAS couper ni fermer la session en cours
     const r5 = await br.ev(`(async () => {
       const prevId = cur;
-      document.querySelector('#launch .lmore').click();
-      await new Promise(r => setTimeout(r, 250));
-      const btn = document.querySelector('#lpanel .lpr');
+      const btn = document.querySelector('#launch .lbtn');
       btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
-      for (let i = 0; i < 40; i++) {
-        await new Promise(r => setTimeout(r, 150));
-        if (cur && cur !== prevId && !sessions.some(s => s.id === prevId)) break;
-      }
+      await new Promise(r => setTimeout(r, 400));
+      document.querySelector('#launch .lmore').click();
+      await new Promise(r => setTimeout(r, 200));
+      const pbtn = document.querySelector('#lpanel .lpr');
+      if (pbtn) pbtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+      await new Promise(r => setTimeout(r, 400));
+      const x = document.querySelector('#lpanel .lpx'); if (x) x.click();
       return { prevId, cur, oldStillThere: sessions.some(s => s.id === prevId) };
     })()`);
-    check(r5.cur && r5.cur !== r5.prevId && !r5.oldStillThere, '5) clic droit dans le panneau « ... » reprend et ferme l ancienne session');
+    check(r5.cur === r5.prevId && r5.oldStillThere, '5) GARDE clic droit sur boutons modeles ne coupe ni ne ferme la session en cours');
 
-    await sleep(1800);
+    await sleep(400);
 
-    // 6) Clic milieu (mousedown/auxclick button=1) sur un bouton du haut gauche (#launch .lbtn) -> reprend + ferme l'ancienne
+    // 6) GARDE : Clic milieu (mousedown button=1) sur #launch .lbtn NE DOIT PAS couper ni fermer la session en cours (reserve a 39-raccourcis-souris.js)
     const r6 = await br.ev(`(async () => {
       const prevId = cur;
       const btn = document.querySelector('#launch .lbtn');
       btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 }));
-      for (let i = 0; i < 40; i++) {
-        await new Promise(r => setTimeout(r, 150));
-        if (cur && cur !== prevId && !sessions.some(s => s.id === prevId)) break;
-      }
+      await new Promise(r => setTimeout(r, 500));
       return { prevId, cur, oldStillThere: sessions.some(s => s.id === prevId) };
     })()`);
-    check(r6.cur && r6.cur !== r6.prevId && !r6.oldStillThere, '6) clic milieu en haut a gauche reprend et ferme l ancienne session');
+    check(r6.cur === r6.prevId && r6.oldStillThere, '6) GARDE clic milieu en haut a gauche ne coupe ni ne ferme la session en cours');
 
     // 7) Mode edition de la barre d'acces rapide : bouton Modifier, croix × pour retirer, clic/depot pour ajouter, pas de remplacement auto par les 3 derniers
     const r7 = await br.ev(`(async () => {

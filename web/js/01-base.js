@@ -141,7 +141,8 @@ async function apiNew(body) {
   const w = apiWs('/api/new', b);
   if (w) {
     const o = await Promise.race([w.catch(() => null), new Promise(ok => setTimeout(() => ok(null), 4000))]);
-    if (o) { try { r = JSON.parse(o.body); via = 'ws'; } catch (e) { r = null; } }
+    if (o && o.reauth) { kHubReset('reauth ws'); if (typeof cfProbe === 'function') cfProbe(); }
+    else if (o) { try { r = JSON.parse(o.body); via = 'ws'; } catch (e) { r = null; } }
     if (!r) via = 'ws>http';
   }
   if (!r) r = await apiHttp('/api/new', b);
@@ -158,6 +159,8 @@ async function apiHttp(p, body) {
     catch (e) {
       const html = /^\s*</.test(txt); // page de Cloudflare (serveur en relance) ou de connexion
       if (html && k < 3) { await new Promise(x => setTimeout(x, 1000 << k)); continue; }
+      if (r.status === 403 && /Connexion Cloudflare Access/i.test(txt)) { if (typeof cfProbe === 'function') cfProbe(); throw new Error('Connexion Google expirée (403) — rechargez la page'); }
+      if (r.status === 403 && /jeton invalide/i.test(txt)) throw new Error('Jeton expiré (serveur relancé) — rechargez la page');
       throw new Error(html ? 'KloniDesk redemarre (' + r.status + '), reessaie dans quelques secondes' : 'réponse illisible (' + r.status + ')');
     }
   }

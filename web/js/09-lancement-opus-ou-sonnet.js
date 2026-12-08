@@ -45,7 +45,7 @@ function launchHtml(big) {
     return h;
   }
   const fable = (meta.models || []).find(m => m.key === 'fable');
-  const tip = ' \u2014 Clic : nouvelle session · Ctrl+clic / clic droit / clic milieu : reprendre la session en cours ici (et la fermer)';
+  const tip = ' \u2014 Clic : nouvelle session · Clic molette : nouvelle session + coller · Ctrl+clic : reprendre la session en cours ici (et la fermer)';
   // Tous les modeles lancables, a plat : { key, cls, label, attrs, title, group, desc } (sert aux pastilles ET au panneau « ... »)
   const items = [];
   const add = (key, cls, label, attrs, title, group, desc) => items.push({ key, cls, label, attrs: attrs + ' data-key="' + esc(key) + '"', title, group, desc });
@@ -57,12 +57,12 @@ function launchHtml(big) {
     // 19/11 : la version la PLUS HAUTE de la famille (gpt-6.2-sol > gpt-6.1-sol > gpt-6-sol), pas l'ordre de la liste
     const ver = x => Number((x.slug.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1]);
     const m = (meta.codexModels || []).filter(x => new RegExp('-' + fam + '$', 'i').test(x.slug)).sort((a, b) => ver(b) - ver(a))[0];
-    if (m) add('cx:' + fam, 'codex cx-' + fam, fam[0].toUpperCase() + fam.slice(1), 'data-engine="codex" data-model="' + esc(m.slug) + '"', 'Nouvelle session Codex ' + m.name + ' \u2014 Ctrl+clic / clic droit / clic milieu : reprendre la session en cours ici (et la fermer)', 'Codex', m.name);
+    if (m) add('cx:' + fam, 'codex cx-' + fam, fam[0].toUpperCase() + fam.slice(1), 'data-engine="codex" data-model="' + esc(m.slug) + '"', 'Nouvelle session Codex ' + m.name + tip, 'Codex', m.name);
   }
   // 19/11 : Astra / Sol / Terra TOUJOURS affiches (meme compte Codex gratuit), sous Fable / Opus / Sonnet
   // 30/11 : modeles de l'abonnement Google (agy, 44-comptes-google.js) : Gemini 4 et le Claude de Google (quota separe, jauges du panneau Comptes)
   if (meta.google) for (const [cls, lbl, mid, tp] of ggShown())
-    add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + ' \u2014 Ctrl+clic / clic droit / clic milieu : reprendre la session en cours ici (et la fermer)', /neon|carbon|hydrogen|orchestrator/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, ''));
+    add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + tip, /neon|carbon|hydrogen|orchestrator/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, ''));
   launchItems = items;
   if (big) { // accueil : tout, par familles (comme avant)
     const grp = g => items.filter(i => i.group === g).map(i => launchBtn(i.cls + ' t' + tierOf(i), i.label, i.attrs, i.title)).join('');
@@ -132,24 +132,13 @@ function noteRecent(key) {
   try { localStorage.setItem('kloni.recentmodels', JSON.stringify([key].concat(recentModels().filter(k => k !== key)).slice(0, 6))); } catch (e) { /* rien */ }
   // 08/12 : on ne modifie PLUS la barre d'acces rapide automatiquement (elle reste fixe selon les choix de l'utilisateur)
 }
-// Gestes unifies sur un bouton modele : clic gauche = normal ; Ctrl+clic / clic milieu / clic droit = reprendre la session en cours + fermer l'ancienne
+// Gestes sur un bouton modele : clic gauche = normal ; Ctrl+clic = reprendre la session en cours + fermer l'ancienne.
+// ⛔ Ne JAMAIS capter clic milieu (reserve a 39-raccourcis-souris.js : nouvelle session + coller presse-papiers) ni clic droit (coupure involontaire).
 function bindModelGestures(btn, onNormal, onHandoff) {
-  let lastMid = 0;
-  const runMid = e => {
-    if (!onHandoff || Date.now() - lastMid < 250) return;
-    lastMid = Date.now();
-    e.preventDefault(); e.stopPropagation();
-    onHandoff(e);
-  };
   btn.onclick = e => {
     if ((e.ctrlKey || e.metaKey) && onHandoff) { e.preventDefault(); e.stopPropagation(); return onHandoff(e); }
     return onNormal(e);
   };
-  btn.addEventListener('mousedown', e => { if (e.button === 1) runMid(e); });
-  btn.addEventListener('auxclick', e => { if (e.button === 1) runMid(e); });
-  btn.addEventListener('contextmenu', e => {
-    if (onHandoff) { e.preventDefault(); e.stopPropagation(); onHandoff(e); }
-  });
 }
 // 05/12 : compte Claude = un compte Google (panneau Comptes) => Opus / Sonnet lancent le Claude de Google (agy)
 function viaGoogleItem(key) {

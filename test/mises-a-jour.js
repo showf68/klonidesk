@@ -4,7 +4,8 @@
 //  2. TEMOIN ECHEC : POST /api/updates { target: 'inconnu' } -> HTTP 400 ok:false
 //  3. UI reelle dans Chromium sans ecran : #updbtn present dans le menu ..., clic ouvre #updmodal avec KloniDesk + 3 cartes CLI, 0 erreur console.
 'use strict';
-const fs = require('fs'), os = require('os'), path = require('path');
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), vm = require('vm'), crypto = require('crypto');
+const { EventEmitter } = require('events');
 const { spawn } = require('child_process');
 const { spawnChromium } = require('./fixtures/chromium.js');
 
@@ -125,6 +126,78 @@ async function run() {
     check('TEMOIN 403 sans reauth -> refuse sans rejouer le POST', reauthTest && /403/.test(reauthTest.err403), reauthTest);
     check('reauth WS -> repli HTTP transparent (JSON recu, pas 403 illisible)', reauthTest && reauthTest.okReauth && reauthTest.okReauth.ok === false && reauthTest.okReauth.error === 'cible inconnue', reauthTest);
     check('0 erreur console/JS dans Chromium', errs.length === 0, errs);
+
+    // 5. Vrai test serveur de src/25-websocket.js : JWT valide puis expire -> wsReauth (reauth:true + ev:reauth + fermeture WS)
+    await (async () => {
+      const wsPort = PORT + 50;
+      const wsTok = 'a'.repeat(48);
+      const srv2 = http.createServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, url: req.url }));
+      });
+      const expAt = Math.floor(Date.now() / 1000) + 1; // expire dans ~1 s
+      let accessJwtCalls = 0;
+      const ctx = vm.createContext({
+        require, Buffer, setTimeout, clearTimeout, setImmediate, Date, Math, Number, String, Array, Map, Set, URL, Promise, JSON, BigInt, Object,
+        crypto, EventEmitter, server: srv2, PORT: wsPort, PUBLIC_HOST: 'desk.test.local', TOKEN: wsTok,
+        tokEq: (a, b) => a === b,
+        accessJwt: async () => { accessJwtCalls++; return { exp: expAt, email: 'u@example.com' }; },
+        accessEmailOf: j => j && j.email,
+        appServiceOk: () => false,
+        log: () => {},
+        pageVer: () => 'v1',
+      });
+      vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', '25-websocket.js'), 'utf8'), ctx, { filename: 'src/25-websocket.js' });
+      await new Promise(r => srv2.listen(wsPort, '127.0.0.1', r));
+      const maskFrame = str => {
+        const pl = Buffer.from(str, 'utf8'), mask = crypto.randomBytes(4);
+        const head = pl.length < 126 ? Buffer.from([0x81, 0x80 | pl.length]) : Buffer.from([0x81, 0xfe, pl.length >> 8, pl.length & 255]);
+        const out = Buffer.from(pl); for (let i = 0; i < out.length; i++) out[i] ^= mask[i & 3];
+        return Buffer.concat([head, mask, out]);
+      };
+      try {
+        const sock = await new Promise((resolve, reject) => {
+          const req = http.request({
+            host: '127.0.0.1', port: wsPort, path: '/api/ws?t=' + wsTok,
+            headers: { Host: 'desk.test.local', Origin: 'https://desk.test.local', Upgrade: 'websocket', Connection: 'Upgrade', 'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64'), 'Sec-WebSocket-Version': '13' }
+          });
+          req.on('upgrade', (res, s) => resolve(s));
+          req.on('response', res => reject(new Error('HTTP ' + res.statusCode)));
+          req.on('error', reject);
+          req.end();
+        });
+        const msgs = [];
+        let closed = false, rx = Buffer.alloc(0);
+        sock.on('data', d => {
+          rx = Buffer.concat([rx, d]);
+          while (rx.length >= 2) {
+            let len = rx[1] & 0x7f, off = 2;
+            if (len === 126) { if (rx.length < 4) break; len = rx.readUInt16BE(2); off = 4; }
+            if (rx.length < off + len) break;
+            const pl = rx.subarray(off, off + len).toString('utf8');
+            rx = rx.subarray(off + len);
+            try { msgs.push(JSON.parse(pl)); } catch (e) { /* controle */ }
+          }
+        });
+        sock.on('close', () => { closed = true; });
+        check('SERVEUR 25-ws Host PUBLIC_HOST a bien verifie accessJwt', accessJwtCalls === 1, accessJwtCalls);
+        // Temoin AVANT expiration : wsReq passe en 200 OK
+        sock.write(maskFrame(JSON.stringify({ op: 'req', r: 1, method: 'GET', path: '/api/ping', body: '' })));
+        for (let i = 0; i < 20 && !msgs.some(m => m.r === 1); i++) await sleep(50);
+        const mOk = msgs.find(m => m.r === 1);
+        check('SERVEUR 25-ws AVANT expiration JWT -> 200 JSON (sans reauth)', mOk && mOk.code === 200 && !mOk.reauth, mOk);
+        // Attendre expiration reelle du JWT
+        while (Date.now() < expAt * 1000 + 80) await sleep(80);
+        sock.write(maskFrame(JSON.stringify({ op: 'req', r: 2, method: 'POST', path: '/api/updates', body: '{"target":"all"}' })));
+        for (let i = 0; i < 30 && !(closed && msgs.some(m => m.r === 2) && msgs.some(m => m.ev === 'reauth')); i++) await sleep(50);
+        const mExp = msgs.find(m => m.r === 2);
+        const hasReauthEv = msgs.some(m => m.ev === 'reauth');
+        check('SERVEUR 25-ws APRES expiration JWT -> reauth:true + ev:reauth + WS ferme', !!(mExp && mExp.code === 403 && mExp.reauth === true && hasReauthEv && closed), { mExp, hasReauthEv, closed });
+        try { sock.destroy(); } catch (e) { /* deja */ }
+      } finally {
+        await new Promise(r => srv2.close(r));
+      }
+    })();
   } finally {
     try { ws && ws.close(); } catch (e) { /* ferme */ }
     try { ch && ch.kill('SIGKILL'); } catch (e) { /* arrete */ }

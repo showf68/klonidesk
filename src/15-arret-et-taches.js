@@ -116,7 +116,7 @@ function pcAutoUpdate() {
       if ((await git(['merge', '-q', '--ff-only', 'origin/main'])) === null) { log('maj auto', 'avance rapide impossible (changement local) : rien touche'); return; }
       const chg = (await git(['diff', '--name-only', oldH, newH, '--', 'kloni.js', 'src', 'tools'])) || '';
       log('maj auto', oldH.slice(0, 7), '->', newH.slice(0, 7));
-      if (chg) spawn(process.execPath, [path.join(__dirname, 'tools', 'restart-when-idle.js')], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      if (chg && !(typeof updBusy !== 'undefined' && updBusy.size > 0)) spawn(process.execPath, [path.join(__dirname, 'tools', 'restart-when-idle.js')], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } catch (e) { log('maj auto', e.message); } finally { pcAutoUpdate.busy = false; }
   })();
 }
@@ -131,7 +131,7 @@ setInterval(pcAutoUpdate, 5 * 60000);
 let startHead = '', localRestartAsked = false;
 async function localCodeRestart() {
   if (localRestartAsked || CONFIG.autoUpdate === false) return;
-  if (typeof ccuBusy !== 'undefined' && ccuBusy) return; // 06/12 (serveur) : une relance pendant `claude install` laissait la version sans essai
+  if ((typeof ccuBusy !== 'undefined' && ccuBusy) || (typeof updBusy !== 'undefined' && updBusy.size > 0)) return; // 06/12+08/12 : ne pas relancer pendant une install/maj CLI en cours
   const repo = __dirname, git = args => execFileP('git', ['-C', repo].concat(args), { timeout: 30000 }).then(o => o === null ? null : o.trim());
   const head = await git(['rev-parse', 'HEAD']); if (!head) return;
   if (!startHead) { startHead = head; return; }

@@ -14,7 +14,7 @@ document.addEventListener('auxclick', async e => {
     }
   } catch (err) { /* lecture des images refusee : on tente le texte */ }
   if (!img) { try { txt = (await navigator.clipboard.readText()) || ''; } catch (err) { return toast('Presse-papiers illisible (autorise l’accès au presse-papiers pour cette page)'); } }
-  if (b.dataset.engine) await newCodex(null, b.dataset.model, b.dataset.engine); else await newSessions(b.dataset.p, 1, null, b.dataset.model);
+  await launchFrom(b.dataset);
   setTimeout(() => { if (img) addImageFile(img); else if (txt.trim()) insertPaste(txt); input.focus(); }, 350);
 }, true);
 // 2) Clic DROIT n'importe ou dans la fenetre = appui sur le bouton rond, quel qu'il soit (19/11) : Envoyer, GO ou Fermer.
@@ -22,7 +22,7 @@ document.addEventListener('auxclick', async e => {
 //    les champs autres que la saisie ; et un GO Store (bouton seulement, 25-reponses-en-un-clic).
 document.addEventListener('contextmenu', e => {
   const t = e.target;
-  if (t.closest('#open .item, a, img, video, audio, #scview, iframe, #settings') || (t.closest('input, textarea, select') && t !== input)) return;
+  if (t.closest('#open .item, #launch, #lpanel, #mdlpop, a, img, video, audio, #scview, iframe, #settings') || (t.closest('input, textarea, select') && t !== input)) return;
   if (String(window.getSelection && window.getSelection()).trim()) return;
   if (!cur) return;
   e.preventDefault();
