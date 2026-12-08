@@ -8,8 +8,10 @@ const fs = require('fs'), os = require('os'), path = require('path'), http = req
 const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const GMAIL_JS_PATH = [path.join(ROOT, '..', 'EXTENSIONS', 'klonidesk-chrome', 'gmail-kd.js'), path.join(ROOT, 'extension', 'gmail-kd.js')].find(p => fs.existsSync(p));
-if (!GMAIL_JS_PATH) { console.error('gmail-kd.js introuvable'); process.exit(2); }
+const SW_JS_PATH = [path.join(ROOT, '..', 'EXTENSIONS', 'klonidesk-chrome', 'sw.js'), path.join(ROOT, 'extension', 'sw.js')].find(p => fs.existsSync(p));
+if (!GMAIL_JS_PATH || !SW_JS_PATH) { console.error('gmail-kd.js ou sw.js introuvable'); process.exit(2); }
 const GMAIL_JS = fs.readFileSync(GMAIL_JS_PATH, 'utf8');
+const SW_JS = fs.readFileSync(SW_JS_PATH, 'utf8');
 
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-gmail-test-'));
 // Faux binaire claude pour eviter tout appel externe tout en laissant createSession + send tourner proprement
@@ -79,9 +81,9 @@ async function listOnce() {
   return [];
 }
 
-// Page Gmail + Vmail Plus simulee avec la vraie logique orderedSib / placeCopyButton / placeExpandButton
+// Page Gmail + Vmail Plus simulee avec la vraie logique orderedSib / placeCopyButton / placeExpandButton / thBarApply
 function makeGmailPage(modelsJson) {
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Ticket test 42 - user@example.com - Gmail</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Ticket client@tiers.com #42 - user@example.com - Gmail</title>
 <style>
   body { margin: 0; font: 14px sans-serif; background: #fff; color: #222; }
   .G-atb { position: relative; display: flex; padding: 8px 16px; border-bottom: 1px solid #ddd; }
@@ -89,11 +91,14 @@ function makeGmailPage(modelsJson) {
   .G-atb::before { content: ""; position: absolute; inset: 0; z-index: 1; }
   .G-tF { display: flex; align-items: center; gap: 6px; width: 100%; }
   .vmrr-copybtn, .vmrr-chatbtn, .vmrr-expbtn { position: relative; z-index: 2; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #ccc; border-radius: 50%; }
-  .G-Ni { display: inline-flex; }
+  .G-Ni { display: inline-flex; position: relative; z-index: 2; }
+  html.vmrr-th .G-Ni:has(> [act="19"]) { position: absolute; left: 12px; }
+  html.vmrr-th.vmrr-thord .G-tF > .G-Ni:not(:has(> [act="19"])) { display: contents; }
   h2.hP { margin: 16px; font-size: 18px; }
 </style></head><body>
 <div class="G-atb" gh="tm"><div class="G-tF" id="tb">
-  <div class="G-Ni"><button act="10">Supprimer</button></div>
+  <div class="G-Ni" id="g-back"><button act="19">Retour</button></div>
+  <div class="G-Ni" id="g-trash"><button act="10" id="btn-trash">Supprimer</button></div>
   <button class="vmrr-copybtn vmrr-archbtn" id="vmp-arch">A</button>
   <button class="vmrr-copybtn vmrr-printbtn" id="vmp-print">P</button>
   <button class="vmrr-copybtn vmrr-pdfbtn" id="vmp-pdf">PDF</button>
@@ -137,8 +142,9 @@ function makeGmailPage(modelsJson) {
     }
   };
   // Reproduction fidele de orderedSib + placeCopyButton + placeExpandButton de Vmail Plus
-  window.__vmpCheck = function(withExpandBeforeCopy) {
+  window.__vmpCheck = function(withExpandBeforeTrash) {
     const host = document.getElementById('tb');
+    const trash = document.getElementById('g-trash');
     const arch = document.getElementById('vmp-arch');
     const prt = document.getElementById('vmp-print');
     const pdf = document.getElementById('vmp-pdf');
@@ -150,9 +156,9 @@ function makeGmailPage(modelsJson) {
     const orderedSib = (b) => { let n = b.nextElementSibling; while (n && !order.includes(n)) n = n.nextElementSibling; return n; };
     let moves = 0;
     let exp = document.getElementById('vmp-exp');
-    if (withExpandBeforeCopy && !exp) {
+    if (withExpandBeforeTrash && !exp) {
       exp = document.createElement('button'); exp.id = 'vmp-exp'; exp.className = 'vmrr-expbtn'; exp.textContent = 'E';
-      copy.before(exp);
+      trash.before(exp);
     }
     for (let k = 0; k < 30; k++) {
       if (copy.nextElementSibling !== chat) { host.insertBefore(copy, chat); moves++; }
@@ -160,7 +166,7 @@ function makeGmailPage(modelsJson) {
         const nx = orderedNext(b);
         if (b.parentElement !== host || orderedSib(b) !== nx) { host.insertBefore(b, nx); moves++; }
       }
-      if (withExpandBeforeCopy && exp && exp.nextElementSibling !== copy) { copy.before(exp); moves++; }
+      if (withExpandBeforeTrash && exp && exp.nextElementSibling !== trash) { trash.before(exp); moves++; }
     }
     return moves;
   };
@@ -213,9 +219,17 @@ async function cdpClient(wsUrl) {
     check(mods.body.defaultModel === 'opus', 'modele par defaut = opus');
     check(!(mods.body.accounts && mods.body.accounts.Claude || []).some(a => a.alias === 'CousinInterdit'), 'compte askFirst exclu de la liste');
 
-    // Temoin d'echec 400 (fil vide)
+    // Temoin d'echec 400 (fil vide) + verification REELLE de sw.js call() sur HTTP 400 (ne doit pas avaler needText / error)
     const emptyL = await extApi('/api/ext/mail-launch', EXT_KEY, { modelKey: 'opus' });
-    check(emptyL.status === 400 && /Impossible de lire/.test(emptyL.body && emptyL.body.error || ''), 'temoin echec : mail-launch vide -> 400');
+    check(emptyL.status === 400 && /Impossible de lire/.test(emptyL.body && emptyL.body.error || '') && emptyL.body.needText === true, 'temoin echec : mail-launch vide -> 400 + needText:true');
+    {
+      const vm = require('vm');
+      const mCall = SW_JS.match(/async function call\(srv, path, body, ms\) \{[\s\S]*?\n\}/);
+      check(!!mCall, 'extraction fonction call() depuis sw.js');
+      const swCall = vm.runInNewContext('(' + mCall[0] + ')', { fetch, AbortController, setTimeout, clearTimeout });
+      const swRes = await swCall({ url: 'http://127.0.0.1:' + PORT, key: EXT_KEY }, '/api/ext/mail-launch', { modelKey: 'opus' }, 5000);
+      check(swRes.http === 400 && swRes.errJson && swRes.errJson.needText === true && /Impossible de lire/.test(swRes.errJson.error || '') && !swRes.json, 'sw.js call() lit errJson + needText sur HTTP 400 (sans confondre avec succes r.json)', JSON.stringify(swRes));
+    }
 
     // Lancement reel Opus + consigne + mesure de latence (< 250 ms grace au traitement asynchrone)
     const tLaunch0 = Date.now();
@@ -266,19 +280,35 @@ async function cdpClient(wsUrl) {
     const cdp = await cdpClient(tab.webSocketDebuggerUrl);
     await sleep(400);
 
-    // Bouton present juste avant copyButton ET cliquable au-dessus du ::before absolu de .G-atb
+    // Bouton present a gauche de la poubelle (et apres Retour hors vmrr-th) ET cliquable au-dessus du ::before absolu de .G-atb
     const placed = await cdp.evalJs(`(() => {
       const h = document.getElementById('kd-mail-host');
-      const cp = document.getElementById('vmp-copy');
+      const back = document.getElementById('g-back');
+      const tr = document.getElementById('g-trash');
       const r = h ? h.getBoundingClientRect() : null;
+      const rTr = tr ? tr.getBoundingClientRect() : null;
       const hit = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
       const lbl = h && h.shadowRoot && h.shadowRoot.querySelector('.lbl') ? h.shadowRoot.querySelector('.lbl').textContent : '';
-      return { exists: !!h, beforeCopy: !!(h && h.nextElementSibling === cp), clickableAboveBefore: !!(h && (hit === h || h.contains(hit))), hitTag: hit && hit.className, lbl };
+      return { exists: !!h, afterBack: !!(h && h.previousElementSibling === back), beforeTrash: !!(h && h.nextElementSibling === tr), visuallyLeftOfTrash: !!(r && rTr && r.right <= rTr.left + 1), clickableAboveBefore: !!(h && (hit === h || h.contains(hit))), hitTag: hit && hit.className, lbl, ord: h && h.style.order };
     })()`);
-    check(placed.exists && placed.beforeCopy && placed.lbl === 'Opus', 'bouton pose juste avant Copier avec libelle Opus', JSON.stringify(placed));
+    check(placed.exists && placed.afterBack && placed.beforeTrash && placed.visuallyLeftOfTrash && placed.lbl === 'Opus' && placed.ord === '', 'bouton pose apres Retour et juste a gauche de la poubelle (mode classique)', JSON.stringify(placed));
     check(placed.clickableAboveBefore, 'elementFromPoint touche le bouton au-dessus de .G-atb::before', JSON.stringify(placed));
 
-    // 0 conflit avec Vmail Plus (mode normal + mode expandButton)
+    // Mode Vmail Plus une ligne + ordre personnalise (html.vmrr-th.vmrr-thord) -> order:-1, visuellement tout a gauche de la poubelle
+    const thOrdRes = await cdp.evalJs(`(async () => {
+      document.documentElement.classList.add('vmrr-th', 'vmrr-thord');
+      document.getElementById('btn-trash').style.order = '10';
+      document.getElementById('vmp-copy').style.order = '50';
+      document.getElementById('vmp-chat').style.order = '60';
+      await new Promise(r => setTimeout(r, 200));
+      const h = document.getElementById('kd-mail-host');
+      const bTr = document.getElementById('btn-trash');
+      const rH = h.getBoundingClientRect(), rTr = bTr.getBoundingClientRect();
+      return { ord: h.style.order, visuallyLeftOfTrash: rH.right <= rTr.left + 1, hRight: Math.round(rH.right), trLeft: Math.round(rTr.left) };
+    })()`);
+    check(thOrdRes.ord === '-1' && thOrdRes.visuallyLeftOfTrash, 'mode vmrr-th + thBar -> order:-1, visuellement a gauche de la poubelle', JSON.stringify(thOrdRes));
+
+    // 0 conflit avec Vmail Plus (mode normal + mode expandButton devant la poubelle)
     const moves1 = await cdp.evalJs('window.__vmpCheck(false)');
     check(moves1 === 0, '0 mouvement Vmail Plus (30 cycles, mode fil sur une ligne)', moves1);
     const moves2 = await cdp.evalJs(`(async () => {
@@ -287,9 +317,10 @@ async function cdpClient(wsUrl) {
       const m2 = window.__vmpCheck(true);
       const h = document.getElementById('kd-mail-host');
       const exp = document.getElementById('vmp-exp');
-      return { m, m2, beforeExp: !!(h && h.nextElementSibling === exp) };
+      const tr = document.getElementById('g-trash');
+      return { m, m2, beforeExp: !!(h && h.nextElementSibling === exp), expBeforeTrash: !!(exp && exp.nextElementSibling === tr) };
     })()`);
-    check(moves2.m2 === 0 && moves2.beforeExp, '0 conflit avec vmrr-expbtn (hors fil sur une ligne)', JSON.stringify(moves2));
+    check(moves2.m2 === 0 && moves2.beforeExp && moves2.expBeforeTrash, '0 conflit avec vmrr-expbtn devant la poubelle', JSON.stringify(moves2));
 
     // Fleche cliquable sans Ctrl -> ouvre le panneau ; maintien Ctrl -> masque la fleche
     const arrowRes = await cdp.evalJs(`(async () => {
@@ -332,6 +363,7 @@ async function cdpClient(wsUrl) {
     check(ctrlRes.saved.length === 1 && ctrlRes.saved[0].key === 'sonnet', 'modele Sonnet memorise', JSON.stringify(ctrlRes.saved));
     // Sur serveur test sans MAIL_API : 1er envoi leger (text vide) -> needText -> 2e envoi avec extraction page
     const withText = ctrlRes.launches.filter(x => x.text);
+    check(ctrlRes.launches[0] && ctrlRes.launches[0].accountEmail === 'user@example.com', 'activeAccountEmail ignore client@tiers.com dans l objet -> user@example.com', JSON.stringify(ctrlRes.launches[0]));
     check(ctrlRes.launches[0] && ctrlRes.launches[0].text === '' && withText.length === 1 && withText[0].modelKey === 'sonnet' && withText[0].note === 'Note depuis panneau', 'chemin rapide text="" puis repli needText avec note', JSON.stringify(ctrlRes.launches));
     check(/Envoyé à KDC \(Sonnet\)/.test(ctrlRes.toastTxt) && ctrlRes.hasOpen, 'toast succes + bouton Ouvrir affiches', ctrlRes.toastTxt);
 

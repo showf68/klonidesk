@@ -1,6 +1,6 @@
 // Bouton Gmail -> KloniDesk (KDC) dans la barre du fil Gmail (08/12/2026)
-// Pose une pastille avec le dernier modele choisi juste avant le bouton Copier de Vmail Plus
-// (orderedSib de Vmail Plus saute tout element tiers devant Copier => 0 conflit, 0 clignotement).
+// Pose une pastille avec le dernier modele choisi a gauche des boutons de la barre (juste a gauche de la poubelle [act="10"]),
+// avec order:-1 en mode Vmail Plus une ligne (html.vmrr-th) et 0 conflit avec placeExpandButton / orderedSib / thBarApply.
 // Tout le CSS vit dans des Shadow DOM isoles (aucune interference avec gmail.css de Vmail Plus).
 (() => {
   'use strict';
@@ -43,9 +43,8 @@
   let lastHash = '';
   let cachedDark = null;
   let lastToolbar = null;
-  let lastVmpCopy = null;
+  let lastAnchor = null;
   let lastPaintSig = '';
-  let cachedIk = '';
   let cachedAccountEmail = '';
 
   // ---------- helpers ----------
@@ -105,37 +104,28 @@
         if (el.hasAttribute('data-legacy-thread-id')) return el.getAttribute('data-legacy-thread-id') || '';
       }
     }
-    const h2 = visibleOne(document.querySelectorAll('h2[data-legacy-thread-id]'));
-    return h2 ? (h2.getAttribute('data-legacy-thread-id') || '') : '';
+    const h2 = visibleOne(document.querySelectorAll('h2[data-legacy-thread-id]')) || document.querySelector('h2[data-legacy-thread-id]');
+    if (h2) return h2.getAttribute('data-legacy-thread-id') || '';
+    const mHash = (location.hash || '').match(/\/([0-9a-f]{12,24})(?:$|[/?#])/i);
+    return mHash ? mHash[1] : '';
   }
 
   function threadSubject() {
-    const h2 = visibleOne(document.querySelectorAll('h2.hP'));
+    const h2 = visibleOne(document.querySelectorAll('h2.hP')) || document.querySelector('h2.hP');
     return h2 ? h2.textContent.trim().replace(/^\s*\[[^\]]*\]\s*/, '') : '';
   }
 
   function activeAccountEmail() {
     if (cachedAccountEmail) return cachedAccountEmail;
-    const mTitle = (document.title || '').match(/\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b/);
-    if (mTitle) { cachedAccountEmail = mTitle[1].toLowerCase(); return cachedAccountEmail; }
+    // Priorite au bouton de compte Google (jamais pollue par une adresse email dans l'objet du mail)
     const accBtn = document.querySelector('a[aria-label*="@"][href*="SignOutOptions"], a[aria-label*="@"][href*="accounts.google"]');
     if (accBtn) {
       const m = (accBtn.getAttribute('aria-label') || '').match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
       if (m) { cachedAccountEmail = m[1].toLowerCase(); return cachedAccountEmail; }
     }
-    return '';
-  }
-
-  function gmailIk() {
-    if (cachedIk) return cachedIk;
-    // Ne jamais scanner les gros bundles JS de Gmail (> 80 Ko) sur le thread principal
-    for (const s of document.scripts) {
-      if (s.src) continue;
-      const txt = s.textContent || '';
-      if (!txt || txt.length > 80000) continue;
-      const m = txt.match(/GM_ID_KEY\s*=\s*["']([0-9a-f]+)["']/) || txt.match(/"ik"\s*:\s*"([0-9a-f]{10,16})"/i);
-      if (m) { cachedIk = m[1]; return cachedIk; }
-    }
+    // Repli titre Gmail ("<Objet> - <compte@domaine> - Gmail") : prendre la DERNIERE adresse, jamais celle de l'objet
+    const all = (document.title || '').match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g);
+    if (all && all.length) { cachedAccountEmail = all[all.length - 1].toLowerCase(); return cachedAccountEmail; }
     return '';
   }
 
@@ -180,7 +170,8 @@
   }
 
   function domFallbackExtract(threadId, subject, accountEmail) {
-    const msgs = [...document.querySelectorAll('div.adn[data-legacy-message-id]')].filter(el => el.offsetHeight > 0);
+    let msgs = [...document.querySelectorAll('div.adn[data-legacy-message-id]')].filter(el => el.offsetHeight > 0);
+    if (!msgs.length) msgs = [...document.querySelectorAll('div.adn, div[data-message-id]')].filter(el => el.offsetHeight > 0);
     const blocks = [];
     let lastFrom = '', lastFromName = '';
     for (const m of msgs) {
@@ -194,19 +185,18 @@
       if (email) { lastFrom = email; lastFromName = name; }
       if (body) blocks.push((name || email) + ' <' + email + '> ' + date + '\n' + body);
     }
-    if (!blocks.length) return { text: '', count: 0 };
+    if (!blocks.length && !subject && !threadId) return { text: '', count: 0 };
     const head = [subject || 'No Subject', 'Thread-ID: ' + (threadId || ''), 'From: ' + lastFromName + ' <' + lastFrom + '>'];
     if (accountEmail) head.push('To: ' + accountEmail);
     if (blocks.length > 1) head.push('Messages: ' + blocks.length);
-    return { text: head.join('\n') + '\n\n' + blocks.join('\n\n---\n\n'), count: blocks.length };
+    return { text: head.join('\n') + (blocks.length ? '\n\n' + blocks.join('\n\n---\n\n') : '\n\n(message sans texte visible)'), count: blocks.length };
   }
 
-  // Extraction de secours pour une autre boite Gmail (vue impression de Gmail, meme session)
+  // Extraction de secours pour une autre boite Gmail (vue impression de Gmail, meme session, meme URL ?view=pt&search=all&th= que Vmail Plus)
   async function extractThreadFromGmail(threadId, subject, accountEmail) {
-    const ik = gmailIk();
-    if (ik && threadId) {
+    if (threadId && /^[0-9a-f]{10,24}$/i.test(threadId)) {
       try {
-        const url = location.origin + gmailAccountPath() + '?ui=2&ik=' + encodeURIComponent(ik) + '&view=pt&search=all&permthid=' + encodeURIComponent('thread-f:' + threadId) + '&simpl=' + encodeURIComponent('msg-f:' + threadId);
+        const url = location.origin + gmailAccountPath() + '?view=pt&search=all&th=' + encodeURIComponent(threadId);
         const r = await fetch(url, { credentials: 'include' });
         if (r.ok) {
           const html = await r.text();
@@ -251,7 +241,7 @@
     hostEl = document.createElement('span');
     hostEl.id = 'kd-mail-host';
     // position:relative + z-index:3 indispensables : Gmail pose un ::before en position:absolute sur .G-atb qui avale les clics (cf. vmailplus/gmail.css L1711)
-    hostEl.style.cssText = 'position:relative;z-index:3;display:inline-flex;align-items:center;align-self:center;flex:none;margin:0 6px 0 4px;vertical-align:middle;pointer-events:auto;';
+    hostEl.style.cssText = 'position:relative;z-index:3;display:inline-flex;align-items:center;align-self:center;flex:none;margin:0 6px;vertical-align:middle;pointer-events:auto;';
     hostShadow = hostEl.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
     style.textContent = `
@@ -699,12 +689,13 @@
         note: note || '',
       };
       // Chemin rapide : on envoie seulement le Thread-ID (~300 octets) sans jamais figer Gmail.
-      // Repli extraction DOM/impression UNIQUEMENT si pas de threadId ou si KDC dit needText (autre boite Gmail).
+      // Repli extraction vue impression/DOM si autre boite Gmail connue, si pas de threadId, ou si KDC dit needText.
+      const otherMailbox = !!(modelsData && modelsData.mailAccount && accountEmail && accountEmail.toLowerCase() !== modelsData.mailAccount.toLowerCase());
       let res;
-      if (threadId) {
+      if (threadId && !otherMailbox) {
         res = await sendBg({ op: 'gmail_launch', payload });
       }
-      if (!threadId || (res && !res.ok && res.needText && !res.cf)) {
+      if (!threadId || otherMailbox || (res && !res.ok && res.needText && !res.cf)) {
         const ext = await extractThreadFromGmail(threadId, subject, accountEmail);
         if (ext.text) {
           payload.text = ext.text;
@@ -737,13 +728,36 @@
     }
   }
 
-  // ---------- Placement sans conflit avec Vmail Plus (chemin rapide 0,005 ms) ----------
+  // ---------- Placement a gauche des boutons de la barre (a gauche de la poubelle [act="10"]) ----------
+  function findLeftAnchor(toolbar) {
+    const trash = toolbar.querySelector('[act="10"]');
+    let trashItem = null;
+    if (trash) {
+      const ni = trash.closest('.G-Ni');
+      trashItem = (ni && ni.parentElement === toolbar) ? ni : (trash.parentElement === toolbar ? trash : null);
+    }
+    if (trashItem) {
+      // Si Vmail Plus a pose .vmrr-expbtn (Tout developper) juste avant la poubelle, se mettre AVANT .vmrr-expbtn (0 conflit avec placeExpandButton)
+      const prev = trashItem.previousElementSibling;
+      if (prev && prev !== hostEl && prev.classList.contains('vmrr-expbtn')) return prev;
+      return trashItem;
+    }
+    // Repli (ex. dans la Corbeille sans [act="10"]) : 1er enfant qui n'est ni notre bouton ni Retour ([act="19"])
+    for (const el of toolbar.children) {
+      if (el === hostEl) continue;
+      if (el.getAttribute('act') === '19' || el.querySelector('[act="19"]')) continue;
+      return el;
+    }
+    return null;
+  }
+
   function isAnchored() {
     if (!hostEl || !hostEl.isConnected || location.hash !== lastHash) return false;
-    const nx = hostEl.nextElementSibling;
-    if (!nx) return false;
-    if (nx.classList.contains('vmrr-expbtn')) return !!(nx.nextElementSibling && nx.nextElementSibling.classList.contains('vmrr-copybtn'));
-    if (nx.classList.contains('vmrr-copybtn')) return true;
+    const tb = hostEl.parentElement;
+    if (!tb || !tb.classList.contains('G-tF')) return false;
+    const wantOrd = document.documentElement.classList.contains('vmrr-th') ? '-1' : '';
+    if (hostEl.style.order !== wantOrd) return false;
+    if (lastAnchor && lastAnchor.isConnected && lastAnchor.parentElement === tb && hostEl.nextElementSibling === lastAnchor) return true;
     return false;
   }
 
@@ -754,7 +768,7 @@
     if (!head) {
       if (hostEl && hostEl.parentElement) hostEl.remove();
       lastToolbar = null;
-      lastVmpCopy = null;
+      lastAnchor = null;
       lastHash = location.hash;
       return;
     }
@@ -763,28 +777,19 @@
     const toolbar = bar && bar.querySelector('.G-tF');
     if (!toolbar) return;
     ensureButton();
-    const vmpCopy = toolbar.querySelector('.vmrr-copybtn:not(.vmrr-pdfbtn):not(.vmrr-daybtn):not(.vmrr-printbtn):not(.vmrr-archbtn)');
-    if (vmpCopy) {
-      const anchor = (vmpCopy.previousElementSibling && vmpCopy.previousElementSibling.classList.contains('vmrr-expbtn')) ? vmpCopy.previousElementSibling : vmpCopy;
-      if (vmpCopy !== lastVmpCopy) {
-        lastVmpCopy = vmpCopy;
-        try {
-          const ord = getComputedStyle(vmpCopy).order;
-          if (ord && ord !== '0') hostEl.style.order = ord;
-          else if (hostEl.style.order) hostEl.style.order = '';
-        } catch (e) { /* rien */ }
-      }
+    // En mode Vmail Plus une ligne (html.vmrr-th), Retour [act="19"] est en position:absolute a gauche du titre
+    // et thBarApply ordonne les boutons de la capsule a order:10, 20... => order:-1 garantit la 1re place a gauche de la poubelle.
+    // Hors vmrr-th, Retour [act="19"] est dans le flux flex : order:'' laisse Retour a gauche et notre bouton juste devant la poubelle.
+    const wantOrd = document.documentElement.classList.contains('vmrr-th') ? '-1' : '';
+    if (hostEl.style.order !== wantOrd) hostEl.style.order = wantOrd;
+    const anchor = findLeftAnchor(toolbar);
+    lastAnchor = anchor;
+    if (anchor) {
       if (hostEl.parentElement !== toolbar || hostEl.nextElementSibling !== anchor) {
         toolbar.insertBefore(hostEl, anchor);
       }
-    } else {
-      lastVmpCopy = null;
-      const nfGroup = toolbar.querySelector('.nf') && toolbar.querySelector('.nf').closest('.G-Ni');
-      if (nfGroup && nfGroup.parentElement === toolbar) {
-        if (hostEl.parentElement !== toolbar || hostEl.nextElementSibling !== nfGroup) toolbar.insertBefore(hostEl, nfGroup);
-      } else if (hostEl.parentElement !== toolbar) {
-        toolbar.appendChild(hostEl);
-      }
+    } else if (hostEl.parentElement !== toolbar) {
+      toolbar.prepend(hostEl);
     }
     lastHash = location.hash;
     if (toolbar !== lastToolbar) {
@@ -842,8 +847,13 @@
       return;
     }
   });
+  const obsHtml = new MutationObserver(() => {
+    if (!ctxAlive()) { cleanup(); return; }
+    if (!isAnchored()) schedulePlace();
+  });
   function cleanup() {
     try { obs.disconnect(); } catch (e) { /* rien */ }
+    try { obsHtml.disconnect(); } catch (e) { /* rien */ }
     clearTimeout(placeTimer); clearTimeout(toastTimer); clearTimeout(sentTimer);
     window.removeEventListener('hashchange', onHash);
     window.removeEventListener('keydown', onKeyDown, true);
@@ -855,6 +865,7 @@
   window.__kdGmailCleanup = cleanup;
 
   obs.observe(document.documentElement, { childList: true, subtree: true });
+  obsHtml.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   window.addEventListener('hashchange', onHash);
   // Maintien de Ctrl : masque la fleche et transforme tout le bouton en ouverture de la liste des modeles
   window.addEventListener('keydown', onKeyDown, true);

@@ -307,7 +307,10 @@ async function extRoute(req, res, u) {
   if (op === 'mail-launch') {
     l.seenAt = Date.now();
     try { json(res, 200, Object.assign({ ok: true }, await extMailLaunch(body, b))); }
-    catch (e) { json(res, 400, { error: e.message || String(e), needText: !!(e && e.needText) }); }
+    catch (e) {
+      log('ext mail-launch err', b.id, e && e.needText ? 'needText' : '400', e.message || String(e), 'tid=' + String((body && body.threadId) || '').slice(0, 24), 'acc=' + String((body && body.accountEmail) || '').slice(0, 40));
+      json(res, 400, { error: e.message || String(e), needText: !!(e && e.needText) });
+    }
     return true;
   }
   if (op === 'reply') {

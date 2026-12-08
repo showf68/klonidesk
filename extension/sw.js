@@ -51,8 +51,12 @@ async function call(srv, path, body, ms) {
       headers: { 'Content-Type': 'application/json', 'X-Kloni-Ext': srv.key }, body: JSON.stringify(body || {}) });
     if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400)) return { cf: true };
     if (r.status === 401) return { unknown: true };
-    if (!r.ok) return { http: r.status };
     const ct = r.headers.get('content-type') || '';
+    if (!r.ok) {
+      let errJson = null;
+      if (ct.includes('json')) { try { errJson = await r.json(); } catch (e) { /* rien */ } }
+      return { http: r.status, errJson };
+    }
     if (!ct.includes('json')) return { cf: true }; // page de connexion Cloudflare
     return { json: await r.json() };
   } finally { clearTimeout(to); }
@@ -210,7 +214,8 @@ async function fetchRemoteModels(srv) {
     await chrome.storage.local.set({ gmailModelsCache: cache });
     return { ok: true, url: srv.url, data: r.json };
   }
-  return { ok: false, url: srv.url, cf: !!(r && r.cf), error: extErrText(r, srv.url) };
+  const jErr = (r && r.errJson) || (r && r.json) || null;
+  return { ok: false, url: srv.url, cf: !!(r && r.cf), error: (jErr && jErr.error) || extErrText(r, srv.url) };
 }
 
 // ---------- popup & bouton Gmail ----------
@@ -249,8 +254,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       let r = null;
       try { r = await call(srv, '/api/ext/mail-launch', msg.payload || {}, 30000); } catch (e) { r = { net: e.message }; }
       if (r && r.json && r.json.ok) return sendResponse(Object.assign({ ok: true, serverUrl: srv.url }, r.json));
-      const err = (r && r.json && r.json.error) || extErrText(r, srv.url);
-      return sendResponse({ ok: false, error: err, needText: !!(r && r.json && r.json.needText), cf: !!(r && r.cf), serverUrl: srv.url });
+      const jErr = (r && r.errJson) || (r && r.json) || null;
+      const err = (jErr && jErr.error) || extErrText(r, srv.url);
+      return sendResponse({ ok: false, error: err, needText: !!(jErr && jErr.needText), cf: !!(r && r.cf), serverUrl: srv.url });
     }
     if (msg.op === 'gmail_open') {
       const { srv } = await pickRemoteServer();
