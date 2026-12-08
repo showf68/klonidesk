@@ -173,6 +173,18 @@ function onEv(o) {
           if (o.ts) { const tm = msgTime(o.ts); if (tm) e.appendChild(tm); } // heure d'envoi a cote de la bulle (23/11)
           const rb = el('button', 'rw', '\u21B6'); rb.title = 'Revenir en arriere a ce message'; rb.onclick = ev => { ev.stopPropagation(); rewindMenu(e, rb); };
           e.appendChild(rb);
+          if (e.kText) {
+            const cb = el('button', 'ucopy', '\u29C9'); cb.type = 'button'; cb.title = 'Copier ce message';
+            cb.onclick = ev => {
+              ev.stopPropagation();
+              const t = e.kText || '';
+              if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).catch(() => {});
+              else { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (x) {} ta.remove(); }
+              cb.textContent = '\u2713'; setTimeout(() => { cb.textContent = '\u29C9'; }, 1200);
+              toast('Message copié');
+            };
+            e.appendChild(cb);
+          }
           conv.appendChild(e);
         }); st.lastAi = null; if (!st.replaying) setWorking(true); break;
       case 'perm': stick(() => renderPerm(o.reqId, o.req)); break;
@@ -317,15 +329,17 @@ function updateTop(info) {
     const ggFam = m => /orchestrator/i.test(m) ? 'orch' : /neon/i.test(m) ? 'neon' : /carbon/i.test(m) ? 'carbon' : /hydrogen/i.test(m) ? 'hydrogen' : /opus/i.test(m) ? 'opus' : /sonnet/i.test(m) ? 'sonnet' : m;
     const cf = ggFam(cm);
     seg.innerHTML = ggShown(isGCl ? 'cl' : 'gem').map(([cls, lbl, mid, tip, sub2]) => '<button class="codex ' + cls + (ggFam(mid) === cf ? ' on' : '') + '" data-id="' + esc(mid) + '" data-sub="' + esc(sub2 || '') + '" title="' + esc(tip) + '">' + esc(lbl) + '</button>').join('');
-    seg.querySelectorAll('button').forEach(b => b.onclick = async e => {
-      if ((e.ctrlKey || e.metaKey) && cur && typeof engHandoff === 'function') { e.stopPropagation(); return engHandoff('gg:' + b.dataset.id, undefined, { closeOld: true }); }
-      if (b.classList.contains('on')) return;
-      seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-      const so = sessions.find(x => x.id === cur); if (so) so.model = b.dataset.id;
-      await api('/api/control', { id: cur, model: b.dataset.id });
-      toast('Modèle Google : ' + b.title);
-      updateTop();
-    });
+    seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
+      async () => {
+        if (b.classList.contains('on')) return;
+        seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+        const so = sessions.find(x => x.id === cur); if (so) so.model = b.dataset.id;
+        await api('/api/control', { id: cur, model: b.dataset.id });
+        toast('Modèle Google : ' + b.title);
+        updateTop();
+      },
+      e => { if (cur && typeof engHandoff === 'function') { e.stopPropagation(); engHandoff('gg:' + b.dataset.id, undefined, { closeOld: true }); } }
+    ));
   } else if (cur && isCx) {
     // Ordre de puissance : le plus fort a gauche (Astra > Sol > Terra > Luna)
     const curM = s.model && s.model !== 'codex' ? s.model : meta.codexDefault || '';
@@ -334,36 +348,44 @@ function updateTop(info) {
     const pick = FAM.map(([f, sub]) => { const m = (meta.codexModels || []).filter(x => new RegExp('-' + f + '$', 'i').test(x.slug)).sort((a, b) => ver(b) - ver(a))[0]; return m && { f, sub, m }; }).filter(Boolean);
     const curFam = (FAM.find(([f]) => new RegExp('-' + f + '$', 'i').test(curM)) || [''])[0];
     seg.innerHTML = pick.map(({ f, sub, m }) => '<button class="codex cx-' + f + (f === curFam ? ' on' : '') + '" data-id="' + esc(m.slug) + '" data-sub="' + sub + '" title="' + esc(m.name) + '">' + esc(f[0].toUpperCase() + f.slice(1)) + ' ' + esc((m.slug.match(/(\d+(?:\.\d+)?)/) || ['', ''])[1]) + '</button>').join('');
-    seg.querySelectorAll('button').forEach(b => b.onclick = async e => {
-      if ((e.ctrlKey || e.metaKey) && cur && typeof engHandoff === 'function') {
-        e.stopPropagation();
-        const fam = (FAM.find(([f]) => new RegExp('-' + f + '$', 'i').test(b.dataset.id)) || [''])[0];
-        if (fam) return engHandoff('cx:' + fam, undefined, { closeOld: true });
+    seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
+      async () => {
+        if (b.classList.contains('on')) return;
+        seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+        const so = sessions.find(x => x.id === cur); if (so) so.model = b.dataset.id;
+        await api('/api/control', { id: cur, model: b.dataset.id }); toast('Modèle Codex : ' + b.title + ' (au prochain message)');
+      },
+      e => {
+        if (cur && typeof engHandoff === 'function') {
+          e.stopPropagation();
+          const fam = (FAM.find(([f]) => new RegExp('-' + f + '$', 'i').test(b.dataset.id)) || [''])[0];
+          if (fam) engHandoff('cx:' + fam, undefined, { closeOld: true });
+        }
       }
-      if (b.classList.contains('on')) return;
-      seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-      const so = sessions.find(x => x.id === cur); if (so) so.model = b.dataset.id;
-      await api('/api/control', { id: cur, model: b.dataset.id }); toast('Modèle Codex : ' + b.title + ' (au prochain message)');
-    });
+    ));
   }
   { const mb0 = $('#modebtn'), rcb0 = $('#rcbtn'); if (mb0) mb0.style.visibility = (isCx && !isGg) ? 'hidden' : ''; if (rcb0) rcb0.style.visibility = isCx ? 'hidden' : ''; }
   if (cur && !isCx) {
     const curModel = (s.model || (initInfo && initInfo.model) || '').toLowerCase();
     const order = { fable: 0, opus: 1, sonnet: 2, haiku: 3 }; // du plus fort a gauche au plus leger a droite
     seg.innerHTML = (meta.models || []).slice().sort((a, b) => (order[a.key] ?? 9) - (order[b.key] ?? 9)).map(m => '<button class="' + m.key + (curModel.includes(m.key) ? ' on' : '') + '" data-id="' + esc(m.id) + '" data-sub="' + ({ fable: 'le plus fort', opus: 'puissant', sonnet: 'équilibré', haiku: 'rapide' }[m.key] || '') + '" title="' + esc(m.name) + '">' + esc(m.name.split(' ')[0]) + '</button>').join('');
-    seg.querySelectorAll('button').forEach(b => b.onclick = async e => {
-      if ((e.ctrlKey || e.metaKey) && cur && typeof engHandoff === 'function') {
-        e.stopPropagation();
-        const key = ['fable', 'opus', 'sonnet', 'haiku'].find(k => b.classList.contains(k));
-        if (key && launchItems.some(i => i.key === key)) return engHandoff(key, undefined, { closeOld: true });
+    seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
+      async () => {
+        if (b.classList.contains('on')) return;
+        seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+        document.body.dataset.model = famOf(b.dataset.id) || '';
+        const so = sessions.find(x => x.id === cur); if (so) so.model = b.dataset.id;
+        await api('/api/control', { id: cur, model: b.dataset.id });
+        toast('Modele : ' + b.title);
+      },
+      e => {
+        if (cur && typeof engHandoff === 'function') {
+          e.stopPropagation();
+          const key = ['fable', 'opus', 'sonnet', 'haiku'].find(k => b.classList.contains(k));
+          if (key && launchItems.some(i => i.key === key)) engHandoff(key, undefined, { closeOld: true });
+        }
       }
-      if (b.classList.contains('on')) return;
-      seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-      document.body.dataset.model = famOf(b.dataset.id) || '';
-      const so = sessions.find(x => x.id === cur); if (so) so.model = b.dataset.id;
-      await api('/api/control', { id: cur, model: b.dataset.id });
-      toast('Modele : ' + b.title);
-    });
+    ));
   }
   // reflexion de la session : CURSEUR adapte au moteur (Claude, Codex, Google)
   { const er = $('#effrow'), es = $('#effseg');

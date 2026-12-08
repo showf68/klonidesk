@@ -19,9 +19,12 @@ function showReplies(text) {
     if (c === recommendedChoice(text || '')) { b.classList.add('dflt'); b.title += ' (conseillé : Entrée ou clic droit l\'envoie)'; } // 04/12 : le conseille (1re ligne du bloc suite, ou le choix en gras)
     b.onclick = async () => {
       if (!cur) return;
-      bar.remove(); clearFin(cur);
-      const r = await api('/api/send', { id: cur, text: c, browser: myMachine() });
-      if (!r.ok) toast('Non envoyé : ' + (r.error || '?'));
+      const sid = cur;
+      bar.remove(); clearFin(sid);
+      if (typeof localUserEcho === 'function') localUserEcho(c, []);
+      const r = await api('/api/send', { id: sid, text: c, browser: myMachine() }).catch(e => ({ error: e.message }));
+      if (!r || !r.ok) { conv.querySelectorAll('.msg-user.localecho').forEach(x => x.remove()); toast('Non envoyé : ' + ((r && r.error) || '?')); }
+      else if (typeof expectEcho === 'function') expectEcho(sid);
     };
     bar.appendChild(b);
   }
@@ -89,7 +92,7 @@ async function sendQueuedNow() {
   if (!known && !busy) return false;
   let r = null; try { r = await api('/api/queue', { id: cur, op: 'now' }); } catch (e) { r = { error: e.message }; }
   if (r && r.sent) { toast('Envoyé tout de suite'); return true; }
-  if (r && r.interrupted) { toast('Codex ne peut pas recevoir un message en plein tour : tour interrompu, ton message part dans un instant'); return true; }
+  if (r && r.interrupted) { toast((s0 && s0.agy ? 'Google' : 'Codex') + ' ne peut pas recevoir un message en plein tour : tour interrompu, ton message part dans un instant'); return true; }
   if (r && r.error) { toast('Non envoyé : ' + r.error); return true; }
   return false;
 }

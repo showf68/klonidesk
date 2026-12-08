@@ -60,7 +60,16 @@ function voiceStop(v) {
 const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 function send(s, text, images) {
   if (s.quotaTimer) { clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0; } // on a ecrit : la reprise automatique est annulee
-  // Codex / Google au travail : un 2e tour en parallele casserait le fil -> le message attend la fin du tour
+  // Google (agy acp) en plein tour : injection directe sans interrompre (comme Claude Code, 08/12)
+  if (s.engine === 'codex' && s.agy && s.acpBusy && s.acpReady && s.acpProc && s.codexThread && typeof agyInject === 'function') {
+    images = (images || []).filter(im => im && IMG_TYPES.includes(im.type) && typeof im.data === 'string').slice(0, 10);
+    s.lastUserText = text;
+    const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(im => im.data.length < 600000 ? 'data:' + im.type + ';base64,' + im.data : null).filter(Boolean), nimg: images.length };
+    emit(s, uev); cxLogEvent(s, Object.assign({}, uev, { images: [] }));
+    agyInject(s, text, images);
+    return;
+  }
+  // Codex (exec) ou Google encore en demarrage : un 2e tour en parallele casserait le fil -> le message attend la fin du tour
   if (s.engine === 'codex' && (s.agy ? s.acpBusy : (s.proc || s.cxLive))) { (s.queue || (s.queue = [])).push({ text, images: images || [], at: Date.now() }); broadcastList(); return; }
   s.napped = false; // pause auto levee par un message (15-arret-et-taches.js napIdle)
   if (!s.proc) { startProcess(s); if (!s.proc && s.engine !== 'codex') { memDefer(s, text, images); return; } } // RAM pleine : le message attend

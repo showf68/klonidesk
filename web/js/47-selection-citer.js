@@ -6,7 +6,10 @@
 //  2) « propose de citer » : une petite bulle « ❝ Citer » apparait sur la selection ; un clic met le passage en citation (« > ... »)
 //     dans la saisie, curseur a la fin, pret a ecrire la question.
 if (!EMBED) {
-  const bub = el('button', ''); bub.id = 'quotebtn'; bub.type = 'button'; bub.innerHTML = '❝ Citer'; bub.title = 'Citer ce passage dans le message';
+  const bub = el('div', ''); bub.id = 'quotebtn';
+  const qBtn = el('button', 'qb-quote', '❝ Citer'); qBtn.type = 'button'; qBtn.title = 'Citer ce passage dans le message';
+  const cBtn = el('button', 'qb-copy', '⧉ Copier'); cBtn.type = 'button'; cBtn.title = 'Copier le texte sélectionné';
+  bub.append(qBtn, cBtn);
   document.body.appendChild(bub);
   const hide = () => bub.classList.remove('on');
   const selInConv = () => {
@@ -17,16 +20,16 @@ if (!EMBED) {
   };
   // 22/11 v2 (« si je double-clique une ligne, la saisie perd le curseur ») : la selection est GARDEE et DESSINEE (API CSS
   // Highlight : le surlignage reste visible), puis le curseur revient dans la saisie. Ctrl+C copie toujours le passage,
-  // « Citer » le reprend ; un nouveau clic dans la conversation l'efface.
+  // « Citer » le reprend, « Copier » le copie en 1 clic ; un nouveau clic dans la conversation l'efface.
   let held = null; // { r: Range, t: texte }
   const HL = typeof Highlight !== 'undefined' && CSS.highlights;
   const drop = () => { held = null; if (HL) CSS.highlights.delete('kloni-sel'); hide(); };
-  scrollEl.addEventListener('mousedown', e => { if (e.target !== bub) drop(); });
+  scrollEl.addEventListener('mousedown', e => { if (!bub.contains(e.target)) drop(); });
   scrollEl.addEventListener('mouseup', () => setTimeout(() => {
     const x = selInConv(); if (!x || $('#composer').style.display === 'none') { if (!held) hide(); return; }
     const b = x.r.getBoundingClientRect();
-    bub.style.left = Math.max(8, Math.min(innerWidth - 90, b.left + b.width / 2 - 36)) + 'px';
-    bub.style.top = Math.max(8, b.top - 38) + 'px';
+    bub.style.left = Math.max(8, Math.min(innerWidth - 170, b.left + b.width / 2 - 78)) + 'px';
+    bub.style.top = Math.max(8, b.top - 40) + 'px';
     bub.classList.add('on');
     if (!HL) return; // navigateur sans surlignage durable : on garde l'ancien comportement (la frappe part dans la saisie)
     held = { r: x.r.cloneRange(), t: x.t };
@@ -36,16 +39,23 @@ if (!EMBED) {
   // Ctrl+C dans la saisie vide de selection = le passage garde
   document.addEventListener('copy', e => {
     if (!held || document.activeElement !== input || input.selectionStart !== input.selectionEnd) return;
-    e.clipboardData.setData('text/plain', held.t); e.preventDefault(); toast('Passage copie');
+    e.clipboardData.setData('text/plain', held.t); e.preventDefault(); toast('Passage copié');
   });
   bub.addEventListener('mousedown', e => e.preventDefault()); // ne pas perdre la selection en cliquant la bulle
-  bub.onclick = () => {
+  qBtn.onclick = () => {
     const x = held || selInConv(); drop(); if (!x) return;
     const q = x.t.split(/\r?\n/).map(l => '> ' + l).join('\n') + '\n\n';
     input.value = (input.value.trim() ? input.value.replace(/\s*$/, '') + '\n\n' : '') + q;
     getSelection().removeAllRanges();
     autosize(); input.focus(); input.setSelectionRange(input.value.length, input.value.length);
     if (typeof draftDirty !== 'undefined') { draftDirty = true; saveDraft(); }
+  };
+  cBtn.onclick = () => {
+    const x = held || selInConv(); drop(); if (!x) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(x.t).catch(() => {});
+    else { const ta = document.createElement('textarea'); ta.value = x.t; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} ta.remove(); }
+    getSelection().removeAllRanges();
+    toast('Passage copié');
   };
   document.addEventListener('selectionchange', () => { if (bub.classList.contains('on') && !held && !selInConv()) hide(); });
   scrollEl.addEventListener('scroll', () => { if (!held) hide(); else bub.classList.remove('on'); }, { passive: true });

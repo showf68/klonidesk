@@ -303,9 +303,12 @@ function renderQuick(list) {
       b.innerHTML = qIcon(q) + '<span></span>'; b.lastChild.textContent = name; const hit = quickUsage && quickUsage[String(q.text || '').trim()]; b.title = g.th.label + ' — envoie : ' + q.text.slice(0, 200) + (hit ? '\nUtilisé ' + hit.n + ' fois' + (hit.days && hit.days[new Date().toISOString().slice(0, 10)] ? ' (' + hit.days[new Date().toISOString().slice(0, 10)] + ' aujourd’hui)' : '') : '');
       b.onclick = async () => {
         if (!cur) { toast('Ouvrez d’abord une session'); return; }
-        clearFin(cur);
-        const r = await api('/api/send', { id: cur, text: q.text, browser: myMachine() });
-        if (!r.ok) toast('Non envoyé : ' + (r.error || '?'));
+        const sid = cur;
+        clearFin(sid);
+        if (typeof localUserEcho === 'function') localUserEcho(q.text, []);
+        const r = await api('/api/send', { id: sid, text: q.text, browser: myMachine() }).catch(e => ({ error: e.message }));
+        if (!r || !r.ok) { conv.querySelectorAll('.msg-user.localecho').forEach(x => x.remove()); toast('Non envoyé : ' + ((r && r.error) || '?')); }
+        else if (typeof expectEcho === 'function') expectEcho(sid);
       };
       box.appendChild(b);
     }

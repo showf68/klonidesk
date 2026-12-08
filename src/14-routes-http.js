@@ -623,9 +623,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (u.pathname === '/api/queue') {
         const q = s.queue || [];
-        // Codex : pas d'injection en plein tour (un 2e `codex exec` casserait le fil) et send() remettait le message dans la file
-        // => « Envoyer maintenant » ne faisait RIEN (22/11). On interrompt le tour ; la file part a la fermeture du processus (12-codex.js).
-        if (b.op === 'now' && s.engine === 'codex' && (s.agy ? s.acpBusy : (s.proc || s.cxLive))) { if (!q.length) return json(res, 200, { ok: true, sent: 0 }); cxInterrupt(s); return json(res, 200, { ok: true, sent: 0, interrupted: q.length }); }
+        // Codex (exec) : pas d'injection en plein tour -> on interrompt ; Google (agy acp) injecte directement sans interrompre (08/12)
+        if (b.op === 'now' && s.engine === 'codex' && !s.agy && (s.proc || s.cxLive)) { if (!q.length) return json(res, 200, { ok: true, sent: 0 }); cxInterrupt(s); return json(res, 200, { ok: true, sent: 0, interrupted: q.length }); }
         if (b.op === 'now') { const items = q.splice(0); for (const m of items) send(s, m.text, m.images); broadcastList(); return json(res, 200, { ok: true, sent: items.length }); }
         if (b.op === 'remove') { const i = Number(b.index); if (i >= 0 && i < q.length) q.splice(i, 1); broadcastList(); return json(res, 200, { ok: true }); }
         if (b.op === 'edit') { const i = Number(b.index); if (i >= 0 && i < q.length) { const m = q.splice(i, 1)[0]; broadcastList(); return json(res, 200, { ok: true, text: m.text }); } return json(res, 404, { error: 'introuvable' }); }

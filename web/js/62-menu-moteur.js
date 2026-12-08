@@ -20,7 +20,7 @@ function engAccounts(g) {
   return ((a.google || {}).list || []).filter(x => !x.pending).map(x => { const w = x[fam]; return { alias: x.alias, pct: w ? mx(w.d7, w.h5) : null, sub: (g === 'GClaude' ? 'Claude + GPT' : 'Gemini') + ' : ' + (win(w) || 'pas de limite lue'), off: x.on === false }; });
 }
 let engAccOpen = false, engSig = '', engAsk = ''; // engAsk : compte a permission en attente de confirmation
-const engNote = vg => 'Choisir un modèle <b>' + esc(ENG.find(x => x[0] === vg)[1]) + '</b> ouvre une <b>nouvelle discussion</b> avec la conversation jusqu’ici (<b>Ctrl+clic</b> : ferme celle-ci en même temps).' + (engAcc[vg] ? '' : ' Compte : le moins entamé.');
+const engNote = vg => 'Choisir un modèle <b>' + esc(ENG.find(x => x[0] === vg)[1]) + '</b> ouvre une <b>nouvelle discussion</b> avec la conversation jusqu’ici (<b>Ctrl+clic / clic droit / clic milieu</b> : ferme celle-ci en même temps).' + (engAcc[vg] ? '' : ' Compte : le moins entamé.');
 function engPaint() {
   const tabs = $('#provtabs'), row = $('#accrow'); if (!tabs || !row) return;
   const s = sessions.find(x => x.id === cur);
@@ -48,7 +48,10 @@ function engPaint() {
     if (seg.dataset.ev === vg + ':' + engAcc[vg] && seg.querySelector('[data-key]')) { if (!$('#swnote')) { const n0 = el('div', 'swnote', ''); n0.id = 'swnote'; seg.after(n0); n0.innerHTML = engNote(vg); } return; }
     seg.dataset.ev = vg + ':' + engAcc[vg];
     seg.innerHTML = its.map(i => '<button type="button" class="' + i.cls + '" data-key="' + esc(i.key) + '" data-sub="' + esc((i.desc || '').split(':').pop().trim()) + '" title="' + esc(i.title) + '">' + esc(i.label) + '</button>').join('');
-    seg.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); engHandoff(b.dataset.key, engAcc[vg] || undefined, { closeOld: !!(e.ctrlKey || e.metaKey) }); });
+    seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
+      e => { e.stopPropagation(); engHandoff(b.dataset.key, engAcc[vg] || undefined, { closeOld: false }); },
+      e => { e.stopPropagation(); engHandoff(b.dataset.key, engAcc[vg] || undefined, { closeOld: true }); }
+    ));
     const n = el('div', 'swnote', engNote(vg)); n.id = 'swnote';
     seg.after(n);
   } else { delete seg.dataset.ev; }

@@ -177,6 +177,88 @@ async function browser(errors) {
     })()`);
     check(r4.cur && r4.cur !== r4.prevId && r4.oldStillThere, '4) clic normal sans Ctrl cree une nouvelle session SANS fermer la precedente');
 
+    await sleep(1400);
+
+    // 5) Clic droit (contextmenu) sur un modele du panneau « ... » (#lpanel .lpr) -> reprend + ferme l'ancienne
+    const r5 = await br.ev(`(async () => {
+      const prevId = cur;
+      document.querySelector('#launch .lmore').click();
+      await new Promise(r => setTimeout(r, 250));
+      const btn = document.querySelector('#lpanel .lpr');
+      btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+      for (let i = 0; i < 40; i++) {
+        await new Promise(r => setTimeout(r, 150));
+        if (cur && cur !== prevId && !sessions.some(s => s.id === prevId)) break;
+      }
+      return { prevId, cur, oldStillThere: sessions.some(s => s.id === prevId) };
+    })()`);
+    check(r5.cur && r5.cur !== r5.prevId && !r5.oldStillThere, '5) clic droit dans le panneau « ... » reprend et ferme l ancienne session');
+
+    await sleep(1800);
+
+    // 6) Clic milieu (mousedown/auxclick button=1) sur un bouton du haut gauche (#launch .lbtn) -> reprend + ferme l'ancienne
+    const r6 = await br.ev(`(async () => {
+      const prevId = cur;
+      const btn = document.querySelector('#launch .lbtn');
+      btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 }));
+      for (let i = 0; i < 40; i++) {
+        await new Promise(r => setTimeout(r, 150));
+        if (cur && cur !== prevId && !sessions.some(s => s.id === prevId)) break;
+      }
+      return { prevId, cur, oldStillThere: sessions.some(s => s.id === prevId) };
+    })()`);
+    check(r6.cur && r6.cur !== r6.prevId && !r6.oldStillThere, '6) clic milieu en haut a gauche reprend et ferme l ancienne session');
+
+    // 7) Mode edition de la barre d'acces rapide : bouton Modifier, croix × pour retirer, clic/depot pour ajouter, pas de remplacement auto par les 3 derniers
+    const r7 = await br.ev(`(async () => {
+      document.querySelector('#launch .lmore').click();
+      await new Promise(r => setTimeout(r, 200));
+      document.querySelector('#lpanel .lpedit').click();
+      await new Promise(r => setTimeout(r, 150));
+      const before = [...document.querySelectorAll('#launch .lbtn')].map(b => b.dataset.key);
+      const hasX = document.querySelectorAll('#launch .lbtn .lrm').length === before.length && before.length > 0;
+      const removedKey = before[0];
+      document.querySelector('#launch .lbtn .lrm').click();
+      await new Promise(r => setTimeout(r, 150));
+      const afterRm = [...document.querySelectorAll('#launch .lbtn')].map(b => b.dataset.key);
+      // Ajouter un modele non epingle depuis le panneau (clic en mode edition)
+      const pickBtn = [...document.querySelectorAll('#lpanel .lpr')].find(b => !afterRm.includes(b.dataset.key));
+      const addedKey = pickBtn ? pickBtn.dataset.key : null;
+      if (pickBtn) pickBtn.click();
+      await new Promise(r => setTimeout(r, 150));
+      const afterAdd = [...document.querySelectorAll('#launch .lbtn')].map(b => b.dataset.key);
+      // Quitter le mode edition + verifier que noteRecent ne change PAS la barre
+      document.querySelector('#lpanel .lpx').click();
+      await new Promise(r => setTimeout(r, 150));
+      noteRecent('cx:terra');
+      const afterRecent = [...document.querySelectorAll('#launch .lbtn')].map(b => b.dataset.key);
+      return { hasX, removedKey, afterRm, addedKey, afterAdd, afterRecent };
+    })()`);
+    check(r7.hasX, '7) mode edition affiche les croix × sur la barre d acces rapide');
+    check(!r7.afterRm.includes(r7.removedKey), '7) clic sur × retire le modele de l acces rapide');
+    check(r7.addedKey && r7.afterAdd.includes(r7.addedKey), '7) ajout d un modele depuis le panneau « ... » vers l acces rapide');
+    check(JSON.stringify(r7.afterAdd) === JSON.stringify(r7.afterRecent), '7) la barre reste fixe (plus de remplacement auto par les 3 derniers)');
+
+    // 8) Echo local instantane (0 ms) sur un bouton rapide (#quick button) + bouton Copier sur la bulle utilisateur + bouton Copier a cote de Citer
+    const r8 = await br.ev(`(async () => {
+      const origApi2 = window.api;
+      window.api = async function(p, b) {
+        if (p === '/api/send') { await new Promise(r => setTimeout(r, 400)); return { ok: true }; }
+        return origApi2.apply(this, arguments);
+      };
+      const qb = document.querySelector('#quick button');
+      const beforeN = conv.querySelectorAll('.msg-user.localecho').length;
+      if (qb) qb.click();
+      const instantN = conv.querySelectorAll('.msg-user.localecho').length;
+      const hasUserCopy = !!conv.querySelector('.msg-user .ucopy');
+      const hasQuoteAndCopy = !!document.querySelector('#quotebtn .qb-quote') && !!document.querySelector('#quotebtn .qb-copy');
+      window.api = origApi2;
+      return { skip: !qb, beforeN, instantN, hasUserCopy, hasQuoteAndCopy };
+    })()`);
+    check(r8.skip || r8.instantN > r8.beforeN, '8) bouton rapide affiche la bulle instantanement (0 ms) avant retour serveur');
+    check(r8.skip || r8.hasUserCopy, '8) bouton Copier present a cote du message envoye (.msg-user .ucopy)');
+    check(r8.hasQuoteAndCopy, '8) barre de selection contient a la fois Citer et Copier (#quotebtn)');
+
     check(errors.length === 0, '0 exception JS pendant tous les gestes' + (errors.length ? ' : ' + errors[0] : ''));
   } catch (e) {
     ko++; console.error('  CRASH', e.stack || e.message);

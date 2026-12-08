@@ -572,10 +572,13 @@ pre.rtlpre .copy { right: auto; left: 6px; }
 #pinmodal .pini { -webkit-text-security: disc; text-security: disc; letter-spacing: 2px; }
 #pinmodal .pind { font-size: 13.5px; color: var(--text); }
 
-/* Bulle « Citer » sur une selection de la conversation (47-selection-citer.js) */
-#quotebtn { position: fixed; z-index: 95; display: none; border: 1px solid var(--accent); background: var(--panel); color: var(--accent); font: 600 12.5px var(--sans); border-radius: 999px; padding: 5px 12px; cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
-#quotebtn.on { display: block; }
-#quotebtn:hover { background: var(--accent); color: #fff; }
+/* Bulle « Citer + Copier » sur une selection de la conversation (47-selection-citer.js) */
+#quotebtn { position: fixed; z-index: 95; display: none; align-items: center; gap: 2px; border: 1px solid var(--accent); background: var(--panel); border-radius: 999px; padding: 3px; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+#quotebtn.on { display: inline-flex; }
+#quotebtn button { border: 0; background: transparent; color: var(--accent); font: 600 12.5px var(--sans); border-radius: 999px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+#quotebtn button:hover { background: var(--accent); color: #fff; }
+#quotebtn .qb-copy { color: var(--text); }
+#quotebtn .qb-copy:hover { background: var(--code-bg); color: var(--accent); }
 
 /* Lecteur : PDF a la largeur d'une page A4 (22/11) */
 #fviewer.hugpdf { align-items: center; }

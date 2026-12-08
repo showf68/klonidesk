@@ -102,6 +102,17 @@ function longText(text) {
   foldRO.observe(body);
   return w;
 }
+function localUserEcho(text, images) {
+  if ((!text && !(images && images.length)) || typeof onEv !== 'function') return;
+  try {
+    onEv({
+      type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text: text || '',
+      images: (images || []).map(im => typeof im === 'string' ? im : 'data:' + im.type + ';base64,' + im.data).filter(x => x.length < 600000),
+      nimg: (images || []).length, localEcho: true
+    });
+    if (typeof setStatus === 'function') setStatus('Envoi…');
+  } catch (e) { /* tant pis */ }
+}
 async function sendMsg() {
   if (atts.some(a => a.kind === 'file' && a.state === 'up')) { toast('Un fichier est encore en cours d\u2019envoi, une seconde…'); return; }
   const raw = input.value.trim(), ftags = atts.filter(a => a.kind === 'file' && a.state === 'ok').map(a => '[Fichier joint : ' + a.path + ']').join(' '), text = (expandPastes(raw) + (ftags ? (raw ? '\n' : '') + ftags : '')).trim();
@@ -118,8 +129,8 @@ async function sendMsg() {
   // ⛔ Envoi rate (serveur en train de redemarrer, reseau) : le texte REVIENT dans la saisie (18/11 : « des messages
   // importants ont disparu » — la saisie etait videe AVANT la reponse du serveur, et l'echec effacait tout).
   const sid = cur;
-  // Echo LOCAL immediat (03/12, « je fais Entree et ca n'apparait dans le chat qu'apres quelques secondes ») : la bulle s'affiche tout de suite, le vrai message du serveur la remplace
-  if (text && !busy && typeof onEv === 'function') { try { onEv({ type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(im => 'data:' + im.type + ';base64,' + im.data).filter(x => x.length < 600000), localEcho: true }); } catch (e) { /* tant pis */ } }
+  // Echo LOCAL immediat (0 ms, y compris images seules) : la bulle s'affiche tout de suite, le vrai message du serveur la remplace
+  if (!busy) localUserEcho(text, images);
   let r = null; try { r = await api('/api/send', { id: sid, text, images, browser: myMachine(), queue: !!busy }); } catch (e) { r = { error: e.message || 'serveur injoignable' }; }
   if (!r || !r.ok) {
     conv.querySelectorAll('.msg-user.localecho').forEach(x => x.remove()); // l'envoi a echoue : la bulle locale part, le texte revient dans la saisie
