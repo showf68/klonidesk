@@ -139,7 +139,7 @@ const server = http.createServer(async (req, res) => {
       child.unref();
       (global._kloniReloadProcs = global._kloniReloadProcs || new Set()).add(child);
       child.once('exit', () => { if (global._kloniReloadProcs) global._kloniReloadProcs.delete(child); });
-      return json(res, 200, { ok: true, busy });
+      return json(res, 200, { ok: true, busy, pid: process.pid, server: SERVER_VER });
     }
     if (u.pathname === '/api/login-state') return json(res, 200, loginState()); // 37-connexion-obligatoire.js
     if (u.pathname.startsWith('/api/ext/') && typeof extPageRoute === 'function') return await extPageRoute(req, res, u); // liaison de l'extension KloniDesk Chrome

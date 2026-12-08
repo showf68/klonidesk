@@ -12,8 +12,7 @@ body.side-off #side { display: none; }
 #sidebtn.on { color: var(--accent); }
 body.pane-resizing, body.pane-resizing * { cursor: col-resize !important; user-select: none !important; }
 /* rechargement : bouton grise qui tourne + bandeau d'etape en haut */
-#reloadbtn.busy { pointer-events: none; opacity: .75; }
-#reloadbtn.busy { animation: rot 1s linear infinite; }
+#reloadbtn.busy { pointer-events: none; opacity: .65; animation: none; }
 #rlbanner { position: fixed; top: 64px; left: 50%; transform: translate(-50%, -12px); opacity: 0; pointer-events: none; z-index: 95; display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 8px 10px 8px 14px; box-shadow: 0 10px 34px rgba(0,0,0,.18); font-size: 13px; transition: opacity .2s, transform .2s; }
 #rlbanner.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 #rlbanner .rlspin { width: 14px; height: 14px; border: 2.5px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: rot .8s linear infinite; flex: none; }

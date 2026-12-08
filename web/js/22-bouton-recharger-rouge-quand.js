@@ -2,10 +2,11 @@
 // ---------- Bouton Recharger : rouge quand le code a change (page sur le disque, ou serveur a relancer) ----------
 // version de la page servie (ecrite par le serveur dans <meta name="kloni-ver">)
 const PAGE_VER = (document.querySelector('meta[name="kloni-ver"]') || {}).content || '__PAGE_VER__';
-let reloadNeed = { page: false, server: false };
+let reloadNeed = { page: false, server: false }, lastVer = {};
 async function checkVersion() {
   try {
     const v = await api('/api/version');
+    lastVer = v;
     reloadNeed = { page: v.page !== PAGE_VER && PAGE_VER !== '__PAGE' + '_VER__', server: v.server !== v.serverDisk };
     const b = $('#reloadbtn'), on = reloadNeed.page || reloadNeed.server;
     b.classList.toggle('need', on);
@@ -54,6 +55,15 @@ async function reloadServer(force) {
   clearTimeout(reloadTimer); reloadTimer = null;
   reloading = true; reloadServer.late = false;
   btn.disabled = true; btn.classList.add('busy');
+  // 08/12 : lire l'etat/PID AVANT /api/reload-server (la relance a chaud va en ~1 s : lire apres donnait deja le NOUVEAU PID => attente infinie)
+  const pre = await api('/api/version').catch(() => lastVer || {});
+  if (gen !== reloadGen) return;
+  if (!force && pre.server && pre.server === pre.serverDisk) {
+    saveDraft();
+    rlBanner('Serveur deja a jour : rechargement de la page…', true);
+    setTimeout(() => location.reload(), 250);
+    return;
+  }
   let r = {}; try { r = await api('/api/reload-server', force ? { force: true } : {}); } catch (e) { /* deja en train de redemarrer */ }
   if (gen !== reloadGen) return;
   if (r.busy && !force) {
@@ -68,8 +78,7 @@ async function reloadServer(force) {
   }
   // 29/11 : api() reessaie en silence pendant la coupure (1+2+4 s) => `down` restait faux et, sans changement de version,
   // la page attendait pour toujours (ligne qui tourne). Le numero de processus change a chaque relance : c'est lui qui tranche.
-  const t0 = Date.now(), vv = await api('/api/version').catch(() => ({})), v0 = vv.server, pid0 = vv.pid;
-  if (gen !== reloadGen) return;
+  const t0 = Date.now(), v0 = r.server || pre.server || lastVer.server, pid0 = r.pid || pre.pid || lastVer.pid;
   let down = false;
   const wait = async () => { // le serveur revient avec le meme jeton : on recharge des qu'il repond avec le nouveau code
     if (gen !== reloadGen) return;
