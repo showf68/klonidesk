@@ -122,10 +122,23 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/version') return json(res, 200, { page: pageVer(), server: SERVER_VER, serverDisk: serverVer(), pid: process.pid });
     if (u.pathname === '/api/reload-server' && req.method === 'POST') {
       let b = {}; try { b = await readBody(req); } catch (e) { /* corps vide */ }
-      // relais : les sessions Claude passent la relance sans coupure ; seul un tour Codex en cours la retient
-      const busy = [...sessions.values()].filter(s => s.status === 'working' && (s.engine === 'codex' || !relayOn())).length;
+      const cancelFile = path.join(DATA_DIR, 'restart.cancel');
+      if (b && b.cancel) {
+        try { fs.writeFileSync(cancelFile, String(Date.now())); } catch (e) { /* disque */ }
+        if (global._kloniReloadProcs) {
+          for (const p of global._kloniReloadProcs) { try { killTree(p); } catch (e) { /* deja parti */ } }
+          global._kloniReloadProcs.clear();
+        }
+        return json(res, 200, { ok: true, cancelled: true });
+      }
+      try { fs.unlinkSync(cancelFile); } catch (e) { /* absent */ }
+      // relais : les sessions Claude et Google (agy acp) passent la relance sans coupure ; seul un tour Codex direct (ou sans relais) la retient
+      const busy = [...sessions.values()].filter(s => s.status === 'working' && ((s.engine === 'codex' && !s.agy) || !relayOn())).length;
       // force : relance TOUT DE SUITE (2e clic sur le bouton) ; sinon on attend que les sessions aient fini leur tour
-      spawn(process.execPath, [path.join(__dirname, 'tools', 'restart-when-idle.js')], { detached: true, stdio: 'ignore', windowsHide: true, env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA_DIR }, (b && b.force) || !busy ? { KLONIDESK_FORCE: '1' } : {}) }).unref(); // personne ne travaille (busy 0) : tout de suite
+      const child = spawn(process.execPath, [path.join(__dirname, 'tools', 'restart-when-idle.js')], { detached: true, stdio: 'ignore', windowsHide: true, env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA_DIR }, (b && b.force) || !busy ? { KLONIDESK_FORCE: '1' } : {}) });
+      child.unref();
+      (global._kloniReloadProcs = global._kloniReloadProcs || new Set()).add(child);
+      child.once('exit', () => { if (global._kloniReloadProcs) global._kloniReloadProcs.delete(child); });
       return json(res, 200, { ok: true, busy });
     }
     if (u.pathname === '/api/login-state') return json(res, 200, loginState()); // 37-connexion-obligatoire.js

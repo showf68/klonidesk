@@ -19,6 +19,8 @@ body.pane-resizing, body.pane-resizing * { cursor: col-resize !important; user-s
 #rlbanner .rlspin { width: 14px; height: 14px; border: 2.5px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: rot .8s linear infinite; flex: none; }
 #rlbanner .rlnow { border: 0; background: var(--accent); color: #fff; border-radius: 999px; padding: 5px 12px; font: 650 12px var(--sans); }
 #rlbanner .rlnow:disabled { opacity: .5; }
+#rlbanner .rlcancel { width: 24px; height: 24px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font: 600 16px/1 var(--sans); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; flex: none; }
+#rlbanner .rlcancel:hover { background: rgba(0,0,0,.08); color: var(--text); }
 #info .ih { padding: 16px 18px 12px; border-bottom: 1px solid var(--line); }
 #info .ih b { display: block; font-size: 14px; line-height: 1.35; }
 #info .ih small { display: block; color: var(--muted); font-family: var(--mono); font-size: 11px; margin-top: 3px; word-break: break-all; }

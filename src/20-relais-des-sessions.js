@@ -73,6 +73,7 @@ function relayReattach(s, x) {
   s.proc = p; s.status = x.status === 'working' || x.status === 'waiting' ? x.status : 'idle'; s.pending = !!x.pending;
   if (s.agy && typeof agyWireProc === 'function') {
     s.acpProc = p; s.acpReady = true; s.acpSeq = 1000; s.acpWait = new Map();
+    s.cxTurn = s.cxTurn || 1; s.acpMsgSeq = s.acpMsgSeq || 0;
     s.acpBusy = s.status === 'working' || s.status === 'waiting';
     if (s.acpBusy) s.cxLive = p;
     agyWireProc(s, p);
