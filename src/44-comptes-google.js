@@ -183,16 +183,19 @@ function ggLogin(a) {
   }
   const L = { p, out: '', url: '', done: false, ok: false, at: Date.now() };
   ggLogins.set(a.alias, L);
-  const stripVt = s => String(s).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(ANSI_RE, '');
+  const stripVt = s => String(s).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\x1b[@-Z\\-_]/g, '').replace(ANSI_RE, '');
   const onData = d => {
     L.out = (L.out + stripVt(d)).slice(-8000);
-    // ConPTY / PTY peut couper une longue URL sur plusieurs lignes avec \r\n : on recolle les morceaux d'URL
+    if (L.url) return;
+    // ConPTY / PTY peut couper une longue URL sur plusieurs lignes (avec espaces de fin de ligne) :
+    // on prend le bloc depuis https://accounts.google.com/ jusqu'a « Waiting » ou ligne vide, et on retire les retours/espaces de decoupe.
     const flat = L.out.replace(/\r/g, '');
-    const u = flat.match(/https:\/\/accounts\.google\.com\/[^\s"'<>]+(?:\n[A-Za-z0-9\-._~/%+=&?:]+)*/);
-    if (u && !L.url) {
-      const cand = u[0].replace(/\n/g, '');
-      if (/state=/.test(cand)) L.url = cand;
-    }
+    if (!/Waiting for authentication|paste the authorization code/i.test(flat)) return;
+    const idx = flat.indexOf('https://accounts.google.com/');
+    if (idx < 0) return;
+    const seg = flat.slice(idx).split(/\n\s*\n|Waiting for authentication|Or,\s*paste/i)[0];
+    const cand = seg.replace(/\s+/g, '');
+    if (/^https:\/\/accounts\.google\.com\/o\/oauth2\/auth\?/.test(cand) && /[?&]state=[A-Za-z0-9_-]{8,}/.test(cand)) L.url = cand;
   };
   p.stdout.on('data', onData); p.stderr.on('data', onData);
   p.stdin.on('error', () => { /* agy deja parti */ });

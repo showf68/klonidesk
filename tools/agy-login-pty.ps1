@@ -1,22 +1,24 @@
 param([Parameter(Mandatory=$true)][string]$AgyPath)
 $ErrorActionPreference = 'Stop'
 
-# Lance agy.exe -p ok dans un vrai ConPTY Windows (invisible, 0 fenetre CMD, 0 paquet externe)
-# afin que agy.exe reconnaisse un terminal interactif (GetConsoleMode) et accepte le code OAuth sur stdin.
+# Lance agy.exe -p ok dans un vrai ConPTY Windows (sans fenetre CMD, 0 paquet externe).
+# La DLL C# est compilee UNE SEULE FOIS dans %LOCALAPPDATA%\KloniDesk\kloni-conpty-v2.dll
+# pour eviter tout flash CMD de csc.exe aux appels suivants.
+$cacheDir = Join-Path $env:LOCALAPPDATA 'KloniDesk'
+if (-not (Test-Path $cacheDir)) { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null }
+$dll = Join-Path $cacheDir 'kloni-conpty-v2.dll'
+
 $cs = @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
-public static class KloniConPty {
+public static class KloniConPtyV2 {
     const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
-    const uint CREATE_NO_WINDOW = 0x08000000;
     const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
     const uint INFINITE = 0xFFFFFFFF;
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct COORD { public short X; public short Y; }
 
     [StructLayout(LayoutKind.Sequential)]
     struct SECURITY_ATTRIBUTES {
@@ -25,19 +27,19 @@ public static class KloniConPty {
         public int bInheritHandle;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    [StructLayout(LayoutKind.Sequential)]
     struct STARTUPINFO {
         public int cb;
-        public string lpReserved;
-        public string lpDesktop;
-        public string lpTitle;
+        public IntPtr lpReserved;
+        public IntPtr lpDesktop;
+        public IntPtr lpTitle;
         public int dwX, dwY, dwXSize, dwYSize;
         public int dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
         public short wShowWindow, cbReserved2;
         public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    [StructLayout(LayoutKind.Sequential)]
     struct STARTUPINFOEX {
         public STARTUPINFO StartupInfo;
         public IntPtr lpAttributeList;
@@ -54,8 +56,9 @@ public static class KloniConPty {
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool CreatePipe(out IntPtr hRead, out IntPtr hWrite, ref SECURITY_ATTRIBUTES sa, uint size);
 
+    // COORD { short X; short Y; } passe en int 32 bits (X dans les 16 bits bas, Y dans les 16 bits hauts)
     [DllImport("kernel32.dll", SetLastError = true)]
-    static extern int CreatePseudoConsole(COORD size, IntPtr hInput, IntPtr hOutput, uint flags, out IntPtr hPC);
+    static extern int CreatePseudoConsole(int size, IntPtr hInput, IntPtr hOutput, uint flags, out IntPtr hPC);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern void ClosePseudoConsole(IntPtr hPC);
@@ -70,7 +73,7 @@ public static class KloniConPty {
     static extern void DeleteProcThreadAttributeList(IntPtr lpAttributeList);
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    static extern bool CreateProcessW(string app, string cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
+    static extern bool CreateProcessW(string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool ReadFile(IntPtr hFile, byte[] buf, uint toRead, out uint read, IntPtr ov);
@@ -96,12 +99,13 @@ public static class KloniConPty {
         if (!CreatePipe(out inRead, out inWrite, ref sa, 0)) throw new Exception("CreatePipe in: " + Marshal.GetLastWin32Error());
         if (!CreatePipe(out outRead, out outWrite, ref sa, 0)) throw new Exception("CreatePipe out: " + Marshal.GetLastWin32Error());
 
-        COORD sz = new COORD { X = 1000, Y = 40 };
+        // 240 cols x 40 rows : taille standard fiable sous ConPTY
+        int coord = (40 << 16) | 240;
         IntPtr hPC;
-        int hr = CreatePseudoConsole(sz, inRead, outWrite, 0, out hPC);
+        int hr = CreatePseudoConsole(coord, inRead, outWrite, 0, out hPC);
         CloseHandle(inRead);
         CloseHandle(outWrite);
-        if (hr != 0) throw new Exception("CreatePseudoConsole hr=" + hr);
+        if (hr != 0) throw new Exception("CreatePseudoConsole hr=0x" + hr.ToString("X"));
 
         IntPtr attrSize = IntPtr.Zero;
         InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref attrSize);
@@ -116,9 +120,10 @@ public static class KloniConPty {
             si.StartupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));
             si.lpAttributeList = attrList;
 
-            string cmd = "\"" + agyPath + "\" -p ok";
+            // EXTENDED_STARTUPINFO_PRESENT SEUL (jamais CREATE_NO_WINDOW avec ConPTY : cela casserait le pseudo-terminal)
+            StringBuilder cmd = new StringBuilder("\"" + agyPath + "\" -p ok");
             PROCESS_INFORMATION pi;
-            if (!CreateProcessW(null, cmd, IntPtr.Zero, IntPtr.Zero, false, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, IntPtr.Zero, cwd, ref si, out pi))
+            if (!CreateProcessW(null, cmd, IntPtr.Zero, IntPtr.Zero, false, EXTENDED_STARTUPINFO_PRESENT, IntPtr.Zero, cwd, ref si, out pi))
                 throw new Exception("CreateProcessW: " + Marshal.GetLastWin32Error());
 
             Thread tOut = new Thread(() => {
@@ -166,6 +171,14 @@ public static class KloniConPty {
 }
 '@
 
-Add-Type -TypeDefinition $cs -Language CSharp
-$rc = [KloniConPty]::Run($AgyPath, $env:TEMP)
+if (Test-Path $dll) {
+    Add-Type -Path $dll
+} else {
+    $tmpDll = Join-Path $cacheDir ("kloni-conpty-v2.$PID.dll")
+    Add-Type -TypeDefinition $cs -Language CSharp -OutputAssembly $tmpDll
+    try { Move-Item -Path $tmpDll -Destination $dll -Force } catch { Remove-Item -Path $tmpDll -Force -ErrorAction SilentlyContinue }
+    Add-Type -Path $dll
+}
+
+$rc = [KloniConPtyV2]::Run($AgyPath, $env:TEMP)
 exit $rc
