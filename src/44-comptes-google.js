@@ -299,8 +299,8 @@ function agyModelParts(model, effortOverride) {
   } else eff = '';
   return { base, effort: eff, canEffort: !!allowed, slug: allowed ? base + '-' + eff : base };
 }
-// Mode KloniDesk -> mode ACP d'Antigravity (en « bypassPermissions », ACP tourne en « default » mais KloniDesk accorde tout seul les permissions)
-const AGY_MODE_MAP = { bypassPermissions: 'default', acceptEdits: 'accept-edits', auto: 'auto', default: 'default', plan: 'plan' };
+// Mode KloniDesk -> mode ACP d'Antigravity (en « bypassPermissions », ACP tourne en « auto » pour eviter les pauses sur Edit/commandes courantes, et KloniDesk accorde tout seul les rares permissions restantes)
+const AGY_MODE_MAP = { bypassPermissions: 'auto', acceptEdits: 'accept-edits', auto: 'auto', default: 'default', plan: 'plan' };
 
 const GG_TOOLS = {
   run_command: 'Bash', write_to_file: 'Write', write_file: 'Write',
@@ -551,6 +551,7 @@ function agyOnAcp(s, o) {
     if (mode === 'bypassPermissions' && name !== 'AskUserQuestion') {
       const allow = opts.find(x => x.kind === 'allow_once') || opts[0];
       if (allow) agyWrite(s, { jsonrpc: '2.0', id: o.id, result: { outcome: { outcome: 'selected', optionId: allow.optionId } } });
+      else { log('google acp perm sans option', s.id, name); agyWrite(s, { jsonrpc: '2.0', id: o.id, result: { outcome: { outcome: 'cancelled' } } }); }
       return;
     }
     agyFlushStream(s);
@@ -612,6 +613,9 @@ function agyOnAcp(s, o) {
       if (s.init) s.init.slash = u.availableCommands.map(c => c.name).filter(Boolean);
       return;
     }
+  }
+  if (o.id !== undefined && o.method) {
+    log('google acp req non geree', s.id, o.method, JSON.stringify(o.params || {}).slice(0, 300));
   }
 }
 
@@ -717,8 +721,31 @@ function agyClearCancelTimer(s) {
 function agyDrainQueue(s) {
   if (!s.acpBusy && s.status !== 'working' && s.done && s.queue && s.queue.length && sessions.get(s.id) === s) {
     const m = s.queue.shift();
-    setTimeout(() => { if (sessions.get(s.id) === s) send(s, m.text, m.images); }, 250);
+    setTimeout(() => {
+      if (sessions.get(s.id) !== s) return;
+      if (m.direct) { s.status = 'working'; s.done = false; broadcastList(); agySend(s, m.text, m.images); }
+      else send(s, m.text, m.images);
+    }, 250);
   }
+}
+// 08/12 : si agy acp est bloque sur une permission/question (ex. perdue pendant une relance ou carte ouverte ignoree)
+// et refuse un nouveau session/prompt, on annule proprement le prompt bloque (session/cancel) et on renvoie le message sans erreur.
+function agyRecoverBlockedPrompt(s, text, images) {
+  if (s._agyPermRecover) return false;
+  s._agyPermRecover = true;
+  log('google acp permission orpheline -> session/cancel + renvoi', s.id);
+  for (const id of [...s.perms.keys()]) agyAnswerPerm(s, id, 'deny');
+  if (s.acpWait) {
+    for (const [wid, w] of [...s.acpWait.entries()]) {
+      if (w.method === 'session/prompt') { s.acpWait.delete(wid); try { w.resolve(null); } catch (e) { /* ignore */ } }
+    }
+  }
+  s.acpActivePromptId = 0;
+  s.acpBusy = true; s.cxEnded = false; s.status = 'working'; s.done = false;
+  (s.queue = s.queue || []).unshift({ text, images, direct: true });
+  agyInterrupt(s);
+  broadcastList();
+  return true;
 }
 function agyInterrupt(s) {
   s.cxAborted = true;
@@ -762,6 +789,7 @@ async function agySend(s, text, images) {
     prompt.push({ type: 'text', text: text || 'Regarde les images jointes.' });
     const r = await agyReq(s, 'session/prompt', { sessionId: s.codexThread, prompt });
     if (s.acpActivePromptId !== myPromptId) return; // un message injecte en plein tour (agyInject) a repris la main sur le tour
+    s._agyPermRecover = false;
     agyClearCancelTimer(s);
     agyFlushStream(s);
     s.acpBusy = false; s.cxLive = null;
@@ -774,6 +802,8 @@ async function agySend(s, text, images) {
     }
   } catch (e) {
     if (s.acpActivePromptId !== myPromptId) return;
+    if (/waiting for a permission or question answer/i.test(String(e && e.message || e)) && agyRecoverBlockedPrompt(s, text, images)) return;
+    s._agyPermRecover = false;
     agyClearCancelTimer(s);
     agyFlushStream(s);
     s.acpBusy = false; s.cxLive = null;
@@ -795,6 +825,7 @@ async function agySend(s, text, images) {
 // pendant un tour actif, clôt l'ancien prompt avec end_turn et poursuit le travail avec les deux consignes.
 async function agyInject(s, text, images) {
   if (!s.acpProc || !s.acpReady || !s.codexThread) return;
+  if (s.perms && s.perms.size && agyRecoverBlockedPrompt(s, text, images)) return;
   const myPromptId = (s.acpPromptSeq = (s.acpPromptSeq || 0) + 1);
   s.acpActivePromptId = myPromptId;
   s.ggPromptChars = (s.ggPromptChars || 0) + String(text || '').length;
@@ -807,6 +838,7 @@ async function agyInject(s, text, images) {
     prompt.push({ type: 'text', text: text || 'Regarde les images jointes.' });
     const r = await agyReq(s, 'session/prompt', { sessionId: s.codexThread, prompt });
     if (s.acpActivePromptId !== myPromptId) return;
+    s._agyPermRecover = false;
     agyClearCancelTimer(s);
     agyFlushStream(s);
     s.acpBusy = false; s.cxLive = null;
@@ -819,6 +851,8 @@ async function agyInject(s, text, images) {
     }
   } catch (e) {
     if (s.acpActivePromptId !== myPromptId) return;
+    if (/waiting for a permission or question answer/i.test(String(e && e.message || e)) && agyRecoverBlockedPrompt(s, text, images)) return;
+    s._agyPermRecover = false;
     agyClearCancelTimer(s);
     agyFlushStream(s);
     s.acpBusy = false; s.cxLive = null;

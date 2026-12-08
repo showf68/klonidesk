@@ -7,7 +7,12 @@ function shutdown(keep) {
   // Relance (bouton rouge, mise a jour) : les relais gardent Claude vivant ; on note l'etat et on s'en va sans rien couper
   if (keep && relayOn()) {
     relayKeep = true; saveOpen(true); log('relance : ' + [...sessions.values()].filter(s => s.proc && s.proc.sock).length + ' session(s) gardee(s) par leur relais');
-    for (const s of sessions.values()) if (s.proc && !s.proc.sock) { try { s.proc.stdin.end(); } catch (e) { /* ferme */ } } // Codex : processus direct
+    // 08/12 : couper tout de suite les sockets relais (relayKeep empeche d'emettre exit) pour que tools/relay.js mette en tampon
+    // chaque ligne/permission emise pendant les 300 ms d'arret au lieu de l'ecrire dans un serveur mourant.
+    for (const s of sessions.values()) {
+      if (s.proc && s.proc.sock && s.proc.c && !s.proc.c.destroyed) { try { s.proc.c.destroy(); } catch (e) { /* ferme */ } }
+      else if (s.proc && !s.proc.sock) { try { s.proc.stdin.end(); } catch (e) { /* ferme */ } } // Codex : processus direct
+    }
     setTimeout(() => process.exit(0), 300);
     return;
   }
