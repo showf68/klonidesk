@@ -338,7 +338,7 @@ function updateTop(info) {
         toast('Modèle Google : ' + b.title);
         updateTop();
       },
-      e => { if (cur && typeof engHandoff === 'function') { e.stopPropagation(); engHandoff('gg:' + b.dataset.id, undefined, { closeOld: true }); } }
+      e => { if (cur && typeof engHandoff === 'function') { e.stopPropagation(); engHandoff('gg:' + b.dataset.id); } }
     ));
   } else if (cur && isCx) {
     // Ordre de puissance : le plus fort a gauche (Astra > Sol > Terra > Luna)
@@ -359,7 +359,7 @@ function updateTop(info) {
         if (cur && typeof engHandoff === 'function') {
           e.stopPropagation();
           const fam = (FAM.find(([f]) => new RegExp('-' + f + '$', 'i').test(b.dataset.id)) || [''])[0];
-          if (fam) engHandoff('cx:' + fam, undefined, { closeOld: true });
+          if (fam) engHandoff('cx:' + fam);
         }
       }
     ));
@@ -382,8 +382,8 @@ function updateTop(info) {
         if (cur && typeof engHandoff === 'function') {
           e.stopPropagation();
           const key = ['fable', 'opus', 'sonnet', 'haiku'].find(k => b.classList.contains(k));
-          if (key && launchItems.some(i => i.key === key)) engHandoff(key, undefined, { closeOld: true });
-          else if (b.dataset.id) engHandoff('opus', undefined, { closeOld: true, modelOverride: b.dataset.id, labelOverride: b.textContent.trim() });
+          if (key && launchItems.some(i => i.key === key)) engHandoff(key);
+          else if (b.dataset.id) engHandoff('opus', undefined, { modelOverride: b.dataset.id, labelOverride: b.textContent.trim() });
         }
       }
     ));

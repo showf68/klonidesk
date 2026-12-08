@@ -3,9 +3,8 @@
 // Menu du modele (62-menu-moteur.js) : onglets fournisseur > comptes > modeles.
 //  - meme fournisseur, autre modele : a chaud (/api/control) ; Claude, autre compte : MEME conversation, autre compte (/api/session-account) ;
 //  - autre fournisseur (ou autre compte Codex / Google) : NOUVELLE session avec le texte de la conversation jusqu'ici (/api/session-text).
-//  - Ctrl+clic (opts.closeOld = true) : reprend la session en cours dans le modele choisi, ferme l'ancienne (uniquement apres succes), et ouvre la nouvelle.
+//  - Ctrl+clic : reprend la session en cours dans le modele choisi et ouvre la nouvelle, SANS JAMAIS fermer l'ancienne (regle Yossef 08/12).
 async function engHandoff(key, account, opts) {
-  const closeOld = !!(opts && opts.closeOld);
   const oldId = cur;
   const s = sessions.find(x => x.id === oldId), it = launchItems.find(i => i.key === key);
   if (!it) return;
@@ -37,7 +36,7 @@ async function engHandoff(key, account, opts) {
   await launchRun(labelFinal, async () => {
     const r = await apiNew(body);
     if (!r || !r.id) {
-      toast('Échec : ' + ((r && r.error) || '?') + (closeOld ? ' (session précédente conservée)' : ''));
+      toast('Échec : ' + ((r && r.error) || '?'));
       if (sessions.some(x => x.id === oldId)) openSession(oldId); else showWelcome();
       return;
     }
@@ -45,10 +44,7 @@ async function engHandoff(key, account, opts) {
       const sr = await api('/api/send', { id: r.id, text: prompt }).catch(e => ({ error: e.message }));
       if (sr && sr.error) { toast('Nouvelle session ouverte, envoi du contexte échoué : ' + sr.error); openSession(r.id); return; }
     }
-    if (closeOld) {
-      try { await api('/api/close', { id: oldId }); } catch (e) { /* deja fermee */ }
-    }
     openSession(r.id);
-    toast((closeOld ? 'Repris sur ' : 'Nouvelle discussion sur ') + labelFinal + (account ? ' (compte ' + account + ')' : '') + (closeOld ? ' · ancienne session fermée' : (txt ? ' avec la conversation jusqu’ici' : ' (session vide)')));
+    toast('Nouvelle discussion sur ' + labelFinal + (account ? ' (compte ' + account + ')' : '') + (txt ? ' avec la conversation jusqu’ici' : ' (session vide)'));
   });
 }

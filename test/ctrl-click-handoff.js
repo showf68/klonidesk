@@ -101,13 +101,13 @@ async function browser(errors) {
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
       for (let i = 0; i < 40; i++) {
         await new Promise(r => setTimeout(r, 150));
-        if (cur && cur !== ${JSON.stringify(seed.id)} && !sessions.some(s => s.id === ${JSON.stringify(seed.id)})) break;
+        if (cur && cur !== ${JSON.stringify(seed.id)} && sessions.some(s => s.id === cur)) break;
       }
       const curS = sessions.find(s => s.id === cur);
       return { targetKey, cur, oldStillThere: sessions.some(s => s.id === ${JSON.stringify(seed.id)}), sent: window._sent.slice(), curS };
     })()`);
     check(r1.cur && r1.cur !== seed.id, '1) Ctrl+clic .lbtn haut gauche a ouvert une nouvelle session (' + r1.cur + ')');
-    check(!r1.oldStillThere, '1) ancienne session fermee et retiree de la liste');
+    check(r1.oldStillThere, '1) ancienne session CONSERVEE ouverte (jamais fermee automatiquement)');
     check(r1.curS && r1.curS.cwd === '/tmp', '1) dossier cwd conserve (/tmp)');
     check(r1.curS && r1.curS.title === 'Sujet Test CtrlClic', '1) titre conserve (Sujet Test CtrlClic)');
     check(r1.sent.length === 1 && r1.sent[0].id === r1.cur && /ALPHA-42/.test(r1.sent[0].text), '1) contexte de la conversation (ALPHA-42) envoye a la nouvelle session');
@@ -129,12 +129,12 @@ async function browser(errors) {
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
       for (let i = 0; i < 40; i++) {
         await new Promise(r => setTimeout(r, 150));
-        if (cur && cur !== prevId && !sessions.some(s => s.id === prevId)) break;
+        if (cur && cur !== prevId) break;
       }
       return { prevId, cur, oldStillThere: sessions.some(s => s.id === prevId), tab: otherTab.dataset.g };
     })()`);
     check(!r2.skip && r2.cur && r2.cur !== r2.prevId, '2) Ctrl+clic dans la liste des modeles (' + (r2.tab || r2.skip) + ') a cree et ouvert la nouvelle session');
-    check(!r2.oldStillThere, '2) ancienne session fermee apres Ctrl+clic dans le menu Modele');
+    check(r2.oldStillThere, '2) ancienne session CONSERVEE ouverte apres Ctrl+clic dans le menu Modele');
 
     // 2b) Ctrl+clic dans le panneau « ... » (#lpanel .lpr)
     await sleep(1400);
@@ -147,11 +147,11 @@ async function browser(errors) {
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
       for (let i = 0; i < 40; i++) {
         await new Promise(r => setTimeout(r, 150));
-        if (cur && cur !== prevId && !sessions.some(s => s.id === prevId)) break;
+        if (cur && cur !== prevId) break;
       }
       return { prevId, cur, oldStillThere: sessions.some(s => s.id === prevId) };
     })()`);
-    check(!r2b.skip && r2b.cur && r2b.cur !== r2b.prevId && !r2b.oldStillThere, '2b) Ctrl+clic dans le panneau « ... » a repris et ferme l ancienne session');
+    check(!r2b.skip && r2b.cur && r2b.cur !== r2b.prevId && r2b.oldStillThere, '2b) Ctrl+clic dans le panneau « ... » reprend SANS fermer l ancienne session');
 
     await sleep(1400);
 

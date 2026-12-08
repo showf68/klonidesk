@@ -45,7 +45,7 @@ function launchHtml(big) {
     return h;
   }
   const fable = (meta.models || []).find(m => m.key === 'fable');
-  const tip = ' \u2014 Clic : nouvelle session · Clic molette : nouvelle session + coller · Ctrl+clic : reprendre la session en cours ici (et la fermer)';
+  const tip = ' \u2014 Clic : nouvelle session · Clic molette : nouvelle session + coller · Ctrl+clic : reprendre la session en cours ici (sans la fermer)';
   // Tous les modeles lancables, a plat : { key, cls, label, attrs, title, group, desc } (sert aux pastilles ET au panneau « ... »)
   const items = [];
   const add = (key, cls, label, attrs, title, group, desc) => items.push({ key, cls, label, attrs: attrs + ' data-key="' + esc(key) + '"', title, group, desc });
@@ -132,7 +132,7 @@ function noteRecent(key) {
   try { localStorage.setItem('kloni.recentmodels', JSON.stringify([key].concat(recentModels().filter(k => k !== key)).slice(0, 6))); } catch (e) { /* rien */ }
   // 08/12 : on ne modifie PLUS la barre d'acces rapide automatiquement (elle reste fixe selon les choix de l'utilisateur)
 }
-// Gestes sur un bouton modele : clic gauche = normal ; Ctrl+clic = reprendre la session en cours + fermer l'ancienne.
+// Gestes sur un bouton modele : clic gauche = normal ; Ctrl+clic = reprendre la session en cours dans une nouvelle session (SANS jamais fermer l'ancienne).
 // ⛔ Ne JAMAIS capter clic milieu (reserve a 39-raccourcis-souris.js : nouvelle session + coller presse-papiers) ni clic droit (coupure involontaire).
 function bindModelGestures(btn, onNormal, onHandoff) {
   btn.onclick = e => {
@@ -222,7 +222,7 @@ function openLaunchPanel(anchor) {
         () => {
           if (launchEdit) return;
           const it = launchItems.find(i => i.key === key); close(); if (!it) return;
-          if (cur && typeof engHandoff === 'function') return engHandoff(it.key, undefined, { closeOld: true });
+          if (cur && typeof engHandoff === 'function') return engHandoff(it.key);
           const tmp = document.createElement('div'); tmp.innerHTML = '<b ' + it.attrs + '></b>'; launchFrom(tmp.firstChild.dataset);
         }
       );
@@ -278,7 +278,7 @@ function bindLaunch(root) {
       },
       () => {
         if (launchEdit && root.id === 'launch') return;
-        if (cur && b.dataset.key && typeof engHandoff === 'function') return engHandoff(b.dataset.key, undefined, { closeOld: true });
+        if (cur && b.dataset.key && typeof engHandoff === 'function') return engHandoff(b.dataset.key);
         return launchFrom(b.dataset);
       }
     );

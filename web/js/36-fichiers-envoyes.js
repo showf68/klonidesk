@@ -20,7 +20,11 @@ function aiFiles(b) {
   const wrap = b.e.parentNode; if (!wrap) return;
   // 08/12 : ignorer les chemins deja dans un lien [nom](file:///...) (ils ont deja leur pastille cliquable dans le texte) et les fichiers internes (.claude, .gemini, CLAUDE.md, settings.json)
   const clean = String(b.text || '').replace(/\[[^\]\n]{1,200}\]\((?:file:\/\/\/?[^\s)]+|\/[^\s)]+)\)/g, '');
-  const paths = [...new Set((clean.match(FILE_RE) || []))].filter(p => !/(?:^|[\\/])(?:\.claude|\.gemini|CLAUDE\.md|anti-patterns\.md|settings\.json)(?:$|[\\/])/i.test(p)).slice(0, 6);
+  const paths = [...new Set((clean.match(FILE_RE) || []))].filter(p => {
+    if (/(?:^|[\\/])(?:\.claude|CLAUDE\.md|anti-patterns\.md|settings\.json|\.system_generated|\.user_uploaded)(?:$|[\\/])/i.test(p)) return false;
+    if (/(?:^|[\\/])\.gemini(?:$|[\\/])/i.test(p) && !/[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]/i.test(p)) return false;
+    return true;
+  }).slice(0, 6);
   if (!paths.length) return;
   if (!b.fl) { b.fl = el('div', 'fcards'); wrap.insertBefore(b.fl, (b.th || b.e).nextSibling); }
   addFileCards(b.fl, paths);
@@ -86,10 +90,18 @@ function fileViewer(list, i) {
     // 22/11 (« et image et tout ») : image, video, son = la fenetre epouse le media ; page web = largeur raisonnable, centree
     v.classList.toggle('hugmedia', kind === 'image' || kind === 'video' || kind === 'audio');
     v.classList.toggle('hugweb', kind === 'html');
-    if (kind === 'pdf') body.innerHTML = '<iframe src="' + fileUrl(p) + '#view=FitH"></iframe>';
-    else if (kind === 'html') body.innerHTML = '<iframe sandbox="allow-scripts allow-popups" src="' + fileUrl(p, false, true) + '"></iframe>';
-    else if (kind === 'image') { const im = el('img', ''); im.src = fileUrl(p); im.alt = name; im.title = 'Clic : taille reelle / ajuster'; im.onclick = () => body.classList.toggle('zoom'); body.appendChild(im); }
-    else if (kind === 'video' || kind === 'audio') { const m = el(kind, ''); m.controls = true; m.autoplay = true; m.src = fileUrl(p); body.appendChild(m); }
+    if (kind === 'pdf' || kind === 'html') {
+      body.innerHTML = '<div class="fvload">Chargement…</div>';
+      fetch(fileUrl(p), { method: 'HEAD' }).then(r => {
+        if (list[i] !== p) return;
+        if (!r.ok) { body.innerHTML = '<div class="fvload err">' + esc(r.status === 404 ? 'Fichier introuvable (effacé, déplacé ou hors dossiers autorisés)' : 'Erreur ' + r.status) + '</div>'; return; }
+        body.innerHTML = kind === 'pdf'
+          ? '<iframe src="' + fileUrl(p) + '#view=FitH"></iframe>'
+          : '<iframe sandbox="allow-scripts allow-popups" src="' + fileUrl(p, false, true) + '"></iframe>';
+      }).catch(e => { if (list[i] === p) body.innerHTML = '<div class="fvload err">' + esc(e.message) + '</div>'; });
+    }
+    else if (kind === 'image') { const im = el('img', ''); im.src = fileUrl(p); im.alt = name; im.title = 'Clic : taille reelle / ajuster'; im.onclick = () => body.classList.toggle('zoom'); im.onerror = () => { body.innerHTML = '<div class="fvload err">Image introuvable ou inaccessible.</div>'; }; body.appendChild(im); }
+    else if (kind === 'video' || kind === 'audio') { const m = el(kind, ''); m.controls = true; m.autoplay = true; m.src = fileUrl(p); m.onerror = () => { body.innerHTML = '<div class="fvload err">Média introuvable ou inaccessible.</div>'; }; body.appendChild(m); }
     else if (kind === 'md' || kind === 'text') {
       body.innerHTML = '<div class="fvload">Chargement…</div>';
       fetch(fileUrl(p)).then(r => { if (!r.ok) throw new Error(r.status === 404 ? 'Fichier introuvable sur le serveur (efface ?)' : 'Erreur ' + r.status); return r.text(); }).then(t => {

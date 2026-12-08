@@ -103,10 +103,25 @@ async function fpRender() {
     return;
   }
   $('#fpcrs').innerHTML = fpCrumbs(p, false); $('#fpdl').href = fileUrl(p, true); $('#fpdl').download = name;
-  if (k === 'pdf') bd.innerHTML = '<iframe class="fpfr" src="' + fileUrl(p) + '#view=FitH"></iframe>';
-  else if (k === 'html' && ext !== 'xml') bd.innerHTML = '<iframe class="fpfr" sandbox="allow-scripts allow-popups" src="' + fileUrl(p, false, true) + '"></iframe>';
-  else if (k === 'image') bd.innerHTML = '<div class="fpimg"><img src="' + fileUrl(p) + '" alt="' + esc(name) + '"></div>';
-  else if (k === 'audio' || k === 'video') bd.innerHTML = '<div class="fpimg"><' + k + ' controls autoplay src="' + fileUrl(p) + '"></' + k + '></div>';
+  if (k === 'pdf' || (k === 'html' && ext !== 'xml')) {
+    try {
+      const hr = await fetch(fileUrl(p), { method: 'HEAD' }); if (!still()) return;
+      if (!hr.ok) throw new Error(hr.status === 404 ? 'Fichier introuvable (effacé, déplacé ou hors dossiers autorisés)' : 'Erreur ' + hr.status);
+      bd.innerHTML = k === 'pdf'
+        ? '<iframe class="fpfr" src="' + fileUrl(p) + '#view=FitH"></iframe>'
+        : '<iframe class="fpfr" sandbox="allow-scripts allow-popups" src="' + fileUrl(p, false, true) + '"></iframe>';
+    } catch (e) { $('#fpdl').style.display = 'none'; bd.innerHTML = '<div class="fpmsg err">' + esc(e.message) + '</div>'; }
+  }
+  else if (k === 'image') {
+    bd.innerHTML = '<div class="fpimg"><img src="' + fileUrl(p) + '" alt="' + esc(name) + '"></div>';
+    const im = bd.querySelector('img');
+    if (im) im.onerror = () => { $('#fpdl').style.display = 'none'; bd.innerHTML = '<div class="fpmsg err">Image introuvable ou inaccessible.</div>'; };
+  }
+  else if (k === 'audio' || k === 'video') {
+    bd.innerHTML = '<div class="fpimg"><' + k + ' controls autoplay src="' + fileUrl(p) + '"></' + k + '></div>';
+    const mdEl = bd.querySelector(k);
+    if (mdEl) mdEl.onerror = () => { $('#fpdl').style.display = 'none'; bd.innerHTML = '<div class="fpmsg err">Média introuvable ou inaccessible.</div>'; };
+  }
   else {
     try {
       const r = await fetch(fileUrl(p)); if (!still()) return;

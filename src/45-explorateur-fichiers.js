@@ -1,26 +1,75 @@
 'use strict';
-// ---------- Explorateur de fichiers du panneau de droite (30/11) : liste d'un dossier + dossiers de memoire de Claude ----------
-// Meme perimetre que /api/file (depots, dossier temporaire, fichiers deposes, journaux de publication), AUCUN dossier de secrets,
-// liens symboliques resolus des deux cotes. S'y ajoutent les dossiers de MEMOIRE de Claude (…/.claude/projects/*/memory et
-// …/accounts/*/projects/*/memory), jamais le reste de ~/.claude (jetons).
+// ---------- Explorateur de fichiers du panneau de droite (30/11) : liste d'un dossier + perimetre commun avec /api/file ----------
+// Source unique de verite pour /api/dir et /api/file (08/12) : depots, uploads, dossier temporaire, .git-safe, memoire Claude,
+// artefacts/scratch Antigravity (google-homes/*/.gemini/antigravity-cli/brain) et dossiers utilisateur non-caches sous HOME
+// ou google-homes/*/. AUCUN dotfile/dotdir (.ssh, .gnupg, .claude, .local, .bank-mcp...), AUCUN dossier de secrets, liens
+// symboliques resolus des deux cotes (realpathSync).
 function memoryRoots() {
   const out = [];
   const sub = (d, f) => { try { for (const n of fs.readdirSync(d)) { const x = path.join(d, n); if (fs.statSync(x).isDirectory()) f(x); } } catch (e) { /* absent */ } };
   sub(path.join(HOME, '.claude', 'projects'), x => out.push(path.join(x, 'memory')));
-  sub(path.join(HOME, '.local', 'share', 'klonidesk', 'accounts'), a => sub(path.join(a, 'projects'), x => out.push(path.join(x, 'memory'))));
+  sub(path.join(DATA_DIR, 'accounts'), a => sub(path.join(a, 'projects'), x => out.push(path.join(x, 'memory'))));
   return out.filter(d => { try { return fs.statSync(d).isDirectory(); } catch (e) { return false; } });
 }
-const FS_SECRET_RE = /[\\/](\.git|\.ssh|conf|secrets?|\.env|node_modules)([\\/]|$)/i;
+function brainRoots() {
+  const out = [path.join(HOME, '.gemini', 'antigravity-cli', 'brain')];
+  try {
+    const gh = path.join(DATA_DIR, 'google-homes');
+    for (const n of fs.readdirSync(gh)) out.push(path.join(gh, n, '.gemini', 'antigravity-cli', 'brain'));
+  } catch (e) { /* absent */ }
+  return out.filter(d => { try { return fs.statSync(d).isDirectory(); } catch (e) { return false; } });
+}
+function homeSafeBases() {
+  const out = [path.resolve(HOME)];
+  try {
+    const gh = path.join(DATA_DIR, 'google-homes');
+    for (const n of fs.readdirSync(gh)) {
+      const d = path.join(gh, n);
+      try { if (fs.statSync(d).isDirectory()) out.push(path.resolve(d)); } catch (e2) { /* ignore */ }
+    }
+  } catch (e) { /* absent */ }
+  return out;
+}
+const FS_SECRET_RE = /[\\/](\.git|\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.bank-mcp|conf|var-conf[^\\/]*|secrets?|\.env|credentials?|oauth|antigravity-oauth-token|\.claude\.json|server\.json|pin\.token|app-devices\.json|google-accounts\.json)([\\/]|$)/i;
+const FS_DIR_HIDE_RE = /[\\/](\.git|\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.bank-mcp|conf|var-conf[^\\/]*|secrets?|\.env|credentials?|oauth|antigravity-oauth-token|\.claude\.json|server\.json|pin\.token|app-devices\.json|google-accounts\.json|node_modules)([\\/]|$)/i;
+const FS_HOME_BLOCK_TOP = /^(appdata|application data|library|ntuser\.dat.*)$/i;
 function fsRealOf(x) { try { return fs.realpathSync(x); } catch (e) { return x; } }
+function fsUnderSafeHome(target, bases) {
+  const low = s => s.toLowerCase(), t = low(target);
+  for (const b of bases) {
+    const bl = low(b);
+    if (!t.startsWith(bl + path.sep)) continue;
+    const rel = target.slice(b.length + 1);
+    const top = rel.split(/[\\/]/)[0] || '';
+    if (!top || top.startsWith('.') || FS_HOME_BLOCK_TOP.test(top)) continue;
+    return true;
+  }
+  return false;
+}
 // chemin permis (dossier ou fichier) -> chemin complet, sinon null
 function fsAllowed(p) {
-  if (!p || !path.isAbsolute(p)) return null;
-  const full = path.resolve(p), real = fsRealOf(full);
-  const roots = [path.resolve(DEV_ROOT), path.resolve(DATA_DIR, 'uploads'), path.resolve(os.tmpdir()), path.join(HOME, '.git-safe')].concat(IS_WIN ? [] : ['/tmp'], memoryRoots());
+  if (!p) return null;
+  let raw = String(p);
+  if (IS_WIN && /^\/[a-z]\//i.test(raw)) raw = raw[1] + ':' + raw.slice(2);
+  if (!path.isAbsolute(raw)) return null;
+  const full = path.resolve(raw), real = fsRealOf(full);
+  if (FS_SECRET_RE.test(full) || FS_SECRET_RE.test(real)) return null;
+  const roots = [path.resolve(DEV_ROOT), path.resolve(DATA_DIR, 'uploads'), path.resolve(os.tmpdir()), path.join(HOME, '.git-safe')]
+    .concat(IS_WIN ? [] : ['/tmp'], memoryRoots(), brainRoots());
+  const bases = homeSafeBases();
+  const realRoots = roots.map(fsRealOf), realBases = bases.map(fsRealOf);
   const low = s => s.toLowerCase();
   const inside = (x, r) => low(x) === low(r) || low(x).startsWith(low(r) + path.sep);
-  if (!roots.some(r => inside(full, r)) || !roots.some(r => inside(real, fsRealOf(r)))) return null;
-  if (FS_SECRET_RE.test(full) || FS_SECRET_RE.test(real)) return null;
+  const dataRoots = [path.resolve(DATA_DIR, 'uploads')].concat(memoryRoots(), brainRoots());
+  const dataRealRoots = dataRoots.map(fsRealOf);
+  const gBases = bases.slice(1), gRealBases = realBases.slice(1);
+  const dataFull = path.resolve(DATA_DIR), dataReal = fsRealOf(dataFull);
+  // Si le chemin est dans DATA_DIR (meme si DATA_DIR est sous /tmp en test), seuls uploads, memory, brain et sous-dossiers non-caches de google-homes/* sont permis.
+  const dataGate = (t, dr, allowR, allowB) => !inside(t, dr) || allowR.some(r => inside(t, r)) || fsUnderSafeHome(t, allowB);
+  if (!dataGate(full, dataFull, dataRoots, gBases) || !dataGate(real, dataReal, dataRealRoots, gRealBases)) return null;
+  const okFull = roots.some(r => inside(full, r)) || fsUnderSafeHome(full, bases);
+  const okReal = realRoots.some(r => inside(real, r)) || fsUnderSafeHome(real, realBases);
+  if (!okFull || !okReal) return null;
   return full;
 }
 function fsDirRoute(u, res) {
@@ -30,7 +79,7 @@ function fsDirRoute(u, res) {
     if (e) return json(res, 404, { error: 'dossier introuvable' });
     const list = [];
     for (const en of ents) {
-      if (FS_SECRET_RE.test(path.join(full, en.name))) continue; // .git, secrets, node_modules : jamais listes
+      if (FS_DIR_HIDE_RE.test(path.join(full, en.name))) continue; // .git, secrets, node_modules : jamais listes
       let st = null; try { st = fs.statSync(path.join(full, en.name)); } catch (e2) { continue; } // lien casse
       list.push({ n: en.name, d: st.isDirectory(), s: st.isDirectory() ? 0 : st.size, m: Math.round(st.mtimeMs) });
       if (list.length >= 800) break;

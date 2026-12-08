@@ -304,25 +304,21 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/file') {
       let p = String(u.searchParams.get('p') || '');
       if (IS_WIN && /^\/[a-z]\//i.test(p)) p = p[1] + ':' + p.slice(2);
-      let full = path.resolve(p); const roots = [path.resolve(DEV_ROOT), path.resolve(DATA_DIR, 'uploads'), path.resolve(os.tmpdir()), path.join(HOME, '.git-safe')].concat(IS_WIN ? [] : ['/tmp'], memoryRoots()); // .git-safe = journaux des workers de publication (git-safe.sh)
-      const sent = path.isAbsolute(p) && sentCopy(full); // envoye par SendUserFile : sa copie, meme si l'original est efface
-      const inside = roots.some(r => full.toLowerCase().startsWith(r.toLowerCase() + path.sep));
-      // Liens symboliques (audit 25/11) : un lien pose sous un dossier permis et qui pointe AILLEURS (ex. /tmp/x -> /etc/...) etait servi.
-      // Le VRAI chemin doit lui aussi rester sous un dossier permis et hors des dossiers de secrets. realpathSync (pas .native) des DEUX
-      // cotes : sous Windows un dossier temporaire en nom court (PROGRA~1) reste compare a lui-meme.
-      const SECRET_RE = /[\\/](\.git|\.ssh|conf|secrets?|\.env)([\\/]|$)/i;
-      const realOf = x => { try { return fs.realpathSync(x); } catch (e) { return x; } };
-      const real = realOf(full), insideReal = roots.some(r => real.toLowerCase().startsWith(realOf(r).toLowerCase() + path.sep));
-      if (!sent && (!path.isAbsolute(p) || !inside || !insideReal || SECRET_RE.test(full) || SECRET_RE.test(real))) { res.writeHead(404); res.end(); return; }
-      if (sent && !fs.existsSync(full)) full = sent;
+      let full = fsAllowed(p); // source unique de verite (45-explorateur-fichiers.js)
+      const sent = path.isAbsolute(p) && sentCopy(path.resolve(p)); // envoye par SendUserFile : sa copie, meme si l'original est efface
+      if (!full && !sent) { res.writeHead(404); res.end(); return; }
+      if (!full || (sent && !fs.existsSync(full))) full = sent;
       const TYPES = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.csv': 'text/csv; charset=utf-8', '.html': 'text/plain; charset=utf-8', '.htm': 'text/plain; charset=utf-8', '.log': 'text/plain; charset=utf-8', '.json': 'application/json', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.zip': 'application/zip', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
       fs.stat(full, (e, st) => {
         if (e || !st.isFile() || st.size > 50e6) { res.writeHead(404); res.end(); return; }
-        // Range = avancer dans un son ou une video sans tout recharger ; dl=1 = telecharger au lieu d'afficher
+        // Range = avancer dans un son ou une video sans tout recharger ; dl=1 = telecharger au lieu d'afficher ; HEAD = verification avant iframe
         // raw=1 sur une page HTML : vraie page, mais dans un BAC A SABLE (origine opaque : ni jeton, ni cookies, ni KloniDesk)
         const asHtml = u.searchParams.get('raw') && /\.html?$/i.test(full);
-        const hd = { 'Content-Type': asHtml ? 'text/html; charset=utf-8' : TYPES[path.extname(full).toLowerCase()] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Content-Disposition': (u.searchParams.get('dl') ? 'attachment' : 'inline') + '; filename="' + path.basename(full).replace(/[^\w.-]/g, '_') + '"', 'Cache-Control': 'private, max-age=60', 'X-Content-Type-Options': 'nosniff' };
+        const base = path.basename(full);
+        const disp = (u.searchParams.get('dl') ? 'attachment' : 'inline') + '; filename="' + base.replace(/[^\w.-]/g, '_') + '"; filename*=UTF-8\'\'' + encodeURIComponent(base);
+        const hd = { 'Content-Type': asHtml ? 'text/html; charset=utf-8' : TYPES[path.extname(full).toLowerCase()] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Content-Disposition': disp, 'Cache-Control': 'private, max-age=60', 'X-Content-Type-Options': 'nosniff' };
         if (asHtml) hd['Content-Security-Policy'] = 'sandbox allow-scripts allow-popups';
+        if (req.method === 'HEAD') { res.writeHead(200, Object.assign(hd, { 'Content-Length': st.size })); res.end(); return; }
         const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
         if (m && (m[1] || m[2])) {
           let a = m[1] ? +m[1] : Math.max(0, st.size - +m[2]), b = m[1] && m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1;
