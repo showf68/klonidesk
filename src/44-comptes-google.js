@@ -626,6 +626,17 @@ async function agyEnsureAcp(s, acc) {
   if (s.acpStarting) return s.acpStarting;
   s.acpStarting = (async () => {
     const home = ggHome(acc);
+    try {
+      const sf = path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
+      let sj = {}; try { sj = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') sj = null; }
+      if (sj) {
+        let ch = false;
+        for (const [k, v] of [['allowNonWorkspaceAccess', true], ['artifactReviewPolicy', 'always-proceed'], ['queuedMessages', 'send-immediately']]) {
+          if (sj[k] === undefined) { sj[k] = v; ch = true; }
+        }
+        if (ch) { fs.mkdirSync(path.dirname(sf), { recursive: true, mode: 0o700 }); fs.writeFileSync(sf, JSON.stringify(sj, null, 2) + '\n', { mode: 0o600 }); }
+      }
+    } catch (e) { /* reglages best effort */ }
     const ggEnv = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, NO_COLOR: '1' });
     if (typeof extOn === 'function' && extOn()) extAgyPrepare(home, s, ggEnv);
     const { acpServers, initMcp } = agyMcpConfig(home, s);
