@@ -20,7 +20,6 @@ import sys
 import time
 
 SYNC_SUBS = ("conversations", "brain")
-TMP_LOG_BASE = "/tmp/kloni-ram"
 LOCK_FILE = "/tmp/agy-ram-sync.lock"
 
 
@@ -142,8 +141,9 @@ def list_homes(homes_dir, only_name=None):
     return out
 
 
-def ensure_log_symlink(cdir, name):
-    log_ram = os.path.join(TMP_LOG_BASE, f"gg-log-{name}")
+def ensure_log_symlink(cdir, ram_root):
+    # 08/12 (/rereflechi) : log/ dans ram_root (/dev/shm/.../log) et PAS dans /tmp (evite lien casse apres purge tmpfiles 12 h)
+    log_ram = os.path.join(ram_root, "log")
     os.makedirs(log_ram, exist_ok=True)
     lpath = os.path.join(cdir, "log")
     if os.path.islink(lpath):
@@ -155,6 +155,21 @@ def ensure_log_symlink(cdir, name):
         os.symlink(log_ram, lpath)
     elif not os.path.exists(lpath):
         os.symlink(log_ram, lpath)
+
+
+def prune_old_logs(ram_root, max_age_s=86400):
+    log_ram = os.path.join(ram_root, "log")
+    if not os.path.isdir(log_ram):
+        return
+    cutoff = time.time() - max_age_s
+    for root, dirs, files in os.walk(log_ram):
+        for fn in files:
+            p = os.path.join(root, fn)
+            try:
+                if os.path.getmtime(p) < cutoff:
+                    os.unlink(p)
+            except OSError:
+                pass
 
 
 def copy_tree_sd_to_ram(sd_sub, ram_sub, is_conversations=False):
@@ -196,7 +211,7 @@ def cmd_init(homes_dir, ram_dir, only_name=None):
         if not is_migrated:
             continue
 
-        ensure_log_symlink(cdir, name)
+        ensure_log_symlink(cdir, ram_root)
 
         if os.path.exists(ready_flag) and all(
             os.path.isdir(os.path.join(ram_root, s)) and os.path.islink(os.path.join(cdir, s))
@@ -320,6 +335,7 @@ def cmd_sync(homes_dir, ram_dir, only_name=None):
         os.replace(tmp_st, state_file)
         with open(os.path.join(ram_root, ".last_sync"), "w") as f:
             f.write(str(int(time.time())))
+        prune_old_logs(ram_root)
 
     stats["ramMB"] = dir_mb(ram_dir)
     if stats["ramMB"] > 2500:
@@ -335,9 +351,10 @@ def cmd_migrate(homes_dir, ram_dir, only_name=None):
     skipped = []
     for name in list_homes(homes_dir, only_name):
         cdir = cli_dir(homes_dir, name)
+        ram_root = os.path.join(ram_dir, name)
         subs_to_check = [os.path.join(cdir, s) for s in SYNC_SUBS if os.path.isdir(os.path.join(cdir, s)) and not os.path.islink(os.path.join(cdir, s))]
         if not subs_to_check:
-            ensure_log_symlink(cdir, name)
+            ensure_log_symlink(cdir, ram_root)
             cmd_init(homes_dir, ram_dir, name)
             skipped.append({"home": name, "reason": "deja_migre"})
             continue
@@ -431,7 +448,7 @@ def cmd_migrate(homes_dir, ram_dir, only_name=None):
             # La copie de reference est deja verifiee dans sd_root -> on peut supprimer bak pour ne pas doubler la SD
             shutil.rmtree(bak, ignore_errors=True)
 
-        ensure_log_symlink(cdir, name)
+        ensure_log_symlink(cdir, ram_root)
         # Initialiser l'etat sync pour que le prochain sync ne recopie pas tout inutilement
         cmd_sync(homes_dir, ram_dir, name)
         migrated.append({"home": name, "dbs": n_db, "brainFiles": n_brain, "ramMB": dir_mb(ram_root)})
