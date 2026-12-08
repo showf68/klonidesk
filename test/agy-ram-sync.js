@@ -57,6 +57,7 @@ con.close()
   check(mig.ok && mig.migrated.length === 1 && mig.migrated[0].dbs === 1, '2) migrate SD -> RAM reussi (1 db, 1 fichier brain)');
   check(fs.lstatSync(path.join(cdir, 'conversations')).isSymbolicLink(), '2) conversations/ est un symlink vers RAM');
   check(fs.lstatSync(path.join(cdir, 'brain')).isSymbolicLink(), '2) brain/ est un symlink vers RAM');
+  check(fs.lstatSync(path.join(cdir, 'log')).isSymbolicLink() && fs.readlinkSync(path.join(cdir, 'log')).startsWith(ramDir), '2) log/ est un symlink dans ramDir (jamais /tmp)');
   check(!fs.lstatSync(path.join(cdir, 'antigravity-oauth-token')).isSymbolicLink() && fs.readFileSync(path.join(cdir, 'antigravity-oauth-token'), 'utf8') === 'SECRET_OAUTH_TOKEN', '2) antigravity-oauth-token intact sur SD (jamais symlink)');
 
   // 4) Ecriture WAL live en RAM + sync atomique vers SD

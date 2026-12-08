@@ -53,40 +53,55 @@ function liveAgyPids() {
   }
   log('Attente fenetre calme (0 session Google working) pour migrer vers', RAM);
   const t0 = Date.now();
-  let calm = 0;
-  for (;;) {
-    let busy = 1;
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    let calm = 0;
+    for (;;) {
+      let busy = 1;
+      try {
+        const st = JSON.parse(fs.readFileSync(path.join(LD, 'server.json'), 'utf8'));
+        const raw = await getList(st);
+        const list = JSON.parse(raw.split('\n')[0].replace(/^data: /, ''));
+        busy = list.filter(s => s.agy && s.status === 'working').length;
+      } catch (e) { log('poll err:', e.message); }
+      calm = busy === 0 ? calm + 1 : 0;
+      if (calm >= 2) break; // 10 s de calme d'affilee
+      if (Date.now() - t0 > 6 * 3600e3) { log('Timeout 6 h : abandon propre'); process.exit(2); }
+      await new Promise(r => setTimeout(r, 5000));
+    }
+
+    // Arret propre (SIGTERM) des processus agy au repos pour liberer les FDs SQLite WAL proprement
+    const pids = liveAgyPids();
+    log('Fenetre calme (essai ' + attempt + ') : SIGTERM sur', pids.length, 'processus agy au repos:', pids.join(','));
+    for (const pid of pids) { try { process.kill(pid, 'SIGTERM'); } catch (e) {} }
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setTimeout(r, 500));
+      if (liveAgyPids().length === 0) break;
+    }
+    const rem = liveAgyPids();
+    if (rem.length) {
+      log('Encore presents apres 10 s -> SIGKILL:', rem.join(','));
+      for (const pid of rem) { try { process.kill(pid, 'SIGKILL'); } catch (e) {} }
+      await new Promise(r => setTimeout(r, 1000));
+    }
+
+    log('Lancement agy-ram-sync.py migrate (essai ' + attempt + ')...');
+    let mig;
     try {
-      const st = JSON.parse(fs.readFileSync(path.join(LD, 'server.json'), 'utf8'));
-      const raw = await getList(st);
-      const list = JSON.parse(raw.split('\n')[0].replace(/^data: /, ''));
-      busy = list.filter(s => s.agy && s.status === 'working').length;
-    } catch (e) { log('poll err:', e.message); }
-    calm = busy === 0 ? calm + 1 : 0;
-    if (calm >= 2) break; // 10 s de calme d'affilee
-    if (Date.now() - t0 > 6 * 3600e3) { log('Timeout 6 h : abandon propre'); process.exit(2); }
-    await new Promise(r => setTimeout(r, 5000));
+      const migOut = execFileSync('python3', [SYNC, 'migrate', HOMES, RAM], { encoding: 'utf8' }).trim();
+      mig = JSON.parse(migOut);
+    } catch (e) {
+      try { mig = JSON.parse(String(e.stdout || '').trim()); } catch (e2) { mig = { ok: false, error: e.message }; }
+    }
+    if (mig && mig.ok) {
+      const statusOut = execFileSync('python3', [SYNC, 'status', HOMES, RAM], { encoding: 'utf8' }).trim();
+      const result = { at: new Date().toISOString(), attempt, migrate: mig, status: JSON.parse(statusOut) };
+      fs.writeFileSync(RES, JSON.stringify(result, null, 2));
+      log('MIGRATION TERMINEE:', JSON.stringify(mig));
+      return;
+    }
+    log('Essai ' + attempt + ' reporte (' + (mig && mig.error || 'inconnu') + ') : nouvelle attente de fenetre calme...');
+    await new Promise(r => setTimeout(r, 10000));
   }
-
-  // Arret propre (SIGTERM) des processus agy au repos pour liberer les FDs SQLite WAL proprement
-  const pids = liveAgyPids();
-  log('Fenetre calme atteinte : SIGTERM sur', pids.length, 'processus agy au repos:', pids.join(','));
-  for (const pid of pids) { try { process.kill(pid, 'SIGTERM'); } catch (e) {} }
-  for (let i = 0; i < 20; i++) {
-    await new Promise(r => setTimeout(r, 500));
-    if (liveAgyPids().length === 0) break;
-  }
-  const rem = liveAgyPids();
-  if (rem.length) {
-    log('Encore presents apres 10 s -> SIGKILL:', rem.join(','));
-    for (const pid of rem) { try { process.kill(pid, 'SIGKILL'); } catch (e) {} }
-    await new Promise(r => setTimeout(r, 1000));
-  }
-
-  log('Lancement agy-ram-sync.py migrate...');
-  const migOut = execFileSync('python3', [SYNC, 'migrate', HOMES, RAM], { encoding: 'utf8' }).trim();
-  const statusOut = execFileSync('python3', [SYNC, 'status', HOMES, RAM], { encoding: 'utf8' }).trim();
-  const result = { at: new Date().toISOString(), migrate: JSON.parse(migOut), status: JSON.parse(statusOut) };
-  fs.writeFileSync(RES, JSON.stringify(result, null, 2));
-  log('MIGRATION TERMINEE:', migOut);
+  log('Echec apres 6 essais');
+  process.exit(1);
 })();

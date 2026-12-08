@@ -13,6 +13,7 @@ const GG_RAM_DIR = (!IS_WIN && CONFIG.googleRamDir) ? String(CONFIG.googleRamDir
 const GG_RAM_SYNC = typeof __dirname !== 'undefined' ? path.join(__dirname, 'tools', 'agy-ram-sync.py') : '';
 function agyRamInit(accId) {
   if (!GG_RAM_DIR || !fs.existsSync(GG_RAM_SYNC)) return;
+  try { fs.mkdirSync(path.join(path.dirname(GG_RAM_DIR), 'chromium-cache-kdr'), { recursive: true }); } catch (e) { /* best effort */ }
   if (accId && fs.existsSync(path.join(GG_RAM_DIR, accId, '.ready'))) return;
   try { execFileSync('python3', [GG_RAM_SYNC, 'init', GG_DIR, GG_RAM_DIR].concat(accId ? [accId] : []), { stdio: 'ignore', timeout: 120000 }); } catch (e) { log('google ram init', e.message); }
 }
