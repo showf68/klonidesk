@@ -317,7 +317,8 @@ function updateTop(info) {
     const ggFam = m => /orchestrator/i.test(m) ? 'orch' : /neon/i.test(m) ? 'neon' : /carbon/i.test(m) ? 'carbon' : /hydrogen/i.test(m) ? 'hydrogen' : /opus/i.test(m) ? 'opus' : /sonnet/i.test(m) ? 'sonnet' : m;
     const cf = ggFam(cm);
     seg.innerHTML = ggShown(isGCl ? 'cl' : 'gem').map(([cls, lbl, mid, tip, sub2]) => '<button class="codex ' + cls + (ggFam(mid) === cf ? ' on' : '') + '" data-id="' + esc(mid) + '" data-sub="' + esc(sub2 || '') + '" title="' + esc(tip) + '">' + esc(lbl) + '</button>').join('');
-    seg.querySelectorAll('button').forEach(b => b.onclick = async () => {
+    seg.querySelectorAll('button').forEach(b => b.onclick = async e => {
+      if ((e.ctrlKey || e.metaKey) && cur && typeof engHandoff === 'function') { e.stopPropagation(); return engHandoff('gg:' + b.dataset.id, undefined, { closeOld: true }); }
       if (b.classList.contains('on')) return;
       seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
       const so = sessions.find(x => x.id === cur); if (so) so.model = b.dataset.id;
@@ -333,7 +334,12 @@ function updateTop(info) {
     const pick = FAM.map(([f, sub]) => { const m = (meta.codexModels || []).filter(x => new RegExp('-' + f + '$', 'i').test(x.slug)).sort((a, b) => ver(b) - ver(a))[0]; return m && { f, sub, m }; }).filter(Boolean);
     const curFam = (FAM.find(([f]) => new RegExp('-' + f + '$', 'i').test(curM)) || [''])[0];
     seg.innerHTML = pick.map(({ f, sub, m }) => '<button class="codex cx-' + f + (f === curFam ? ' on' : '') + '" data-id="' + esc(m.slug) + '" data-sub="' + sub + '" title="' + esc(m.name) + '">' + esc(f[0].toUpperCase() + f.slice(1)) + ' ' + esc((m.slug.match(/(\d+(?:\.\d+)?)/) || ['', ''])[1]) + '</button>').join('');
-    seg.querySelectorAll('button').forEach(b => b.onclick = async () => {
+    seg.querySelectorAll('button').forEach(b => b.onclick = async e => {
+      if ((e.ctrlKey || e.metaKey) && cur && typeof engHandoff === 'function') {
+        e.stopPropagation();
+        const fam = (FAM.find(([f]) => new RegExp('-' + f + '$', 'i').test(b.dataset.id)) || [''])[0];
+        if (fam) return engHandoff('cx:' + fam, undefined, { closeOld: true });
+      }
       if (b.classList.contains('on')) return;
       seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
       const so = sessions.find(x => x.id === cur); if (so) so.model = b.dataset.id;
@@ -345,7 +351,12 @@ function updateTop(info) {
     const curModel = (s.model || (initInfo && initInfo.model) || '').toLowerCase();
     const order = { fable: 0, opus: 1, sonnet: 2, haiku: 3 }; // du plus fort a gauche au plus leger a droite
     seg.innerHTML = (meta.models || []).slice().sort((a, b) => (order[a.key] ?? 9) - (order[b.key] ?? 9)).map(m => '<button class="' + m.key + (curModel.includes(m.key) ? ' on' : '') + '" data-id="' + esc(m.id) + '" data-sub="' + ({ fable: 'le plus fort', opus: 'puissant', sonnet: 'équilibré', haiku: 'rapide' }[m.key] || '') + '" title="' + esc(m.name) + '">' + esc(m.name.split(' ')[0]) + '</button>').join('');
-    seg.querySelectorAll('button').forEach(b => b.onclick = async () => {
+    seg.querySelectorAll('button').forEach(b => b.onclick = async e => {
+      if ((e.ctrlKey || e.metaKey) && cur && typeof engHandoff === 'function') {
+        e.stopPropagation();
+        const key = ['fable', 'opus', 'sonnet', 'haiku'].find(k => b.classList.contains(k));
+        if (key && launchItems.some(i => i.key === key)) return engHandoff(key, undefined, { closeOld: true });
+      }
       if (b.classList.contains('on')) return;
       seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
       document.body.dataset.model = famOf(b.dataset.id) || '';

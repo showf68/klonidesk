@@ -256,7 +256,7 @@ function handoffText(s, fromName) {
     + '\nDerniers echanges :\n' + (hist || '(aucun)') + '\n\nContinue ce travail la ou il s’est arrete. Commence par me dire en deux lignes ce que tu as compris et ce que tu vas faire.';
 }
 function handoff(s, to) {
-  const from = s.engine === 'codex' ? 'Codex' : 'Claude';
+  const from = s.agy ? 'Google' : s.engine === 'codex' ? 'Codex' : 'Claude';
   const text = handoffText(s, from);
   let ns;
   if (to === 'codex') ns = createSession({ cwd: s.cwd, engine: 'codex', title: s.title + ' (Codex)', autoTitle: false });

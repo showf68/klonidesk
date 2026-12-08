@@ -52,14 +52,16 @@ async function pushSend(msg) {
 }
 // Quand prevenir : la session t'attend (accord / question), ou elle a fini un tour de plus de 2 min (ou dit « tu peux fermer »)
 function pushOnWaiting(s, what) {
-  const m = { title: s.title.slice(0, 60), body: what || ((s.engine === 'codex' ? 'Codex' : 'Claude') + ' attend ton accord'), id: s.id, tag: 'kloni-' + s.id };
+  const who = s.agy ? 'Google' : s.engine === 'codex' ? 'Codex' : 'Claude';
+  const m = { title: s.title.slice(0, 60), body: what || (who + ' attend ton accord'), id: s.id, tag: 'kloni-' + s.id };
   if (pushSubs.length) pushSend(m);
   fcmSend(Object.assign({ kind: 'wait', ask: askOf(s) }, m));
 }
 function pushOnDone(s, startedAt, canClose, askGo) {
   const long = startedAt && Date.now() - startedAt > 120000;
   if (!canClose && !askGo && !long) return;
-  const m = { title: s.title.slice(0, 60), body: askGo ? 'Attend ton GO' + (askGo.toLowerCase() !== 'go' ? ' (« ' + askGo + ' »)' : '') : canClose ? 'Fini : tu peux fermer' : (s.engine === 'codex' ? 'Codex' : 'Claude') + ' a fini', id: s.id, tag: 'kloni-' + s.id };
+  const who = s.agy ? 'Google' : s.engine === 'codex' ? 'Codex' : 'Claude';
+  const m = { title: s.title.slice(0, 60), body: askGo ? 'Attend ton GO' + (askGo.toLowerCase() !== 'go' ? ' (« ' + askGo + ' »)' : '') : canClose ? 'Fini : tu peux fermer' : who + ' a fini', id: s.id, tag: 'kloni-' + s.id };
   if (pushSubs.length) pushSend(m);
   fcmSend(Object.assign({ kind: 'done' }, m));
 }

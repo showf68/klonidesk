@@ -45,7 +45,7 @@ function launchHtml(big) {
     return h;
   }
   const fable = (meta.models || []).find(m => m.key === 'fable');
-  const tip = ' \u2014 deposez un bouton d\u2019action ici pour le lancer avec ce modèle';
+  const tip = ' \u2014 Ctrl+clic : reprendre la session en cours ici (et la fermer) ; glisser une action pour la lancer';
   // Tous les modeles lancables, a plat : { key, cls, label, attrs, title, group, desc } (sert aux pastilles ET au panneau « ... »)
   const items = [];
   const add = (key, cls, label, attrs, title, group, desc) => items.push({ key, cls, label, attrs: attrs + ' data-key="' + esc(key) + '"', title, group, desc });
@@ -57,12 +57,12 @@ function launchHtml(big) {
     // 19/11 : la version la PLUS HAUTE de la famille (gpt-6.2-sol > gpt-6.1-sol > gpt-6-sol), pas l'ordre de la liste
     const ver = x => Number((x.slug.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1]);
     const m = (meta.codexModels || []).filter(x => new RegExp('-' + fam + '$', 'i').test(x.slug)).sort((a, b) => ver(b) - ver(a))[0];
-    if (m) add('cx:' + fam, 'codex cx-' + fam, fam[0].toUpperCase() + fam.slice(1), 'data-engine="codex" data-model="' + esc(m.slug) + '"', 'Nouvelle session Codex ' + m.name + ', tout autorise, compte Codex actif', 'Codex', m.name);
+    if (m) add('cx:' + fam, 'codex cx-' + fam, fam[0].toUpperCase() + fam.slice(1), 'data-engine="codex" data-model="' + esc(m.slug) + '"', 'Nouvelle session Codex ' + m.name + ' \u2014 Ctrl+clic : reprendre la session en cours ici (et la fermer)', 'Codex', m.name);
   }
   // 19/11 : Astra / Sol / Terra TOUJOURS affiches (meme compte Codex gratuit), sous Fable / Opus / Sonnet
   // 30/11 : modeles de l'abonnement Google (agy, 44-comptes-google.js) : Gemini 4 et le Claude de Google (quota separe, jauges du panneau Comptes)
   if (meta.google) for (const [cls, lbl, mid, tp] of ggShown())
-    add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + ', compte Google actif', /neon|carbon|hydrogen|orchestrator/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, ''));
+    add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + ' \u2014 Ctrl+clic : reprendre la session en cours ici (et la fermer)', /neon|carbon|hydrogen|orchestrator/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, ''));
   launchItems = items;
   if (big) { // accueil : tout, par familles (comme avant)
     const grp = g => items.filter(i => i.group === g).map(i => launchBtn(i.cls + ' t' + tierOf(i), i.label, i.attrs, i.title)).join('');
@@ -136,7 +136,11 @@ function openLaunchPanel(anchor) {
   setTimeout(() => { document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', esc2, true); }, 0);
   pan.querySelector('.lpx').onclick = close;
   pan.querySelector('.lpdir').onclick = () => { close(); cwdOpen(anchor); };
-  pan.querySelectorAll('.lpr').forEach(b => b.onclick = () => { const it = launchItems.find(i => i.key === b.dataset.key); close(); if (!it) return; const tmp = document.createElement('div'); tmp.innerHTML = '<b ' + it.attrs + '></b>'; launchFrom(tmp.firstChild.dataset); });
+  pan.querySelectorAll('.lpr').forEach(b => b.onclick = e => {
+    const it = launchItems.find(i => i.key === b.dataset.key); close(); if (!it) return;
+    if ((e.ctrlKey || e.metaKey) && cur && typeof engHandoff === 'function') return engHandoff(it.key, undefined, { closeOld: true });
+    const tmp = document.createElement('div'); tmp.innerHTML = '<b ' + it.attrs + '></b>'; launchFrom(tmp.firstChild.dataset);
+  });
 }
 function actionsHtml() {
   return (meta.actions || []).map((a, i) => '<button class="abtn ' + (a.model === 'opus' ? 'opus' : 'sonnet') + '" draggable="true" data-a="' + i + '" title="' + esc((a.title || a.prompt) + ' \u2014 clic : ' + (a.model === 'opus' ? 'Opus' : 'Sonnet') + ' ; glisser sur Opus / Sonnet pour choisir') + '">' + esc(a.label) + '</button>').join('');
@@ -155,7 +159,10 @@ function presetFor(model) { return (meta.presets || []).find(p => presetCls(p) =
 function bindLaunch(root) {
   root.querySelectorAll('.lmore').forEach(b => { b.onclick = () => openLaunchPanel(b); });
   root.querySelectorAll('.lbtn').forEach(b => {
-    b.onclick = () => launchFrom(b.dataset);
+    b.onclick = e => {
+      if ((e.ctrlKey || e.metaKey) && cur && b.dataset.key && typeof engHandoff === 'function') return engHandoff(b.dataset.key, undefined, { closeOld: true });
+      return launchFrom(b.dataset);
+    };
     b.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('text/kloni-action')) { e.preventDefault(); b.classList.add('drop'); } });
     b.addEventListener('dragleave', () => b.classList.remove('drop'));
     b.addEventListener('drop', e => {
