@@ -130,7 +130,7 @@ function findChrome() {
   ];
   return c.find(p => fs.existsSync(p)) || null;
 }
-const CLAUDE = findClaude();
+let CLAUDE = findClaude();
 
 function openWindow(url) {
   // macOS et Linux de bureau (version publique, installation locale) : fenetre « application » de Chrome / Chromium s'il existe,

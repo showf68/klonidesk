@@ -13,10 +13,17 @@ const GG_SRC = path.join(HOME, '.gemini', 'antigravity-cli');
 const GG_TOK = path.join('.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 function findAgy() {
   if (CONFIG.agy) return CONFIG.agy;
-  for (const p of [path.join(HOME, '.local', 'bin', 'agy'), '/usr/local/bin/agy', '/usr/bin/agy', path.join(HOME, 'AppData', 'Local', 'agy', 'bin', 'agy.exe')]) if (fs.existsSync(p)) return p;
+  const localApp = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
+  const cands = [path.join(HOME, '.local', 'bin', 'agy'), '/usr/local/bin/agy', '/usr/bin/agy', path.join(localApp, 'agy', 'bin', 'agy.exe'), path.join(HOME, 'AppData', 'Local', 'agy', 'bin', 'agy.exe')];
+  for (const p of cands) if (fs.existsSync(p)) return p;
+  try {
+    const lines = execFileSync(IS_WIN ? 'where' : 'which', ['agy'], { encoding: 'utf8', timeout: 3000 }).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const hit = IS_WIN ? lines.find(l => /\.exe$/i.test(l)) : lines[0];
+    if (hit && fs.existsSync(hit)) return hit;
+  } catch (e) { /* absent du PATH */ }
   return null;
 }
-const AGY = findAgy();
+let AGY = findAgy();
 let GG = { list: [], active: '' };
 try { const a = JSON.parse(fs.readFileSync(GG_FILE, 'utf8')); if (a && Array.isArray(a.list)) GG = Object.assign({ active: '' }, a); } catch (e) { /* 1er lancement */ }
 const GG_RATES = path.join(DATA_DIR, 'google-rates.json');

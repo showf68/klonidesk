@@ -94,18 +94,27 @@ setInterval(() => { if (!document.hidden) loadAcc(); }, 60000); setTimeout(loadA
 // Le lien s'ouvre TOUT SEUL dans un nouvel onglet ; le code colle est valide tout seul (plus de bouton « Valider »).
 function accChooser() {
   const f = $('#accform'); f.classList.add('on'); const d0 = accData || { list: [] };
-  const hasRl = d0.list.some(a => a.kind === 'routerlab'), hasG = d0.google && d0.google.available;
+  const hasRl = d0.list.some(a => a.kind === 'routerlab'), hasG = d0.google && d0.google.available, hasCx = !d0.codex || d0.codex.available !== false;
   // 05/12 : un bloc par FOURNISSEUR (couleur, ce qu'il apporte, geste de connexion), les options avancees rangees dans SON bloc
   const prov = (cls, logo, name, what, main, alts) => '<section class="prov ' + cls + '"><header><i class="pv">' + logo + '</i><div><b>' + name + '</b><small>' + what + '</small></div></header>'
     + '<div class="po">' + main + (alts ? '<span class="pa">' + alts + '</span>' : '') + '</div></section>';
   f.innerHTML = '<div class="provs">'
     + prov('p-claude', 'A', 'Anthropic \u00b7 Claude', 'Fable, Opus, Sonnet \u2014 abonnement claude.ai', '<button id="acc-c" class="main">Se connecter avec claude.ai</button>',
       '<button id="acc-t" title="Avance : jeton claude setup-token">Coller un jeton</button>' + (hasRl ? '' : '<button id="acc-r" title="Claude Code par RouterLab, payé à l’usage, Haiku seulement">Secours RouterLab</button>'))
-    + prov('p-codex', 'O', 'OpenAI \u00b7 Codex', 'Astra, Sol, Terra \u2014 compte ChatGPT', '<button id="acc-x" class="main">Se connecter avec ChatGPT</button>', '')
-    + (hasG ? prov('p-google', 'G', 'Google \u00b7 Gemini', 'Neon, Hydrogen, et Claude Opus / Sonnet 5.5 \u2014 AI Pro ou Ultra', '<button id="acc-g" class="main">Se connecter avec Google</button>', '') : '')
+    + (hasCx
+      ? prov('p-codex', 'O', 'OpenAI \u00b7 Codex', 'Astra, Sol, Terra \u2014 compte ChatGPT', '<button id="acc-x" class="main">Se connecter avec ChatGPT</button>', '')
+      : prov('p-codex', 'O', 'OpenAI \u00b7 Codex', 'Codex CLI manquant sur cette machine', '<button id="acc-x-inst" class="main">Installer Codex</button>', ''))
+    + (hasG
+      ? prov('p-google', 'G', 'Google \u00b7 Gemini', 'Neon, Hydrogen, et Claude Opus / Sonnet 5.5 \u2014 AI Pro ou Ultra', '<button id="acc-g" class="main">Se connecter avec Google</button>', '')
+      : prov('p-google', 'G', 'Google \u00b7 Gemini', 'Antigravity (agy) manquant sur cette machine', '<button id="acc-g-inst" class="main">Installer Antigravity</button>', ''))
     + '</div><div class="row"><button id="acccancel">Annuler</button></div>';
   $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
-  $('#acc-c').onclick = () => accForm('login'); $('#acc-x').onclick = () => cxForm(); { const gb = $('#acc-g'); if (gb) gb.onclick = () => ggForm(); } $('#acc-t').onclick = () => accForm('token');
+  $('#acc-c').onclick = () => accForm('login');
+  { const xb = $('#acc-x'); if (xb) xb.onclick = () => cxForm(); }
+  { const xi = $('#acc-x-inst'); if (xi) xi.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('codex'); }; }
+  { const gb = $('#acc-g'); if (gb) gb.onclick = () => ggForm(); }
+  { const gi = $('#acc-g-inst'); if (gi) gi.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('agy'); }; }
+  $('#acc-t').onclick = () => accForm('token');
   const rb = $('#acc-r'); if (rb) rb.onclick = async () => { const r = await api('/api/account', { op: 'add-routerlab' }); if (r.error) return toast(r.error); toast('Secours RouterLab ajouté (Haiku, payé à l’usage) : « Utiliser ce compte » quand tous les quotas sont pleins'); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); };
 }
 // ouvre l'onglet tout de suite (pendant le clic : sinon le navigateur bloque la fenetre), l'adresse arrive apres

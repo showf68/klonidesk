@@ -225,7 +225,7 @@ if (!EMBED) {
   const machRow = row('machrow', 'Ce PC', 'machsel'), srvRow = row('srvrow', 'Serveur', 'srvsel');
   const sec = (title, nodes, cls) => { const g = el('div', 'mgrp' + (cls ? ' ' + cls : '')); if (title) g.appendChild(el('div', 'mgh', title)); for (const n of nodes) if (n) g.appendChild(typeof n === 'string' ? document.getElementById(n) || document.createTextNode('') : n); return g; };
   menu.replaceChildren(
-    sec('Page', ['pgreload', 'srvreload']),
+    sec('Page', ['pgreload', 'srvreload', 'updbtn']),
     sec('Session', ['splitbtn', 'chgbtn', 'sharebtn', 'rcbtn', 'mcpid', 'mcptxt']), // sharebtn : 56-partage-lecture.js (29/11)
     sec('Vue', ['kanbtn']),
     sec('Machine', [machRow, srvRow, 'adbphonebtn', 'adbpick', 'phscrbtn', 'dbgbtn', 'santebtn']), // 29/11 : telephone relie (44), ecran du telephone (57), sante (55) ; ⛔ toute entree non listee ici DISPARAIT du menu

@@ -19,7 +19,7 @@ function findCodex() {
   for (const p of ['/usr/local/bin/codex', '/usr/bin/codex', path.join(HOME, '.local', 'bin', 'codex')]) if (fs.existsSync(p)) return [p];
   return null;
 }
-const CODEX = findCodex();
+let CODEX = findCodex();
 let CX = { active: 'codex', list: [{ alias: 'codex', id: 'main' }] };
 try { const a = JSON.parse(fs.readFileSync(CX_FILE, 'utf8')); if (a && Array.isArray(a.list) && a.list.length) CX = a; } catch (e) { /* 1er lancement */ }
 function cxSave() { try { fs.writeFileSync(CX_FILE, JSON.stringify(CX, null, 1), { mode: 0o600 }); } catch (e) { log('codex comptes', e.message); } }
