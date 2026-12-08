@@ -7,6 +7,7 @@ const UPD_AGY_MANIFEST_BASE = 'https://antigravity-cli-auto-updater-974169037036
 const UPD_TTL = 5 * 60000;
 let updCache = null, updCacheAt = 0, updInflight = null;
 const updBusy = new Set();
+const updJobs = new Map();
 
 function updVer(out) { const m = String(out || '').match(/(\d+\.\d+\.\d+)/); return m ? m[1] : ''; }
 function updCmp(a, b) {
@@ -74,7 +75,7 @@ function updRefreshBins() {
 // ---- 1. Etat et mise a jour de KloniDesk (git ff-only sur le depot courant) ----
 async function updKloniStatus(doFetch) {
   const repo = __dirname;
-  const git = a => updExec('git', ['-C', repo].concat(a), { timeout: 30000 });
+  const git = a => updExec('git', ['-C', repo].concat(a), { timeout: 30000, env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0' }) });
   const frozen = /[\\/]SOFTWARES[\\/]KloniDesk$/i.test(repo);
   const inGit = await git(['rev-parse', '--is-inside-work-tree']);
   if (!inGit.ok || inGit.out.trim() !== 'true') {
@@ -111,7 +112,7 @@ async function updKloniRun() {
   updBusy.add('klonidesk');
   try {
     const repo = __dirname;
-    const git = a => updExec('git', ['-C', repo].concat(a), { timeout: 60000 });
+    const git = a => updExec('git', ['-C', repo].concat(a), { timeout: 60000, env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0' }) });
     const frozen = /[\\/]SOFTWARES[\\/]KloniDesk$/i.test(repo);
     if (frozen) return { ok: false, error: 'Ce KloniDesk tourne depuis l’ancien dossier gelé (SOFTWARES/KloniDesk). Il faut lancer celui de KLONIDESK.' };
     const br = (await git(['rev-parse', '--abbrev-ref', 'HEAD'])).out.trim();
@@ -343,13 +344,22 @@ async function updToolRun(id, action) {
     if (id === 'codex') {
       const before = await updDetectCodex(true);
       log('maj outils', (before.installed ? 'mise a jour' : 'installation') + ' Codex CLI');
-      const r = await updNpmCmd(['install', '-g', '@openai/codex@latest'], 8 * 60000);
+      const localPrefix = path.join(HOME, '.local');
+      const preferLocal = !IS_WIN && before.path && before.path.startsWith(localPrefix + path.sep);
+      let r = preferLocal
+        ? await updNpmCmd(['install', '-g', '--prefix', localPrefix, '@openai/codex@latest'], 8 * 60000)
+        : await updNpmCmd(['install', '-g', '@openai/codex@latest'], 8 * 60000);
+      if (!r.ok && !IS_WIN && !preferLocal && /EACCES|EPERM|permission denied/i.test(r.err + '\n' + r.out + '\n' + r.msg)) {
+        log('maj outils', 'Codex CLI : /usr/local non inscriptible, repli --prefix ' + localPrefix);
+        try { fs.mkdirSync(path.join(localPrefix, 'bin'), { recursive: true }); } catch (e) { /* deja */ }
+        r = await updNpmCmd(['install', '-g', '--prefix', localPrefix, '@openai/codex@latest'], 8 * 60000);
+      }
       updRefreshBins();
       const after = await updDetectCodex(true);
       updCacheAt = 0;
       if (!r.ok) {
         const err = (r.err || r.out || r.msg).trim();
-        const perm = /EACCES|permission denied/i.test(err) ? ' (droits administrateur requis pour npm -g sur cette machine)' : '';
+        const perm = /EACCES|EPERM|permission denied/i.test(err) ? ' (droits administrateur requis pour npm -g sur cette machine)' : '';
         return { ok: false, error: 'Codex CLI : échec npm' + perm + ' — ' + err.slice(-200) };
       }
       if (!after.installed) return { ok: false, error: 'npm terminé mais binaire codex introuvable.' };
@@ -399,23 +409,61 @@ async function updToolRun(id, action) {
 }
 
 async function updAll() {
-  const st = await updView(true);
-  const results = [];
-  let restart = false, pageOnly = false;
-  for (const t of st.tools) {
-    if (t.installed && t.outdated && t.canUpdate) {
-      const r = await updToolRun(t.id, 'update');
-      results.push(Object.assign({ target: t.id, name: t.name }, r));
+  if (updBusy.has('all')) return { ok: false, error: 'Mise à jour globale déjà en cours.' };
+  updBusy.add('all');
+  try {
+    const st = await updView(true);
+    const results = [];
+    let restart = false, pageOnly = false;
+    for (const t of st.tools) {
+      if (t.installed && t.outdated && t.canUpdate) {
+        const r = await updToolRun(t.id, 'update');
+        results.push(Object.assign({ target: t.id, name: t.name }, r));
+      }
     }
+    if (st.klonidesk.canUpdate && (st.klonidesk.behind > 0 || st.klonidesk.serverPending)) {
+      const r = await updKloniRun();
+      results.push(Object.assign({ target: 'klonidesk', name: 'KloniDesk' }, r));
+      if (r.ok && r.restart) restart = true;
+      if (r.ok && r.pageOnly) pageOnly = true;
+    }
+    updCacheAt = 0;
+    const ok = results.every(r => r.ok);
+    const msg = !results.length ? 'Tout est déjà à jour.' : results.map(r => r.name + ' : ' + (r.message || r.error)).join(' · ');
+    return { ok, results, restart, pageOnly, message: msg };
+  } finally {
+    updBusy.delete('all');
   }
-  if (st.klonidesk.canUpdate && (st.klonidesk.behind > 0 || st.klonidesk.serverPending)) {
-    const r = await updKloniRun();
-    results.push(Object.assign({ target: 'klonidesk', name: 'KloniDesk' }, r));
-    if (r.ok && r.restart) restart = true;
-    if (r.ok && r.pageOnly) pageOnly = true;
+}
+
+// ---- 4. Execution asynchrone par tache (evite les delais WS 15 s / wsReq 30 s / Cloudflare 100 s sur npm install) ----
+function updStartJob(target, action) {
+  if (!['klonidesk', 'claude', 'codex', 'agy', 'all'].includes(target)) return { ok: false, status: 400, error: 'cible inconnue' };
+  if (updBusy.has('all') || updBusy.has(target) || (target === 'all' && updBusy.size > 0)) {
+    return { ok: false, status: 200, error: 'Une mise à jour est déjà en cours.' };
   }
-  updCacheAt = 0;
-  const ok = results.every(r => r.ok);
-  const msg = !results.length ? 'Tout est déjà à jour.' : results.map(r => r.name + ' : ' + (r.message || r.error)).join(' · ');
-  return { ok, results, restart, pageOnly, message: msg };
+  const act = action === 'install' ? 'install' : 'update';
+  const id = crypto.randomBytes(8).toString('hex');
+  const job = { id, target, action: act, status: 'running', startedAt: Date.now(), doneAt: 0, result: null };
+  updJobs.set(id, job);
+  if (updJobs.size > 20) { const first = updJobs.keys().next().value; if (first && first !== id) updJobs.delete(first); }
+  (async () => {
+    try {
+      job.result = target === 'klonidesk' ? await updKloniRun()
+        : target === 'all' ? await updAll()
+        : await updToolRun(target, act);
+    } catch (e) {
+      job.result = { ok: false, error: e.message };
+    } finally {
+      job.status = 'done';
+      job.doneAt = Date.now();
+    }
+  })();
+  return { ok: true, started: true, jobId: id };
+}
+
+function updJobView(id) {
+  const j = updJobs.get(String(id || ''));
+  if (!j) return { ok: false, error: 'tache inconnue' };
+  return { ok: true, id: j.id, target: j.target, action: j.action, status: j.status, startedAt: j.startedAt, doneAt: j.doneAt, result: j.result };
 }

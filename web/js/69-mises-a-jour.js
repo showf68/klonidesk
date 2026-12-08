@@ -173,8 +173,9 @@ async function updRefresh(fresh) {
   if (m0 && m0.classList.contains('on')) updRenderModal();
   try {
     updData = await api('/api/updates' + (fresh ? '?fresh=1' : ''));
+    if (updMsgs.all && updMsgs.all.refreshErr) delete updMsgs.all;
   } catch (e) {
-    if (!updData) updMsgs.all = { ok: false, text: 'Impossible de vérifier les mises à jour.' };
+    if ((!updData || fresh) && (!updMsgs.all || updMsgs.all.refreshErr)) updMsgs.all = { ok: false, refreshErr: true, text: 'Vérification impossible : ' + (e && e.message ? e.message : 'erreur réseau') };
   } finally {
     updChecking = false;
   }
@@ -183,13 +184,31 @@ async function updRefresh(fresh) {
   if (m && m.classList.contains('on')) updRenderModal();
 }
 
+async function updPollJob(jobId) {
+  const deadline = Date.now() + 12 * 60000;
+  let errs = 0;
+  while (Date.now() < deadline) {
+    await new Promise(x => setTimeout(x, 1500));
+    try {
+      const j = await api('/api/updates?job=' + encodeURIComponent(jobId));
+      errs = 0;
+      if (!j || j.ok === false) return { ok: false, error: (j && j.error) || 'Suivi de la mise à jour interrompu.' };
+      if (j.status === 'done') return j.result || { ok: false, error: 'Résultat manquant.' };
+    } catch (e) {
+      if (++errs >= 6) throw e;
+    }
+  }
+  return { ok: false, error: 'Délai dépassé (12 min).' };
+}
+
 async function updRunAction(target, action) {
   if (updRunning.has(target)) return;
   updRunning.add(target);
   delete updMsgs[target];
   updRenderModal();
   try {
-    const r = await api('/api/updates', { target, action });
+    const start = await api('/api/updates', { target, action, async: true });
+    const r = start && start.started && start.jobId ? await updPollJob(start.jobId) : start;
     updMsgs[target] = { ok: !!(r && r.ok), text: (r && (r.message || r.error)) || 'Terminé.', justInstalled: action === 'install' };
     if (r && r.ok) {
       if (typeof toast === 'function') toast(r.message || 'Mise à jour effectuée');

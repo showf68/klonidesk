@@ -44,6 +44,7 @@ function kHubOpen() {
     kHub.seen = Date.now();
     let o; try { o = JSON.parse(m.data); } catch (e) { return; }
     if (o.ev === 'res' && o.r) { const f = kReq.wait.get(o.r); if (f) { kReq.wait.delete(o.r); f(o); } return; } // reponse d'api() par le WebSocket (29/11)
+    if (o.ev === 'reauth') { kHubReset('jeton Access expire sur le WebSocket'); if (typeof cfProbe === 'function') cfProbe(); return; } // 08/12 : rouvrir le WS avec le cookie frais (ou montrer #cfbar)
     if (o.ev === 'hb') { kHub.hbOk = true; const t0 = Number(o.data); if (t0 > 0) kHub.rtt = Date.now() - t0; return; } // aller-retour (gardien de sante, 29/11) // le serveur sait repondre : le battement de coeur fait foi (22/11)
     const s = kHub.subs.get(o.n); if (!s) return;
     if (o.ev === 'msg') { if (s.readyState !== 1) { s.readyState = 1; if (s.onopen) s.onopen(); } if (s.onmessage) s.onmessage({ data: o.data }); }
@@ -52,8 +53,9 @@ function kHubOpen() {
   };
   ws.onclose = () => {
     if (kHub.ws !== ws) return;
-    kHub.up = false; kHub.ws = null;
+    kHub.up = false; kHub.ws = null; kHub.fails++;
     for (const s of kHub.subs.values()) s.readyState = 0;
+    if (IS_CLOUD && kHub.fails >= 2 && typeof cfSoon === 'function') cfSoon();
     if (!kHub.everUp) { kHub.broken = true; kHubFallback(); return; } // jamais ouvert (ancien serveur, WebSocket bloque) : retour immediat aux EventSource
     setTimeout(kHubOpen, kHub.wait); kHub.wait = Math.min(8000, kHub.wait * 2);
   };
@@ -121,8 +123,12 @@ async function api(p, body) {
   const w = apiWs(p, body);
   if (w) {
     // ⛔ un POST parti par le WebSocket n'est JAMAIS rejoue par fetch (il a pu agir : message envoye en double) ; un GET, si.
+    // Exception sure : reauth = refuse par accessJwt AVANT la route (aucun effet), on retente une fois par HTTP (cookie frais).
     let o = null; try { o = await w; } catch (e) { if (body && e.message !== 'ws ferme') throw new Error('serveur sans reponse (la demande a peut-etre abouti)'); }
-    if (o) { try { return JSON.parse(o.body); } catch (e) { if (body) throw new Error('réponse illisible (' + o.code + ')'); } }
+    if (o) {
+      if (o.reauth) { kHubReset('reauth ws'); if (typeof cfProbe === 'function') cfProbe(); return apiHttp(p, body); }
+      try { return JSON.parse(o.body); } catch (e) { if (body) throw new Error('réponse illisible (' + o.code + ')'); }
+    }
   }
   return apiHttp(p, body);
 }

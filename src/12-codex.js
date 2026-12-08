@@ -16,7 +16,8 @@ function findCodex() {
     const js = path.join(process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming'), 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
     if (fs.existsSync(js)) return [process.execPath, js]; // codex.cmd ne se lance pas sans shell
   }
-  for (const p of ['/usr/local/bin/codex', '/usr/bin/codex', path.join(HOME, '.local', 'bin', 'codex')]) if (fs.existsSync(p)) return [p];
+  // ~/.local/bin en premier : permet une mise a jour npm utilisateur (--prefix ~/.local) sans droits root sur /usr/local
+  for (const p of [path.join(HOME, '.local', 'bin', 'codex'), '/usr/local/bin/codex', '/usr/bin/codex']) if (fs.existsSync(p)) return [p];
   return null;
 }
 let CODEX = findCodex();

@@ -170,7 +170,11 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/findpath') return json(res, 200, { paths: findDir(String(u.searchParams.get('name') || '')) });
     if (u.pathname === '/api/settings' && req.method === 'GET') return json(res, 200, settingsView());
     if (u.pathname === '/api/claude-update' && req.method === 'GET') return json(res, 200, CCU); // 47-maj-claude-code.js
-    if (u.pathname === '/api/updates' && req.method === 'GET') return json(res, 200, await updView(u.searchParams.get('fresh') === '1')); // 48-mises-a-jour.js
+    if (u.pathname === '/api/updates' && req.method === 'GET') { // 48-mises-a-jour.js
+      const jid = u.searchParams.get('job');
+      if (jid) return json(res, 200, updJobView(jid));
+      return json(res, 200, await updView(u.searchParams.get('fresh') === '1'));
+    }
     if (u.pathname === '/api/order' && req.method === 'GET') return json(res, 200, orderView()); // ordre des sessions partage (31-ordre-sessions.js)
     if (u.pathname === '/api/pin/pending') return json(res, 200, pinPage(u, {})); // fenetre de saisie de la page (30-saisie-secrete.js)
     if (u.pathname === '/api/cmdok/pending') return json(res, 200, cmdPage(u, {})); // carte « Commande a autoriser » (39-commande-autorisee.js)
@@ -431,6 +435,10 @@ const server = http.createServer(async (req, res) => {
       if (u.pathname === '/api/claude-update') return json(res, 200, await claudeAutoUpdate(b.force === true)); // verifier / mettre a jour maintenant (47)
       if (u.pathname === '/api/updates') { // 48-mises-a-jour.js : mettre a jour KloniDesk ou installer/mettre a jour claude / codex / agy
         const t = String(b.target || ''), a = String(b.action || 'update');
+        if (b.async === true) {
+          const j = updStartJob(t, a);
+          return json(res, j.status || 200, j.status ? { ok: false, error: j.error } : j);
+        }
         if (t === 'klonidesk') return json(res, 200, await updKloniRun());
         if (t === 'all') return json(res, 200, await updAll());
         if (['claude', 'codex', 'agy'].includes(t)) return json(res, 200, await updToolRun(t, a === 'install' ? 'install' : 'update'));

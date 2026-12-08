@@ -10,6 +10,7 @@
 const WS_PATHS = new Set(['/api/list', '/api/events', '/api/livefeed', '/api/pend']);
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const zlib = require('zlib');
+const { PassThrough } = require('stream');
 // 29/11 : version de page de chaque onglet connecte (battement de coeur) -> /api/sante dit combien d'onglets tournent sur un ancien code
 const wsPages = new Map();
 function wsPagesView() { const now = Date.now(), cur = typeof pageVer === 'function' ? pageVer() : ''; const out = []; for (const [sk, p] of wsPages) { if (sk.destroyed || now - p.at > 60000) { wsPages.delete(sk); continue; } out.push({ ver: p.ver, current: p.ver === cur, ua: p.ua }); } return out; }
@@ -26,21 +27,24 @@ async function wsAuth(req) {
   const okHost = host === '127.0.0.1:' + PORT || host === 'localhost:' + PORT || (PUBLIC_HOST && host === PUBLIC_HOST);
   const origin = req.headers.origin;
   const okOrigin = origin === 'http://127.0.0.1:' + PORT || origin === 'http://localhost:' + PORT || (PUBLIC_HOST && origin === 'https://' + PUBLIC_HOST);
-  if (!okHost || !okOrigin) return false; // un navigateur envoie TOUJOURS Origin sur un WebSocket : absent = refuse
+  if (!okHost || !okOrigin) return { ok: false, exp: 0 }; // un navigateur envoie TOUJOURS Origin sur un WebSocket : absent = refuse
+  let exp = 0;
   if (PUBLIC_HOST && host === PUBLIC_HOST) {
     const jwt = await accessJwt(req);
-    if (!accessEmailOf(jwt) && !appServiceOk(jwt)) return false;
+    if (!accessEmailOf(jwt) && !appServiceOk(jwt)) return { ok: false, exp: 0 };
+    if (jwt && jwt.exp) exp = Number(jwt.exp) * 1000;
   }
   const tok = new URL(req.url, 'http://127.0.0.1').searchParams.get('t') || '';
-  return tokEq(tok, TOKEN);
+  return { ok: tokEq(tok, TOKEN), exp };
 }
 
 server.on('upgrade', async (req, socket) => {
   const u = new URL(req.url, 'http://127.0.0.1');
   if (u.pathname === '/api/adb-tunnel') return; // tunnel ADB du telephone : 28-adb-relais.js
   if (u.pathname !== '/api/ws' || String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !req.headers['sec-websocket-key']) { socket.destroy(); return; }
-  let ok = false; try { ok = await wsAuth(req); } catch (e) { ok = false; }
-  if (!ok) { try { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); } catch (e) { /* parti */ } return; }
+  let auth = { ok: false, exp: 0 }; try { auth = await wsAuth(req); } catch (e) { auth = { ok: false, exp: 0 }; }
+  if (!auth.ok) { try { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); } catch (e) { /* parti */ } return; }
+  const wsExp = auth.exp || 0;
   const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + WS_GUID).digest('base64');
   // 29/11 : compression (permessage-deflate, sans contexte garde) : l'historique d'une longue session (~500 Ko de JSON) passait
   // en clair par un filtre HTTPS ; le JSON se compresse 4 a 8 fois. Negociee seulement si le navigateur la propose.
@@ -61,7 +65,17 @@ server.on('upgrade', async (req, socket) => {
   const handler = server.listeners('request')[0];
   const unsub = n => { const r = subs.get(n); if (!r) return; subs.delete(n); r.emit('close'); };
   const shut = () => { if (!open) return; open = false; wsCount--; for (const n of [...subs.keys()]) unsub(n); try { socket.destroy(); } catch (e) { /* deja */ } };
+  // 08/12 : les en-tetes d'ouverture (JWT Cloudflare Access) sont figes sur le WebSocket ; une fois expires,
+  // chaque sub/wsReq recevait 403 en boucle (6682ms/0 + « reponse illisible (403) ») meme si le cookie du navigateur
+  // etait deja renouvele. On previent la page (ev: 'reauth') et on ferme le WS pour qu'elle en rouvre un neuf.
+  const wsExpired = () => !!(wsExp && Date.now() >= wsExp);
+  let reauthSent = false;
+  const wsReauth = reqId => {
+    if (reqId) send({ r: reqId, ev: 'res', code: 403, reauth: true, body: '' });
+    if (!reauthSent) { reauthSent = true; send({ n: 0, ev: 'reauth' }); setTimeout(shut, 40); }
+  };
   function sub(n, p) {
+    if (wsExpired()) { wsReauth(0); return; }
     let pu; try { pu = new URL(p, 'http://127.0.0.1'); } catch (e) { return send({ n, ev: 'end', code: 400 }); }
     if (!WS_PATHS.has(pu.pathname)) return send({ n, ev: 'end', code: 404 });
     unsub(n);
@@ -91,6 +105,7 @@ server.on('upgrade', async (req, socket) => {
       end(chunk) {
         if (ended) return; if (chunk) this.write(chunk);
         ended = true; this.writableEnded = true;
+        if (this.statusCode === 403 && PUBLIC_HOST && req.headers.host === PUBLIC_HOST) { wsReauth(0); return; }
         send({ n, ev: 'end', code: this.statusCode });
         if (subs.get(n) === freq) { subs.delete(n); freq.emit('close'); }
       },
@@ -103,7 +118,7 @@ server.on('upgrade', async (req, socket) => {
     else if (m && m.op === 'unsub' && Number.isInteger(m.n)) unsub(m.n);
     // 22/11 : battement de coeur de la page (detecte en ~20 s un WebSocket « zombie » : Cloudflare garde le cote navigateur ouvert
     // quand le serveur redemarre, la page ne recevait plus rien jusqu'a F5)
-    else if (m && m.op === 'hb') { send({ n: 0, ev: 'hb', data: String(m.t || '') }); if (m.rtt && typeof healthRtt === 'function') healthRtt(m.rtt); wsPages.set(socket, { at: Date.now(), ver: typeof m.v === 'string' ? m.v : ('rtt' in m ? 'v29-11' : 'ancienne'), ua: String(req.headers['user-agent'] || '').slice(0, 60) }); } // rtt : aller-retour mesure par la page (gardien de sante)
+    else if (m && m.op === 'hb') { if (wsExpired()) { wsReauth(0); return; } send({ n: 0, ev: 'hb', data: String(m.t || '') }); if (m.rtt && typeof healthRtt === 'function') healthRtt(m.rtt); wsPages.set(socket, { at: Date.now(), ver: typeof m.v === 'string' ? m.v : ('rtt' in m ? 'v29-11' : 'ancienne'), ua: String(req.headers['user-agent'] || '').slice(0, 60) }); } // rtt : aller-retour mesure par la page (gardien de sante)
     else if (m && m.op === 'req' && Number.isInteger(m.r) && typeof m.path === 'string') wsReq(m);
     else if (m && m.op === 'perf') { try { const sw = (Array.isArray(m.sw) ? m.sw : []).slice(0, 30).map(x => String(x.id).slice(0, 6) + ':' + (Number(x.ms) | 0) + 'ms' + (x.snap ? '(memo)' : '') + '/' + (Number(x.nodes) | 0)).join(' '); const nw = (Array.isArray(m.nw) ? m.nw : []).slice(0, 20).map(x => (Number(x.ms) | 0) + 'ms/' + String(x.via || '').replace(/[^a-z>]/g, '').slice(0, 8)).join(' '); // 06/12 : ouvertures de session (clic -> reponse)
         log('perf', String(req.headers['cf-connecting-ip'] || '?'), 'ouvertures', nw || '-', 'changements', sw || '-', 'blocages', (Number(m.lt) | 0) + ' (pire ' + (Number(m.ltMax) | 0) + ' ms, total ' + (Number(m.ltMs) | 0) + ' ms)', 'sessions', Number(m.sess) | 0, m.vis ? 'visible' : 'cachee'); } catch (e) { /* mesure illisible */ } } // 58-mesure-reelle.js
@@ -113,15 +128,22 @@ server.on('upgrade', async (req, socket) => {
   // la VRAIE route HTTP est rejouee avec une fausse requete (memes controles d'hote, d'origine, de jeton Access ; le jeton
   // KloniDesk a deja ete verifie a l'ouverture de ce WebSocket). Reponse : { r, ev: 'res', code, body }. Flux (SSE) exclus.
   function wsReq(m) {
+    if (wsExpired()) { wsReauth(m.r); return; }
     let pu; try { pu = new URL(m.path, 'http://127.0.0.1'); } catch (e) { return send({ r: m.r, ev: 'res', code: 400, body: '' }); }
     if (!pu.pathname.startsWith('/api/') || WS_PATHS.has(pu.pathname) || pu.pathname === '/api/ws') return send({ r: m.r, ev: 'res', code: 404, body: '' });
     const method = m.method === 'POST' ? 'POST' : 'GET', body = typeof m.body === 'string' ? m.body : '';
-    const freq = new EventEmitter();
-    freq.url = pu.pathname + pu.search; freq.method = method; freq.socket = req.socket; freq.setEncoding = () => {}; freq.destroy = () => {};
+    const freq = new PassThrough();
+    freq.url = pu.pathname + pu.search; freq.method = method; freq.socket = req.socket;
     freq.headers = Object.assign({}, req.headers, { 'x-kloni-token': TOKEN, 'content-type': 'application/json' });
     delete freq.headers.upgrade; delete freq.headers['sec-websocket-key'];
+    freq.end(body || undefined); // flux mis en tampon jusqu'a readBody() meme si accessJwt() attend les certificats
     let code = 200, chunks = [], done = false;
-    const fin = () => { if (done) return; done = true; send({ r: m.r, ev: 'res', code, body: Buffer.concat(chunks).toString('utf8') }); };
+    const fin = () => {
+      if (done) return; done = true;
+      const out = Buffer.concat(chunks).toString('utf8');
+      if (code === 403 && out === 'Connexion Cloudflare Access requise') { wsReauth(m.r); return; }
+      send({ r: m.r, ev: 'res', code, body: out });
+    };
     const res = {
       statusCode: 200, headersSent: false, writableEnded: false,
       writeHead(c) { code = this.statusCode = c; this.headersSent = true; return this; },
@@ -130,7 +152,6 @@ server.on('upgrade', async (req, socket) => {
       end(c) { if (c) this.write(c); this.writableEnded = true; if (this.statusCode !== code) code = this.statusCode; fin(); },
     };
     Promise.resolve(handler(freq, res)).catch(e => { log('ws req', e.message); code = 500; fin(); });
-    setImmediate(() => { if (body) freq.emit('data', body); freq.emit('end'); });
     setTimeout(() => { if (!done) { code = 504; fin(); } }, 30000);
   }
   socket.on('data', d => {

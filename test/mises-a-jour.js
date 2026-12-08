@@ -57,10 +57,30 @@ async function run() {
     const cx = (d1.tools || []).find(t => t.id === 'codex');
     check('chaque outil a installed (bool) et canInstall/canUpdate', [cl, ag, cx].every(t => typeof t.installed === 'boolean' && typeof t.canInstall === 'boolean'), d1.tools);
 
-    // 2. Temoin d'echec : cible inconnue -> 400
+    // 2. Temoin d'echec : cible inconnue -> 400 (sync et async) + job inconnu
     const rBad = await fetch('http://127.0.0.1:' + PORT + '/api/updates', { method: 'POST', headers: hdrs, body: JSON.stringify({ target: 'inconnu_temoin' }) });
     const dBad = await rBad.json();
     check('TEMOIN ECHEC : cible inconnue refusee (400)', rBad.status === 400 && dBad.ok === false, { status: rBad.status, dBad });
+    const rBadAsync = await fetch('http://127.0.0.1:' + PORT + '/api/updates', { method: 'POST', headers: hdrs, body: JSON.stringify({ target: 'inconnu_temoin', async: true }) });
+    const dBadAsync = await rBadAsync.json();
+    check('TEMOIN ECHEC async : cible inconnue refusee (400)', rBadAsync.status === 400 && dBadAsync.ok === false, { status: rBadAsync.status, dBadAsync });
+    const rBadJob = await fetch('http://127.0.0.1:' + PORT + '/api/updates?job=inexistant', { headers: hdrs });
+    const dBadJob = await rBadJob.json();
+    check('TEMOIN ECHEC job : tache inconnue refusee', rBadJob.status === 200 && dBadJob.ok === false, dBadJob);
+
+    // 2b. Vrai WebSocket wsReq POST (prouve PassThrough sans course sur le corps)
+    const wsRes = await new Promise((resolve, reject) => {
+      const w = new WebSocket('ws://127.0.0.1:' + PORT + '/api/ws?t=' + token, { headers: { Origin: 'http://127.0.0.1:' + PORT } });
+      const tm = setTimeout(() => { try { w.close(); } catch (e) { /* fin */ } reject(new Error('timeout wsReq')); }, 8000);
+      w.onopen = () => w.send(JSON.stringify({ op: 'req', r: 7, method: 'POST', path: '/api/updates', body: JSON.stringify({ target: 'inconnu_temoin', async: true }) }));
+      w.onmessage = ev => {
+        const m = JSON.parse(String(ev.data));
+        if (m.ev === 'res' && m.r === 7) { clearTimeout(tm); w.close(); resolve(m); }
+      };
+      w.onerror = e => { clearTimeout(tm); reject(e); };
+    });
+    let wsBody = null; try { wsBody = JSON.parse(wsRes.body); } catch (e) { /* brut */ }
+    check('WS wsReq POST /api/updates (PassThrough) -> 400 JSON', wsRes.code === 400 && wsBody && wsBody.ok === false, wsRes);
 
     // 3. UI reelle dans Chromium
     prof = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-upd-chr-'));
@@ -91,6 +111,19 @@ async function run() {
     for (let i = 0; i < 40; i++) { if (await ev('document.querySelectorAll("#updmodal .uitem").length === 4')) break; await sleep(250); }
     const modalInfo = await ev('({ on: document.getElementById("updmodal").classList.contains("on"), items: document.querySelectorAll("#updmodal .uitem").length, titles: [...document.querySelectorAll("#updmodal .uname b")].map(x => x.textContent) })');
     check('modale ouverte avec 4 cartes (KloniDesk + 3 CLI)', modalInfo && modalInfo.on && modalInfo.items === 4, modalInfo);
+    // 4. Temoin reauth WS vs vrai 403 inconnu sur POST
+    const reauthTest = await ev(`(async () => {
+      const orig = apiWs;
+      let err403 = '', okReauth = null;
+      apiWs = () => Promise.resolve({ code: 403, body: 'refuse' });
+      try { await api('/api/updates', { target: 'inconnu_temoin' }); } catch (e) { err403 = e.message; }
+      apiWs = () => Promise.resolve({ code: 403, reauth: true, body: '' });
+      okReauth = await api('/api/updates', { target: 'inconnu_temoin', async: true });
+      apiWs = orig;
+      return { err403, okReauth };
+    })()`);
+    check('TEMOIN 403 sans reauth -> refuse sans rejouer le POST', reauthTest && /403/.test(reauthTest.err403), reauthTest);
+    check('reauth WS -> repli HTTP transparent (JSON recu, pas 403 illisible)', reauthTest && reauthTest.okReauth && reauthTest.okReauth.ok === false && reauthTest.okReauth.error === 'cible inconnue', reauthTest);
     check('0 erreur console/JS dans Chromium', errs.length === 0, errs);
   } finally {
     try { ws && ws.close(); } catch (e) { /* ferme */ }
