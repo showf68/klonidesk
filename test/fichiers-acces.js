@@ -89,6 +89,12 @@ async function run() {
     const rHomeOk = await getF(fHomeOk);
     check('GET sur dossier non-cache dans HOME -> 200', rHomeOk.status === 200, rHomeOk.status);
 
+    const rTildeOk = await getF('~/' + path.basename(HOME_TMP) + '/L-huile.pdf');
+    check('GET avec chemin tilde ~/... -> 200', rTildeOk.status === 200, rTildeOk.status);
+
+    const rTildeDot = await getF('~/.bashrc');
+    check('TEMOIN REFUS : tilde ~/.bashrc -> 404', rTildeDot.status === 404, rTildeDot.status);
+
     const rDir = await fetch(base + '/api/dir?p=' + encodeURIComponent(brainScratch), { headers: hdrs });
     const dDir = await rDir.json();
     check('/api/dir sur brain/scratch -> 200 + liste billet_test.pdf', rDir.status === 200 && Array.isArray(dDir.list) && dDir.list.some(x => x.n === 'billet_test.pdf'), dDir);
@@ -102,6 +108,15 @@ async function run() {
     check('TEMOIN REFUS : DATA_DIR/server.json -> 404', (await getF(path.join(DATA, 'server.json'))).status === 404);
     if (fs.existsSync(fSymlink)) check('TEMOIN REFUS : symlink dans brain -> oauth-token -> 404', (await getF(fSymlink)).status === 404);
     if (process.platform !== 'win32') check('TEMOIN REFUS : /etc/passwd -> 404', (await getF('/etc/passwd')).status === 404);
+
+    // fpParse : plages #L10-L20 et file:///C:/...
+    const fpSrc = fs.readFileSync(path.join(ROOT, 'web', 'js', '59-explorateur-fichiers-droite.js'), 'utf8');
+    const fnSrc = fpSrc.match(/function fpParse\(raw\)[\s\S]*?\n\}/)[0];
+    const fpParse = new Function(fnSrc + '; return fpParse;')();
+    const pRange = fpParse('file:///home/klonidesk/dev/ICALL/CLAUDE.md#L10-L20');
+    check('fpParse #L10-L20 -> chemin propre + ligne 10', pRange.p === '/home/klonidesk/dev/ICALL/CLAUDE.md' && pRange.line === 10, pRange);
+    const pWin = fpParse('file:///C:/dev/ICALL/notes.md#L5');
+    check('fpParse file:///C:/... -> C:/... sans slash initial', pWin.p === 'C:/dev/ICALL/notes.md' && pWin.line === 5, pWin);
   } finally {
     try { srv.kill(); } catch (e) { /* arrete */ }
     try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) { /* tmp */ }

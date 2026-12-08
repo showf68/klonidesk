@@ -8,6 +8,7 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-ctrl-'));
+fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ relay: false }));
 fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ lockBypass: false }));
 const PORT = 45000 + Math.floor(Math.random() * 900);
 const CDP = 9400 + Math.floor(Math.random() * 400);
@@ -201,15 +202,22 @@ async function browser(errors) {
 
     await sleep(400);
 
-    // 6) GARDE : Clic milieu (mousedown button=1) sur #launch .lbtn NE DOIT PAS couper ni fermer la session en cours (reserve a 39-raccourcis-souris.js)
+    // 6) GARDE : Clic milieu (mousedown + auxclick button=1) sur #launch .lbtn NE DOIT PAS fermer la session en cours (ouvre nouvelle session + presse-papiers via 39-raccourcis-souris.js)
+    await sleep(1400);
     const r6 = await br.ev(`(async () => {
       const prevId = cur;
+      const origClip = navigator.clipboard && navigator.clipboard.readText;
+      try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => 'texte presse-papiers test' } }); } catch (e) {}
       const btn = document.querySelector('#launch .lbtn');
       btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 }));
-      await new Promise(r => setTimeout(r, 500));
+      btn.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+      for (let i = 0; i < 30; i++) {
+        await new Promise(r => setTimeout(r, 150));
+        if (cur && cur !== prevId) break;
+      }
       return { prevId, cur, oldStillThere: sessions.some(s => s.id === prevId) };
     })()`);
-    check(r6.cur === r6.prevId && r6.oldStillThere, '6) GARDE clic milieu en haut a gauche ne coupe ni ne ferme la session en cours');
+    check(r6.cur && r6.cur !== r6.prevId && r6.oldStillThere, '6) clic milieu en haut a gauche ouvre une nouvelle session SANS fermer la precedente');
 
     // 7) Mode edition de la barre d'acces rapide : bouton Modifier, croix × pour retirer, clic/depot pour ajouter, pas de remplacement auto par les 3 derniers
     const r7 = await br.ev(`(async () => {

@@ -54,10 +54,11 @@ const fp = { stack: [], i: -1, src: false };
 const fpActive = () => document.body.classList.contains('fp-on');
 const fpExt = p => (p.split('.').pop() || '').toLowerCase();
 const fpSize = n => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' Mo' : n >= 1024 ? Math.round(n / 1024) + ' Ko' : n + ' o';
-function fpParse(raw) { // « file:///a/b.md:12 », « /a/b.md#L12 », %20...
+function fpParse(raw) { // « file:///a/b.md:12 », « /a/b.md#L12-L20 », « file:///C:/... », %20...
   let s = String(raw || '').replace(/^file:\/\//, '');
   try { s = decodeURIComponent(s); } catch (e) { /* tel quel */ }
-  let line = 0; const m = s.match(/(?::|#L)(\d+)(?::\d+)?$/); if (m) { line = +m[1]; s = s.slice(0, m.index); }
+  s = s.replace(/^\/([A-Za-z]:[\\/])/, '$1');
+  let line = 0; const m = s.match(/(?::|#L)(\d+)(?:[-:]L?\d+)?$/i); if (m) { line = +m[1]; s = s.slice(0, m.index); }
   return { p: s, line };
 }
 function openFilePane(raw, kind) {
@@ -121,6 +122,14 @@ async function fpRender() {
     bd.innerHTML = '<div class="fpimg"><' + k + ' controls autoplay src="' + fileUrl(p) + '"></' + k + '></div>';
     const mdEl = bd.querySelector(k);
     if (mdEl) mdEl.onerror = () => { $('#fpdl').style.display = 'none'; bd.innerHTML = '<div class="fpmsg err">Média introuvable ou inaccessible.</div>'; };
+  }
+  else if (/^(zip|apk|docx|xlsx|pptx|tar|gz|tgz|7z|rar|exe|msi|dmg|deb|woff2?|ttf|otf)$/.test(ext)) {
+    try {
+      const hr = await fetch(fileUrl(p), { method: 'HEAD' }); if (!still()) return;
+      if (!hr.ok) throw new Error(hr.status === 404 ? 'Fichier introuvable (effacé, déplacé ou hors dossiers autorisés)' : 'Erreur ' + hr.status);
+      const sz = Number(hr.headers.get('content-length') || 0);
+      bd.innerHTML = '<div class="fpmsg">Fichier binaire' + (sz ? ' (' + fpSize(sz) + ')' : '') + ' : utiliser ⬇ pour le télécharger.</div>';
+    } catch (e) { $('#fpdl').style.display = 'none'; bd.innerHTML = '<div class="fpmsg err">' + esc(e.message) + '</div>'; }
   }
   else {
     try {

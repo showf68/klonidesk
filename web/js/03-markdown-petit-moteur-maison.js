@@ -6,7 +6,7 @@ const RE_MDLINK = new RegExp('\\[([^\\]\\n\\u0000\\u0001]{1,300})\\]\\((https?:/
 // (**https://...**), a des guillemets « » ou suivi d'un point n'etait pas reconnu (seulement apres un espace ou une parenthese).
 // Le lien commence apres tout caractere qui n'est pas lettre/chiffre/'/'/':'/'@'/'.'/'-' ; la ponctuation finale reste dehors.
 // lien de FICHIER : [texte](file:///chemin) ou [texte](/home/...) -> pastille qui s'ouvre dans le panneau de droite (30/11)
-const RE_FILELINK = /\[([^\]\n\u0001]{1,300})\]\((file:\/\/[^)\s]{1,2000}|\/(?:home|tmp|var|srv|mnt|opt)\/[^)\s]{1,2000})\)/g;
+const RE_FILELINK = /\[([^\]\n\u0001]{1,300})\]\((file:\/\/[^)\s]{1,2000}|(?:~|\/(?:home|tmp|var|srv|mnt|opt))\/[^)\s]{1,2000})\)/g;
 // dans un fichier ouvert du panneau de droite, [texte](autre.md) = lien relatif a son dossier (mdRelBase, 59-explorateur-fichiers-droite.js)
 let mdRelBase = '';
 // document (fichier .md ouvert dans le panneau) : un retour a la ligne dans un paragraphe est une simple espace, le gras ou l'italique peut s'etendre sur 2 lignes (le chat garde un <br> par ligne)

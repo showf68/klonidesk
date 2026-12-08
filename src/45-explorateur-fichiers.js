@@ -50,6 +50,8 @@ function fsUnderSafeHome(target, bases) {
 function fsAllowed(p) {
   if (!p) return null;
   let raw = String(p);
+  if (raw.startsWith('~/') || raw === '~') raw = path.join(HOME, raw.slice(2));
+  if (IS_WIN && /^\/[a-z]:[\\/]/i.test(raw)) raw = raw.slice(1); // file:///C:/... -> C:/...
   if (IS_WIN && /^\/[a-z]\//i.test(raw)) raw = raw[1] + ':' + raw.slice(2);
   if (!path.isAbsolute(raw)) return null;
   const full = path.resolve(raw), real = fsRealOf(full);

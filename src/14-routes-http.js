@@ -303,6 +303,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/dir') return fsDirRoute(u, res); // explorateur du panneau de droite (45-explorateur-fichiers.js)
     if (u.pathname === '/api/file') {
       let p = String(u.searchParams.get('p') || '');
+      if (IS_WIN && /^\/[a-z]:[\\/]/i.test(p)) p = p.slice(1);
       if (IS_WIN && /^\/[a-z]\//i.test(p)) p = p[1] + ':' + p.slice(2);
       let full = fsAllowed(p); // source unique de verite (45-explorateur-fichiers.js)
       const sent = path.isAbsolute(p) && sentCopy(path.resolve(p)); // envoye par SendUserFile : sa copie, meme si l'original est efface
