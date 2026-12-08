@@ -52,10 +52,13 @@ const pageApi = async (p, body) => {
   return { status: r.status, body: await r.json().catch(() => null) };
 };
 
-const extApi = async (p, key, body) => {
+const EXT_ORIGIN = 'chrome-extension://dfllllblmaaialjfpidgemjfajjmihdo';
+const extApi = async (p, key, body, origin) => {
+  const hdrs = Object.assign({ 'Content-Type': 'application/json', Origin: origin === undefined ? EXT_ORIGIN : origin }, key ? { 'X-Kloni-Ext': key } : {});
+  if (!hdrs.Origin) delete hdrs.Origin;
   const r = await fetch('http://127.0.0.1:' + PORT + p, {
     method: 'POST',
-    headers: Object.assign({ 'Content-Type': 'application/json' }, key ? { 'X-Kloni-Ext': key } : {}),
+    headers: hdrs,
     body: JSON.stringify(body || {}),
   });
   return { status: r.status, body: await r.json().catch(() => null) };
@@ -189,7 +192,9 @@ async function cdpClient(wsUrl) {
     check(pair.status === 200 && pair.body && /^[0-9a-f]{64}$/.test(pair.body.key), 'liaison extension (pair)');
     EXT_KEY = pair.body.key;
 
-    // Temoins d'echec 401
+    // Temoins d'echec 401/403 (dont vraie origine chrome-extension vs origine tierce)
+    const evilOrigin = await extApi('/api/ext/models', EXT_KEY, {}, 'https://evil.example');
+    check(evilOrigin.status === 403, 'temoin echec : /api/ext/models origine tierce -> 403');
     const noKey = await extApi('/api/ext/models', '', {});
     check(noKey.status === 401 || noKey.status === 403, 'temoin echec : /api/ext/models sans cle -> ' + noKey.status);
     const badKey = await extApi('/api/ext/models', '0'.repeat(64), {});

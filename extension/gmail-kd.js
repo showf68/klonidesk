@@ -47,13 +47,16 @@
   }
 
   function isDark() {
-    if (document.documentElement.classList.contains('vmrr-th-dark')) return true;
+    // Mesure reelle sur la barre du fil (un theme photo sombre de Gmail peut garder une barre claire aux icones foncees)
     try {
-      const bg = getComputedStyle(document.body).backgroundColor || '';
-      const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-      if (m) return (Number(m[1]) * 0.299 + Number(m[2]) * 0.587 + Number(m[3]) * 0.114) < 120;
-    } catch (e) { /* clair par defaut */ }
-    return false;
+      const ref = (hostEl && hostEl.nextElementSibling) || (hostEl && hostEl.parentElement) || document.querySelector('.G-atb .G-tF');
+      if (ref) {
+        const col = getComputedStyle(ref).color || '';
+        const mc = col.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        if (mc) return (Number(mc[1]) * 0.299 + Number(mc[2]) * 0.587 + Number(mc[3]) * 0.114) > 155;
+      }
+    } catch (e) { /* repli classe */ }
+    return document.documentElement.classList.contains('vmrr-th-dark');
   }
 
   function escHtml(s) {
