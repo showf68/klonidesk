@@ -488,6 +488,7 @@ function agyOnAcp(s, o) {
     if (w) { s.acpWait.delete(o.id); if (o.error) w.reject(new Error(o.error.message || JSON.stringify(o.error))); else w.resolve(o.result); return; }
     // Reponse d'un tour lance AVANT une relance du serveur (rebranche par le relais) : on conclut le tour proprement
     if (s.acpBusy && ((o.result && o.result.stopReason) || o.error)) {
+      agyClearCancelTimer(s);
       agyFlushStream(s);
       s.acpBusy = false; s.cxLive = null;
       if (!s.cxEnded) {
@@ -500,6 +501,8 @@ function agyOnAcp(s, o) {
           const a2 = ggGet(s.cxAccount); if (a2) ggUsage(a2, true).then(() => broadcastList()).catch(() => {});
         }
       }
+      s.cxAborted = false;
+      agyDrainQueue(s);
       broadcastList();
     }
     return;
@@ -598,6 +601,7 @@ function agyWireProc(s, p) {
   });
   const onDone = code => {
     if (ended) return; ended = true;
+    agyClearCancelTimer(s);
     if (buf.trim()) { try { agyOnAcp(s, JSON.parse(buf)); } catch (e) { /* tronque */ } buf = ''; }
     if (s.acpProc === p) { s.acpProc = null; s.acpReady = false; }
     if (s.proc === p) s.proc = null;
@@ -609,8 +613,10 @@ function agyWireProc(s, p) {
     if (s.acpBusy && !s.cxEnded) {
       s.acpBusy = false; s.cxEnded = true;
       agyFlushStream(s);
-      cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : err.message, s.cxAborted);
+      const aborted = !!s.cxAborted;
+      cxFinish(s, !aborted, aborted ? 'Interrompu.' : err.message, aborted);
       s.cxAborted = false;
+      if (aborted) agyDrainQueue(s);
     } else if (s.status === 'idle') {
       s.status = 'stopped';
     }
@@ -670,12 +676,26 @@ async function agyEnsureAcp(s, acc) {
   try { await s.acpStarting; } finally { s.acpStarting = null; }
 }
 
+function agyClearCancelTimer(s) {
+  if (s.acpCancelTimer) { clearTimeout(s.acpCancelTimer); s.acpCancelTimer = null; }
+}
+function agyDrainQueue(s) {
+  if (!s.acpBusy && s.status !== 'working' && s.done && s.queue && s.queue.length && sessions.get(s.id) === s) {
+    const m = s.queue.shift();
+    setTimeout(() => { if (sessions.get(s.id) === s) send(s, m.text, m.images); }, 250);
+  }
+}
 function agyInterrupt(s) {
   s.cxAborted = true;
+  agyClearCancelTimer(s);
   if (s.acpProc && s.codexThread) {
+    const p = s.acpProc, turn = s.cxTurn;
     agyWrite(s, { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: s.codexThread } });
-    const p = s.acpProc;
-    setTimeout(() => { if (s.acpBusy && s.acpProc === p) killTree(p); }, 5000);
+    // Ne tuer le processus que si le MEME tour (cxTurn) est encore bloque 5 s apres session/cancel (jamais un nouveau tour lance entre-temps)
+    s.acpCancelTimer = setTimeout(() => {
+      s.acpCancelTimer = null;
+      if (s.acpBusy && s.acpProc === p && s.cxTurn === turn) killTree(p);
+    }, 5000);
   } else if (s.proc) killTree(s.proc);
 }
 
@@ -704,6 +724,7 @@ async function agySend(s, text, images) {
     }
     prompt.push({ type: 'text', text: text || 'Regarde les images jointes.' });
     const r = await agyReq(s, 'session/prompt', { sessionId: s.codexThread, prompt });
+    agyClearCancelTimer(s);
     agyFlushStream(s);
     s.acpBusy = false; s.cxLive = null;
     if (!s.cxEnded) {
@@ -714,6 +735,7 @@ async function agySend(s, text, images) {
       const a2 = ggGet(s.cxAccount); if (a2) ggUsage(a2, true).then(() => broadcastList()).catch(() => {});
     }
   } catch (e) {
+    agyClearCancelTimer(s);
     agyFlushStream(s);
     s.acpBusy = false; s.cxLive = null;
     if (!s.cxEnded) {
@@ -721,11 +743,9 @@ async function agySend(s, text, images) {
       cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : String(e.message || e || 'erreur Google'), s.cxAborted);
     }
   } finally {
+    agyClearCancelTimer(s);
     s.cxAborted = false;
-    if (!s.acpBusy && s.status !== 'working' && s.done && s.queue && s.queue.length && sessions.get(s.id) === s) {
-      const m = s.queue.shift();
-      setTimeout(() => { if (sessions.get(s.id) === s) send(s, m.text, m.images); }, 300);
-    }
+    agyDrainQueue(s);
     broadcastList();
   }
 }
