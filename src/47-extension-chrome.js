@@ -122,15 +122,169 @@ function extDispatch(browserId, tool, input, s, ms) {
     extRespond(l);
   });
 }
+// ---------- Bouton Gmail -> KloniDesk (08/12/2026) : modeles et lancement de session depuis un mail ----------
+const EXT_GG_MODELS = [
+  ['gg:neon', 'Neon', 'gemini-4-neon-high', 'Google', 1, 'Gemini 4 Neon'],
+  ['gg:carbon', 'Carbon', 'gemini-4-carbon-high', 'Google', 1, 'Gemini 4 Carbon'],
+  ['gg:orch', 'Orchestrator', 'gemini-pro-orchestrator-neon', 'Google', 2, 'Orchestrator'],
+  ['gg:hydrogen', 'Hydrogen', 'gemini-4-hydrogen-medium', 'Google', 3, 'Gemini 4 Hydrogen'],
+  ['gg:opus', 'Opus G', 'claude-opus-5-5-medium', 'ClaudeG', 2, 'Claude Opus 5.5 (Google)'],
+  ['gg:sonnet', 'Sonnet G', 'claude-sonnet-5-5-medium', 'ClaudeG', 3, 'Claude Sonnet 5.5 (Google)'],
+  ['gg:opus46', 'Opus 4.6 G', 'claude-opus-4-6-thinking', 'ClaudeG', 2, 'Claude Opus 4.6 (Google)'],
+  ['gg:sonnet46', 'Sonnet 4.6 G', 'claude-sonnet-4-6', 'ClaudeG', 3, 'Claude Sonnet 4.6 (Google)'],
+];
+function extVerNum(s) { const m = /(\d+(?:\.\d+)?)/.exec(String(s || '')); return m ? m[1] : ''; }
+function extModelsView() {
+  const models = [];
+  const ps = wtPresets();
+  const pOpus = ps.find(p => /opus/i.test((p.model || '') + p.name)) || ps[0];
+  const pSon = ps.find(p => /sonnet/i.test((p.model || '') + p.name)) || ps[1] || ps[0];
+  const wms = wtModels();
+  const fable = wms.find(m => m.key === 'fable');
+  const activeAcc = ACC.list.find(a => a.alias === ACC.active);
+  const rlActive = !!(activeAcc && activeAcc.kind === 'routerlab');
+  if (rlActive && pOpus && Array.isArray(RL_MODELS)) {
+    for (const m of RL_MODELS) models.push({ key: 'rl:' + m.name.toLowerCase(), label: m.name, group: 'Claude', engine: 'claude', preset: pOpus.id, model: m.id, tier: 2, ver: '', desc: 'RouterLab · ' + (m.price || '') });
+  } else {
+    if (fable && pOpus) models.push({ key: 'fable', label: 'Fable', group: 'Claude', engine: 'claude', preset: pOpus.id, model: fable.id, tier: 1, ver: extVerNum(fable.name), desc: fable.name || 'Fable' });
+    if (pOpus) models.push({ key: 'opus', label: 'Opus', group: 'Claude', engine: 'claude', preset: pOpus.id, model: pOpus.model || 'opus', tier: 2, ver: extVerNum(pOpus.name), desc: pOpus.name || 'Opus' });
+    if (pSon) models.push({ key: 'sonnet', label: 'Sonnet', group: 'Claude', engine: 'claude', preset: pSon.id, model: pSon.model || 'sonnet', tier: 3, ver: extVerNum(pSon.name), desc: pSon.name || 'Sonnet' });
+  }
+  if (CODEX) {
+    const cxs = cxModels() || [];
+    const tierCx = { astra: 1, sol: 2, terra: 3 };
+    const verOf = x => Number((String(x.slug || '').match(/(\d+(?:\.\d+)?)/) || [0, 0])[1]);
+    for (const fam of ['astra', 'sol', 'terra']) {
+      const m = cxs.filter(x => new RegExp('-' + fam + '$', 'i').test(x.slug)).sort((a, b) => verOf(b) - verOf(a))[0];
+      if (m) models.push({ key: 'cx:' + fam, label: fam[0].toUpperCase() + fam.slice(1), group: 'Codex', engine: 'codex', model: m.slug, tier: tierCx[fam], ver: extVerNum(m.name || m.slug), desc: m.name || m.slug });
+    }
+  }
+  const gg = typeof ggView === 'function' ? ggView() : { available: false, list: [], models: null };
+  if (typeof ggReady === 'function' && ggReady()) {
+    const ms = gg.models;
+    const picked = new Set();
+    for (const [key, label, mid, group, tier, desc] of EXT_GG_MODELS) {
+      let useId = '';
+      if (!ms) { if (!/-4-6/.test(mid)) useId = mid; }
+      else if (ms.includes(mid)) useId = mid;
+      else if (mid === 'gemini-pro-orchestrator-neon' && ms.includes('gemini-pro-orchestrator')) useId = 'gemini-pro-orchestrator';
+      else {
+        const base = mid.replace(/-(low|medium|high|xhigh)$/, '');
+        const alt = ms.find(x => x === base || x.startsWith(base + '-'));
+        if (alt) useId = alt;
+      }
+      if (!useId) continue;
+      const famKey = /opus/.test(key) ? 'gg:opus' : /sonnet/.test(key) ? 'gg:sonnet' : key;
+      if (picked.has(famKey)) continue;
+      picked.add(famKey);
+      models.push({ key: famKey, label, group, engine: 'agy', model: useId, tier, ver: extVerNum(desc + ' ' + useId), desc });
+    }
+  }
+  const mx = (...ws) => { const vs = ws.filter(w => w && typeof w.pct === 'number').map(w => w.pct); return vs.length ? Math.max(...vs) : null; };
+  const winCl = x => x ? { pct: x.resetsAt && x.resetsAt * 1000 < Date.now() ? 0 : Math.round(x.utilization * 100) } : null;
+  const accounts = {
+    Claude: ACC.list.filter(a => !a.pending && !ASK_FIRST.has(a.alias)).map(a => {
+      const r = rateOf(a.alias), uw = r && r.unifiedWindows;
+      return { alias: a.alias, active: a.alias === ACC.active, pct: uw ? mx(winCl(uw.five_hour), winCl(uw.seven_day)) : null, kind: a.kind };
+    }),
+    Codex: (typeof CX !== 'undefined' && CX && Array.isArray(CX.list) ? CX.list : []).filter(a => !a.pending).map(a => {
+      const r = typeof cxRates !== 'undefined' ? (cxRates.get(a.alias) || {}) : {};
+      const h5 = typeof cxFresh === 'function' ? cxFresh(r.h5) : r.h5;
+      const d7 = typeof cxFresh === 'function' ? cxFresh(r.d7) : r.d7;
+      return { alias: a.alias, active: a.alias === CX.active, pct: mx(h5, d7) };
+    }),
+    Google: (gg.list || []).filter(a => !a.pending).map(a => ({ alias: a.alias, active: !!a.on, pctGem: mx(a.gem && a.gem.h5, a.gem && a.gem.d7), pctCl: mx(a.cl && a.cl.h5, a.cl && a.cl.d7) })),
+  };
+  return {
+    server: SERVER_NAME,
+    mailAccount: typeof MAIL_ACCOUNT === 'string' ? MAIL_ACCOUNT : '',
+    mailsReady: typeof MAIL_API === 'string' && !!MAIL_API,
+    defaultModel: 'opus',
+    models,
+    accounts,
+  };
+}
+async function extMailLaunch(body, browser) {
+  const b = body && typeof body === 'object' ? body : {};
+  const threadId = String(b.threadId || '').trim();
+  const accountEmail = String(b.accountEmail || '').trim();
+  const note = String(b.note || '').trim().slice(0, 4000);
+  const rawText = String(b.text || '').trim().slice(0, 120000);
+  let promptText = '', subj = String(b.subject || '').trim(), source = 'page', msgCount = Number(b.messages) || 0;
+  const canApi = typeof MAIL_API === 'string' && !!MAIL_API && typeof MAIL_ID_RE !== 'undefined' && MAIL_ID_RE.test(threadId) && (!accountEmail || !MAIL_ACCOUNT || accountEmail.toLowerCase() === MAIL_ACCOUNT.toLowerCase());
+  if (canApi) {
+    try {
+      const t = await mailThread(threadId, true);
+      if (t && Array.isArray(t.messages) && t.messages.length) {
+        promptText = mailCopyText(t);
+        subj = t.subject || subj || 'sans objet';
+        source = 'api';
+        msgCount = t.messages.length;
+      }
+    } catch (e) {
+      log('ext mail-launch api fallback', threadId, e.message);
+    }
+  }
+  if (!promptText) {
+    if (!rawText) throw new Error('Impossible de lire ce fil (ni par API Gmail, ni depuis la page).');
+    promptText = rawText;
+    if (!subj) subj = promptText.split('\n')[0].trim().slice(0, 80) || 'sans objet';
+    source = 'page';
+  }
+  if (note) promptText += '\n\n---\n\nMa consigne pour ce mail : ' + note;
+  const view = extModelsView();
+  const reqKey = String(b.modelKey || '').trim();
+  const picked = view.models.find(m => m.key === reqKey) || (b.engine && b.model ? { key: reqKey || b.model, label: String(b.modelLabel || b.model), engine: String(b.engine), model: String(b.model), preset: b.preset } : null) || view.models.find(m => m.key === 'opus') || view.models[0];
+  if (!picked) throw new Error('Aucun modele disponible sur ce serveur');
+  const title = 'Mail : ' + (subj || 'sans objet').replace(/^\s*((re|tr|fwd?|רע|הועבר)\s*:\s*)+/i, '').slice(0, 50);
+  const p0 = wtPresets()[0];
+  const cwd = p0 && p0.cwd && fs.existsSync(p0.cwd) ? p0.cwd : DEFAULT_CWD;
+  const reqAcc = String(b.account || '').trim();
+  let ns;
+  if (picked.engine === 'agy') {
+    if (typeof ggReady !== 'function' || !ggReady()) throw new Error('Aucun compte Google connecte sur ce serveur');
+    const parts = agyModelParts(picked.model || '', '');
+    const gMode = lockBypass() ? 'bypassPermissions' : (p0 && p0.mode) || 'bypassPermissions';
+    ns = createSession({ cwd, model: parts.slug, mode: gMode, engine: 'codex', agy: true, cxAccount: reqAcc && ggGet(reqAcc) ? reqAcc : null, title, autoTitle: false });
+    ns.permissionMode = gMode;
+    if (parts.canEffort) ns.effort = parts.effort;
+  } else if (picked.engine === 'codex') {
+    if (!CODEX) throw new Error('Codex n\u2019est pas installe sur ce serveur');
+    ns = createSession({ cwd, model: picked.model || '', engine: 'codex', cxAccount: reqAcc && cxGet(reqAcc) ? reqAcc : null, title, autoTitle: false });
+  } else {
+    const p = (picked.preset && wtPresets().find(x => x.id === picked.preset)) || p0;
+    const mode = lockBypass() ? 'bypassPermissions' : (p && p.mode) || PRESET_MODE;
+    const clModel = picked.model || (p && p.model) || 'opus';
+    ns = createSession({ cwd: (p && p.cwd && fs.existsSync(p.cwd)) ? p.cwd : cwd, model: clModel, mode, env: p && p.env, title, autoTitle: false });
+    if (reqAcc && accGet(reqAcc) && !ASK_FIRST.has(reqAcc)) ns.forceAccount = reqAcc;
+  }
+  const l = browser && extLive.get(browser.id);
+  const pc = String((l && l.info && l.info.pc) || (browser && browser.pc) || '').toUpperCase();
+  if (pc) ns.browser = pc;
+  send(ns, promptText);
+  log('ext mail-launch', ns.id, picked.key, source, 'chars=' + promptText.length);
+  return { id: ns.id, title: ns.title, modelKey: picked.key, modelLabel: picked.label, source, messages: msgCount, chars: promptText.length };
+}
+
 // Routes de l'extension (AVANT le controle du jeton de la page) : renvoie true si traite
 async function extRoute(req, res, u) {
   if (!u.pathname.startsWith('/api/ext/') || req.method !== 'POST') return false;
   const op = u.pathname.slice(9);
-  if (!/^(poll|reply|hello)$/.test(op)) return false;
+  if (!/^(poll|reply|hello|models|mail-launch)$/.test(op)) return false;
   const b = extByKey(req.headers['x-kloni-ext']);
   if (!b) { json(res, 401, { error: 'cle inconnue' }); return true; }
   let body = {}; try { body = await readBody(req); } catch (e) { json(res, 400, { error: 'corps' }); return true; }
   const l = extLiveOf(b.id);
+  if (op === 'models') {
+    l.seenAt = Date.now();
+    json(res, 200, Object.assign({ ok: true }, extModelsView())); return true;
+  }
+  if (op === 'mail-launch') {
+    l.seenAt = Date.now();
+    try { json(res, 200, Object.assign({ ok: true }, await extMailLaunch(body, b))); }
+    catch (e) { json(res, 400, { error: e.message || String(e) }); }
+    return true;
+  }
   if (op === 'reply') {
     const p = extPending.get(String(body.id || ''));
     if (p && p.browserId === b.id) { extPending.delete(String(body.id)); clearTimeout(p.timer); p.resolve(body.out || { error: 'reponse vide' }); }

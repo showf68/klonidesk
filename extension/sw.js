@@ -185,9 +185,88 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
-// ---------- popup ----------
+// ---------- serveur distant (KDC) pour le bouton Gmail ----------
+async function pickRemoteServer() {
+  const { servers = [] } = await chrome.storage.local.get('servers');
+  const { state = {} } = await chrome.storage.session.get('state');
+  const remotes = servers.filter(s => /^https:\/\//.test(s.url));
+  const pool = remotes.length ? remotes : servers;
+  const ok = pool.find(s => state[s.url] && state[s.url].ok);
+  const srv = ok || pool[0] || null;
+  return { srv, connected: !!(srv && state[srv.url] && state[srv.url].ok) };
+}
+function extErrText(r, url) {
+  if (!r) return 'Serveur KloniDesk injoignable';
+  if (r.cf) return 'Session Cloudflare expirée : ouvre ' + url + ' une fois';
+  if (r.unknown) return 'Extension non reliée : ouvre ' + url + ' une fois';
+  if (r.http) return 'Erreur serveur HTTP ' + r.http;
+  return 'Serveur injoignable' + (r.net ? ' (' + r.net + ')' : '');
+}
+async function fetchRemoteModels(srv) {
+  let r = null;
+  try { r = await call(srv, '/api/ext/models', {}, 12000); } catch (e) { r = { net: e.message }; }
+  if (r && r.json && r.json.ok) {
+    const cache = { at: Date.now(), url: srv.url, data: r.json };
+    await chrome.storage.local.set({ gmailModelsCache: cache });
+    return { ok: true, url: srv.url, data: r.json };
+  }
+  return { ok: false, url: srv.url, cf: !!(r && r.cf), error: extErrText(r, srv.url) };
+}
+
+// ---------- popup & bouton Gmail ----------
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
+    if (msg.op === 'gmail_init') {
+      const { srv, connected } = await pickRemoteServer();
+      const { gmailModel = null, gmailModelsCache = null } = await chrome.storage.local.get(['gmailModel', 'gmailModelsCache']);
+      const saved = gmailModel && gmailModel.key ? gmailModel : { key: 'opus', label: 'Opus', tier: 2, engine: 'claude', model: 'opus', account: '' };
+      const freshCache = gmailModelsCache && srv && gmailModelsCache.url === srv.url ? gmailModelsCache : null;
+      if (srv && (!freshCache || Date.now() - (freshCache.at || 0) > 2 * 60000)) fetchRemoteModels(srv).catch(() => {});
+      return sendResponse({ ok: true, server: srv ? { url: srv.url, name: srv.name || new URL(srv.url).host, connected } : null, saved, models: freshCache ? freshCache.data : null });
+    }
+    if (msg.op === 'gmail_models') {
+      const { srv } = await pickRemoteServer();
+      if (!srv) return sendResponse({ ok: false, error: 'Aucun serveur KloniDesk relié : ouvre KloniDesk une fois dans ce Chrome.' });
+      return sendResponse(await fetchRemoteModels(srv));
+    }
+    if (msg.op === 'gmail_save_model') {
+      const m = msg.model && typeof msg.model === 'object' ? {
+        key: String(msg.model.key || 'opus').slice(0, 60),
+        label: String(msg.model.label || 'Opus').slice(0, 30),
+        tier: Number(msg.model.tier) || 2,
+        engine: String(msg.model.engine || 'claude').slice(0, 20),
+        model: String(msg.model.model || '').slice(0, 80),
+        preset: String(msg.model.preset || '').slice(0, 80),
+        account: String(msg.model.account || '').slice(0, 60),
+      } : null;
+      if (!m) return sendResponse({ ok: false, error: 'modele invalide' });
+      await chrome.storage.local.set({ gmailModel: m });
+      return sendResponse({ ok: true, saved: m });
+    }
+    if (msg.op === 'gmail_launch') {
+      const { srv } = await pickRemoteServer();
+      if (!srv) return sendResponse({ ok: false, error: 'Aucun serveur KloniDesk relié : ouvre KloniDesk une fois dans ce Chrome.' });
+      let r = null;
+      try { r = await call(srv, '/api/ext/mail-launch', msg.payload || {}, 30000); } catch (e) { r = { net: e.message }; }
+      if (r && r.json && r.json.ok) return sendResponse(Object.assign({ ok: true, serverUrl: srv.url }, r.json));
+      const err = (r && r.json && r.json.error) || extErrText(r, srv.url);
+      return sendResponse({ ok: false, error: err, cf: !!(r && r.cf), serverUrl: srv.url });
+    }
+    if (msg.op === 'gmail_open') {
+      const { srv } = await pickRemoteServer();
+      const base = String(msg.url || (srv && srv.url) || '').replace(/\/+$/, '');
+      if (!base) return sendResponse({ ok: false, error: 'serveur inconnu' });
+      const target = msg.id ? base + '/#s=' + encodeURIComponent(String(msg.id)) : base + '/';
+      const tabs = await chrome.tabs.query({ url: base + '/*' });
+      if (tabs.length) {
+        const tb = tabs[0];
+        await chrome.tabs.update(tb.id, { url: target, active: true });
+        if (tb.windowId) await chrome.windows.update(tb.windowId, { focused: true }).catch(() => {});
+      } else {
+        await chrome.tabs.create({ url: target, active: true });
+      }
+      return sendResponse({ ok: true });
+    }
     if (msg.op === 'status') {
       const { servers = [] } = await chrome.storage.local.get('servers');
       const { state = {} } = await chrome.storage.session.get('state');

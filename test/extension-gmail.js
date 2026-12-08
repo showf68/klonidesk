@@ -1,0 +1,351 @@
+// Test de bout en bout du bouton Gmail -> KloniDesk (08/12/2026) :
+// 1. Routes serveur /api/ext/models et /api/ext/mail-launch (temoins 401/400, creation reelle de sessions, garde askFirst).
+// 2. Vrai Chromium headless avec maquette Gmail + boutons Vmail Plus + script gmail-kd.js :
+//    placement sans conflit avec orderedSib / placeExpandButton, clic normal, Ctrl+clic panneau, Shift+clic memoriser seul, retour liste.
+'use strict';
+const { spawnChromium } = require('./fixtures/chromium.js');
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const { spawn } = require('child_process');
+const ROOT = path.join(__dirname, '..');
+const GMAIL_JS_PATH = [path.join(ROOT, '..', 'EXTENSIONS', 'klonidesk-chrome', 'gmail-kd.js'), path.join(ROOT, 'extension', 'gmail-kd.js')].find(p => fs.existsSync(p));
+if (!GMAIL_JS_PATH) { console.error('gmail-kd.js introuvable'); process.exit(2); }
+const GMAIL_JS = fs.readFileSync(GMAIL_JS_PATH, 'utf8');
+
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-gmail-test-'));
+// Faux binaire claude pour eviter tout appel externe tout en laissant createSession + send tourner proprement
+const FAKE_BIN = path.join(DATA, 'fake-claude.sh');
+fs.writeFileSync(FAKE_BIN, '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ lockBypass: false, chromeEngine: 'kloni' }));
+fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ claude: FAKE_BIN, askFirstAccounts: ['CousinInterdit'] }));
+
+const PORT = 45200 + Math.floor(Math.random() * 700);
+const CDP = 9500 + Math.floor(Math.random() * 300);
+const WEBP = 46300 + Math.floor(Math.random() * 600);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let TOKEN = '', EXT_KEY = '', fails = 0, passes = 0;
+const check = (ok, what, detail) => {
+  if (ok) { passes++; console.log('  ok   ' + what); }
+  else { fails++; console.log('  ECHEC ' + what + (detail ? ' -> ' + String(detail).slice(0, 300) : '')); }
+};
+
+async function startServer() {
+  const srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--port=' + PORT], {
+    env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1', KLONIDESK_LOGIN_GATE: 'off', KLONIDESK_NO_ALERTS: '1', KLONIDESK_NO_PROBE: '1' }),
+    windowsHide: true, stdio: 'ignore',
+  });
+  for (let i = 0; i < 80; i++) {
+    await sleep(250);
+    try {
+      const st = JSON.parse(fs.readFileSync(path.join(DATA, 'server.json'), 'utf8'));
+      if (st.pid === srv.pid) { TOKEN = st.token; return srv; }
+    } catch (e) { /* pas pret */ }
+  }
+  srv.kill(); throw new Error('serveur non demarre');
+}
+
+const pageApi = async (p, body) => {
+  const r = await fetch('http://127.0.0.1:' + PORT + p, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: r.status, body: await r.json().catch(() => null) };
+};
+
+const extApi = async (p, key, body) => {
+  const r = await fetch('http://127.0.0.1:' + PORT + p, {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, key ? { 'X-Kloni-Ext': key } : {}),
+    body: JSON.stringify(body || {}),
+  });
+  return { status: r.status, body: await r.json().catch(() => null) };
+};
+
+async function listOnce() {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 5000);
+  try {
+    const r = await fetch('http://127.0.0.1:' + PORT + '/api/list?t=' + TOKEN, { signal: ac.signal });
+    const rd = r.body.getReader(), dec = new TextDecoder(); let b = '';
+    for (;;) {
+      const { value, done } = await rd.read(); if (done) break;
+      b += dec.decode(value);
+      const i = b.indexOf('\n\n');
+      if (i > 0) { ac.abort(); const j = JSON.parse(b.slice(0, i).replace(/^data: /, '')); return Array.isArray(j) ? j : (j.list || j.sessions || []); }
+    }
+  } catch (e) { /* coupe */ } finally { clearTimeout(t); }
+  return [];
+}
+
+// Page Gmail + Vmail Plus simulee avec la vraie logique orderedSib / placeCopyButton / placeExpandButton
+function makeGmailPage(modelsJson) {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Ticket test 42 - user@example.com - Gmail</title>
+<style>
+  body { margin: 0; font: 14px sans-serif; background: #fff; color: #222; }
+  .G-atb { display: flex; padding: 8px 16px; border-bottom: 1px solid #ddd; }
+  .G-tF { display: flex; align-items: center; gap: 6px; width: 100%; }
+  .vmrr-copybtn, .vmrr-chatbtn, .vmrr-expbtn { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #ccc; border-radius: 50%; }
+  .G-Ni { display: inline-flex; }
+  h2.hP { margin: 16px; font-size: 18px; }
+</style></head><body>
+<div class="G-atb" gh="tm"><div class="G-tF" id="tb">
+  <div class="G-Ni"><button act="10">Supprimer</button></div>
+  <button class="vmrr-copybtn vmrr-archbtn" id="vmp-arch">A</button>
+  <button class="vmrr-copybtn vmrr-printbtn" id="vmp-print">P</button>
+  <button class="vmrr-copybtn vmrr-pdfbtn" id="vmp-pdf">PDF</button>
+  <button class="vmrr-copybtn vmrr-daybtn" id="vmp-day">J</button>
+  <button class="vmrr-copybtn" id="vmp-copy">C</button>
+  <button class="vmrr-chatbtn" id="vmp-chat">Chat</button>
+  <div class="G-Ni"><span class="nf">More</span></div>
+</div></div>
+<div id="thread-box" data-legacy-thread-id="19a1b2c3d4e5f601">
+  <h2 class="hP" data-legacy-thread-id="19a1b2c3d4e5f601">Ticket test 42</h2>
+  <div class="adn" data-legacy-message-id="m1" data-message-id="msg-f:1">
+    <span class="gD" email="client@example.com" name="Client Test">Client Test</span>
+    <span class="g3" title="8 dec. 2026">19:00</span>
+    <div class="a3s aiL">Bonjour, j ai besoin d aide sur ma facture 42.</div>
+  </div>
+</div>
+<script>
+  window.__testLog = { saved: [], launches: [], opens: [] };
+  window.__modelsData = ${JSON.stringify(modelsJson)};
+  const _listeners = [];
+  window.chrome = {
+    storage: { onChanged: { addListener: (fn) => _listeners.push(fn) } },
+    runtime: {
+      lastError: null,
+      sendMessage: (msg, cb) => {
+        if (msg.op === 'gmail_init') return setTimeout(() => cb({ ok: true, server: { url: 'https://desk.example.com', name: 'KDC', connected: true }, saved: { key: 'opus', label: 'Opus', tier: 2, engine: 'claude', model: 'opus' }, models: window.__modelsData }), 5);
+        if (msg.op === 'gmail_models') return setTimeout(() => cb({ ok: true, url: 'https://desk.example.com', data: window.__modelsData }), 5);
+        if (msg.op === 'gmail_save_model') { window.__testLog.saved.push(msg.model); return setTimeout(() => cb({ ok: true, saved: msg.model }), 5); }
+        if (msg.op === 'gmail_launch') {
+          window.__testLog.launches.push(msg.payload);
+          fetch('/proxy-launch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(msg.payload) })
+            .then(r => r.json())
+            .then(j => cb(j))
+            .catch(e => cb({ ok: false, error: e.message }));
+          return;
+        }
+        if (msg.op === 'gmail_open') { window.__testLog.opens.push(msg); return setTimeout(() => cb({ ok: true }), 5); }
+        cb({ ok: false, error: 'unknown' });
+      }
+    }
+  };
+  // Reproduction fidele de orderedSib + placeCopyButton + placeExpandButton de Vmail Plus
+  window.__vmpCheck = function(withExpandBeforeCopy) {
+    const host = document.getElementById('tb');
+    const arch = document.getElementById('vmp-arch');
+    const prt = document.getElementById('vmp-print');
+    const pdf = document.getElementById('vmp-pdf');
+    const day = document.getElementById('vmp-day');
+    const copy = document.getElementById('vmp-copy');
+    const chat = document.getElementById('vmp-chat');
+    const order = [arch, prt, pdf, day, copy];
+    const orderedNext = (b) => { for (let i = order.indexOf(b) + 1; i < order.length; i++) if (order[i].parentElement === host) return order[i]; return null; };
+    const orderedSib = (b) => { let n = b.nextElementSibling; while (n && !order.includes(n)) n = n.nextElementSibling; return n; };
+    let moves = 0;
+    let exp = document.getElementById('vmp-exp');
+    if (withExpandBeforeCopy && !exp) {
+      exp = document.createElement('button'); exp.id = 'vmp-exp'; exp.className = 'vmrr-expbtn'; exp.textContent = 'E';
+      copy.before(exp);
+    }
+    for (let k = 0; k < 30; k++) {
+      if (copy.nextElementSibling !== chat) { host.insertBefore(copy, chat); moves++; }
+      for (const b of [day, pdf, prt, arch]) {
+        const nx = orderedNext(b);
+        if (b.parentElement !== host || orderedSib(b) !== nx) { host.insertBefore(b, nx); moves++; }
+      }
+      if (withExpandBeforeCopy && exp && exp.nextElementSibling !== copy) { copy.before(exp); moves++; }
+    }
+    return moves;
+  };
+</script>
+<script>${GMAIL_JS}</script>
+</body></html>`;
+}
+
+async function cdpClient(wsUrl) {
+  const ws = new WebSocket(wsUrl);
+  await new Promise((ok, ko) => { ws.onopen = ok; ws.onerror = ko; });
+  let id = 0; const pend = new Map();
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pend.has(m.id)) { const p = pend.get(m.id); pend.delete(m.id); if (m.error) p.ko(new Error(m.error.message)); else p.ok(m.result); }
+  };
+  const send = (method, params) => new Promise((ok, ko) => { const i = ++id; pend.set(i, { ok, ko }); ws.send(JSON.stringify({ id: i, method, params: params || {} })); });
+  const evalJs = async (expr) => {
+    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + ': ' + JSON.stringify(r.exceptionDetails.exception));
+    return r.result ? r.result.value : undefined;
+  };
+  return { send, evalJs, close: () => ws.close() };
+}
+
+(async () => {
+  let srv, web, ch, prof;
+  try {
+    console.log('1. Serveur KloniDesk isole : /api/ext/models et /api/ext/mail-launch');
+    srv = await startServer();
+    const pair = await pageApi('/api/ext/pair', { pc: 'TESTPC' });
+    check(pair.status === 200 && pair.body && /^[0-9a-f]{64}$/.test(pair.body.key), 'liaison extension (pair)');
+    EXT_KEY = pair.body.key;
+
+    // Temoins d'echec 401
+    const noKey = await extApi('/api/ext/models', '', {});
+    check(noKey.status === 401 || noKey.status === 403, 'temoin echec : /api/ext/models sans cle -> ' + noKey.status);
+    const badKey = await extApi('/api/ext/models', '0'.repeat(64), {});
+    check(badKey.status === 401, 'temoin echec : /api/ext/models mauvaise cle -> 401');
+    const badLaunch = await extApi('/api/ext/mail-launch', '0'.repeat(64), { text: 'test' });
+    check(badLaunch.status === 401, 'temoin echec : /api/ext/mail-launch mauvaise cle -> 401');
+
+    // Modele OK
+    const mods = await extApi('/api/ext/models', EXT_KEY, {});
+    check(mods.status === 200 && mods.body && mods.body.ok === true, '/api/ext/models -> 200 ok');
+    const keys = (mods.body.models || []).map(m => m.key);
+    check(keys.includes('opus') && keys.includes('sonnet'), 'modeles Opus et Sonnet presents : ' + keys.join(', '));
+    check(mods.body.defaultModel === 'opus', 'modele par defaut = opus');
+    check(!(mods.body.accounts && mods.body.accounts.Claude || []).some(a => a.alias === 'CousinInterdit'), 'compte askFirst exclu de la liste');
+
+    // Temoin d'echec 400 (fil vide)
+    const emptyL = await extApi('/api/ext/mail-launch', EXT_KEY, { modelKey: 'opus' });
+    check(emptyL.status === 400 && /Impossible de lire/.test(emptyL.body && emptyL.body.error || ''), 'temoin echec : mail-launch vide -> 400');
+
+    // Lancement reel Opus + consigne
+    const l1 = await extApi('/api/ext/mail-launch', EXT_KEY, {
+      threadId: '19a1b2c3d4e5f601',
+      subject: 'Re: Ticket urgent #42',
+      text: 'Ticket urgent #42\nThread-ID: 19a1b2c3d4e5f601\nFrom: Client <c@example.com>\n\nBonjour besoin aide.',
+      modelKey: 'opus',
+      note: 'Verifier la facture avant de repondre',
+      account: 'CousinInterdit',
+    });
+    check(l1.status === 200 && l1.body && l1.body.ok && l1.body.id, 'mail-launch Opus -> session creee (' + (l1.body && l1.body.id) + ')');
+    check(l1.body.title === 'Mail : Ticket urgent #42', 'titre nettoye de Re: -> ' + l1.body.title);
+    check(l1.body.source === 'page' && l1.body.modelLabel === 'Opus', 'source=page, label=Opus');
+    const ls1 = await listOnce();
+    const s1 = ls1.find(x => x.id === l1.body.id);
+    check(!!s1, 'session visible dans /api/list');
+    check(s1 && /opus/i.test(s1.model || ''), 'modele Opus sur la session (' + (s1 && s1.model) + ')');
+    check(s1 && s1.account !== 'CousinInterdit', 'garde askFirst respectee sur forceAccount');
+
+    // 2. Chromium headless : UI Gmail + cohabitation Vmail Plus
+    console.log('2. Chromium headless : bouton Gmail, panneau Ctrl+clic et 0 conflit Vmail Plus');
+    web = http.createServer((req, res) => {
+      if (req.url === '/proxy-launch' && req.method === 'POST') {
+        let raw = ''; req.on('data', d => raw += d);
+        req.on('end', async () => {
+          const r = await extApi('/api/ext/mail-launch', EXT_KEY, JSON.parse(raw || '{}'));
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(Object.assign({ serverUrl: 'https://desk.example.com' }, r.body || { ok: false })));
+        });
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(makeGmailPage(mods.body));
+    });
+    await new Promise(ok => web.listen(WEBP, '127.0.0.1', ok));
+    prof = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-gmail-chr-'));
+    ch = spawnChromium(['--headless=new', '--no-sandbox', '--disable-gpu', '--window-size=1280,900', '--remote-debugging-port=' + CDP, '--user-data-dir=' + prof, 'http://127.0.0.1:' + WEBP + '/']);
+    let targets = null;
+    for (let i = 0; i < 40; i++) {
+      await sleep(250);
+      try { targets = await (await fetch('http://127.0.0.1:' + CDP + '/json')).json(); if (targets.some(t => t.type === 'page' && t.url.includes('127.0.0.1:' + WEBP))) break; } catch (e) { /* attend */ }
+    }
+    const tab = (targets || []).find(t => t.type === 'page' && t.url.includes('127.0.0.1:' + WEBP));
+    check(!!tab, 'page Gmail chargee dans Chromium');
+    const cdp = await cdpClient(tab.webSocketDebuggerUrl);
+    await sleep(400);
+
+    // Bouton present juste avant copyButton
+    const placed = await cdp.evalJs(`(() => {
+      const h = document.getElementById('kd-mail-host');
+      const cp = document.getElementById('vmp-copy');
+      const lbl = h && h.shadowRoot && h.shadowRoot.querySelector('.lbl') ? h.shadowRoot.querySelector('.lbl').textContent : '';
+      return { exists: !!h, beforeCopy: !!(h && h.nextElementSibling === cp), lbl };
+    })()`);
+    check(placed.exists && placed.beforeCopy && placed.lbl === 'Opus', 'bouton pose juste avant Copier avec libelle Opus', JSON.stringify(placed));
+
+    // 0 conflit avec Vmail Plus (mode normal + mode expandButton)
+    const moves1 = await cdp.evalJs('window.__vmpCheck(false)');
+    check(moves1 === 0, '0 mouvement Vmail Plus (30 cycles, mode fil sur une ligne)', moves1);
+    const moves2 = await cdp.evalJs(`(async () => {
+      const m = window.__vmpCheck(true);
+      await new Promise(r => setTimeout(r, 350));
+      const m2 = window.__vmpCheck(true);
+      const h = document.getElementById('kd-mail-host');
+      const exp = document.getElementById('vmp-exp');
+      return { m, m2, beforeExp: !!(h && h.nextElementSibling === exp) };
+    })()`);
+    check(moves2.m2 === 0 && moves2.beforeExp, '0 conflit avec vmrr-expbtn (hors fil sur une ligne)', JSON.stringify(moves2));
+
+    // Ctrl+clic -> ouvre le panneau de modeles -> clic Sonnet -> memorise + lance
+    const ctrlRes = await cdp.evalJs(`(async () => {
+      const btn = document.getElementById('kd-mail-host').shadowRoot.querySelector('.kd-btn');
+      btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+      await new Promise(r => setTimeout(r, 250));
+      const ov = document.getElementById('kd-mail-overlay').shadowRoot;
+      const pan = ov.querySelector('.panel');
+      const son = pan && pan.querySelector('.mbtn[data-key="sonnet"]');
+      const note = pan && pan.querySelector('.note-in');
+      if (note) note.value = 'Note depuis panneau';
+      if (son) son.click();
+      await new Promise(r => setTimeout(r, 400));
+      const lblAfter = document.getElementById('kd-mail-host').shadowRoot.querySelector('.lbl').textContent;
+      const toastTxt = ov.querySelector('.toast.show .t-msg') ? ov.querySelector('.toast.show .t-msg').textContent : '';
+      const hasOpen = !!(ov.querySelector('.toast.show .t-act') && ov.querySelector('.toast.show .t-act').style.display !== 'none');
+      return { opened: !!pan, hadSonnet: !!son, lblAfter, toastTxt, hasOpen, saved: window.__testLog.saved, launches: window.__testLog.launches };
+    })()`);
+    check(ctrlRes.opened && ctrlRes.hadSonnet, 'Ctrl+clic ouvre le panneau de modeles (Sonnet present)');
+    check(ctrlRes.saved.length === 1 && ctrlRes.saved[0].key === 'sonnet', 'modele Sonnet memorise', JSON.stringify(ctrlRes.saved));
+    check(ctrlRes.launches.length === 1 && ctrlRes.launches[0].modelKey === 'sonnet' && ctrlRes.launches[0].note === 'Note depuis panneau', 'clic modele dans panneau lance le mail avec note');
+    check(/Envoyé à KDC \(Sonnet\)/.test(ctrlRes.toastTxt) && ctrlRes.hasOpen, 'toast succes + bouton Ouvrir affiches', ctrlRes.toastTxt);
+
+    // Clic normal -> relance avec le nouveau modele memorise (Sonnet)
+    const clickRes = await cdp.evalJs(`(async () => {
+      const btn = document.getElementById('kd-mail-host').shadowRoot.querySelector('.kd-btn');
+      btn.click();
+      await new Promise(r => setTimeout(r, 400));
+      return { launches: window.__testLog.launches.length, lastKey: window.__testLog.launches.slice(-1)[0].modelKey };
+    })()`);
+    check(clickRes.launches === 2 && clickRes.lastKey === 'sonnet', 'clic normal reutilise le dernier modele memorise (Sonnet)', JSON.stringify(clickRes));
+
+    // Shift+clic dans le panneau (ouvert par clic droit) -> memorise Opus SANS lancer
+    const shiftRes = await cdp.evalJs(`(async () => {
+      const btn = document.getElementById('kd-mail-host').shadowRoot.querySelector('.kd-btn');
+      btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 200));
+      const ov = document.getElementById('kd-mail-overlay').shadowRoot;
+      const op = ov.querySelector('.panel .mbtn[data-key="opus"]');
+      if (op) op.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+      await new Promise(r => setTimeout(r, 200));
+      return { launches: window.__testLog.launches.length, lastSaved: window.__testLog.saved.slice(-1)[0].key, lbl: btn.querySelector('.lbl').textContent };
+    })()`);
+    check(shiftRes.launches === 2 && shiftRes.lastSaved === 'opus' && shiftRes.lbl === 'Opus', 'clic droit + Shift+clic memorise Opus sans envoyer', JSON.stringify(shiftRes));
+
+    // Retour a la liste (fil ferme) -> bouton retire proprement
+    const hiddenRes = await cdp.evalJs(`(async () => {
+      document.getElementById('thread-box').style.display = 'none';
+      window.dispatchEvent(new Event('hashchange'));
+      await new Promise(r => setTimeout(r, 300));
+      const h = document.getElementById('kd-mail-host');
+      return { detached: !h || !h.parentElement };
+    })()`);
+    check(hiddenRes.detached, 'retour liste Gmail -> bouton retire proprement');
+
+    // Verifie que les sessions lancees depuis le navigateur existent vraiment sur le serveur KloniDesk
+    const ls2 = await listOnce();
+    check(ls2.length >= 3, 'sessions reellement creees cote KloniDesk (' + ls2.length + ' sessions)');
+
+    cdp.close();
+  } catch (e) {
+    fails++; console.error('ERREUR FATALE:', e);
+  } finally {
+    try { if (ch) ch.kill(); } catch (e) {}
+    try { if (web) web.close(); } catch (e) {}
+    try { if (srv) srv.kill(); } catch (e) {}
+    await sleep(300);
+    try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) {}
+    try { if (prof) fs.rmSync(prof, { recursive: true, force: true }); } catch (e) {}
+  }
+  console.log('\nBilan : ' + passes + ' OK, ' + fails + ' echec(s)');
+  process.exit(fails ? 1 : 0);
+})();

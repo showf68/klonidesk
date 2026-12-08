@@ -24,6 +24,16 @@
   // Liste des sessions en direct. ⚠️ Un EventSource qui recoit une reponse NON-200 (502 de Cloudflare pendant la relance
   // du serveur, juste apres le bouton rouge) s'arrete POUR TOUJOURS : la barre laterale ne bougeait plus et les nouvelles
   // sessions n'apparaissaient pas (17/11). => on rouvre nous-memes le flux (2 s, puis jusqu'a 15 s), et au retour sur l'onglet.
+  let pendingHashS = (/^#s=([a-zA-Z0-9_-]{3,40})$/.exec(location.hash || '') || [])[1] || '';
+  if (pendingHashS) try { history.replaceState(null, '', '/'); } catch (e) { /* rien */ }
+  function applyHashSession() {
+    const h = (/^#s=([a-zA-Z0-9_-]{3,40})$/.exec(location.hash || '') || [])[1] || '';
+    if (!h) return;
+    try { history.replaceState(null, '', '/'); } catch (e) { /* rien */ }
+    if (sessions.some(s => s.id === h)) { pendingHashS = ''; openSession(h); }
+    else pendingHashS = h;
+  }
+  window.addEventListener('hashchange', applyHashSession);
   let first = true, ls = null, lsWait = 2000;
   // Cote a cote (19/11) : le cadre de droite n'ouvre PAS son propre flux de liste, il recoit celui de la page parente
   // (en HTTP/1.1 chaque flux garde une des 6 connexions du site ; 2 flux de plus = le cadre restait blanc).
@@ -62,6 +72,7 @@
     if (cur && !sessions.some(x => x.id === cur)) { showWelcome(); return; }
     if (cur) updateTop();
     renderQueue();
+    if (pendingHashS && sessions.some(s => s.id === pendingHashS)) { const h = pendingHashS; pendingHashS = ''; first = false; openSession(h); return; }
     if (first) {
       first = false;
       let last = null; try { last = EMBED || localStorage.getItem('kloni.cur'); } catch (e) { /* rien */ }
