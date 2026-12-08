@@ -303,9 +303,11 @@ function renderQuick(list) {
       b.innerHTML = qIcon(q) + '<span></span>'; b.lastChild.textContent = name; const hit = quickUsage && quickUsage[String(q.text || '').trim()]; b.title = g.th.label + ' — envoie : ' + q.text.slice(0, 200) + (hit ? '\nUtilisé ' + hit.n + ' fois' + (hit.days && hit.days[new Date().toISOString().slice(0, 10)] ? ' (' + hit.days[new Date().toISOString().slice(0, 10)] + ' aujourd’hui)' : '') : '');
       b.onclick = async () => {
         if (!cur) { toast('Ouvrez d’abord une session'); return; }
-        const sid = cur;
+        const sid = cur, s0 = sessions.find(x => x.id === sid);
+        const busy = st && (st.status === 'working' || document.body.classList.contains('working'));
+        const willQueue = !!(busy && s0 && s0.engine === 'codex' && !s0.agy);
         clearFin(sid);
-        if (typeof localUserEcho === 'function') localUserEcho(q.text, []);
+        if (!willQueue && typeof localUserEcho === 'function') localUserEcho(q.text, []);
         const r = await api('/api/send', { id: sid, text: q.text, browser: myMachine() }).catch(e => ({ error: e.message }));
         if (!r || !r.ok) { conv.querySelectorAll('.msg-user.localecho').forEach(x => x.remove()); toast('Non envoyé : ' + ((r && r.error) || '?')); }
         else if (typeof expectEcho === 'function') expectEcho(sid);

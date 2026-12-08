@@ -383,6 +383,7 @@ function updateTop(info) {
           e.stopPropagation();
           const key = ['fable', 'opus', 'sonnet', 'haiku'].find(k => b.classList.contains(k));
           if (key && launchItems.some(i => i.key === key)) engHandoff(key, undefined, { closeOld: true });
+          else if (b.dataset.id) engHandoff('opus', undefined, { closeOld: true, modelOverride: b.dataset.id, labelOverride: b.textContent.trim() });
         }
       }
     ));

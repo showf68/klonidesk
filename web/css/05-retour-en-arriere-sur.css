@@ -7,10 +7,10 @@
 .fold.open .fold-t { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
 .fold .fold-bot { display: none; } .fold.over .fold-bot, .fold.open .fold-bot { display: block; }
 .fold .fold-top { display: none; } .fold.open.over .fold-top { display: block; margin-bottom: 4px; }
-.msg-user .rw { position: absolute; top: 4px; inset-inline-start: -30px; border: 0; background: transparent; color: var(--muted); font-size: 15px; opacity: 0; padding: 2px 5px; border-radius: 6px; cursor: pointer; }
+.msg-user .rw { position: absolute; top: 4px; left: -30px; border: 0; background: transparent; color: var(--muted); font-size: 15px; opacity: 0; padding: 2px 5px; border-radius: 6px; cursor: pointer; }
 .msg-user:hover .rw { opacity: 1; }
 .msg-user .rw:hover { color: var(--text); background: var(--code-bg); }
-.msg-user .ucopy { position: absolute; top: 4px; inset-inline-start: -56px; border: 0; background: transparent; color: var(--muted); font-size: 13.5px; opacity: .45; padding: 2px 5px; border-radius: 6px; cursor: pointer; transition: opacity .12s; }
+.msg-user .ucopy { position: absolute; top: 4px; left: -56px; border: 0; background: transparent; color: var(--muted); font-size: 13.5px; opacity: .45; padding: 2px 5px; border-radius: 6px; cursor: pointer; transition: opacity .12s; }
 .msg-user:hover .ucopy { opacity: 1; }
 .msg-user .ucopy:hover { color: var(--accent); background: var(--code-bg); }
 .rwmenu { position: fixed; z-index: 7; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.2); padding: 4px; min-width: 300px; }

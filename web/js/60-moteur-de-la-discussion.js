@@ -28,11 +28,13 @@ async function engHandoff(key, account, opts) {
   document.querySelectorAll('#top .tpop.open').forEach(p => p.classList.remove('open'));
   const oldCwd = s.cwd || startCwd();
   const oldTitle = s.title && s.title !== 'Nouvelle session' ? s.title : '';
+  const modelFinal = (opts && opts.modelOverride) || d.model;
+  const labelFinal = (opts && opts.labelOverride) || it.label;
   const body = d.engine
-    ? Object.assign({ engine: d.engine === 'agy' ? 'agy' : 'codex', cwd: oldCwd }, d.model ? { model: d.model } : {}, account ? { account } : {}, oldTitle ? { title: oldTitle } : {})
-    : Object.assign({ preset: d.p, count: 1, cwd: oldCwd }, d.model ? { model: d.model } : {}, account ? { account } : {}, oldTitle ? { title: oldTitle } : {});
-  launchLabelNext = it.label;
-  await launchRun(it.label, async () => {
+    ? Object.assign({ engine: d.engine === 'agy' ? 'agy' : 'codex', cwd: oldCwd }, modelFinal ? { model: modelFinal } : {}, account ? { account } : {}, oldTitle ? { title: oldTitle } : {})
+    : Object.assign({ preset: d.p, count: 1, cwd: oldCwd }, modelFinal ? { model: modelFinal } : {}, account ? { account } : {}, oldTitle ? { title: oldTitle } : {});
+  launchLabelNext = labelFinal;
+  await launchRun(labelFinal, async () => {
     const r = await apiNew(body);
     if (!r || !r.id) {
       toast('Échec : ' + ((r && r.error) || '?') + (closeOld ? ' (session précédente conservée)' : ''));
@@ -47,6 +49,6 @@ async function engHandoff(key, account, opts) {
       try { await api('/api/close', { id: oldId }); } catch (e) { /* deja fermee */ }
     }
     openSession(r.id);
-    toast((closeOld ? 'Repris sur ' : 'Nouvelle discussion sur ') + it.label + (account ? ' (compte ' + account + ')' : '') + (closeOld ? ' · ancienne session fermée' : (txt ? ' avec la conversation jusqu’ici' : ' (session vide)')));
+    toast((closeOld ? 'Repris sur ' : 'Nouvelle discussion sur ') + labelFinal + (account ? ' (compte ' + account + ')' : '') + (closeOld ? ' · ancienne session fermée' : (txt ? ' avec la conversation jusqu’ici' : ' (session vide)')));
   });
 }

@@ -62,6 +62,7 @@ function send(s, text, images) {
   if (s.quotaTimer) { clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0; } // on a ecrit : la reprise automatique est annulee
   // Google (agy acp) en plein tour : injection directe sans interrompre (comme Claude Code, 08/12)
   if (s.engine === 'codex' && s.agy && s.acpBusy && s.acpReady && s.acpProc && s.codexThread && typeof agyInject === 'function') {
+    if (typeof agyFlushStream === 'function') agyFlushStream(s); // clore proprement le texte deja streame AVANT la bulle utilisateur
     images = (images || []).filter(im => im && IMG_TYPES.includes(im.type) && typeof im.data === 'string').slice(0, 10);
     s.lastUserText = text;
     const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(im => im.data.length < 600000 ? 'data:' + im.type + ';base64,' + im.data : null).filter(Boolean), nimg: images.length };
