@@ -88,6 +88,7 @@ function askOf(s) {
 }
 // Contexte d'une session pour la liste (19/11) : dernier usage connu, sinon la fin de sa conversation lue UNE fois (tailUsage)
 function ctxOf(s) {
+  if (s.agy) return s.ggCtx || null; // 08/12 : contexte exact renvoye par agy acp (usage_update)
   if (s.engine === 'codex') return cxCtx(s); // 22/11 : jauge de contexte aussi pour Codex (12-codex.js)
   if (s.ctxCompacted) return null;
   if (!s.lastUsage && s.claudeSession && !s.ctxTried) {
@@ -99,7 +100,8 @@ function ctxOf(s) {
   return used ? { used, win } : null;
 }
 function sessionInfo(s) {
-  return { id: s.id, cwd: s.cwd, title: s.title, status: s.status, model: s.model || (s.engine === 'codex' ? 'codex' : ''), modelId: s.lastModelId || (s.init && s.init.model) || '', ctx: ctxOf(s), mode: s.permissionMode, effort: s.effort || effortFor(s.model || (s.init && s.init.model) || '') || 'auto', effortOwn: !!s.effort, effortDefault: effortFor(s.model || (s.init && s.init.model) || '') || 'auto',
+  const ggEff = s.agy && typeof agyModelParts === 'function' ? agyModelParts(s.model, s.effort).effort : '';
+  return { id: s.id, cwd: s.cwd, title: s.title, status: s.status, model: s.model || (s.engine === 'codex' ? 'codex' : ''), modelId: s.lastModelId || (s.init && s.init.model) || '', ctx: ctxOf(s), mode: s.permissionMode || s.mode, effort: s.agy ? (ggEff || 'auto') : (s.effort || effortFor(s.model || (s.init && s.init.model) || '') || 'auto'), effortOwn: !!s.effort, effortDefault: effortFor(s.model || (s.init && s.init.model) || '') || 'auto',
     claudeSession: s.claudeSession, account: s.switchPending || s.account || (s.engine === 'codex' ? undefined : (s.forceAccount && accGet(s.forceAccount) ? s.forceAccount : (accActive() || {}).alias) || undefined), empty: !s.claudeSession && !s.codexThread && !s.pending && !s.lastUserText && !s.hist, engine: s.engine || 'claude', agy: s.agy || undefined, cost: s.cost, ask: askOf(s), unread: s.unread, rc: s.rc || null, created: s.created, done: !!s.done, canClose: !!s.canClose, askGo: s.askGo || '', askGoStore: !!s.askGoStore, bg: bgInfo(s), fin: finView(s), napped: !!s.napped || undefined, ext: typeof extInfo === 'function' ? extInfo(s) : undefined, later: !!s.later, laterAt: s.laterAt || 0, memWait: !!s.memWait, ramMB: s.proc ? s.ramMB || 0 : 0, quotaAt: s.quotaAt || 0, queue: (s.queue || []).map(m => m.text.slice(0, 160) + (m.images && m.images.length ? ' [+' + m.images.length + ' image(s)]' : '')), idleSince: s.status === 'idle' || s.status === 'stopped' ? s.lastTurnAt || s.created || 0 : 0 };
 }
 const listClients = new Set();
@@ -419,6 +421,7 @@ function controlWait(s, request, ms) {
   });
 }
 function forceBypass(s) {
+  if (s.agy && typeof agyControl === 'function') { agyControl(s, { mode: 'bypassPermissions' }); return; }
   if (!s.proc) return;
   control(s, { subtype: 'set_permission_mode', mode: 'bypassPermissions' }, r => { if (r.ok) { s.mode = s.permissionMode = 'bypassPermissions'; if (s.init) s.init.permissionMode = s.mode; emit(s, { type: 'kloni', subtype: 'mode', mode: s.mode }); broadcastList(); } }, true);
 }

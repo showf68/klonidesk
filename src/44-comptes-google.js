@@ -216,85 +216,481 @@ function ggSessionGauges(s) {
   const a = ggGet(s.account) || ggActive(), r = a && ggRates.get(a.alias), f = r && ggFresh(/claude|gpt/i.test(s.model || '') ? r.cl : r.gem);
   return f ? { h5: ggStatusWin(f.h5, 5 * 3600), d7: ggStatusWin(f.d7, 7 * 86400) } : {};
 }
-// ---------- Sessions sur les modeles Google (Gemini 4, Claude et GPT-OSS de l'abonnement) par `agy -p` (30/11) ----------
-// Meme principe que Codex (12-codex.js) : chaque message = un `agy -p --output-format stream-json`, reprise par `--conversation <id>`
-// (stockee dans s.codexThread), tout autorise. Les evenements d'agy sont traduits dans la forme de ceux de Claude : page, appli et
-// notifications marchent sans rien savoir de Google. La session est `engine:'codex'` + `agy:true` (file d'attente, interruption, liste : deja gerees).
-// Le compte (HOME) est choisi a la creation : le moins entame, puis garde (la conversation vit dans son HOME).
+// ---------- Sessions sur les modeles Google (Gemini 4 / Orchestrator) par `agy acp` (08/12) ----------
+// Protocole ACP bidirectionnel (JSON-RPC sur stdin/stdout, comme Claude Code) :
+//   - streaming temps reel des pensees (`agent_thought_chunk`) et du texte (`agent_message_chunk`),
+//   - demandes de permission interactives (`session/request_permission`) + tous les modes (Tout autoriser, Modifs auto, Auto, Demander, Plan),
+//   - changement a chaud du modele, du niveau de reflexion (`thought_level`) et du mode (`session/set_config_option`),
+//   - consignes KloniDesk (`_meta.antigravity.systemPrompt.append` : chart, draft, suite, Tu peux fermer, narration au fur et a mesure),
+//   - memes serveurs MCP que Claude (`mcpServers` + affichage dans le panneau de droite),
+//   - vrais jetons + jauge de contexte (`usage_update` + `usage` en fin de tour), reprise par `session/resume` (compatible anciens fils `agy -p`).
 function ggReady() { return !!AGY && GG.list.some(a => !a.pending && ggConnected(a)); }
 // compte utilise par les NOUVELLES sessions Google : celui choisi (bouton « Utiliser ce compte »), sinon le premier connecte
 function ggActive() { const a = ggGet(GG.active); return a && !a.pending && ggConnected(a) ? a : GG.list.find(x => !x.pending && ggConnected(x)) || null; }
 // compte utilisable pour ce modele : connecte, sans refus net (non eligible, connexion expiree) et qui PROPOSE le modele (liste inconnue = on essaie)
-const ggCan = (a, model) => { const r = ggRates.get(a.alias) || {}; return !/non éligible|connexion expirée/.test(r.error || '') && (!model || !r.models || r.models.includes(model)); };
+const ggCan = (a, model) => {
+  const r = ggRates.get(a.alias) || {};
+  if (/non éligible|connexion expirée/.test(r.error || '')) return false;
+  if (!model || !r.models) return true;
+  if (r.models.includes(model)) return true;
+  const base = agyModelParts(model).base;
+  return r.models.some(m => m === base || m.startsWith(base + '-'));
+};
 function ggPick(model) {
   const ok = GG.list.filter(a => !a.pending && ggConnected(a) && ggCan(a, model)); if (!ok.length) return null;
   const act = ggActive(); if (act && GG.active && ok.includes(act)) return act;
   const load = a => { const r = ggRates.get(a.alias) || {}, v = [r.gem && r.gem.h5, r.gem && r.gem.d7, r.cl && r.cl.h5, r.cl && r.cl.d7].filter(Boolean).map(w => w.pct); return v.length ? Math.max(...v) : 50; };
   return ok.sort((a, b) => load(a) - load(b))[0];
 }
-const GG_TOOLS = { run_command: 'Bash', write_to_file: 'Write', replace_file_content: 'Edit', multi_replace_file_content: 'Edit', view_file: 'Read', grep_search: 'Grep', find_by_name: 'Glob', list_dir: 'Glob', search_web: 'WebSearch', read_url_content: 'WebFetch' };
+
+// Decoupage modele Google / niveau de reflexion : ex. « gemini-4-neon-high » -> { base: 'gemini-4-neon', effort: 'high', canEffort: true }
+// Orchestrator n'a pas de thought_level reglable ; Carbon n'a pas xhigh (repli sur high).
+const AGY_EFFORTS = {
+  'gemini-4-neon': ['low', 'medium', 'high', 'xhigh'],
+  'gemini-4-carbon': ['low', 'medium', 'high'],
+  'gemini-4-hydrogen': ['low', 'medium', 'high', 'xhigh'],
+  'claude-opus-5-5': ['low', 'medium', 'high'],
+  'claude-sonnet-5-5': ['low', 'medium', 'high'],
+};
+function agyModelParts(model, effortOverride) {
+  const raw = /^[\w.-]{3,60}$/.test(model || '') && !/^codex$/i.test(model) ? model : 'gemini-4-neon-high';
+  const m = raw.match(/^(gemini-4-(?:neon|carbon|hydrogen|argon)|claude-(?:opus|sonnet)-5-5)-(low|medium|high|xhigh)$/);
+  const base = m ? m[1] : raw;
+  const allowed = AGY_EFFORTS[base] || null;
+  let eff = effortOverride && effortOverride !== 'auto' ? effortOverride : (m ? m[2] : (base === 'gemini-4-hydrogen' ? 'medium' : 'high'));
+  if (allowed) {
+    if (eff === 'max') eff = allowed[allowed.length - 1];
+    if (!allowed.includes(eff)) eff = allowed.includes('high') ? 'high' : allowed[allowed.length - 1];
+  } else eff = '';
+  return { base, effort: eff, canEffort: !!allowed, slug: allowed ? base + '-' + eff : base };
+}
+// Mode KloniDesk -> mode ACP d'Antigravity (en « bypassPermissions », ACP tourne en « default » mais KloniDesk accorde tout seul les permissions)
+const AGY_MODE_MAP = { bypassPermissions: 'default', acceptEdits: 'accept-edits', auto: 'auto', default: 'default', plan: 'plan' };
+
+const GG_TOOLS = {
+  run_command: 'Bash', write_to_file: 'Write', write_file: 'Write',
+  replace_file_content: 'Edit', multi_replace_file_content: 'Edit', edit_file: 'Edit', sed_file: 'Edit', notebook_edit: 'NotebookEdit',
+  view_file: 'Read', read_file: 'Read', grep_search: 'Grep', find_by_name: 'Glob', list_dir: 'Glob',
+  search_web: 'WebSearch', read_url_content: 'WebFetch', update_steps: 'TodoWrite', ask_question: 'AskUserQuestion',
+};
+function ggToolName(name, p) {
+  p = p || {};
+  if (name === 'call_mcp_tool' && p.ServerName && p.ToolName) return 'mcp__' + p.ServerName + '__' + p.ToolName;
+  return GG_TOOLS[name] || name || 'outil';
+}
 function ggToolInput(name, p) {
   p = p || {};
   if (name === 'run_command') return { command: String(p.CommandLine || p.command || '').slice(0, 4000) };
-  if (/^(write_to_file|replace_file_content|multi_replace_file_content|view_file)$/.test(name)) return { file_path: String(p.TargetFile || p.AbsolutePath || p.file_path || p.path || '') };
+  if (/^(write_to_file|write_file|replace_file_content|multi_replace_file_content|edit_file|sed_file|view_file|read_file)$/.test(name)) {
+    return { file_path: String(p.Path || p.TargetFile || p.AbsolutePath || p.file_path || p.path || '') };
+  }
   if (name === 'grep_search') return { pattern: String(p.Query || p.query || ''), path: String(p.SearchPath || p.path || '') };
+  if (name === 'search_web') return { query: String(p.query || p.Query || '') };
+  if (name === 'call_mcp_tool') return p.Arguments || p;
+  if (name === 'update_steps' && Array.isArray(p.steps)) {
+    return { todos: p.steps.map(x => ({ content: String(x.title || ''), status: x.status === 'done' ? 'completed' : x.status === 'in_progress' ? 'in_progress' : 'pending' })) };
+  }
   return p;
 }
-function agyOnLine(s, o) {
+function ggToolOutput(u) {
+  const ro = u.rawOutput;
+  if (typeof ro === 'string') return ro;
+  if (ro && typeof ro === 'object') {
+    if (typeof ro.output === 'string') return ro.output;
+    if (typeof ro.content === 'string') return ro.content;
+    if (typeof ro.error === 'string') return ro.error;
+    try { return JSON.stringify(ro); } catch (e) { /* ignore */ }
+  }
+  if (Array.isArray(u.content)) {
+    const t = u.content.map(c => c && c.content && typeof c.content.text === 'string' ? c.content.text : (c && typeof c.text === 'string' ? c.text : '')).filter(Boolean).join('\n');
+    if (t) return t;
+  }
+  return 'fait';
+}
+
+// Consignes KloniDesk + rythme de narration pour agy acp (identiques a Claude Code dans 02-sessions.js)
+function agySystemPrompt(s) {
+  const kloniChrome = typeof extOn === 'function' && extOn();
+  const base = 'Dans KloniDesk, un bloc de code ```chart contenant du JSON {"type":"bar|line|pie","title":"...","labels":[...],"series":[{"name":"...","data":[...]}],"stacked":false} s affiche en graphique interactif : utilise-le quand un graphique aide a comprendre des chiffres. Quand tu prepares un message (mail, SMS, texte) que ' + USER_NAME + ' doit valider avant envoi, ecris-le en entier dans un bloc de code ```draft (premieres lignes facultatives `a: …` `objet: …`, ligne vide, puis le texte) : KloniDesk l affiche en carte MODIFIABLE avec « Envoyer cette version » ; son retour t\'indique le texte final a envoyer EXACTEMENT, ou une modification a faire. REGLE DE FIN DE REPONSE : a CHAQUE reponse finale, juge s il reste une suite a faire (travail a poursuivre, reponse a envoyer, verification, choix). S il en reste, TRANCHE : termine par un bloc de code ```suite, une ligne = un bouton cliquable (30 caracteres au plus, ex. « Dire a Alter », « Option A »), la PREMIERE ligne est l option PAR DEFAUT (ton conseil : c est elle que Entree ou le clic droit envoie) ; hors bloc, si tu proposes plusieurs choix (Reponds A, B ou C), mets le choix conseille en GRAS (**Mon conseil : A**), le texte du bouton t est renvoye tel quel ; ne mets jamais « Fermer » dans ce bloc. S il ne reste rien, termine par « Tu peux fermer. » (c est le bouton Fermer). Jamais une decision laissee sans bouton ni conseil. Attendre la reponse d un TIERS n est PAS une raison de garder ' + USER_NAME + ' : pose le suivi (CLON ou tache KloniDesk) qui relevera la reponse, puis « Tu peux fermer. » ; « Ne ferme pas » seulement s il doit decider, valider ou repondre MAINTENANT.';
+  const pace = 'CONSIGNE DE RYTHME DANS LE CHAT : explique toujours brievement au fur et a mesure en francais (1 a 2 phrases courtes avant un groupe d outils ou apres un constat important) ce que tu cherches, ce que tu viens de trouver et ce que tu vas faire ensuite, comme le fait Claude Code — ne reste jamais silencieux pendant des dizaines d actions.';
+  return (kloniChrome && typeof extPrompt === 'function' ? extPrompt(s) + '\n' : '') + base + '\n' + pace;
+}
+
+// Memes MCP que Claude Code (<cwd>/.mcp.json + CONFIG.extraArgs --mcp-config + ~/.claude.json + extension Chrome)
+// Retourne { acpServers (ceux a ajouter par session/new, hors doublons deja dans mcp_config.json du compte), initMcp (tous les serveurs affiches dans le panneau de droite) }
+function agyMcpConfig(home, s) {
+  const existing = new Set();
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(home, '.gemini', 'config', 'mcp_config.json'), 'utf8'));
+    for (const n of Object.keys((j && j.mcpServers) || {})) existing.add(n);
+  } catch (e) { /* aucun */ }
+  const servers = {}, srcOf = {};
+  const take = f => {
+    if (typeof readMcp !== 'function') return;
+    for (const [n, v] of Object.entries(readMcp(f))) { servers[n] = v; srcOf[n] = f; }
+  };
+  try {
+    const cj = JSON.parse(fs.readFileSync(path.join(HOME, '.claude.json'), 'utf8'));
+    if (cj && cj.mcpServers && typeof cj.mcpServers === 'object') for (const [n, v] of Object.entries(cj.mcpServers)) { servers[n] = v; srcOf[n] = path.join(HOME, '.claude.json'); }
+  } catch (e) { /* aucun */ }
+  if (s.cwd) take(path.join(s.cwd, '.mcp.json'));
+  const extra = (CONFIG.extraArgs || []).map(String);
+  for (let i = 0; i < extra.length; i++) if (extra[i] === '--mcp-config' && i + 1 < extra.length) take(extra[++i]);
+  const kloniChrome = typeof extOn === 'function' && extOn();
+  const acpServers = [], allNames = new Set(existing);
+  const py = typeof lazyPython === 'function' ? lazyPython() : '';
+  const lazyOk = typeof SETTINGS !== 'undefined' && SETTINGS.lazyMcp !== false && !!py && typeof LAZY_SHIM === 'string' && fs.existsSync(LAZY_SHIM);
+  const toHeaders = h => Object.entries(h || {}).map(([name, value]) => ({ name: String(name), value: String(value) }));
+  const toEnv = e => Object.entries(e || {}).map(([name, value]) => ({ name: String(name), value: String(value) }));
+  for (const [name, v] of Object.entries(servers)) {
+    if (!v || typeof v !== 'object') continue;
+    allNames.add(name);
+    if (existing.has(name)) continue; // deja configure dans mcp_config.json de ce compte Google (evite collision)
+    if (v.url && (!v.command || v.type === 'http' || v.type === 'sse')) {
+      acpServers.push({ type: 'http', name, url: String(v.url), headers: toHeaders(v.headers) });
+      continue;
+    }
+    if (!v.command) continue;
+    const h = typeof hubEntryFor === 'function' ? hubEntryFor(name, v, srcOf[name], s.cwd) : null;
+    if (h && h.url) { acpServers.push({ type: 'http', name, url: h.url, headers: [] }); continue; }
+    // Sur Linux, un .mcp.json Windows (.cmd) avec .claude/mcp/agy-launch.js -> on passe par agy-launch.js
+    const agyLauncher = s.cwd && path.join(s.cwd, '.claude', 'mcp', 'agy-launch.js');
+    if (!IS_WIN && /\.cmd$/i.test(String(v.command)) && agyLauncher && fs.existsSync(agyLauncher) && (name === 'mysql' || name === 'gmail')) {
+      acpServers.push({ name, command: process.execPath, args: [agyLauncher, name], env: [] });
+      continue;
+    }
+    if (lazyOk) {
+      acpServers.push({ name, command: py, args: [LAZY_SHIM, '--name', name, '--idle', String(typeof lazyIdle === 'function' ? lazyIdle(name) : 600), '--', String(v.command), ...(v.args || []).map(String)], env: toEnv(v.env) });
+    } else {
+      acpServers.push({ name, command: String(v.command), args: (v.args || []).map(String), env: toEnv(v.env) });
+    }
+  }
+  if (kloniChrome) {
+    allNames.add('chrome');
+    if (!existing.has('chrome')) {
+      acpServers.push({ type: 'http', name: 'chrome', url: extMcpUrl(s), headers: [{ name: 'Authorization', value: 'Bearer ' + extMcpKey(s) }] });
+    }
+  }
+  const initMcp = [...allNames].map(name => ({ name, status: 'connected' }));
+  return { acpServers, initMcp };
+}
+
+// Ecriture JSON-RPC vers le processus `agy acp` de la session
+function agyWrite(s, obj) {
+  if (!s.acpProc || !s.acpProc.stdin || !s.acpProc.stdin.writable) return false;
+  try { s.acpProc.stdin.write(JSON.stringify(obj) + '\n'); return true; } catch (e) { log('google acp write', s.id, e.message); return false; }
+}
+function agyReq(s, method, params) {
+  return new Promise((resolve, reject) => {
+    const id = ++s.acpSeq;
+    s.acpWait.set(id, { resolve, reject, method });
+    if (!agyWrite(s, { jsonrpc: '2.0', id, method, params })) { s.acpWait.delete(id); reject(new Error('agy acp ferme')); }
+  });
+}
+
+// Fermeture du bloc texte/reflexion streame en cours -> journalise dans s.buffer + disque (meme id => pas de doublon a l'ecran)
+function agyFlushStream(s) {
+  const st = s.acpStream;
+  if (!st) return;
+  if (st.openIdx !== null) { emit(s, { type: 'stream_event', event: { type: 'content_block_stop', index: st.openIdx } }, false); st.openIdx = null; st.openKind = ''; }
+  const content = [];
+  if (st.think && st.think.trim()) content.push({ type: 'thinking', thinking: st.think });
+  if (st.text && st.text.trim()) { content.push({ type: 'text', text: st.text }); s.cxLast = st.text; }
+  if (content.length) cxEmit(s, { type: 'assistant', message: { id: st.mid, role: 'assistant', model: 'google', content } });
+  s.acpStream = null;
+}
+function agyEnsureStream(s, kind) {
+  let st = s.acpStream;
+  if (!st) {
+    s.acpMsgSeq = (s.acpMsgSeq || 0) + 1;
+    const mid = 'gg-' + s.id + '-' + s.cxTurn + '-m' + s.acpMsgSeq;
+    st = s.acpStream = { mid, nextIdx: 0, openIdx: null, openKind: '', think: '', text: '' };
+    emit(s, { type: 'stream_event', event: { type: 'message_start', message: { id: mid, role: 'assistant', model: 'google', content: [] } } }, false);
+  }
+  if (st.openKind !== kind) {
+    if (st.openIdx !== null) emit(s, { type: 'stream_event', event: { type: 'content_block_stop', index: st.openIdx } }, false);
+    const idx = st.nextIdx++;
+    st.openIdx = idx; st.openKind = kind;
+    emit(s, { type: 'stream_event', event: { type: 'content_block_start', index: idx, content_block: kind === 'thinking' ? { type: 'thinking', thinking: '' } : { type: 'text', text: '' } } }, false);
+  }
+  return st;
+}
+
+// Applique modele / reflexion / mode sur une session `agy acp` vivante
+async function agyApplyConfig(s) {
+  if (!s.acpReady || !s.codexThread) return;
+  const parts = agyModelParts(s.model, s.effort);
+  const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
+  s.mode = mode; s.permissionMode = mode;
+  const acpMode = AGY_MODE_MAP[mode] || 'default';
+  try {
+    if (s.acpAppliedModel !== parts.base) {
+      await agyReq(s, 'session/set_config_option', { sessionId: s.codexThread, configId: 'model', value: parts.base });
+      s.acpAppliedModel = parts.base;
+    }
+    if (parts.canEffort && parts.effort && s.acpAppliedEffort !== parts.effort) {
+      await agyReq(s, 'session/set_config_option', { sessionId: s.codexThread, configId: 'thought_level', value: parts.effort });
+      s.acpAppliedEffort = parts.effort;
+    }
+    if (s.acpAppliedMode !== acpMode) {
+      await agyReq(s, 'session/set_config_option', { sessionId: s.codexThread, configId: 'mode', value: acpMode });
+      s.acpAppliedMode = acpMode;
+    }
+  } catch (e) { log('google acp config', s.id, e.message); }
+}
+
+function agyControl(s, changes) {
+  if (changes.model !== undefined) {
+    const parts = agyModelParts(changes.model, s.effort);
+    s.model = parts.slug;
+    if (parts.canEffort && !s.effort) s.effort = parts.effort;
+    emit(s, { type: 'kloni', subtype: 'notice', text: 'Modèle Google : ' + s.model });
+  }
+  if (changes.effort !== undefined) {
+    const v = String(changes.effort || '');
+    s.effort = v;
+    const parts = agyModelParts(s.model, v);
+    if (parts.canEffort) s.model = parts.slug;
+    emit(s, { type: 'kloni', subtype: 'notice', text: 'Réflexion Google : ' + (parts.effort || v || 'auto') });
+  }
+  if (changes.mode !== undefined) {
+    s.mode = changes.mode; s.permissionMode = changes.mode;
+    if (s.init) s.init.permissionMode = changes.mode;
+    emit(s, { type: 'kloni', subtype: 'mode', mode: changes.mode });
+  }
+  saveOpen(); broadcastList();
+  if (s.acpReady) agyApplyConfig(s).catch(() => {});
+}
+
+// Reponse utilisateur a une demande de permission ACP (appelee par answerPerm dans 07-dictee.js)
+function agyAnswerPerm(s, reqId, decision, message, answers) {
+  const r = s.perms.get(reqId);
+  if (!r || !r._acpId) return false;
+  s.perms.delete(reqId);
+  const opts = r._acpOpts || [];
+  let pick = null;
+  if (decision === 'deny') pick = opts.find(x => x.kind === 'reject_once' || x.kind === 'reject_always') || opts[opts.length - 1];
+  else if (decision === 'always') pick = opts.find(x => x.kind === 'allow_always') || opts.find(x => x.kind === 'allow_once') || opts[0];
+  else pick = opts.find(x => x.kind === 'allow_once') || opts[0];
+  if (pick) agyWrite(s, { jsonrpc: '2.0', id: r._acpId, result: { outcome: { outcome: 'selected', optionId: pick.optionId } } });
+  else agyWrite(s, { jsonrpc: '2.0', id: r._acpId, result: { outcome: { outcome: 'cancelled' } } });
+  if (!s.perms.size) { s.status = 'working'; broadcastList(); }
+  emit(s, { type: 'kloni', subtype: 'perm_done', reqId, decision, answers: answers || null });
+  return true;
+}
+
+// Traitement d'une ligne JSON-RPC recue de `agy acp`
+function agyOnAcp(s, o) {
   lastActivity = Date.now(); s.updated = Date.now();
-  if (o.event === 'init' && o.conversation_id) { if (s.codexThread !== o.conversation_id) { s.codexThread = o.conversation_id; saveOpen(); } s.status = 'working'; broadcastList(); return; }
-  if (o.event === 'step_update' && o.step_update) {
-    const u = o.step_update, mid = 'gg-' + s.id + '-' + s.cxTurn + '-' + u.step_index;
-    if (u.conversation_id && s.codexThread !== u.conversation_id) { s.codexThread = u.conversation_id; saveOpen(); }
-    if (u.step_type === 'agent_response') {
-      if (typeof u.text_delta === 'string') { const prev = s.ggText && s.ggText.idx === u.step_index ? s.ggText.t : ''; s.ggText = { idx: u.step_index, t: prev + u.text_delta }; }
-      if (u.state === 'DONE' && s.ggText && s.ggText.idx === u.step_index) { const t = s.ggText.t.trim(); s.ggText = null; if (t) { s.cxLast = t; cxEmit(s, { type: 'assistant', message: { id: mid, role: 'assistant', model: 'google', content: [{ type: 'text', text: t }] } }); } }
-      return;
-    }
-    if (u.step_type === 'tool') {
-      const name = GG_TOOLS[u.tool_name] || u.tool_name || 'outil', info = u.tool_info || {};
-      if (!s.cxTools.has(u.step_index)) { s.cxTools.add(u.step_index); cxEmit(s, { type: 'assistant', message: { id: mid + '-t', role: 'assistant', model: 'google', content: [{ type: 'tool_use', id: mid, name, input: ggToolInput(u.tool_name, info.parameters) }] } }); }
-      if (u.state === 'DONE') cxEmit(s, trimEvent({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: mid, content: String(info.output !== undefined ? info.output : 'fait').slice(0, MAX_TOOL_RESULT), is_error: /exited with code [1-9]/.test(String(info.output || '')) }] } }));
-    }
+  // Reponse a une de nos requetes (initialize, session/new, session/resume, session/set_config_option, session/prompt)
+  if (o.id !== undefined && !o.method) {
+    const w = s.acpWait && s.acpWait.get(o.id);
+    if (w) { s.acpWait.delete(o.id); if (o.error) w.reject(new Error(o.error.message || JSON.stringify(o.error))); else w.resolve(o.result); }
     return;
   }
-  if (o.event === 'result' && o.result) {
-    if (s.cxEnded) return; s.cxEnded = true;
-    const r = o.result, err = r.status !== 'SUCCESS';
-    if (!err && typeof consoGoogle === 'function') consoGoogle(s, s.ggPromptChars || 0, String(s.cxLast || '').length);
-    cxFinish(s, err, err ? String(r.error || r.response || 'erreur Google') : '');
-    const acc = ggGet(s.cxAccount); if (acc) ggUsage(acc, true).then(() => broadcastList()).catch(() => {});
+  // Demande de permission venant d'Antigravity
+  if (o.method === 'session/request_permission' && o.params) {
+    const tc = o.params.toolCall || {}, rawName = tc.name || 'outil', rawIn = tc.rawInput || tc.args || {};
+    const name = ggToolName(rawName, rawIn), input = ggToolInput(rawName, rawIn);
+    const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
+    const opts = Array.isArray(o.params.options) ? o.params.options : [];
+    if (mode === 'bypassPermissions' && name !== 'AskUserQuestion') {
+      const allow = opts.find(x => x.kind === 'allow_once') || opts[0];
+      if (allow) agyWrite(s, { jsonrpc: '2.0', id: o.id, result: { outcome: { outcome: 'selected', optionId: allow.optionId } } });
+      return;
+    }
+    agyFlushStream(s);
+    const reqId = 'acp-' + Date.now() + '-' + String(o.id);
+    const req = { tool_name: name, input, description: tc.title || '', _acpId: o.id, _acpOpts: opts };
+    s.perms.set(reqId, req);
+    s.status = 'waiting';
+    if (typeof pushOnWaiting === 'function') pushOnWaiting(s, name === 'AskUserQuestion' ? 'Google te pose une question' : 'Google attend ton accord');
+    s.unread = true;
+    emit(s, { type: 'kloni', subtype: 'perm', reqId, req: { tool_name: name, input, description: tc.title || '' } });
+    return;
+  }
+  // Mises a jour de session en streaming
+  if (o.method === 'session/update' && o.params && o.params.update) {
+    const u = o.params.update, kind = u.sessionUpdate;
+    if (kind === 'agent_thought_chunk' && u.content && typeof u.content.text === 'string' && u.content.text) {
+      const st = agyEnsureStream(s, 'thinking');
+      st.think += u.content.text;
+      emit(s, { type: 'stream_event', event: { type: 'content_block_delta', index: st.openIdx, delta: { type: 'thinking_delta', thinking: u.content.text } } }, false);
+      return;
+    }
+    if (kind === 'agent_message_chunk' && u.content && typeof u.content.text === 'string' && u.content.text) {
+      const st = agyEnsureStream(s, 'text');
+      st.text += u.content.text;
+      emit(s, { type: 'stream_event', event: { type: 'content_block_delta', index: st.openIdx, delta: { type: 'text_delta', text: u.content.text } } }, false);
+      return;
+    }
+    if (kind === 'tool_call' || kind === 'tool_call_update') {
+      agyFlushStream(s);
+      const tid = String(u.toolCallId || ('gg-t-' + s.cxTurn + '-' + (++s.acpMsgSeq)));
+      const rawName = u.name || (s.acpTools && s.acpTools.get(tid) && s.acpTools.get(tid).rawName) || 'outil';
+      const rawIn = u.rawInput || u.args || (s.acpTools && s.acpTools.get(tid) && s.acpTools.get(tid).rawIn) || {};
+      const name = ggToolName(rawName, rawIn), input = ggToolInput(rawName, rawIn);
+      if (!s.acpTools) s.acpTools = new Map();
+      if (!s.acpTools.has(tid)) {
+        s.acpTools.set(tid, { rawName, rawIn, name, done: false });
+        if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name) && input.file_path) (s.touched || (s.touched = new Set())).add(String(input.file_path));
+        cxEmit(s, { type: 'assistant', message: { id: tid + '-t', role: 'assistant', model: 'google', content: [{ type: 'tool_use', id: tid, name, input }] } });
+      }
+      if ((u.status === 'completed' || u.status === 'failed') && !s.acpTools.get(tid).done) {
+        s.acpTools.get(tid).done = true;
+        const out = ggToolOutput(u);
+        const isErr = u.status === 'failed' || (u.rawOutput && typeof u.rawOutput.exit_code === 'number' && u.rawOutput.exit_code !== 0) || /exited with code [1-9]/.test(out);
+        cxEmit(s, trimEvent({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tid, content: String(out).slice(0, MAX_TOOL_RESULT), is_error: isErr }] } }));
+      }
+      return;
+    }
+    if (kind === 'usage_update' && typeof u.used === 'number') {
+      s.ggCtx = { used: u.used, win: u.size || 1048576 };
+      broadcastList();
+      return;
+    }
+    if (kind === 'session_info_update' && u.title && !s.renamed) {
+      const t = String(u.title).replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (t) { s.title = t; broadcastList(); }
+      return;
+    }
+    if (kind === 'available_commands_update' && Array.isArray(u.availableCommands)) {
+      if (s.init) s.init.slash = u.availableCommands.map(c => c.name).filter(Boolean);
+      return;
+    }
   }
 }
-function agySend(s, text, images) {
-  const want = /^[\w.-]{3,60}$/.test(s.model || '') && !/^codex$/i.test(s.model) ? s.model : 'gemini-4-neon-high';
-  const acc = ((s.codexThread || s.cxPin) && s.cxAccount && ggGet(s.cxAccount)) || ggPick(want);
-  if (!AGY || !acc || !ggConnected(acc)) { s.cxTurn = (s.cxTurn || 0) + 1; cxFinish(s, true, GG.list.some(x => ggConnected(x)) ? 'Aucun compte Google ne propose le modele ' + want + ' (compte non Pro, non eligible ou connexion expiree) : voir le panneau Comptes' : 'Aucun compte Google connecte : ajoute-en un dans le panneau Comptes'); return; }
+
+// Demarre (ou reutilise) le processus `agy acp` de la session
+async function agyEnsureAcp(s, acc) {
+  if (s.acpProc && s.acpReady && s.codexThread) return;
+  if (s.acpStarting) return s.acpStarting;
+  s.acpStarting = (async () => {
+    const home = ggHome(acc);
+    const ggEnv = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, NO_COLOR: '1' });
+    if (typeof extOn === 'function' && extOn()) extAgyPrepare(home, s, ggEnv);
+    const { acpServers, initMcp } = agyMcpConfig(home, s);
+    const p = spawn(AGY, ['acp'], { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: ggEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    s.proc = p; s.acpProc = p; s.acpReady = false; s.acpSeq = 0; s.acpWait = new Map();
+    s.acpAppliedModel = ''; s.acpAppliedEffort = ''; s.acpAppliedMode = '';
+    let buf = '', errTail = '';
+    p.stdout.setEncoding('utf8');
+    p.stdout.on('data', d => {
+      buf += d; let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const l = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!l.trim()) continue;
+        let o; try { o = JSON.parse(l); } catch (e) { continue; }
+        agyOnAcp(s, o);
+      }
+    });
+    p.stderr.setEncoding('utf8');
+    p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
+    p.stdin.on('error', () => { /* agy deja parti */ });
+    p.on('error', e => {
+      for (const w of s.acpWait.values()) w.reject(e);
+      s.acpWait.clear();
+    });
+    p.on('close', code => {
+      if (buf.trim()) { try { agyOnAcp(s, JSON.parse(buf)); } catch (e) { /* tronque */ } buf = ''; }
+      if (s.acpProc === p) { s.acpProc = null; s.acpReady = false; }
+      if (s.proc === p) s.proc = null;
+      if (s.cxLive === p) s.cxLive = null;
+      for (const id of s.perms.keys()) emit(s, { type: 'kloni', subtype: 'perm_done', reqId: id, decision: 'annule' });
+      s.perms.clear();
+      const err = new Error('agy acp arrete (code ' + code + ') ' + errTail.replace(/\s+/g, ' ').slice(-250));
+      for (const w of s.acpWait.values()) w.reject(err);
+      s.acpWait.clear();
+      if (s.acpBusy && !s.cxEnded) {
+        s.acpBusy = false; s.cxEnded = true;
+        agyFlushStream(s);
+        cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : err.message, s.cxAborted);
+        s.cxAborted = false;
+      } else if (s.status === 'idle') {
+        s.status = 'stopped';
+      }
+      broadcastList();
+    });
+    await agyReq(s, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
+    const sysMeta = { antigravity: { systemPrompt: { append: agySystemPrompt(s) } } };
+    let res;
+    if (s.codexThread) {
+      try {
+        res = await agyReq(s, 'session/resume', { sessionId: s.codexThread, cwd: s.cwd, mcpServers: acpServers, _meta: sysMeta });
+      } catch (e) {
+        log('google acp resume echec, nouvelle session', s.id, e.message);
+        res = await agyReq(s, 'session/new', { cwd: s.cwd, mcpServers: acpServers, _meta: sysMeta });
+      }
+    } else {
+      res = await agyReq(s, 'session/new', { cwd: s.cwd, mcpServers: acpServers, _meta: sysMeta });
+    }
+    if (res && res.sessionId && s.codexThread !== res.sessionId) { s.codexThread = res.sessionId; saveOpen(); }
+    s.acpReady = true;
+    const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
+    s.mode = mode; s.permissionMode = mode;
+    s.init = { model: s.model, permissionMode: mode, mcp: initMcp, slash: (s.init && s.init.slash) || [], cwd: s.cwd };
+    emit(s, { type: 'kloni', subtype: 'init', init: s.init }, true);
+    await agyApplyConfig(s);
+  })();
+  try { await s.acpStarting; } finally { s.acpStarting = null; }
+}
+
+function agyInterrupt(s) {
+  s.cxAborted = true;
+  if (s.acpProc && s.codexThread) {
+    agyWrite(s, { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: s.codexThread } });
+    const p = s.acpProc;
+    setTimeout(() => { if (s.acpBusy && s.acpProc === p) killTree(p); }, 5000);
+  } else if (s.proc) killTree(s.proc);
+}
+
+async function agySend(s, text, images) {
+  const parts = agyModelParts(s.model, s.effort);
+  s.model = parts.slug;
+  if (parts.canEffort && !s.effort) s.effort = parts.effort;
+  const acc = ((s.codexThread || s.cxPin) && s.cxAccount && ggGet(s.cxAccount)) || ggPick(parts.slug);
+  if (!AGY || !acc || !ggConnected(acc)) {
+    s.cxTurn = (s.cxTurn || 0) + 1;
+    cxFinish(s, true, GG.list.some(x => ggConnected(x)) ? 'Aucun compte Google ne propose le modèle ' + parts.slug + ' (compte non Pro, non éligible ou connexion expirée) : voir le panneau Comptes' : 'Aucun compte Google connecté : ajoute-en un dans le panneau Comptes');
+    return;
+  }
   s.account = acc.alias; if (!s.codexThread) s.cxAccount = acc.alias;
-  s.cxTurn = (s.cxTurn || 0) + 1; s.cxTools = new Set(); s.cxLast = ''; s.cxEnded = false; s.cxAborted = false; s.ggText = null;
-  const model = want;
+  s.cxTurn = (s.cxTurn || 0) + 1; s.acpMsgSeq = 0; s.acpTools = new Map(); s.acpStream = null;
+  s.cxLast = ''; s.cxEnded = false; s.cxAborted = false; s.acpBusy = true;
   s.ggPromptChars = String(text || '').length;
-  const tmp = []; let prompt = text || 'Regarde les images jointes.';
-  for (const im of images || []) { try { const f = path.join(os.tmpdir(), 'kloni-gg-' + crypto.randomBytes(5).toString('hex') + '.' + (im.type.split('/')[1] || 'png')); fs.writeFileSync(f, Buffer.from(im.data, 'base64')); tmp.push(f); prompt += '\n\n[Image jointe : ' + f + ']'; } catch (e) { /* image illisible */ } }
-  const args = ['-p', prompt, '--model', model, '--output-format', 'stream-json', '--dangerously-skip-permissions'].concat(s.codexThread ? ['--conversation', s.codexThread] : []);
-  log('google', s.id, s.cwd, model, (s.codexThread ? 'resume ' + s.codexThread : 'nouveau'), 'compte', acc.alias);
-  const ggEnv = Object.assign({}, process.env, { HOME: ggHome(acc), USERPROFILE: ggHome(acc), NO_COLOR: '1' });
-  if (typeof extOn === 'function' && extOn()) extAgyPrepare(ggHome(acc), s, ggEnv); // 06/12 : outils navigateur de l'extension KloniDesk Chrome (pont tools/chrome-mcp.js)
-  const p = spawn(AGY, args, { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: ggEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-  s.proc = p; s.cxLive = p;
-  const turn = s.cxTurn; let buf = '', errTail = '';
-  p.stdout.setEncoding('utf8');
-  p.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (!l.trim() || s.cxTurn !== turn) continue; let o; try { o = JSON.parse(l); } catch (e) { continue; } agyOnLine(s, o); } });
-  p.stderr.setEncoding('utf8'); p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
-  p.on('error', e => { if (s.proc === p) s.proc = null; if (s.cxTurn === turn && !s.cxEnded) { s.cxEnded = true; cxFinish(s, true, 'Lancement de agy impossible : ' + e.message); } });
-  p.on('close', code => {
-    if (buf.trim()) { try { agyOnLine(s, JSON.parse(buf)); } catch (e) { /* fin tronquee */ } buf = ''; }
-    for (const f of tmp) { try { fs.unlinkSync(f); } catch (e) { /* deja parti */ } }
-    if (s.proc === p) s.proc = null;
-    if (s.cxLive === p) s.cxLive = null;
-    if (s.cxTurn === turn && !s.cxEnded) { s.cxEnded = true; cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : 'agy s’est arrete (code ' + code + ') ' + errTail.replace(/\s+/g, ' ').slice(-300), s.cxAborted); }
-    if (s.cxTurn === turn) s.cxAborted = false;
-    if (!s.cxLive && !s.proc && s.status !== 'working' && s.done && s.queue && s.queue.length && sessions.get(s.id) === s) { const m = s.queue.shift(); send(s, m.text, m.images); }
+  log('google', s.id, s.cwd, parts.slug, (s.codexThread ? 'resume ' + s.codexThread : 'nouveau'), 'compte', acc.alias);
+  try {
+    await agyEnsureAcp(s, acc);
+    await agyApplyConfig(s);
+    s.cxLive = s.acpProc;
+    const prompt = [];
+    for (const im of images || []) {
+      if (im && im.data && im.type) prompt.push({ type: 'image', data: im.data, mimeType: im.type });
+    }
+    prompt.push({ type: 'text', text: text || 'Regarde les images jointes.' });
+    const r = await agyReq(s, 'session/prompt', { sessionId: s.codexThread, prompt });
+    agyFlushStream(s);
+    s.acpBusy = false; s.cxLive = null;
+    if (!s.cxEnded) {
+      s.cxEnded = true;
+      const aborted = s.cxAborted || (r && r.stopReason === 'cancelled');
+      if (typeof consoGoogle === 'function') consoGoogle(s, s.ggPromptChars || 0, String(s.cxLast || '').length, r && r.usage);
+      cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
+      const a2 = ggGet(s.cxAccount); if (a2) ggUsage(a2, true).then(() => broadcastList()).catch(() => {});
+    }
+  } catch (e) {
+    agyFlushStream(s);
+    s.acpBusy = false; s.cxLive = null;
+    if (!s.cxEnded) {
+      s.cxEnded = true;
+      cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : String(e.message || e || 'erreur Google'), s.cxAborted);
+    }
+  } finally {
+    s.cxAborted = false;
+    if (!s.acpBusy && s.status !== 'working' && s.done && s.queue && s.queue.length && sessions.get(s.id) === s) {
+      const m = s.queue.shift();
+      setTimeout(() => { if (sessions.get(s.id) === s) send(s, m.text, m.images); }, 300);
+    }
     broadcastList();
-  });
+  }
 }

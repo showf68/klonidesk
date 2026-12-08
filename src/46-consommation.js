@@ -9,7 +9,7 @@
 const CPRICE = {
   claude: { haiku: [1, 5, 1.25, .10], sonnet: [3, 15, 3.75, .30], opus: [5, 25, 6.25, .50], fable: [10, 50, 12.5, 1] },
   codex: { luna: [1, 4, 0, .10], terra: [2.5, 10, 0, .25], sol: [5, 20, 0, .50], astra: [10, 40, 0, 1] },
-  google: { hydrogen: [.5, 3, 0, .05], carbon: [1, 5, 0, .10], neon: [2, 12, 0, .20] },
+  google: { hydrogen: [.5, 3, 0, .05], carbon: [1, 5, 0, .10], neon: [2, 12, 0, .20], orchestrator: [1.5, 9, 0, .15] },
 };
 function consoFam(prov, model) {
   const m = String(model || '').toLowerCase();
@@ -40,12 +40,25 @@ function consoCodex(s, usage) {
   const cr = usage.cached_input_tokens || 0;
   consoLog(s, 'codex', s.model && s.model !== 'codex' ? s.model : (typeof meta !== 'undefined' && meta.codexDefault) || 'sol', { i: Math.max(0, (usage.input_tokens || 0) - cr), o: (usage.output_tokens || 0) + (usage.reasoning_output_tokens || 0), cr });
 }
-// fin d'un tour Google : jetons ESTIMES (le contexte est renvoye a chaque tour)
-function consoGoogle(s, promptChars, answerChars) {
-  s.ggCtxChars = (s.ggCtxChars || 0) + promptChars;
-  const inTok = Math.round(s.ggCtxChars / 3.5), out = Math.round(answerChars / 3.5);
-  consoLog(s, 'google', s.model || 'gemini-4-neon-high', { i: inTok, o: out }, true);
-  s.ggCtxChars += answerChars;
+// fin d'un tour Google : jetons exacts (agy acp / stream-json usage) ou estimes en repli ; retourne le poids $ equivalent
+function consoGoogle(s, promptChars, answerChars, usage) {
+  const m = s.model || 'gemini-4-neon-high';
+  let tok, est = false;
+  if (usage && (usage.inputTokens || usage.outputTokens || usage.input_tokens || usage.output_tokens)) {
+    const cr = usage.cachedReadTokens || usage.cache_read_tokens || 0;
+    const rawIn = usage.inputTokens ?? usage.input_tokens ?? 0;
+    const out = (usage.outputTokens ?? usage.output_tokens ?? 0) + (usage.thoughtTokens ?? usage.thinking_tokens ?? 0);
+    tok = { i: Math.max(0, rawIn - cr), o: out, cr };
+  } else {
+    s.ggCtxChars = (s.ggCtxChars || 0) + promptChars;
+    tok = { i: Math.round(s.ggCtxChars / 3.5), o: Math.round(answerChars / 3.5), cr: 0 };
+    s.ggCtxChars += answerChars;
+    est = true;
+  }
+  consoLog(s, 'google', m, tok, est);
+  const w = consoW('google', { m, i: tok.i, o: tok.o, cw: 0, cr: tok.cr || 0 });
+  s.cost = (s.cost || 0) + w;
+  return w;
 }
 // journal des fenetres de quota Codex / Google (Claude : quotaJournal, 04) ; meme fichier, meme format + p / fam
 function poolJournal(prov, alias, fam, w, span) {

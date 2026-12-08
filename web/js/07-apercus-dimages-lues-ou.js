@@ -22,6 +22,7 @@ function thumbsInto(box, paths, scope) {
   }
 }
 function addToolThumbs(paths) {
+  paths = (paths || []).filter(p => !/(?:^|[\\/])kloni-(?:gg|cx)-[0-9a-f]+\.|[\\/]\.user_uploaded[\\/]/i.test(p));
   if (!paths.length) return;
   stick(() => {
     let box = conv.lastElementChild;
@@ -196,7 +197,7 @@ function onEv(o) {
     if (o.parent_tool_use_id) return;
     const e = o.event;
     if (e.type !== 'message_start' && !st.curMsg) return;
-    if (e.type === 'message_start') { st.curMsg = e.message.id; st.streamed[e.message.id] = true; setStatus('Claude ecrit\u2026', true); }
+    if (e.type === 'message_start') { st.curMsg = e.message.id; st.streamed[e.message.id] = true; setStatus(aiName() + ' écrit\u2026', true); }
     else if (e.type === 'content_block_start') {
       const cb = e.content_block;
       if (cb.type === 'text') aiBlock(st.curMsg + ':' + e.index);
@@ -254,7 +255,7 @@ function onEv(o) {
   if (o.type === 'rate_limit_event') { st.rate = o.rate_limit_info; updateTop(); return; }
   if (o.type === 'result') {
     if (o.modelUsage) for (const k in o.modelUsage) if (o.modelUsage[k].contextWindow) st.ctxWin = o.modelUsage[k].contextWindow;
-    if (!st.replaying) updateTop();
+    if (!st.replaying) { updateTop(); if (typeof loadQs === 'function') loadQs(); }
     if (o.permission_denials && o.permission_denials.length) {
       const names = o.permission_denials.map(d => shortName(d.tool_name || '?') + (d.tool_input && (d.tool_input.command || d.tool_input.file_path) ? ' (' + (d.tool_input.command || d.tool_input.file_path).slice(0, 120) + ')' : ''));
       const pm = initInfo ? initInfo.permissionMode : '?';
@@ -312,19 +313,23 @@ function updateTop(info) {
   seg.style.display = cur && (!isCx || isGg || (meta.codexModels || []).length) ? '' : 'none';
   // session Codex : les modeles de Codex (cache de Codex, ceux proposes) a la place d'Opus / Sonnet
   if (cur && isGg) {
-    const cm = s.model || '';
-    seg.innerHTML = ggShown().map(([cls, lbl, mid, tip]) => '<button class="codex ' + cls + (mid === cm ? ' on' : '') + '" data-id="' + esc(mid) + '" title="' + esc(tip) + '">' + esc(lbl) + '</button>').join('');
+    const cm = s.model || '', isGCl = /claude|gpt/i.test(cm);
+    const ggFam = m => /orchestrator/i.test(m) ? 'orch' : /neon/i.test(m) ? 'neon' : /carbon/i.test(m) ? 'carbon' : /hydrogen/i.test(m) ? 'hydrogen' : /opus/i.test(m) ? 'opus' : /sonnet/i.test(m) ? 'sonnet' : m;
+    const cf = ggFam(cm);
+    seg.innerHTML = ggShown(isGCl ? 'cl' : 'gem').map(([cls, lbl, mid, tip, sub2]) => '<button class="codex ' + cls + (ggFam(mid) === cf ? ' on' : '') + '" data-id="' + esc(mid) + '" data-sub="' + esc(sub2 || '') + '" title="' + esc(tip) + '">' + esc(lbl) + '</button>').join('');
     seg.querySelectorAll('button').forEach(b => b.onclick = async () => {
       if (b.classList.contains('on')) return;
       seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
       const so = sessions.find(x => x.id === cur); if (so) so.model = b.dataset.id;
-      await api('/api/control', { id: cur, model: b.dataset.id }); toast('Modèle Google : ' + b.title + ' (au prochain message)');
+      await api('/api/control', { id: cur, model: b.dataset.id });
+      toast('Modèle Google : ' + b.title);
+      updateTop();
     });
   } else if (cur && isCx) {
-    // 19/11 : seulement la DERNIERE version de chaque famille (Luna, Terra, Sol, Astra), en cartes colorees comme Claude
+    // Ordre de puissance : le plus fort a gauche (Astra > Sol > Terra > Luna)
     const curM = s.model && s.model !== 'codex' ? s.model : meta.codexDefault || '';
     const ver = x => Number((x.slug.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1]);
-    const FAM = [['luna', 'rapide'], ['terra', 'équilibré'], ['sol', 'puissant'], ['astra', 'le plus fort']];
+    const FAM = [['astra', 'le plus fort'], ['sol', 'puissant'], ['terra', 'équilibré'], ['luna', 'rapide']];
     const pick = FAM.map(([f, sub]) => { const m = (meta.codexModels || []).filter(x => new RegExp('-' + f + '$', 'i').test(x.slug)).sort((a, b) => ver(b) - ver(a))[0]; return m && { f, sub, m }; }).filter(Boolean);
     const curFam = (FAM.find(([f]) => new RegExp('-' + f + '$', 'i').test(curM)) || [''])[0];
     seg.innerHTML = pick.map(({ f, sub, m }) => '<button class="codex cx-' + f + (f === curFam ? ' on' : '') + '" data-id="' + esc(m.slug) + '" data-sub="' + sub + '" title="' + esc(m.name) + '">' + esc(f[0].toUpperCase() + f.slice(1)) + ' ' + esc((m.slug.match(/(\d+(?:\.\d+)?)/) || ['', ''])[1]) + '</button>').join('');
@@ -335,10 +340,10 @@ function updateTop(info) {
       await api('/api/control', { id: cur, model: b.dataset.id }); toast('Modèle Codex : ' + b.title + ' (au prochain message)');
     });
   }
-  for (const k of ['#modebtn', '#rcbtn']) { const b = $(k); if (b) b.style.visibility = isCx ? 'hidden' : ''; }
+  { const mb0 = $('#modebtn'), rcb0 = $('#rcbtn'); if (mb0) mb0.style.visibility = (isCx && !isGg) ? 'hidden' : ''; if (rcb0) rcb0.style.visibility = isCx ? 'hidden' : ''; }
   if (cur && !isCx) {
     const curModel = (s.model || (initInfo && initInfo.model) || '').toLowerCase();
-    const order = { haiku: 0, sonnet: 1, opus: 2, fable: 3 }; // du plus leger au plus fort (18/11)
+    const order = { fable: 0, opus: 1, sonnet: 2, haiku: 3 }; // du plus fort a gauche au plus leger a droite
     seg.innerHTML = (meta.models || []).slice().sort((a, b) => (order[a.key] ?? 9) - (order[b.key] ?? 9)).map(m => '<button class="' + m.key + (curModel.includes(m.key) ? ' on' : '') + '" data-id="' + esc(m.id) + '" data-sub="' + ({ fable: 'le plus fort', opus: 'puissant', sonnet: 'équilibré', haiku: 'rapide' }[m.key] || '') + '" title="' + esc(m.name) + '">' + esc(m.name.split(' ')[0]) + '</button>').join('');
     seg.querySelectorAll('button').forEach(b => b.onclick = async () => {
       if (b.classList.contains('on')) return;
@@ -349,31 +354,39 @@ function updateTop(info) {
       toast('Modele : ' + b.title);
     });
   }
-  // reflexion de la session (18/11 v3) : CURSEUR Auto -> Max (Auto = Claude decide seul) ; « ★ Par defaut » = ce niveau pour les nouvelles sessions de ce modele
+  // reflexion de la session : CURSEUR adapte au moteur (Claude, Codex, Google)
   { const er = $('#effrow'), es = $('#effseg');
-    er.style.display = cur && !isGg ? '' : 'none'; // modeles Google : la reflexion est dans le nom du modele
-    if (cur && !es.classList.contains('drag')) {
-      const LV = [['auto', 'Auto', 'Décide seul quand réfléchir', '#7a8794'], ['low', 'Basse', 'répond vite, réfléchit peu', '#4f8fd6'], ['medium', 'Moyenne', 'équilibre vitesse / réflexion', '#2a9d8f'], ['high', 'Haute', 'réfléchit bien avant d’agir', '#d9a21b'], ['xhigh', 'Très haute', 'réfléchit longtemps', '#e07a2e'], ['max', 'Max', 'réflexion maximale, plus lent', '#d64545']].concat(isCx ? [['ultra', 'Ultra', 'Codex : réflexion la plus poussée, très lent', '#9b2c8f']] : []);
-      const ix = v => Math.max(0, LV.findIndex(x => x[0] === (v || 'auto')));
+    const ggOrch = isGg && /orchestrator/i.test(s.model || '');
+    er.style.display = cur ? '' : 'none';
+    if (cur && ggOrch) {
+      es.innerHTML = '<div class="effwarn">Orchestrator choisit automatiquement la réflexion du planificateur et de l’exécuteur.</div>';
+      $('#effname').textContent = '';
+    } else if (cur && !es.classList.contains('drag')) {
+      const ggNoX = isGg && /carbon|claude/i.test(s.model || '');
+      const LV = isGg
+        ? [['low', 'Basse', 'répond vite, réfléchit peu', '#4f8fd6'], ['medium', 'Moyenne', 'équilibre vitesse / réflexion', '#2a9d8f'], ['high', 'Haute', 'réfléchit bien avant d’agir', '#d9a21b']].concat(ggNoX ? [] : [['xhigh', 'Très haute', 'réflexion maximale (Extra)', '#e07a2e']])
+        : [['auto', 'Auto', 'Décide seul quand réfléchir', '#7a8794'], ['low', 'Basse', 'répond vite, réfléchit peu', '#4f8fd6'], ['medium', 'Moyenne', 'équilibre vitesse / réflexion', '#2a9d8f'], ['high', 'Haute', 'réfléchit bien avant d’agir', '#d9a21b'], ['xhigh', 'Très haute', 'réfléchit longtemps', '#e07a2e'], ['max', 'Max', 'réflexion maximale, plus lent', '#d64545']].concat(isCx ? [['ultra', 'Ultra', 'Codex : réflexion la plus poussée, très lent', '#9b2c8f']] : []);
+      const ggEffNow = isGg ? ((s.effort && s.effort !== 'auto' ? s.effort : ((s.model || '').match(/-(low|medium|high|xhigh)$/) || [])[1]) || (/hydrogen/i.test(s.model || '') ? 'medium' : 'high')) : (s.effort || 'auto');
+      const ix = v => { const k = LV.findIndex(x => x[0] === v); return k >= 0 ? k : (isGg ? LV.length - 1 : 0); };
       const fam = famOf(s.model || (initInfo && initInfo.model) || '') || '';
       const famName = ({ fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' })[fam] || 'ce modèle';
-      let dflt = isCx ? 'none' : s.effortDefault || 'auto'; // Codex : pas de defaut par modele dans Parametres
+      let dflt = isCx ? 'none' : s.effortDefault || 'auto';
       es.innerHTML = '<div class="effhd"><div class="effnow"><b></b><small></small></div><button class="effdef" title="Les nouvelles sessions ' + famName + ' demarreront avec ce niveau"></button></div>'
         + '<input type="range" class="effr" min="0" max="' + (LV.length - 1) + '" step="1">'
         + '<div class="efflab">' + LV.map((x, i) => '<span data-i="' + i + '">' + x[1] + '</span>').join('') + '</div>'
-        + '<div class="effwarn">' + (isCx ? 'Pris en compte au prochain message.' : 'Changer en cours de session recalcule le cache (un peu plus cher sur le message suivant).') + '</div>';
+        + '<div class="effwarn">' + (isGg ? 'Appliqué immédiatement à cette session.' : isCx ? 'Pris en compte au prochain message.' : 'Changer en cours de session recalcule le cache (un peu plus cher sur le message suivant).') + '</div>';
       const r = es.querySelector('.effr'), now = es.querySelector('.effnow'), db = es.querySelector('.effdef');
       es.classList.toggle('cx-hide-def', isCx);
       const paint = i => {
         const x = LV[i];
-        es.style.setProperty('--ec', x[3]); es.style.setProperty('--ep', (100 * i / (LV.length - 1)) + '%');
+        es.style.setProperty('--ec', x[3]); es.style.setProperty('--ep', (100 * i / Math.max(1, LV.length - 1)) + '%');
         now.querySelector('b').textContent = x[1]; now.querySelector('small').textContent = x[2];
         es.querySelectorAll('.efflab span').forEach((sp, k) => sp.classList.toggle('on', k === i));
         const isDef = x[0] === dflt;
         db.classList.toggle('on', isDef);
         db.textContent = isDef ? '★ Par défaut ' + famName : '☆ Mettre par défaut';
       };
-      const i0 = ix(s.effort); r.value = i0; paint(i0);
+      const i0 = ix(ggEffNow); r.value = i0; paint(i0);
       $('#effname').textContent = ' · ' + LV[i0][1].toLowerCase();
       const commit = async v => {
         const so = sessions.find(x => x.id === cur); if (so) { so.effortOwn = true; so.effort = v; }

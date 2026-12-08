@@ -134,12 +134,12 @@ function cxOnLine(s, o) {
 }
 // Fin d'un tour : meme chemin que le « result » de Claude (fil Haiku, notification, file d'attente, « tu peux fermer »)
 function cxFinish(s, err, msg, aborted) {
-  s.proc = null; // le tour est fini : le `codex exec` qui se termine n'empeche plus le message suivant (file d'attente)
+  if (!s.agy) s.proc = null; // Codex : processus termine ; Google ACP : le processus reste chaud entre les tours (arrete par stopIdle)
   delete s.titleFrom; // le titre de Claude (generate_session_title) n'existe pas chez Codex : on garde le 1er message
   const res = { type: 'result', subtype: err ? 'error' : 'success', is_error: !!err, result: err ? msg : (s.cxLast || ''), terminal_reason: aborted ? 'aborted_streaming' : undefined, total_cost_usd: 0 };
   onEvent(s, res);
   cxLogEvent(s, res);
-  cxUsage(cxGet(s.account) || cxActive(), true).then(() => broadcastList()).catch(() => {});
+  if (!s.agy) cxUsage(cxGet(s.account) || cxActive(), true).then(() => broadcastList()).catch(() => {});
 }
 function cxSend(s, text, images) {
   if (s.agy) return agySend(s, text, images); // modeles Google par agy (44-comptes-google.js)
@@ -224,7 +224,7 @@ function cxCtx(s) {
     return s.cxCtxLast;
   } catch (e) { return s.cxCtxLast || null; }
 }
-function cxInterrupt(s) { if (s.proc) { s.cxAborted = true; killTree(s.proc); } }
+function cxInterrupt(s) { if (s.agy && typeof agyInterrupt === 'function') return agyInterrupt(s); if (s.proc) { s.cxAborted = true; killTree(s.proc); } }
 
 // ---- modeles Codex proposes (cache de Codex du compte actif : ceux marques « list ») et modele par defaut ----
 function cxModels() {
@@ -305,6 +305,11 @@ function quotaGuard(s, o) {
   if (!(at > Date.now())) at = Date.now() + 30 * 60000; // echeance inconnue : nouvel essai dans 30 min
   at = Math.min(at + 60000, Date.now() + 8 * 86400000);
   quotaArm(s, at);
-  emit(s, { type: 'kloni', subtype: 'notice', text: 'Quota atteint : je reprends tout seul ' + new Date(at).toLocaleString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) + ' (message « continue »). Ecrire un message annule cette reprise.' });
+  let ggHint = '';
+  if (s.engine !== 'codex' && typeof GG !== 'undefined' && typeof ggRates !== 'undefined') {
+    const gf = GG.list.find(a => !a.pending && typeof ggConnected === 'function' && ggConnected(a) && (() => { const r = ggRates.get(a.alias), f = r && r.cl; return f && (!f.d7 || f.d7.pct < 95) && (!f.h5 || f.h5.pct < 95); })());
+    if (gf) ggHint = ' Ton compte Google « ' + gf.alias + ' » a du quota Claude dispo : clique sur le modèle en haut → compte → ' + gf.alias + ' (via Google) pour continuer tout de suite.';
+  }
+  emit(s, { type: 'kloni', subtype: 'notice', text: 'Quota atteint : je reprends tout seul ' + new Date(at).toLocaleString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) + ' (message « continue »). Ecrire un message annule cette reprise.' + ggHint });
   saveOpen(); broadcastList();
 }

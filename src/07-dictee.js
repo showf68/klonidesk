@@ -57,8 +57,8 @@ function voiceStop(v) {
 const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 function send(s, text, images) {
   if (s.quotaTimer) { clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0; } // on a ecrit : la reprise automatique est annulee
-  // Codex au travail : un 2e `codex exec` en parallele casserait le fil -> le message attend la fin du tour
-  if (s.engine === 'codex' && (s.proc || s.cxLive)) { (s.queue || (s.queue = [])).push({ text, images: images || [], at: Date.now() }); broadcastList(); return; }
+  // Codex / Google au travail : un 2e tour en parallele casserait le fil -> le message attend la fin du tour
+  if (s.engine === 'codex' && (s.agy ? s.acpBusy : (s.proc || s.cxLive))) { (s.queue || (s.queue = [])).push({ text, images: images || [], at: Date.now() }); broadcastList(); return; }
   s.napped = false; // pause auto levee par un message (15-arret-et-taches.js napIdle)
   if (!s.proc) { startProcess(s); if (!s.proc && s.engine !== 'codex') { memDefer(s, text, images); return; } } // RAM pleine : le message attend
   s.lastUserText = text; // pour le fil de la session
@@ -79,6 +79,7 @@ function send(s, text, images) {
 
 // Reponse a une demande de permission : allow | always (regles proposees par Claude Code) | deny.
 function answerPerm(s, reqId, decision, message, answers) {
+  if (s.agy && typeof agyAnswerPerm === 'function') return agyAnswerPerm(s, reqId, decision, message, answers);
   const r = s.perms.get(reqId);
   if (!r) return false;
   s.perms.delete(reqId);
@@ -127,11 +128,11 @@ function procInfo(pid) {
 // Libere la memoire : une session sans activite depuis 60 min rend son processus (reprise auto au prochain message).
 // Reveille une session arretee (processus Claude + Remote Control), seulement en mode « sessions eveillees »
 // 18/11 : plus de reveil quand la RAM depasse le seuil d'avertissement (c'est ce reveil de TOUTES les sessions qui a sature serveur)
-function wake(s) { if (keepAlive() && !s.later && !s.napped && !s.proc && sessions.get(s.id) === s && !s.closing && !(typeof memLast !== 'undefined' && !IS_WIN && memLast.pct >= memCfg('warn'))) startProcess(s); }
+function wake(s) { if (s.engine !== 'codex' && keepAlive() && !s.later && !s.napped && !s.proc && sessions.get(s.id) === s && !s.closing && !(typeof memLast !== 'undefined' && !IS_WIN && memLast.pct >= memCfg('warn'))) startProcess(s); }
 function stopIdle(s) {
   if (!s.proc || s.status === 'working' || s.status === 'waiting') return;
   const p = s.proc;
-  s.proc = null; s.status = 'stopped';
+  s.proc = null; s.acpProc = null; s.acpReady = false; s.status = 'stopped';
   try { p.stdin.end(); } catch (e) { /* ferme */ }
   setTimeout(() => killTree(p), 3000);
   broadcastList(); // « en pause » dans la barre laterale ; rien dans la conversation

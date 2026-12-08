@@ -234,9 +234,21 @@ const server = http.createServer(async (req, res) => {
       } else inp = statusInput({ cwd: DEFAULT_CWD });
       const sd = statusData(inp, s && s.init ? s.init.mcp : null, s && s.account || ACC.active);
       if (inp && inp.compacted && !(s && s.lastUsage)) { sd.compacted = true; if (sd.ctx) sd.ctx.used = 0; } // apres /compact : plus l'ancien %
-      // session Codex : modele et compte de Codex (pas ceux de Claude)
-      if (s && s.engine === 'codex' && sd && typeof sd === 'object') { sd.model = (s.agy ? 'Google' : 'Codex') + (s.model && s.model !== 'codex' ? ' · ' + s.model : ''); sd.account = s.account || (s.agy ? (typeof ggActive === 'function' && ggActive() || {}).alias : CX.active); sd.ctx = ctxOf(s) || sd.ctx; sd.engine = 'codex'; if (s.agy) { sd.agy = true; sd.gmodel = s.model || ''; const g = ggSessionGauges(s); sd.h5 = g.h5; sd.d7 = g.d7; }
-        else { const r = cxRates.get(sd.account) || {}, ws = (w, span) => w ? ggStatusWin({ pct: cxFresh(w).pct, resetsAt: w.resetsAt }, span) : undefined; sd.h5 = ws(r.h5, 5 * 3600); sd.d7 = ws(r.d7, 7 * 86400); } } // barre d'etat : quotas du moteur de la session, pas ceux de Claude
+      // session Codex / Google : modele, compte, contexte, cout, MCP et quotas propres au moteur
+      if (s && s.engine === 'codex' && sd && typeof sd === 'object') {
+        sd.model = (s.agy ? 'Google' : 'Codex') + (s.model && s.model !== 'codex' ? ' · ' + s.model : '');
+        sd.account = s.account || (s.agy ? (typeof ggActive === 'function' && ggActive() || {}).alias : CX.active);
+        sd.ctx = ctxOf(s) || sd.ctx; sd.engine = 'codex';
+        if (s.agy) {
+          sd.agy = true; sd.gmodel = s.model || ''; sd.cost = s.cost || 0;
+          const g = ggSessionGauges(s); sd.h5 = g.h5; sd.d7 = g.d7;
+          if ((!sd.mcp || !sd.mcp.length) && typeof agyMcpConfig === 'function') {
+            const acc = ggGet(s.account) || ggActive();
+            if (acc) sd.mcp = agyMcpConfig(ggHome(acc), s).initMcp.map(x => ({ name: x.name, ok: x.status === 'connected', status: x.status }));
+          }
+        }
+        else { const r = cxRates.get(sd.account) || {}, ws = (w, span) => w ? ggStatusWin({ pct: cxFresh(w).pct, resetsAt: w.resetsAt }, span) : undefined; sd.h5 = ws(r.h5, 5 * 3600); sd.d7 = ws(r.d7, 7 * 86400); }
+      } // barre d'etat : quotas du moteur de la session, pas ceux de Claude
       return json(res, 200, sd);
     }
     if (u.pathname === '/api/voice/events') {
@@ -372,10 +384,13 @@ const server = http.createServer(async (req, res) => {
         let cwd = okDir(b.cwd) ? b.cwd : DEFAULT_CWD;
         let model = b.model, mode = b.mode, env = null, label = '';
         // Codex : session sans processus permanent (12-codex.js), dans le dossier du 1er profil (le depot de travail)
-        if (b.engine === 'agy') { // modeles Google de l'abonnement (44-comptes-google.js)
+        if (b.engine === 'agy') { // modeles Google de l'abonnement (44-comptes-google.js, agy acp)
           if (!ggReady()) return json(res, 400, { error: 'aucun compte Google connecte : ajoute-en un dans le panneau Comptes' });
           const p0 = wtPresets()[0]; if (!b.cwd && p0 && fs.existsSync(p0.cwd)) cwd = p0.cwd;
-          const s = createSession({ cwd, model: typeof b.model === 'string' ? b.model : '', engine: 'codex', agy: true, cxAccount: ggGet(String(b.account || '')) ? String(b.account) : null, title: b.title || '', autoTitle: !b.title });
+          const parts = agyModelParts(typeof b.model === 'string' ? b.model : '', typeof b.effort === 'string' ? b.effort : '');
+          const gMode = lockBypass() ? 'bypassPermissions' : (typeof b.mode === 'string' && b.mode) || (p0 && p0.mode) || 'bypassPermissions';
+          const s = createSession({ cwd, model: parts.slug, mode: gMode, engine: 'codex', agy: true, cxAccount: ggGet(String(b.account || '')) ? String(b.account) : null, title: b.title || '', autoTitle: !b.title });
+          s.permissionMode = gMode; if (parts.canEffort) s.effort = parts.effort;
           return newDone({ id: s.id, ids: [s.id] });
         }
         if (b.engine === 'codex') {
@@ -610,17 +625,25 @@ const server = http.createServer(async (req, res) => {
         const q = s.queue || [];
         // Codex : pas d'injection en plein tour (un 2e `codex exec` casserait le fil) et send() remettait le message dans la file
         // => « Envoyer maintenant » ne faisait RIEN (22/11). On interrompt le tour ; la file part a la fermeture du processus (12-codex.js).
-        if (b.op === 'now' && s.engine === 'codex' && (s.proc || s.cxLive)) { if (!q.length) return json(res, 200, { ok: true, sent: 0 }); cxInterrupt(s); return json(res, 200, { ok: true, sent: 0, interrupted: q.length }); }
+        if (b.op === 'now' && s.engine === 'codex' && (s.agy ? s.acpBusy : (s.proc || s.cxLive))) { if (!q.length) return json(res, 200, { ok: true, sent: 0 }); cxInterrupt(s); return json(res, 200, { ok: true, sent: 0, interrupted: q.length }); }
         if (b.op === 'now') { const items = q.splice(0); for (const m of items) send(s, m.text, m.images); broadcastList(); return json(res, 200, { ok: true, sent: items.length }); }
         if (b.op === 'remove') { const i = Number(b.index); if (i >= 0 && i < q.length) q.splice(i, 1); broadcastList(); return json(res, 200, { ok: true }); }
         if (b.op === 'edit') { const i = Number(b.index); if (i >= 0 && i < q.length) { const m = q.splice(i, 1)[0]; broadcastList(); return json(res, 200, { ok: true, text: m.text }); } return json(res, 404, { error: 'introuvable' }); }
         return json(res, 400, { error: 'operation inconnue' });
       }
       if (s.engine === 'codex' && /^\/api\/(rc|rewind)$/.test(u.pathname)) return json(res, 409, { error: 'pas disponible pour une session Codex' });
-      if (s.engine === 'codex' && u.pathname === '/api/control') { if (b.model !== undefined) { s.model = String(b.model || ''); emit(s, { type: 'kloni', subtype: 'notice', text: 'Modele Codex : ' + (s.model || 'celui de la config') }); broadcastList(); }
+      if (s.engine === 'codex' && u.pathname === '/api/control') {
+        if (s.agy && typeof agyControl === 'function') {
+          if (b.mode && lockBypass() && b.mode !== 'bypassPermissions') return json(res, 409, { error: 'mode verrouille sur « tout autoriser » (Parametres > Sessions)' });
+          if (b.effort !== undefined) { const v = String(b.effort || ''); if (v && v !== 'auto' && !EFFORTS.includes(v)) return json(res, 400, { error: 'reflexion invalide' }); }
+          agyControl(s, { model: b.model, effort: b.effort, mode: b.mode });
+          return json(res, 200, { ok: true });
+        }
+        if (b.model !== undefined) { s.model = String(b.model || ''); emit(s, { type: 'kloni', subtype: 'notice', text: 'Modele Codex : ' + (s.model || 'celui de la config') }); broadcastList(); }
         // reflexion Codex (19/11) : prise au prochain `codex exec` (-c model_reasoning_effort)
         if (b.effort !== undefined) { const v = String(b.effort || ''); if (v && v !== 'auto' && !EFFORTS.includes(v) && v !== 'ultra') return json(res, 400, { error: 'reflexion invalide' }); s.effort = v; saveOpen(); broadcastList(); emit(s, { type: 'kloni', subtype: 'notice', text: 'Reflexion Codex : ' + (v || 'auto') + ' (au prochain message)' }); }
-        return json(res, 200, { ok: true }); }
+        return json(res, 200, { ok: true });
+      }
       if (u.pathname === '/api/rc') {
         if (!s) return json(res, 404, { error: 'session inconnue' });
         const on = !!b.enabled;

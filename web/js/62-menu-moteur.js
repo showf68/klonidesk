@@ -3,13 +3,18 @@
 let engView = null, engLastCur = null; const engAcc = {}; // fournisseur regarde dans le menu ; compte choisi pour un AUTRE fournisseur
 const ENG = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Gemini', 'Gemini'], ['GClaude', 'Claude·Google']]; // 03/12 : Google natif et Claude par Google separes (quotas distincts)
 const engIsG = g => g === 'Gemini' || g === 'GClaude';
-const engItemGrp = i => i.group === 'Google' ? (/claude|gpt/i.test(i.key) ? 'GClaude' : 'Gemini') : i.group;
+const engItemGrp = i => i.group === 'ClaudeG' ? 'GClaude' : i.group === 'Google' ? 'Gemini' : i.group;
 const engCurGrp = s => s.agy ? (/claude|gpt/i.test(s.model || '') ? 'GClaude' : 'Gemini') : s.engine === 'codex' ? 'Codex' : 'Claude';
 function engWhen(sec) { if (!sec) return ''; const ms = sec * 1000 - Date.now(); if (ms <= 0) return 'réinitialisé'; const h = Math.floor(ms / 3600e3); return 'remise à zéro ' + (h < 24 ? 'dans ' + h + ' h' : new Date(sec * 1000).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })); }
 function engAccounts(g) {
   const a = typeof accData !== 'undefined' && accData; if (!a) return [];
   const mx = (...w) => { const v = w.filter(Boolean).map(x => x.pct); return v.length ? Math.max(...v) : null; };
-  if (g === 'Claude') return (a.list || []).filter(x => !x.pending).map(x => ({ alias: x.alias, pct: x.d7 ? x.d7.pct : null, sub: x.kind === 'routerlab' ? 'crédit de secours' : x.d7 ? 'semaine · ' + engWhen(x.d7.resetsAt) : 'pas de limite lue', sec: x.kind === 'routerlab', lock: !!x.askFirst }));
+  if (g === 'Claude') {
+    const base = (a.list || []).filter(x => !x.pending).map(x => ({ alias: x.alias, pct: x.d7 ? x.d7.pct : null, sub: x.kind === 'routerlab' ? 'crédit de secours' : x.d7 ? 'semaine · ' + engWhen(x.d7.resetsAt) : 'pas de limite lue', sec: x.kind === 'routerlab', lock: !!x.askFirst }));
+    const win = w => !w ? '' : (w.d7 ? 'semaine ' + w.d7.pct + ' %' : '') + (w.d7 && w.h5 ? ' · ' : '') + (w.h5 ? '5 h ' + w.h5.pct + ' %' : '');
+    const gCl = ((a.google || {}).list || []).filter(x => !x.pending).map(x => { const w = x.cl; return { alias: x.alias, pct: w ? mx(w.d7, w.h5) : null, sub: 'Claude via Google : ' + (win(w) || 'pas de limite lue'), viaG: true }; });
+    return base.concat(gCl);
+  }
   if (g === 'Codex') return ((a.codex || {}).list || []).filter(x => !x.pending).map(x => { const w = x.d7 || x.h5; return { alias: x.alias, pct: mx(x.d7, x.h5), sub: w ? (x.d7 ? 'semaine' : '5 h') + ' · ' + engWhen(w.resetsAt) : 'pas de limite lue' }; });
   const fam = g === 'GClaude' ? 'cl' : 'gem', win = w => !w ? '' : (w.d7 ? 'semaine ' + w.d7.pct + ' %' : '') + (w.d7 && w.h5 ? ' · ' : '') + (w.h5 ? '5 h ' + w.h5.pct + ' %' : '');
   return ((a.google || {}).list || []).filter(x => !x.pending).map(x => { const w = x[fam]; return { alias: x.alias, pct: w ? mx(w.d7, w.h5) : null, sub: (g === 'GClaude' ? 'Claude + GPT' : 'Gemini') + ' : ' + (win(w) || 'pas de limite lue'), off: x.on === false }; });
@@ -34,7 +39,7 @@ function engPaint() {
   const bar = a => a.pct == null ? '' : '<span class="abar"><i class="' + lv(a.pct).trim() + '" style="width:' + Math.max(2, Math.min(100, a.pct)) + '%"></i></span>';
   if (!same) row.innerHTML = accs.length
     ? '<button type="button" class="acctrig' + (engAccOpen ? ' open' : '') + '" aria-expanded="' + engAccOpen + '"><span class="ai">\uD83D\uDC64</span><span class="an" data-noi18n>' + esc(curA ? curA.alias : (now || (other ? 'automatique' : 'compte actif'))) + '</span>' + (curA ? bar(curA) + (curA.pct != null ? '<b class="' + lv(curA.pct).trim() + '">' + curA.pct + ' %</b>' : '') : (other ? '<small>le moins entamé</small>' : '')) + '<i>\u25BE</i></button>'
-      + (engAccOpen ? '<div class="accdrop">' + accs.map(a => '<button type="button" class="arow' + (a.alias === now ? ' on' : '') + (a.off ? ' off' : '') + '" data-a="' + esc(a.alias) + '"><span class="an" data-noi18n>' + esc(a.alias) + (a.sec ? ' <em>secours</em>' : '') + (a.lock ? ' <em class="lk" title="Compte prêté : il faut la permission de son propriétaire">🔒 sur permission</em>' : '') + (a.pct != null ? '<b class="' + lv(a.pct).trim() + '">' + a.pct + ' %</b>' : '<b>—</b>') + bar(a) + '<small>' + esc(a.sub || '') + '</small>' + (a.alias === now ? '<i class="ck">\u2713</i>' : '') + '</button>').join('') + '</div>' : '')
+      + (engAccOpen ? '<div class="accdrop">' + accs.map(a => '<button type="button" class="arow' + (a.alias === now && !a.viaG ? ' on' : '') + (a.off ? ' off' : '') + '" data-a="' + esc(a.alias) + '"' + (a.viaG ? ' data-viag="1"' : '') + '><span class="an" data-noi18n>' + esc(a.alias) + (a.sec ? ' <em>secours</em>' : '') + (a.viaG ? ' <em class="vg">via Google</em>' : '') + (a.lock ? ' <em class="lk" title="Compte prêté : il faut la permission de son propriétaire">🔒 sur permission</em>' : '') + '</span>' + (a.pct != null ? '<b class="' + lv(a.pct).trim() + '">' + a.pct + ' %</b>' : '<b>—</b>') + bar(a) + '<small>' + esc(a.sub || '') + '</small>' + (a.alias === now && !a.viaG ? '<i class="ck">\u2713</i>' : '') + '</button>').join('') + '</div>' : '')
     : '<span class="al">Aucun compte connecté</span>';
   if (!same && engAsk) row.insertAdjacentHTML('beforeend', '<div class="askbox"><b>Ce compte n’est pas à toi.</b><span>' + esc(engAsk) + ' est prêté : n’y touche que si son propriétaire t’a donné la permission maintenant.</span><div><button type="button" class="askyes">Oui, il m’a autorisé</button><button type="button" class="askno">Annuler</button></div></div>');
   if (other) {
@@ -46,7 +51,7 @@ function engPaint() {
     seg.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); engHandoff(b.dataset.key, engAcc[vg] || undefined); });
     const n = el('div', 'swnote', engNote(vg)); n.id = 'swnote';
     seg.after(n);
-  } else { delete seg.dataset.ev; if (engIsG(cg)) er.style.display = 'none'; } // la reflexion des modeles Google est dans leur nom (Neon high / medium...)
+  } else { delete seg.dataset.ev; }
 }
 document.addEventListener('click', async e => {
   const t = e.target.closest && e.target.closest('#provtabs .ptab');
@@ -63,8 +68,19 @@ document.addEventListener('click', async e => {
   const cg = engCurGrp(s), vg = engView || cg, alias = c.dataset.a;
   if (vg === cg && cg === 'Claude' && c.querySelector('.lk') && alias !== s.account) { engAccOpen = false; engAsk = alias; engPaint(); return; } // compte prete : confirmation d'abord
   engAccOpen = false;
-  if (vg !== cg) { engAcc[vg] = engAcc[vg] === alias ? null : alias; engPaint(); return; }
-  if (cg === 'Claude') return engSwitchTo(alias, false);
+  if (vg !== cg) {
+    if (vg === 'Claude' && c.dataset.viag === '1') { engView = 'GClaude'; engAcc.GClaude = alias; engPaint(); return; }
+    engAcc[vg] = engAcc[vg] === alias ? null : alias; engPaint(); return;
+  }
+  if (cg === 'Claude') {
+    if (c.dataset.viag === '1') {
+      const wantSonnet = /sonnet|haiku/i.test(s.model || '');
+      const it = launchItems.find(i => engItemGrp(i) === 'GClaude' && new RegExp(wantSonnet ? 'sonnet' : 'opus', 'i').test(i.attrs)) || launchItems.find(i => engItemGrp(i) === 'GClaude');
+      if (it) return engHandoff(it.key, alias);
+      return toast('Aucun modèle Claude disponible sur ce compte Google');
+    }
+    return engSwitchTo(alias, false);
+  }
   // Codex / Google : un fil vit dans le dossier de SON compte => nouvelle discussion avec le meme modele sur l'autre compte
   const it = launchItems.find(i => engItemGrp(i) === cg && i.attrs.includes('data-model="' + s.model + '"')) || launchItems.find(i => engItemGrp(i) === cg);
   if (it) engHandoff(it.key, alias);

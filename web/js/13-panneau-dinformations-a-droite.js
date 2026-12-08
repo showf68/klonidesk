@@ -60,6 +60,9 @@ function renderInfo() {
     let acct = '';
     const wh = w => w && w.resetsAt ? accWhen(w.resetsAt).replace(/^reinit\. /, '') : '';
     if (isCx && d.agy) {
+      const ctx = d.ctx && d.ctx.win && d.ctx.used ? { pct: Math.round(100 * d.ctx.used / d.ctx.win) } : null;
+      if (ctx) rg.push(accRing('Contexte', ctx, Math.round(d.ctx.used / 1000) + 'k / ' + Math.round(d.ctx.win / 1000) + 'k', 50, 75));
+      else if (s) rg.push(accRing('Contexte', { pct: 0 }, 'nouvelle session', 50, 75));
       const g = accData && accData.google, ga = g && (g.list || []).find(a => a.alias === (d.account || g.active)), fam = /claude|gpt/i.test(d.gmodel || '') ? 'cl' : 'gem', f = ga && ga[fam];
       if (ga) { acct = 'Compte Google ' + ga.alias + ' \u00b7 ' + (fam === 'cl' ? 'Claude + GPT' : 'Gemini'); if (f && (f.h5 || !f.d7)) rg.push(accRing('5 heures', f && f.h5)); rg.push(accRing('7 jours', f && f.d7)); }
     } else if (isCx) {

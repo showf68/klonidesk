@@ -325,7 +325,7 @@ html:not(.embed) #top.fit2 #morepop .tmenu .tbtn.phonly { display: flex !importa
 #mdlpop #seg button::after { display: none; }
 #mdlpop #seg button:hover { transform: none; }
 #mdlpop #seg button.cx-luna { --c: #8b5cf6; } #mdlpop #seg button.cx-astra { --c: #0d9488; } #mdlpop #seg button.cx-sol { --c: var(--codex); } #mdlpop #seg button.cx-terra { --c: #65a30d; }
-#mdlpop #seg button.gg-neon { --c: #4285f4; } #mdlpop #seg button.gg-hydrogen { --c: #1ea362; } #mdlpop #seg button.gg-opus { --c: var(--opus); } #mdlpop #seg button.gg-sonnet { --c: var(--sonnet); }
+#mdlpop #seg button.gg-neon { --c: #4285f4; } #mdlpop #seg button.gg-carbon { --c: #7c3aed; } #mdlpop #seg button.gg-orch { --c: #f59e0b; } #mdlpop #seg button.gg-hydrogen { --c: #1ea362; } #mdlpop #seg button.gg-opus { --c: var(--opus); } #mdlpop #seg button.gg-sonnet { --c: var(--sonnet); }
 
 /* ---- Menu Moteur, 3e version (03/12) : fournisseurs sur UNE rangee (le courant = cadre plus marque, plus de mot « actuel »), comptes en cartes cote a cote ---- */
 #mdlpop .provtabs { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; }
@@ -340,6 +340,7 @@ html:not(.embed) #top.fit2 #morepop .tmenu .tbtn.phonly { display: flex !importa
 #mdlpop .arow .ck { display: none; }
 #mdlpop .arow small { font-size: 10.5px; line-height: 1.3; }
 #mdlpop .arow em.lk { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, var(--panel)); }
+#mdlpop .arow em.vg { color: #2563eb; background: color-mix(in srgb, #2563eb 13%, var(--panel)); }
 #mdlpop .askbox { margin-top: 8px; padding: 10px 12px; border-radius: 11px; border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--panel)); display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
 #mdlpop .askbox b { font-weight: 700; } #mdlpop .askbox span { color: var(--muted); line-height: 1.4; }
 #mdlpop .askbox div { display: flex; gap: 6px; } #mdlpop .askbox button { flex: 1; border: 1px solid var(--line); background: var(--panel); border-radius: 9px; padding: 7px 10px; font: 650 12.5px var(--sans); cursor: pointer; color: var(--text); }

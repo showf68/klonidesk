@@ -90,7 +90,7 @@ function permDone(reqId, decision, answers) {
   const r = p.r;
   p.e.classList.add('done');
   p.e.innerHTML = '<span class="res">' + esc(lbl) + ' \u2014 ' + esc(r.tool_name === 'AskUserQuestion' ? 'question' : permTitle(r)) + (r.description ? ' : ' + esc(r.description) : '') + '</span>';
-  if (!Object.keys(st.perms).length && !st.replaying && st.status === 'working') setStatus('Claude travaille\u2026', true);
+  if (!Object.keys(st.perms).length && !st.replaying && st.status === 'working') setStatus(aiName() + ' travaille\u2026', true);
 }
 function notifyWaiting() {
   if (st.replaying) return;
@@ -184,7 +184,7 @@ input.addEventListener('keydown', e => {
   // Maj+Tab : mode suivant (comme le terminal)
   if (e.key === 'Tab' && e.shiftKey) {
     e.preventDefault();
-    const curM = (initInfo && initInfo.permissionMode) || 'default';
+    const curM = (initInfo && initInfo.permissionMode) || $('#modebtn').dataset.m || 'bypassPermissions';
     setMode(MODES[(MODES.indexOf(curM) + 1) % MODES.length]);
     return;
   }

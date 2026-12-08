@@ -216,7 +216,7 @@ body.shift-held #open .item:hover { grid-template-columns: 9px minmax(0, 1fr) mi
 #open .item.drop-before, #open .item.sel.drop-before { box-shadow: 0 -2px 0 0 var(--accent) !important; }
 #open .item.drop-after, #open .item.sel.drop-after { box-shadow: 0 2px 0 0 var(--accent) !important; }
 /* 30/11 : boutons des modeles Google (abonnement, agy) : meme habillage que les autres (pastille de couleur sur fond du panneau) */
-.launch .lbtn.gg-neon { --c: #4285f4; } .launch .lbtn.gg-hydrogen { --c: #1ea362; } .launch .lbtn.gg-opus { --c: #d97757; } .launch .lbtn.gg-sonnet { --c: #b9824f; }
+.launch .lbtn.gg-neon { --c: #4285f4; } .launch .lbtn.gg-carbon { --c: #7c3aed; } .launch .lbtn.gg-orch { --c: #f59e0b; } .launch .lbtn.gg-hydrogen { --c: #1ea362; } .launch .lbtn.gg-opus { --c: #d97757; } .launch .lbtn.gg-sonnet { --c: #b9824f; }
 #open .item .s .mdl.google { color: #4285f4; }
 
 /* Palier de puissance (05/12) : meme couleur pour le meme palier dans toutes les familles, boutons du haut et accueil compris */

@@ -19,14 +19,15 @@ function costTileHtml(s, d, isCx) {
   const fmt = v => v >= 100 ? Math.round(v) + ' $' : v > 0 && v < 0.01 ? '< 0,01 $' : (v || 0).toFixed(2).replace('.', ',') + ' $';
   const q = qsData && qsData.sessions && qsData.sessions[s.id];
   const pv = s.agy ? 'Google' : isCx ? 'Codex' : 'Claude';
-  // Claude : cout exact du statut ; Codex : jetons exacts x tarif hypothetique ; Google : jetons ESTIMES (agy n'en donne aucun) => « ≈ »
+  // Claude : cout exact du statut ; Codex : jetons exacts x tarif hypothetique ; Google (agy acp) : jetons exacts x tarif equivalent (ou estimes sur anciennes sessions)
   const exact = !isCx && d.cost != null;
-  const cost = exact ? fmt(d.cost) : q ? (q.est || isCx ? '≈ ' : '') + fmt(q.w) : '—';
+  const ggCost = s.agy && (d.cost > 0 || (s.cost || 0) > 0) ? (d.cost || s.cost) : 0;
+  const cost = exact ? fmt(d.cost) : q ? (q.est || isCx ? '≈ ' : '') + fmt(q.w) : ggCost ? '≈ ' + fmt(ggCost) : '—';
   const key = (isCx ? (s.agy ? 'google|' : 'codex|') : 'claude|') + (s.account || d.account || '') + '|' + (s.agy ? consoFamOf(s.model) : '');
   const acc = qsData && qsData.acc && qsData.acc[key];
   let pct = q ? qsPct(q.pct) : null, sub = 'du quota ' + (s.agy ? '' : 'semaine');
-  if (!pct) { pct = '—'; sub = !q ? 'aucune réponse mesurée' : acc && acc.k == null ? 'mesure en cours' : sub; }
-  const tip = pv === 'Claude' ? 'Cout au tarif API (equivalent, pas une facture)' : pv === 'Codex' ? 'Jetons de Codex x tarif equivalent (hypothese)' : 'Jetons ESTIMES (Google ne les donne pas) x tarif equivalent (hypothese)';
+  if (!pct) { pct = '—'; sub = !q && !ggCost ? 'aucune réponse mesurée' : acc && acc.k == null ? 'mesure en cours' : sub; }
+  const tip = pv === 'Claude' ? 'Cout au tarif API (equivalent, pas une facture)' : pv === 'Codex' ? 'Jetons de Codex x tarif equivalent (hypothese)' : (q && q.est ? 'Jetons estimés × tarif équivalent (ancienne session)' : 'Jetons Antigravity × tarif équivalent (hypothèse)');
   return '<section class="cst"><div title="' + esc(tip) + '"><span>Cette session</span><b>' + esc(cost) + '</b></div>'
     + '<div title="Part du quota du compte prise par cette session (taux mesure sur le compte ; les autres usages du compte, comme CLOK, sont exclus)"><span>' + esc(sub.trim()) + '</span><b>' + (pct !== '—' && pct[0] !== '<' ? '≈ ' : '') + esc(pct) + '</b></div></section>';
 }

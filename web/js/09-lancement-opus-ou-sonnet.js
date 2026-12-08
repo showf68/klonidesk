@@ -8,12 +8,34 @@ function launchBtn(cls, label, attrs, title) {
 }
 function rlActive() { const d = typeof accData !== 'undefined' && accData; return !!(d && (d.list || []).some(a => a.alias === d.active && a.kind === 'routerlab')); }
 function codexPaid() { const c = typeof accData !== 'undefined' && accData && accData.codex; return !!(c && (c.list || []).some(a => a.plan && !/free/i.test(a.plan))); }
-// modeles Google proposes (boutons de lancement ET menu d'une session Google) : [classe, libelle, identifiant agy, description]
-const GG_MODELS = [['gg-neon', 'Neon', 'gemini-4-neon-high', 'Gemini 4 Neon (raisonnement poussé)'], ['gg-carbon', 'Carbon', 'gemini-4-carbon-high', 'Gemini 4 Carbon (projets longs, le plus lent)'], ['gg-hydrogen', 'Hydrogen', 'gemini-4-hydrogen-medium', 'Gemini 4 Hydrogen (rapide)'],
-  ['gg-opus', 'Opus G', 'claude-opus-5-5-medium', 'Claude Opus 5.5 par Google (quota Claude + GPT de l’abonnement, se vide vite)'], ['gg-sonnet', 'Sonnet G', 'claude-sonnet-5-5-medium', 'Claude Sonnet 5.5 par Google (quota Claude + GPT de l’abonnement)'],
-  ['gg-opus', 'Opus 4.6 G', 'claude-opus-4-6-thinking', 'Claude Opus 4.6 par Google (comptes sans Claude 5.5)'], ['gg-sonnet', 'Sonnet 4.6 G', 'claude-sonnet-4-6', 'Claude Sonnet 4.6 par Google (comptes sans Claude 5.5)']];
-// modeles Google que le compte Google ACTIF propose (30/11 : un compte non Pro n'a ni Neon ni Claude 5.5 -> pas de bouton qui echoue) ; liste inconnue : les 4 habituels
-function ggShown() { const g = typeof accData !== 'undefined' && accData && accData.google, ms = g && g.models; return GG_MODELS.filter(m => ms ? ms.includes(m[2]) : !/-4-6/.test(m[2])); }
+// modeles Google proposes (boutons de lancement ET menu d'une session Google) : [classe, libelle, identifiant agy, description, sous-titre]
+// Ordre : du plus fort a gauche au plus rapide a droite. Gemini et Claude via Google sont separes (quotas distincts).
+const GG_MODELS = [
+  ['gg-neon', 'Neon', 'gemini-4-neon-high', 'Gemini 4 Neon (le plus fort)', 'le plus fort'],
+  ['gg-carbon', 'Carbon', 'gemini-4-carbon-high', 'Gemini 4 Carbon (projets longs)', 'projets longs'],
+  ['gg-orch', 'Orchestrator', 'gemini-pro-orchestrator-neon', 'Orchestrator (planif. Neon + exéc. rapide)', 'planif. + exéc.'],
+  ['gg-hydrogen', 'Hydrogen', 'gemini-4-hydrogen-medium', 'Gemini 4 Hydrogen (rapide)', 'rapide'],
+  ['gg-opus', 'Opus G', 'claude-opus-5-5-medium', 'Claude Opus 5.5 via Google (quota Claude + GPT)', 'puissant'],
+  ['gg-sonnet', 'Sonnet G', 'claude-sonnet-5-5-medium', 'Claude Sonnet 5.5 via Google (quota Claude + GPT)', 'équilibré'],
+  ['gg-opus', 'Opus 4.6 G', 'claude-opus-4-6-thinking', 'Claude Opus 4.6 via Google (comptes sans Claude 5.5)', 'puissant'],
+  ['gg-sonnet', 'Sonnet 4.6 G', 'claude-sonnet-4-6', 'Claude Sonnet 4.6 via Google (comptes sans Claude 5.5)', 'équilibré'],
+];
+// modeles Google que le compte Google ACTIF propose ; onlyFam = 'gem' (Gemini seuls) | 'cl' (Claude via Google seuls) | undefined (tous)
+function ggShown(onlyFam) {
+  const g = typeof accData !== 'undefined' && accData && accData.google, ms = g && g.models;
+  const pick = m => {
+    const isCl = /claude|gpt/i.test(m[2]);
+    if (onlyFam === 'gem' && isCl) return null;
+    if (onlyFam === 'cl' && !isCl) return null;
+    if (!ms) return /-4-6/.test(m[2]) ? null : m;
+    if (ms.includes(m[2])) return m;
+    if (m[2] === 'gemini-pro-orchestrator-neon' && ms.includes('gemini-pro-orchestrator')) return [m[0], m[1], 'gemini-pro-orchestrator', 'Orchestrator (planif. Carbon + exéc. rapide)', m[4]];
+    const base = m[2].replace(/-(low|medium|high|xhigh)$/, '');
+    const alt = ms.find(x => x === base || x.startsWith(base + '-'));
+    return alt ? [m[0], m[1], alt, m[3], m[4]] : null;
+  };
+  return GG_MODELS.map(pick).filter(Boolean);
+}
 function launchHtml(big) {
   const ps = meta.presets || [], pOpus = ps.find(p => presetCls(p) === 'opus') || ps[0], pSon = ps.find(p => presetCls(p) === 'sonnet') || ps[1] || ps[0];
   // 26/11 : compte actif = secours RouterLab => seulement les modeles RouterLab qui marchent dans Claude Code (pas d'Opus/Sonnet/Fable ni de Codex)
@@ -40,7 +62,7 @@ function launchHtml(big) {
   // 19/11 : Astra / Sol / Terra TOUJOURS affiches (meme compte Codex gratuit), sous Fable / Opus / Sonnet
   // 30/11 : modeles de l'abonnement Google (agy, 44-comptes-google.js) : Gemini 4 et le Claude de Google (quota separe, jauges du panneau Comptes)
   if (meta.google) for (const [cls, lbl, mid, tp] of ggShown())
-    add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + ', tout autorisé, compte Google le moins entamé', /neon|carbon|hydrogen/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, '')); // 05/12 : famille Google = Neon + Hydrogen seulement ; le Claude de Google (ClaudeG) se choisit par le compte, dans la famille Claude
+    add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + ', compte Google actif', /neon|carbon|hydrogen|orchestrator/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, ''));
   launchItems = items;
   if (big) { // accueil : tout, par familles (comme avant)
     const grp = g => items.filter(i => i.group === g).map(i => launchBtn(i.cls + ' t' + tierOf(i), i.label, i.attrs, i.title)).join('');
@@ -56,9 +78,9 @@ function launchHtml(big) {
 // REGLE DE COULEUR PAR PALIER DE PUISSANCE (05/12, l’auteur) : meme couleur pour le meme palier dans toutes les familles.
 // Palier 1 (le plus puissant, violet) : Fable, Astra, Neon. Palier 2 (terracotta) : Opus, Sol, Hydrogen. Palier 3 (bleu) : Sonnet, Terra.
 // Un nouveau modele = une entree ici (jamais une couleur propre). Couleurs : --t1 / --t2 / --t3 (02-barre-laterale.css).
-const TIER = { fable: 1, 'cx:astra': 1, 'gg:neon': 1, 'gg:carbon': 1, opus: 2, 'cx:sol': 2, 'gg:hydrogen': 2, sonnet: 3, 'cx:terra': 3 };
+const TIER = { fable: 1, 'cx:astra': 1, 'gg:neon': 1, 'gg:carbon': 1, 'gg:orch': 2, opus: 2, 'cx:sol': 2, 'gg:hydrogen': 3, sonnet: 3, 'cx:terra': 3 };
 const TIER_TXT = { 1: 'palier 1 sur 3 : le plus puissant', 2: 'palier 2 sur 3', 3: 'palier 3 sur 3 : le plus léger' };
-function tierOf(i) { const k = i.key.startsWith('gg:') ? (/neon/.test(i.key) ? 'gg:neon' : /carbon/.test(i.key) ? 'gg:carbon' : /hydrogen/.test(i.key) ? 'gg:hydrogen' : /opus/.test(i.key) ? 'opus' : 'sonnet') : i.key; return TIER[k] || 3; }
+function tierOf(i) { const k = i.key.startsWith('gg:') ? (/orchestrator/.test(i.key) ? 'gg:orch' : /neon/.test(i.key) ? 'gg:neon' : /carbon/.test(i.key) ? 'gg:carbon' : /hydrogen/.test(i.key) ? 'gg:hydrogen' : /opus/.test(i.key) ? 'opus' : 'sonnet') : i.key; return TIER[k] || 3; }
 let launchItems = [];
 // numero de version affiche apres le nom (Fable 5.2, Opus 5.5, Astra 6.2, Neon 4...)
 function lpVer(i) { const m = /(\d+(?:\.\d+)?)/.exec((i.desc || '') + ' ' + (i.group === 'Google' ? (/gemini-(\d+)/.exec(i.attrs) || [])[1] || '' : '')); return m ? m[1] : ''; }

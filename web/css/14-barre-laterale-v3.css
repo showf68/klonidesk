@@ -75,7 +75,7 @@ body.dragging-sess .blk-later > .sect, body.dragging-sess .blk-open > .sect { ou
 #lpanel .lpr em { font: 600 10px var(--sans); font-style: normal; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--c) 16%, var(--panel)); color: color-mix(in srgb, var(--c) 80%, var(--text)); }
 #lpanel .lpr.fable { --c: var(--fable); } #lpanel .lpr.opus { --c: var(--opus); } #lpanel .lpr.sonnet { --c: var(--sonnet); }
 #lpanel .lpr.cx-astra { --c: #0d9488; } #lpanel .lpr.cx-sol { --c: var(--codex); } #lpanel .lpr.cx-terra { --c: #65a30d; }
-#lpanel .lpr.gg-neon { --c: #4285f4; } #lpanel .lpr.gg-hydrogen { --c: #1ea362; } #lpanel .lpr.gg-opus { --c: var(--opus); } #lpanel .lpr.gg-sonnet { --c: var(--sonnet); }
+#lpanel .lpr.gg-neon { --c: #4285f4; } #lpanel .lpr.gg-carbon { --c: #7c3aed; } #lpanel .lpr.gg-orch { --c: #f59e0b; } #lpanel .lpr.gg-hydrogen { --c: #1ea362; } #lpanel .lpr.gg-opus { --c: var(--opus); } #lpanel .lpr.gg-sonnet { --c: var(--sonnet); }
 
 /* ---- Loupe par section (03/12) : le champ n'existe (sur une ligne) que quand on appuie sur la loupe a cote du nombre ---- */
 .blk > .sect .sq { margin-inline-start: auto; flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; }
