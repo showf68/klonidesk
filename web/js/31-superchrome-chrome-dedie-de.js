@@ -195,14 +195,14 @@ scGrip.addEventListener('mousedown', e => {
   const up = () => { scGrip.classList.remove('on'); document.body.classList.remove('sc-resizing'); removeEventListener('mousemove', mv); removeEventListener('mouseup', up); prefSet('scw', getComputedStyle(document.body).getPropertyValue('--scw').replace('%', '').trim()); scSize(); };
   addEventListener('mousemove', mv); addEventListener('mouseup', up);
 });
-function scClose() {
+window._scClose = function () {
   scView.classList.remove('on'); clearInterval(scPoll); scPoll = null; scStreamOk = false;
   scStage.querySelectorAll('img').forEach(i => { i.src = ''; }); clearTimeout(scRetryT); // coupe le flux
   if (scTab) api('/api/sc/input', { tab: scTab, kind: 'unsize' });
   scDockApply();
-}
+};
 $('#scclose').onclick = scClose;
-$('#scbtn').onclick = async () => {
+window._scToggle = async function () {
   if (scView.classList.contains('on')) { scClose(); return; }
   scView.classList.add('on'); scDockApply();
   scTab = ''; await scTabsLoad(); // nouvel onglet choisi => le flux demarre

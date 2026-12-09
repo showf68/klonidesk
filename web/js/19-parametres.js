@@ -1,6 +1,6 @@
 'use strict';
 // ---------- Parametres ----------
-function openSettings() {
+window._openSettings = function () {
   const box = $('#settings');
   const vals = { lang: prefGet('lang', 'fr'), theme: prefGet('theme', 'auto'), notif: prefGet('notif', 'off'), info: prefGet('info', 'on') };
   fillServerSettings();
@@ -20,7 +20,6 @@ function openSettings() {
 $('#settings').onclick = e => { if (e.target.id === 'settings' || e.target.classList.contains('close')) $('#settings').classList.remove('on'); };
 // Reglages du SERVEUR (communs a tous les appareils) : modeles, boutons rapides, sessions eveillees
 let setDraft = null;
-function optsSet(box, v, onChange) { box.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.onclick = () => { box.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); onChange(b.dataset.v); }; }); }
 async function fillServerSettings() {
   $('#setmsg').textContent = ''; $('#setmsg').className = '';
   try { serverSettings = await api('/api/settings'); } catch (e) { $('#setmsg').textContent = 'Serveur injoignable'; return; }
@@ -72,6 +71,3 @@ $('#setsave').onclick = async () => {
   try { meta = await api('/api/meta'); if (cur) updateTop(); } catch (e) { /* plus tard */ }
   m.textContent = 'Enregistré'; m.className = ''; toast('Paramètres enregistrés');
 };
-applyTheme();
-
-$('#apkdl').onclick = () => { location.href = '/api/app/apk?t=' + encodeURIComponent(TOKEN); }; // APK de la derniere version (03/12) : installation manuelle possible depuis le navigateur du telephone

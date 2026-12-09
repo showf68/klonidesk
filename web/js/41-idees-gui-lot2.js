@@ -85,19 +85,6 @@ function renderDash() {
   document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'f' && cur) { e.preventDefault(); open(); } });
 }
 
-// --- 13 : en tete des Modifications, la liste des fichiers (+ / −) avec un clic pour y aller ---
-{
-  const prev = openChanges;
-  openChanges = async function () { // eslint-disable-line no-func-assign
-    await prev.apply(this, arguments);
-    const body = $('#drawer .body'), boxes = [...body.querySelectorAll('.chg')]; if (boxes.length < 2) return;
-    const sum = el('div', 'chgsum');
-    sum.innerHTML = '<b>' + boxes.length + ' fichiers</b>' + boxes.map((b, i) => { const f = b.querySelector('.f').textContent, n = b.querySelector('.n'); return '<button data-i="' + i + '"><span class="cf">' + esc(f.split(/[\\/]/).pop()) + '</span>' + (n ? n.innerHTML : '') + '</button>'; }).join('');
-    sum.onclick = e => { const x = e.target.closest('button'); if (!x) return; const b = boxes[Number(x.dataset.i)]; b.classList.remove('closed'); b.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
-    const note = body.querySelector('.note'); body.insertBefore(sum, note ? note.nextSibling : body.firstChild);
-  };
-}
-
 // --- 19 : « + » dans les boutons rapides = enregistrer la saisie comme message tout fait ---
 function quickPlus() {
   const q = $('#quick'); if (!q || q.querySelector('#qplus')) return;

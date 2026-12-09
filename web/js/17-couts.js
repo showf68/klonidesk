@@ -5,11 +5,9 @@
 const MODEL_COL = { opus: '#c2603f', sonnet: '#3c6db0', haiku: '#7a8794', fable: '#8a5cc2', codex: '#10a37f', other: '#b9a37a' };
 const famCol = m => MODEL_COL[famOf(m) || 'other'];
 const famName = f => f === 'other' ? 'Autres' : f[0].toUpperCase() + f.slice(1);
-// 1 194 $ / 18,14 $ : entier au-dela de 100 $, sinon 2 decimales (virgule francaise)
-function usd(v) { v = v || 0; return (v >= 100 ? Math.round(v).toLocaleString('fr-FR') : v.toFixed(2).replace('.', ',')) + ' $'; }
 const ymdLocal = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const dayLabel = ymd => { const d = new Date(ymd + 'T12:00:00'); return isNaN(d) ? ymd : d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' }); };
-async function openCosts(force) {
+window._openCosts = async function (force) {
   const box = $('#costs'), card = box.querySelector('.card');
   box.classList.add('on');
   const head = '<div class="chead"><h3>Coûts</h3><a href="#" id="cref" title="Recalculer maintenant">Actualiser</a><button class="cx" id="cclose" title="Fermer (Échap)">✕</button></div>'
@@ -74,6 +72,16 @@ async function openCosts(force) {
   }; });
   const mb = card.querySelector('.cmore'); if (mb) mb.onclick = () => { card.querySelector('.cses').classList.add('all'); mb.remove(); };
   card.querySelectorAll('.csr.open').forEach(x => { x.onclick = () => { box.classList.remove('on'); openSession(x.dataset.id); }; });
-}
+  if (card.querySelector('.ctiles')) {
+    const k = el('div', 'ckind'); k.innerHTML = '<div class="csec">Par type de travail <span>7 derniers jours</span></div><div class="sub2">Calcul…</div>'; card.appendChild(k);
+    let rk; try { rk = await api('/api/costs-kind'); } catch (e) { rk = null; }
+    if (!rk || !rk.kinds) { k.innerHTML = '<div class="csec">Par type de travail</div><div class="sub2">Indisponible</div>'; }
+    else {
+      const tot = rk.kinds.reduce((n, x) => n + x.w, 0) || 1, COL = { discussion: '#d9a21b', code: '#2e9d5b', lecture: '#3c6db0', commandes: '#7a8794', agents: '#8a5cc2', web: '#c2417a', autre: '#b9a37a' };
+      k.innerHTML = '<div class="csec">Par type de travail <span>7 derniers jours, ' + rk.turns + ' réponses</span></div>' + rk.kinds.map(x => '<div class="ckr"><span>' + esc(x.k[0].toUpperCase() + x.k.slice(1)) + '</span><span class="ckb"><i style="width:' + (100 * x.w / tot).toFixed(1) + '%;background:' + (COL[x.k] || '#999') + '"></i></span><b>' + Math.round(100 * x.w / tot) + ' %</b></div>').join('')
+        + '<div class="sub2">Part du coût estimée d’après les jetons de chaque réponse (sortie ×5, cache lu ×0,1), selon l’outil utilisé dans la réponse.</div>';
+    }
+  }
+};
 $('#costs').onclick = e => { if (e.target.id === 'costs') $('#costs').classList.remove('on'); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#costs.on')) $('#costs').classList.remove('on'); });

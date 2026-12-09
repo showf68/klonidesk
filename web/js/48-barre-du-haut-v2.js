@@ -47,7 +47,7 @@ if (!EMBED) {
     .observe(document.body, { attributes: true, attributeFilter: ['class'] });
   // l'inverse de splitOpen : ouvrir SuperChrome pendant un cote a cote ferme le cote a cote (23/11, « pas compatible »)
   $('#scbtn').addEventListener('click', () => {
-    if (document.body.classList.contains('split') && !scView.classList.contains('on')) { splitClose(); toast('Côte à côte fermé pour SuperChrome'); }
+    if (document.body.classList.contains('split') && !(typeof scView !== 'undefined' && scView.classList.contains('on'))) { splitClose(); toast('Côte à côte fermé pour SuperChrome'); }
   }, true);
   // menu ⋯ : « Modifs » et « Remote Control » visent la moitie active
   for (const id of ['chgbtn', 'rcbtn']) {
@@ -224,10 +224,31 @@ if (!EMBED) {
   const row = (id, label, selId) => { const r = el('label', 'mrow'); r.id = id; r.appendChild(el('span', 'mrl', label)); const sl = document.getElementById(selId); if (sl) r.appendChild(sl); return r; };
   const machRow = row('machrow', 'Ce PC', 'machsel'), srvRow = row('srvrow', 'Serveur', 'srvsel');
   const sec = (title, nodes, cls) => { const g = el('div', 'mgrp' + (cls ? ' ' + cls : '')); if (title) g.appendChild(el('div', 'mgh', title)); for (const n of nodes) if (n) g.appendChild(typeof n === 'string' ? document.getElementById(n) || document.createTextNode('') : n); return g; };
+  const mkBtn = (id, label, title, fn) => {
+    let b = document.getElementById(id);
+    if (!b) { b = el('button', 'tbtn', label); b.id = id; if (title) b.title = title; }
+    if (fn) b.onclick = fn;
+    return b;
+  };
+  const closeMore = () => document.querySelectorAll('#top .tpop.open').forEach(p => p.classList.remove('open'));
+  const updb = mkBtn('updbtn', 'Mises à jour & outils', 'Mettre à jour KloniDesk et vérifier Claude Code, Codex et Antigravity', () => { closeMore(); openUpdatesPanel(); });
+  const tachb = mkBtn('tachbtn', 'Tâches planifiées', 'Les tâches qui se lancent toutes seules à une heure donnée, et où elles en sont', () => { closeMore(); openTasks(); });
+  const shareb = mkBtn('sharebtn', 'Partager (lecture seule)', 'Télécharge une copie lisible de cette conversation, secrets masqués, à transmettre à quelqu’un', async () => { await kloniLazy('more-tools'); if (window._shareRun) window._shareRun(); });
+  const adbpb = mkBtn('adbphonebtn', 'Téléphones reliés : éteint', 'Choisir quel téléphone peut être dépanné à distance (éteint par défaut)');
+  const adbpk = document.getElementById('adbpick') || (() => { const d = el('div', 'adbpick'); d.id = 'adbpick'; d.style.display = 'none'; return d; })();
+  const phscrb = mkBtn('phscrbtn', 'Écran du téléphone', 'Voir et piloter au doigt l’écran du téléphone relié'); phscrb.style.display = 'none';
+  const dbgb = mkBtn('dbgbtn', 'Débogage du téléphone', 'Allumer le débogage du téléphone (60 min, puis il s’éteint seul) pour que serveur le pilote sans câble'); dbgb.style.display = 'none';
+  const santeb = mkBtn('santebtn', 'Santé', 'Ce que le gardien de KloniDesk mesure chaque minute (mémoire, disque, téléphone, réseau)', async () => { await kloniLazy('more-tools'); if (window._santeShow) window._santeShow(); });
+  let moreToolsReady = false;
+  $('#morebtn').addEventListener('click', () => {
+    if (!moreToolsReady) { moreToolsReady = true; kloniLazy('more-tools').then(() => { if (window._moreToolsRefresh) window._moreToolsRefresh(); }); }
+    else if (window._moreToolsRefresh) window._moreToolsRefresh();
+    api('/api/taches').then(j => { const L = (j && j.tasks) || []; const n = L.filter(t => t.state === 'attente' || (t.state === 'lancee' && /en_cours|attend/.test(t.live))).length; tachb.textContent = 'Tâches planifiées' + (n ? ' (' + n + ')' : ''); }).catch(() => {});
+  });
   menu.replaceChildren(
-    sec('Page', ['pgreload', 'srvreload', 'updbtn']),
-    sec('Session', ['splitbtn', 'chgbtn', 'sharebtn', 'rcbtn', 'mcpid', 'mcptxt']), // sharebtn : 56-partage-lecture.js (29/11)
-    sec('Vue', ['kanbtn']),
-    sec('Machine', [machRow, srvRow, 'adbphonebtn', 'adbpick', 'phscrbtn', 'dbgbtn', 'santebtn']), // 29/11 : telephone relie (44), ecran du telephone (57), sante (55) ; ⛔ toute entree non listee ici DISPARAIT du menu
+    sec('Page', ['pgreload', 'srvreload', updb]),
+    sec('Session', ['splitbtn', 'chgbtn', shareb, 'rcbtn', 'mcpid', 'mcptxt']), // sharebtn : 56-partage-lecture.js (29/11)
+    sec('Vue', ['kanbtn', tachb]),
+    sec('Machine', [machRow, srvRow, adbpb, adbpk, phscrb, dbgb, santeb]), // 29/11 : telephone relie (44), ecran du telephone (57), sante (55) ; ⛔ toute entree non listee ici DISPARAIT du menu
     sec('', ['gearbtn', 'logoutbtn'], 'mfoot'));
 }

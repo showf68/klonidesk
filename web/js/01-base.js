@@ -10,6 +10,8 @@ window.kloniListSub = f => { window.kloniListSubs.add(f); setTimeout(() => { if 
 function prefGet(k, d) { try { return localStorage.getItem('kloni.' + k) || d; } catch (e) { return d; } }
 function prefSet(k, v) { try { localStorage.setItem('kloni.' + k, v); } catch (e) { /* rien */ } }
 function applyTheme() { const t = prefGet('theme', 'auto'); if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; }
+applyTheme();
+window._KLONI_NONCE = (document.currentScript && document.currentScript.nonce) || '';
 // Ouvert par le tunnel (desk.example.com) = « KloniDesk Cloud » (autre nom, autre icone, appli installable a part)
 const IS_CLOUD = !/^(127\.0\.0\.1|localhost)$/.test(location.hostname);
 const APP_NAME = IS_CLOUD ? 'KloniDesk Cloud' : 'KloniDesk';
@@ -185,4 +187,54 @@ function kPendOn(fn) {
     kPend.src.onmessage = () => { kPend.ok = true; kPend.fns.forEach(f => { try { f(); } catch (e) { /* suivant */ } }); };
     kPend.src.onerror = () => { kPend.ok = false; try { kPend.src.close(); } catch (e) { /* deja */ } kPend.src = null; setTimeout(go, 5000); }; };
   setTimeout(go, 1500);
+}
+
+// ---------- Chargeur de modules a la demande (09/12, Lot 1 Perf) ----------
+// Les panneaux secondaires ne sont telecharges, parses et executes qu'au 1er clic (cache immutable ?v=ver, brotli/gzip).
+const _lazyP = new Map(), _lazyCss = new Set();
+function kloniLazy(mod, hasCss) {
+  if (hasCss && !_lazyCss.has(mod)) {
+    _lazyCss.add(mod);
+    const ver = (document.querySelector('meta[name="kloni-ver"]') || {}).content || '';
+    const l = document.createElement('link'); l.rel = 'stylesheet';
+    l.href = '/web/mod/' + mod + '.css' + (ver ? '?v=' + encodeURIComponent(ver) : '');
+    document.head.appendChild(l);
+  }
+  if (_lazyP.has(mod)) return _lazyP.get(mod);
+  const ver = (document.querySelector('meta[name="kloni-ver"]') || {}).content || '';
+  const p = new Promise((ok, ko) => {
+    const s = document.createElement('script');
+    const n = window._KLONI_NONCE || (document.querySelector('script[nonce]') || {}).nonce || '';
+    if (n) s.nonce = n;
+    s.src = '/web/mod/' + mod + '.js' + (ver ? '?v=' + encodeURIComponent(ver) : '');
+    s.onload = () => ok(true);
+    s.onerror = () => { _lazyP.delete(mod); ko(new Error('module ' + mod)); };
+    document.body.appendChild(s);
+  });
+  _lazyP.set(mod, p);
+  return p;
+}
+function usd(v) { v = v || 0; return (v >= 100 ? Math.round(v).toLocaleString('fr-FR') : v.toFixed(2).replace('.', ',')) + ' $'; }
+function optsSet(box, v, onChange) { box.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.onclick = () => { box.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); onChange(b.dataset.v); }; }); }
+async function rewindMenu(b, btn) { await kloniLazy('rewind'); return window._rewindMenu(b, btn); }
+async function openChanges() { await kloniLazy('changes'); return window._openChanges(); }
+async function openCosts(force) { await kloniLazy('costs'); return window._openCosts(force); }
+async function openPalette() { await kloniLazy('palette'); return window._openPalette(); }
+async function openSettings() { await kloniLazy('settings'); return window._openSettings(); }
+async function openTasks() { await kloniLazy('tasks', true); return window._openTasks(); }
+async function openKanban() { await kloniLazy('kanban'); return window._openKanban(); }
+async function openUpdatesPanel(id) { await kloniLazy('updates', true); return window._openUpdatesPanel(id); }
+function fpActive() { return document.body.classList.contains('fp-on'); }
+async function openFilePane(raw, kind) { await kloniLazy('files'); return window._openFilePane(raw, kind); }
+function scClose() { if (window._scClose) return window._scClose(); }
+{
+  const scb = $('#scbtn'); if (scb) scb.onclick = async () => { await kloniLazy('superchrome'); if (window._scToggle) return window._scToggle(); };
+  const chgb = $('#chgbtn'); if (chgb) chgb.onclick = () => $('#drawer').classList.contains('on') ? $('#drawer').classList.remove('on') : openChanges();
+  const chgx = $('#chgx'); if (chgx) chgx.onclick = () => $('#drawer').classList.remove('on');
+  const chgr = $('#chgref'); if (chgr) chgr.onclick = openChanges;
+  const oupd = $('#openupd'); if (oupd) oupd.onclick = () => { const st = $('#settings'); if (st) st.classList.remove('on'); openUpdatesPanel(); };
+  const apk = $('#apkdl'); if (apk) apk.onclick = () => { location.href = '/api/app/apk?t=' + encodeURIComponent(TOKEN); };
+  document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a.flink'); if (!a) return; e.preventDefault(); e.stopPropagation(); openFilePane(a.dataset.fp); }, true);
+  // Connexion obligatoire : ne charge 51-connexion-obligatoire + son CSS QUE si le serveur demande une connexion
+  api('/api/login-state').then(st => { if (st && st.need) kloniLazy('login-gate', true).then(() => window._loginGateShow && window._loginGateShow(st)); }).catch(() => {});
 }

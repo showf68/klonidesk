@@ -41,6 +41,7 @@ function tryExisting() {
     // Veille de l'identite de la fenetre (icone KloniDesk, pas celle de Chrome) : une seule, meme apres relance du serveur
     if (IS_WIN && !noOpen) { const aw = path.join(__dirname, 'tools', 'aumid.ps1'); if (fs.existsSync(aw)) spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', aw, '-Watch'], { stdio: 'ignore', windowsHide: true }).unref(); } // 06/12 : PAS detached (powershell detache sort en 80 ms : aucune veille, icone de Chrome)
     console.log('KloniDesk : http://127.0.0.1:' + PORT);
+    setTimeout(() => { try { pageBundle(); } catch (e) { /* pre-chauffage best effort */ } }, 150).unref();
     if (!noOpen && !(previous && previous.port === PORT && process.argv.includes('--restart'))) openWindow(url);
   });
   server.listen(wanted, '127.0.0.1');

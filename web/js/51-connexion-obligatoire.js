@@ -14,6 +14,9 @@ async function loginGateCheck() {
   // connexion en cours dans le formulaire : il ferme d'abord l'onglet de claude.ai (sa reference serait perdue au rechargement)
   else if (!st.need && loginGateOn && !document.querySelector('#logingate #accform.on')) location.reload();
 }
+window._loginGateShow = function (st) {
+  loginGateShow(st);
+};
 function loginGateShow(st) {
   loginGateOn = true;
   document.body.classList.add('login-gate');
@@ -37,4 +40,3 @@ function loginGateShow(st) {
   for (const t of ['keydown', 'keyup', 'keypress']) addEventListener(t, e => { if (loginGateOn && !g.contains(e.target)) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   setInterval(() => { if (!document.hidden) loginGateCheck(); }, 3000);
 }
-loginGateCheck();

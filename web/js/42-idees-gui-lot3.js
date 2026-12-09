@@ -97,19 +97,3 @@ function liveCharts(root) {
 // 04/12 : le bloc ```suite ne sert qu'a fabriquer les boutons (replyChoices) : on ne l'affiche pas
 function hideSuite(root) { for (const code of root.querySelectorAll('pre code.language-suite, pre code.lang-suite, pre.lang-suite')) { const pre = code.closest('pre') || code; pre.style.display = 'none'; } }
 { const prev = richLinks; richLinks = function (root) { prev(root); previewButtons(root); liveCharts(root); hideSuite(root); }; } // eslint-disable-line no-func-assign
-
-// --- 26 + 27 : couts - clic sur une barre = detail du jour ; repartition par type de travail ---
-{
-  const prev = openCosts;
-  openCosts = async function (force) { // eslint-disable-line no-func-assign
-    await prev.apply(this, arguments);
-    const card = $('#costs .card'); if (!card) return;
-    if (!card.querySelector('.ctiles')) return; // erreur ou calcul en cours : rien a ajouter (le clic sur une barre est gere par 17-couts.js depuis le 19/11)
-    const k = el('div', 'ckind'); k.innerHTML = '<div class="csec">Par type de travail <span>7 derniers jours</span></div><div class="sub2">Calcul…</div>'; card.appendChild(k);
-    let r; try { r = await api('/api/costs-kind'); } catch (e) { r = null; }
-    if (!r || !r.kinds) { k.innerHTML = '<div class="csec">Par type de travail</div><div class="sub2">Indisponible</div>'; return; }
-    const tot = r.kinds.reduce((n, x) => n + x.w, 0) || 1, COL = { discussion: '#d9a21b', code: '#2e9d5b', lecture: '#3c6db0', commandes: '#7a8794', agents: '#8a5cc2', web: '#c2417a', autre: '#b9a37a' };
-    k.innerHTML = '<div class="csec">Par type de travail <span>7 derniers jours, ' + r.turns + ' réponses</span></div>' + r.kinds.map(x => '<div class="ckr"><span>' + esc(x.k[0].toUpperCase() + x.k.slice(1)) + '</span><span class="ckb"><i style="width:' + (100 * x.w / tot).toFixed(1) + '%;background:' + (COL[x.k] || '#999') + '"></i></span><b>' + Math.round(100 * x.w / tot) + ' %</b></div>').join('')
-      + '<div class="sub2">Part du coût estimée d’après les jetons de chaque réponse (sortie ×5, cache lu ×0,1), selon l’outil utilisé dans la réponse.</div>';
-  };
-}

@@ -31,7 +31,7 @@ function palCommands() {
   L.push({ k: 'Outil', t: 'Paramètres', run: openSettings });
   return L;
 }
-function openPalette() {
+window._openPalette = function () {
   const box = $('#palette'), inp = box.querySelector('input');
   box.classList.add('on'); inp.value = ''; palSel = 0; renderPalette(); inp.focus();
 }

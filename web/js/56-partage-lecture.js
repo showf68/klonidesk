@@ -3,9 +3,8 @@
 // Menu ⋯ > Session > « Partager (lecture seule) » : telecharge une page HTML autonome, secrets masques (src/42-partage-lecture.js).
 // Rien n'est publie : l’auteur transmet le fichier lui-meme (mail, WhatsApp...).
 if (!EMBED) {
-  const b = el('button', 'tbtn', 'Partager (lecture seule)'); b.id = 'sharebtn'; b.title = 'Télécharge une copie lisible de cette conversation, secrets masqués, à transmettre à quelqu’un';
-  const anchor = document.getElementById('chgbtn'); if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(b, anchor.nextSibling); else $('#morepop .tmenu').appendChild(b);
-  b.onclick = async () => {
+  const b = document.getElementById('sharebtn');
+  window._shareRun = async () => {
     if (!cur) { toast('Ouvre d’abord une session'); return; }
     try {
       const r = await fetch('/api/share?id=' + encodeURIComponent(cur), { headers: { 'X-Kloni-Token': TOKEN } });
@@ -16,4 +15,5 @@ if (!EMBED) {
       toast('Copie en lecture seule téléchargée (secrets masqués)');
     } catch (e) { toast('Échec : ' + e.message); }
   };
+  if (b) b.onclick = window._shareRun;
 }

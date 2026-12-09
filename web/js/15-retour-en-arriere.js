@@ -2,7 +2,7 @@
 // ---------- Retour en arriere ----------
 function closeMenus() { document.querySelectorAll('.rwmenu').forEach(x => x.remove()); }
 addEventListener('click', e => { if (!e.target.closest('.rwmenu')) closeMenus(); });
-function rewindMenu(bubble, btn) {
+window._rewindMenu = function (bubble, btn) {
   closeMenus();
   const so = sessions.find(x => x.id === cur);
   if (!so) { toast('Seulement dans une session KloniDesk'); return; }

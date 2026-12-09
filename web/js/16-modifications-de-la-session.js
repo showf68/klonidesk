@@ -1,6 +1,6 @@
 'use strict';
 // ---------- Modifications de la session ----------
-async function openChanges() {
+window._openChanges = async function () {
   if (!cur) { toast('Ouvrez d\u2019abord une session KloniDesk'); return; }
   $('#drawer').classList.add('on');
   const body = $('#drawer .body'); body.innerHTML = '<div class="note">Chargement\u2026</div>';
@@ -33,7 +33,11 @@ async function openChanges() {
     }
     body.appendChild(box);
   }
-}
-$('#chgbtn').onclick = () => $('#drawer').classList.contains('on') ? $('#drawer').classList.remove('on') : openChanges();
-$('#chgx').onclick = () => $('#drawer').classList.remove('on');
-$('#chgref').onclick = openChanges;
+  const boxes = [...body.querySelectorAll('.chg')];
+  if (boxes.length >= 2) {
+    const sum = el('div', 'chgsum');
+    sum.innerHTML = '<b>' + boxes.length + ' fichiers</b>' + boxes.map((b, i) => { const f = b.querySelector('.f').textContent, n = b.querySelector('.n'); return '<button data-i="' + i + '"><span class="cf">' + esc(f.split(/[\\/]/).pop()) + '</span>' + (n ? n.innerHTML : '') + '</button>'; }).join('');
+    sum.onclick = e => { const x = e.target.closest('button'); if (!x) return; const b = boxes[Number(x.dataset.i)]; b.classList.remove('closed'); b.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+    const note = body.querySelector('.note'); body.insertBefore(sum, note ? note.nextSibling : body.firstChild);
+  }
+};

@@ -83,7 +83,7 @@ function clokRefresh() {
     try { const tmp = CLOK_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(j)); fs.renameSync(tmp, CLOK_FILE); qsCache = { at: 0, v: null }; } catch (x) { /* disque */ }
   });
 }
-setTimeout(clokRefresh, 15000); setInterval(clokRefresh, 10 * 60000);
+if (!IS_WIN && fs.existsSync(appTool('clok-usage.php'))) { setTimeout(clokRefresh, 15000).unref(); setInterval(clokRefresh, 10 * 60000).unref(); }
 let qsCache = { at: 0, v: null };
 function readTailText(f, max) { try { const st = fs.statSync(f), fd = fs.openSync(f, 'r'), len = Math.min(st.size, max), b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, st.size - len); fs.closeSync(fd); const t = b.toString('utf8'); return len < st.size ? t.slice(t.indexOf('\n') + 1) : t; } catch (e) { return ''; } }
 const poolKey = (p, acc, fam) => p + '|' + acc + '|' + (fam || '');

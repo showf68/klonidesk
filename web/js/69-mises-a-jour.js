@@ -236,7 +236,7 @@ async function updRunAction(target, action) {
   }
 }
 
-async function openUpdatesPanel(autoInstallId) {
+window._openUpdatesPanel = async function (autoInstallId) {
   const m = updEnsureModal();
   m.classList.add('on');
   updRenderModal();
@@ -245,32 +245,13 @@ async function openUpdatesPanel(autoInstallId) {
     const t = (updData.tools || []).find(x => x.id === autoInstallId);
     if (t && !t.installed && t.canInstall) updRunAction(autoInstallId, 'install');
   }
-}
+};
 
 if (!EMBED) {
-  const menu = $('#morepop .tmenu');
-  if (menu) {
-    const b = el('button', 'tbtn', 'Mises à jour & outils');
-    b.id = 'updbtn';
-    b.title = 'Mettre à jour KloniDesk et vérifier Claude Code, Codex et Antigravity';
-    b.onclick = () => {
-      document.querySelectorAll('#top .tpop.open').forEach(p => p.classList.remove('open'));
-      openUpdatesPanel();
-    };
-    menu.appendChild(b);
-  }
-  const setBtn = document.getElementById('openupd');
-  if (setBtn) setBtn.onclick = () => {
-    const st = document.getElementById('settings');
-    if (st) st.classList.remove('on');
-    openUpdatesPanel();
-  };
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       const m = document.getElementById('updmodal');
       if (m && m.classList.contains('on')) m.classList.remove('on');
     }
   });
-  setTimeout(() => updRefresh(false), 8000);
-  setInterval(() => { if (!document.hidden) updRefresh(false); }, 15 * 60000);
 }

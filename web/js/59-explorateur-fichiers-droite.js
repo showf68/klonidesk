@@ -51,7 +51,6 @@ function fpCode(text, ext) {
 }
 // ---- le panneau ----
 const fp = { stack: [], i: -1, src: false };
-const fpActive = () => document.body.classList.contains('fp-on');
 const fpExt = p => (p.split('.').pop() || '').toLowerCase();
 const fpSize = n => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' Mo' : n >= 1024 ? Math.round(n / 1024) + ' Ko' : n + ' o';
 function fpParse(raw) { // « file:///a/b.md:12 », « /a/b.md#L12-L20 », « file:///C:/... », %20...
@@ -61,7 +60,7 @@ function fpParse(raw) { // « file:///a/b.md:12 », « /a/b.md#L12-L20 », « fi
   let line = 0; const m = s.match(/(?::|#L)(\d+)(?:[-:]L?\d+)?$/i); if (m) { line = +m[1]; s = s.slice(0, m.index); }
   return { p: s, line };
 }
-function openFilePane(raw, kind) {
+window._openFilePane = function (raw, kind) {
   const { p, line } = typeof raw === 'string' ? fpParse(raw) : raw;
   if (!p) return;
   if (!isPhone() && innerWidth < 1250) return fileViewer([p], 0); // fenetre trop etroite pour un panneau : lecteur plein ecran de toujours
@@ -152,8 +151,3 @@ async function fpRender() {
     } catch (e) { bd.innerHTML = '<div class="fpmsg err">' + esc(e.message) + '</div>'; }
   }
 }
-// clic sur un lien de fichier dans la conversation (rendu par md() en <a class="flink">)
-document.addEventListener('click', e => {
-  const a = e.target.closest && e.target.closest('a.flink'); if (!a) return;
-  e.preventDefault(); e.stopPropagation(); openFilePane(a.dataset.fp);
-}, true);

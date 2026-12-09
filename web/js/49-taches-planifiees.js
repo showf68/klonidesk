@@ -4,16 +4,7 @@
 // l'etat en direct (en attente / en cours / t'attend / finie), la derniere phrase, et Annuler / Lancer / Supprimer / + Nouvelle.
 const TASK_LIVE = { en_cours: ['En cours', 'work'], attend: ['T’attend', 'wait'], finie: ['Finie', 'done'], fermee: ['Session fermée', 'idle'] };
 const TASK_STATE = { attente: ['En attente', 'plan'], annulee: ['Annulée', 'idle'], manquee: ['Manquée', 'bad'], echec: ['Échec', 'bad'] };
-let taskCount = 0;
-if (!EMBED) {
-  const b = el('button', 'tbtn', 'Tâches planifiées'); b.id = 'tachbtn'; b.title = 'Les tâches qui se lancent toutes seules à une heure donnée, et où elles en sont';
-  b.onclick = () => { const p = $('#morepop'); if (p) p.classList.remove('on'); openTasks(); };
-  const k = $('#kanbtn'); if (k && k.parentNode) k.parentNode.insertBefore(b, k.nextSibling); else { const m = $('#morepop .tmenu'); if (m) m.appendChild(b); }
-  // compteur dans le menu (taches en attente + en cours), relu chaque minute
-  const count = async () => { try { const j = await api('/api/taches'); const L = j.tasks || []; taskCount = L.filter(t => t.state === 'attente' || (t.state === 'lancee' && /en_cours|attend/.test(t.live))).length; b.textContent = 'Tâches planifiées' + (taskCount ? ' (' + taskCount + ')' : ''); } catch (e) { /* serveur en relance */ } };
-  setTimeout(count, 3000); setInterval(count, 60000);
-}
-function openTasks() {
+window._openTasks = function () {
   let k = $('#tasks');
   if (!k) {
     k = el('div', ''); k.id = 'tasks'; document.body.appendChild(k);
@@ -21,9 +12,9 @@ function openTasks() {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#tasks.on') && !$('#tasks .tkform.on')) closeTasks(); });
   }
   k.classList.add('on'); drawTasks();
-  clearInterval(openTasks.t); openTasks.t = setInterval(() => { if ($('#tasks.on') && !$('#tasks .tkform.on')) drawTasks(); }, 5000);
-}
-function closeTasks() { const k = $('#tasks'); if (k) k.classList.remove('on'); clearInterval(openTasks.t); }
+  clearInterval(window._openTasks.t); window._openTasks.t = setInterval(() => { if ($('#tasks.on') && !$('#tasks .tkform.on')) drawTasks(); }, 5000);
+};
+function closeTasks() { const k = $('#tasks'); if (k) k.classList.remove('on'); clearInterval(window._openTasks.t); }
 function taskWhen(ms) {
   const d = new Date(ms), now = Date.now(), diff = ms - now;
   const hm = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });

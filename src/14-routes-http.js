@@ -26,11 +26,21 @@ const server = http.createServer(async (req, res) => {
   // La page elle-meme ne contient aucun secret : servie sans jeton (le jeton vit dans l'onglet, sessionStorage).
   // service worker (appli installable, notifications) : a la racine pour couvrir toute l'appli
   if (u.pathname === '/sw.js' && req.method === 'GET') { fs.readFile(path.join(WEB, 'sw.js'), (e, d) => { if (e) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' }); res.end(d); }); return; }
-  if ((u.pathname === '/web/all.js' || u.pathname === '/web/all.css') && req.method === 'GET') { // page en 2 fichiers (12-page-et-versions.js)
+  if ((u.pathname === '/web/all.js' || u.pathname === '/web/all.css') && req.method === 'GET') { // page en 2 fichiers pre-compres (12-page-et-versions.js)
     let bd; try { bd = pageBundle(); } catch (e) { res.writeHead(500); res.end(); log('bundle', e.message); return; }
     const isJs = u.pathname.endsWith('.js'), fresh = u.searchParams.get('v') === bd.ver;
-    res.writeHead(200, { 'Content-Type': isJs ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'Cache-Control': fresh ? 'private, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff' });
-    res.end(isJs ? bd.js : bd.css); return;
+    sendComp(req, res, 200, { 'Content-Type': isJs ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'Cache-Control': fresh ? 'private, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff' }, isJs ? bd.js : bd.css);
+    return;
+  }
+  if (u.pathname.startsWith('/web/mod/') && req.method === 'GET') { // modules charges a la demande (09/12)
+    const mm = /^\/web\/mod\/([a-z0-9-]+)\.(js|css)$/.exec(u.pathname);
+    if (!mm) { res.writeHead(404); res.end(); return; }
+    let bd; try { bd = pageBundle(); } catch (e) { res.writeHead(500); res.end(); log('bundle', e.message); return; }
+    const mod = bd.mods && bd.mods[mm[1]], item = mod && mod[mm[2]];
+    if (!item) { res.writeHead(404); res.end(); return; }
+    const fresh = u.searchParams.get('v') === bd.ver;
+    sendComp(req, res, 200, { 'Content-Type': mm[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'Cache-Control': fresh ? 'private, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff' }, item);
+    return;
   }
   if (u.pathname.startsWith('/web/') && req.method === 'GET') {
     const rel = decodeURIComponent(u.pathname.slice(5));
@@ -38,7 +48,7 @@ const server = http.createServer(async (req, res) => {
     const f = path.join(WEB, rel), type = TYPES[path.extname(f)];
     // css, js et les traductions de l'interface (i18n/<langue>.json), rien d'autre
     if (!type || !(/^(css|js)\/[\w.-]+\.(css|js)$/.test(rel) || /^i18n\/[a-z]{2}\.json$/.test(rel)) || !f.startsWith(WEB + path.sep)) { res.writeHead(404); res.end(); return; }
-    fs.readFile(f, (e, data) => { if (e) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }); res.end(data); });
+    fs.readFile(f, (e, data) => { if (e) { res.writeHead(404); res.end(); return; } sendRawComp(req, res, 200, { 'Content-Type': type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }, data, 1024); });
     return;
   }
   if (u.pathname === '/fonts/noto-flags.woff2' && req.method === 'GET') {
@@ -81,17 +91,17 @@ const server = http.createServer(async (req, res) => {
       if (fs.existsSync(ps)) spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps, '-Apply', '-WaitSec', '8'], { stdio: 'ignore', windowsHide: true }).unref();
     }
     const nonce = crypto.randomBytes(16).toString('base64');
-    res.writeHead(200, {
+    const html0 = fs.readFileSync(PAGE, 'utf8'), html = u.searchParams.get('bundle') === '0' ? stripLazyTags(html0) : bundleHtml(html0);
+    const ver = pageVer();
+    // langue de depart de l'interface : reglage uiLang (fr, en, he) ou « auto » = celle du navigateur (web/js/00-i18n.js)
+    const uiLang = /^(fr|en|he|auto)$/.test(String(CONFIG.uiLang || '')) ? CONFIG.uiLang : 'auto';
+    const outHtml = html.replace(/<script(?=[ >])/g, '<script nonce="' + nonce + '"').replace(/__PAGE_VER__/g, ver).replace(/__UI_LANG__/g, uiLang);
+    sendRawComp(req, res, 200, {
       'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
       // Seul NOTRE script (nonce) s'execute : un attribut onmouseover glisse dans une reponse ne s'executerait pas.
       'Content-Security-Policy': "default-src 'self'; script-src 'nonce-" + nonce + "'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; worker-src 'self'; frame-src 'self' https: http://127.0.0.1:* http://localhost:*; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
       'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-    });
-    const html0 = fs.readFileSync(PAGE, 'utf8'), html = u.searchParams.get('bundle') === '0' ? html0 : bundleHtml(html0);
-    const ver = pageVer();
-    // langue de depart de l'interface : reglage uiLang (fr, en, he) ou « auto » = celle du navigateur (web/js/00-i18n.js)
-    const uiLang = /^(fr|en|he|auto)$/.test(String(CONFIG.uiLang || '')) ? CONFIG.uiLang : 'auto';
-    res.end(html.replace(/<script(?=[ >])/g, '<script nonce="' + nonce + '"').replace(/__PAGE_VER__/g, ver).replace(/__UI_LANG__/g, uiLang));
+    }, Buffer.from(outHtml), 1024);
     return;
   }
   // Appli Android : connexion Google (verrou 2) puis jeton d'appareil a chaque requete, a la place du jeton de la page

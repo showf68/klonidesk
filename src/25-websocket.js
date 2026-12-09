@@ -9,7 +9,6 @@
 // Protocole (texte JSON) : page -> { op: 'sub', n, path } | { op: 'unsub', n } ; serveur -> { n, ev: 'msg'|'ping'|'end', data, code }.
 const WS_PATHS = new Set(['/api/list', '/api/events', '/api/livefeed', '/api/pend']);
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const zlib = require('zlib');
 const { PassThrough } = require('stream');
 // 29/11 : version de page de chaque onglet connecte (battement de coeur) -> /api/sante dit combien d'onglets tournent sur un ancien code
 const wsPages = new Map();

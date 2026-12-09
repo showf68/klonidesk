@@ -8,11 +8,16 @@ const TOKEN = process.argv.includes('--restart') && previous && /^[0-9a-f]{48}$/
 const WEB = path.join(__dirname, 'web');
 const PAGE = path.join(WEB, 'index.html');
 // Version de la page = empreinte de tous ses fichiers (bouton de rechargement rouge des qu'un seul change)
+// Cache court (1 s) : evite de relire ~95 fichiers du disque a chaque requete simultanee (/, all.js, all.css, /api/version)
+let _pageVerAt = 0, _pageVerVal = '';
 function pageVer() {
+  const now = Date.now();
+  if (_pageVerVal && now - _pageVerAt < 1000) return _pageVerVal;
   const h = crypto.createHash('sha1');
   const walk = d => { let ents = []; try { ents = fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1); } catch (e) { return; } for (const e of ents) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else { h.update(e.name); try { h.update(fs.readFileSync(p)); } catch (er) { /* disparu */ } } } };
   walk(WEB);
-  return h.digest('hex').slice(0, 12);
+  _pageVerVal = h.digest('hex').slice(0, 12); _pageVerAt = now;
+  return _pageVerVal;
 }
 let PORT = 0;
 
@@ -27,20 +32,72 @@ function readBody(req) {
 // Comparaison de jeton en temps constant. Longueur comparee en OCTETS : avec un caractere non ASCII, meme nombre de
 // caracteres mais pas d'octets => crypto.timingSafeEqual levait une exception et la requete restait sans reponse (audit 25/11).
 function tokEq(a, b) { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || '')); return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y); }
-function json(res, code, o) { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); }
+
+// Compression HTTP (09/12) : brotli prioritaire, sinon gzip. Pre-calculee en cache pour les bundles, a la volee pour HTML/JSON >= 2 Ko.
+function acceptEnc(req) {
+  const ae = String(req && req.headers && req.headers['accept-encoding'] || '');
+  if (/\bbr\b/i.test(ae)) return 'br';
+  if (/\bgzip\b/i.test(ae)) return 'gzip';
+  return '';
+}
+function precomp(buf) {
+  const raw = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  return {
+    raw,
+    br: zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 } }),
+    gzip: zlib.gzipSync(raw, { level: 6 }),
+  };
+}
+function sendComp(req, res, code, headers, item) {
+  const enc = item && item.raw.length >= 1024 ? acceptEnc(req) : '';
+  const body = enc && item[enc] ? item[enc] : item.raw;
+  const h = Object.assign({ Vary: 'Accept-Encoding' }, headers, { 'Content-Length': body.length });
+  if (enc && item[enc]) h['Content-Encoding'] = enc;
+  res.writeHead(code, h);
+  res.end(body);
+}
+function sendRawComp(req, res, code, headers, buf, minBytes) {
+  const raw = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  const enc = raw.length >= (minBytes || 1024) ? acceptEnc(req) : '';
+  let body = raw;
+  const h = Object.assign({}, headers);
+  if (enc === 'br') { body = zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }); h['Content-Encoding'] = 'br'; h.Vary = 'Accept-Encoding'; }
+  else if (enc === 'gzip') { body = zlib.gzipSync(raw, { level: 4 }); h['Content-Encoding'] = 'gzip'; h.Vary = 'Accept-Encoding'; }
+  h['Content-Length'] = body.length;
+  res.writeHead(code, h);
+  res.end(body);
+}
+function json(res, code, o) {
+  sendRawComp(res.req, res, code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, Buffer.from(JSON.stringify(o)), 2048);
+}
 
 function fileVer(f) { try { return crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex').slice(0, 12); } catch (e) { return '?'; } }
-// Version du serveur = empreinte de kloni.js + src/*.js (le code qui tourne : lue au demarrage ; sur le disque : relue a chaque demande)
-function serverVer() { const h = crypto.createHash('sha1'); h.update(fs.readFileSync(__filename)); for (const f of fs.readdirSync(path.join(__dirname, 'src')).sort()) { h.update(f); try { h.update(fs.readFileSync(path.join(__dirname, 'src', f))); } catch (e) { /* disparu */ } } return h.digest('hex').slice(0, 12); }
+// Version du serveur = empreinte de kloni.js + src/*.js (le code qui tourne : lue au demarrage ; sur le disque : relue avec cache 1 s)
+let _srvVerAt = 0, _srvVerVal = '';
+function serverVer() {
+  const now = Date.now();
+  if (_srvVerVal && now - _srvVerAt < 1000) return _srvVerVal;
+  const h = crypto.createHash('sha1'); h.update(fs.readFileSync(__filename));
+  for (const f of fs.readdirSync(path.join(__dirname, 'src')).sort()) { h.update(f); try { h.update(fs.readFileSync(path.join(__dirname, 'src', f))); } catch (e) { /* disparu */ } }
+  _srvVerVal = h.digest('hex').slice(0, 12); _srvVerAt = now;
+  return _srvVerVal;
+}
 const SERVER_VER = serverVer();
 
-// ---------- Page en 2 fichiers (29/11, « go tout ») ----------
-// Mesure du 29/11 : 92 fichiers a l'ouverture (55 JS + 13 CSS + ...) ; par un filtre HTTPS (HTTP/1.1 = 6 connexions, ~280 ms chacune)
-// = 1,3 s. On sert UN /web/all.css (concatenation sure) et UN /web/all.js qui recree un <script nonce> par fichier, dans
-// l'ordre : chaque fichier reste evalue A PART (une erreur dans l'un n'arrete pas les suivants, comme avant) et garde son nom
-// (sourceURL) dans la console. URL versionnee (?v=pageVer) => cache long « immutable » : aucun aller-retour au rechargement.
-// Repli : /?bundle=0 (fichiers separes, comme avant).
-let bundleCache = { ver: '', js: null, css: null };
+// ---------- Page en 2 fichiers + modules charges a la demande (29/11 + 09/12) ----------
+// On sert UN /web/all.css et UN /web/all.js (Core uniquement) pre-compres brotli/gzip, plus des modules /web/mod/<nom>.(js|css)
+// declares dans web/index.html par <script type="text/kloni-lazy" data-mod="..."> et <link rel="kloni-lazy" data-mod="...">.
+// Chaque fichier de all.js reste evalue A PART (isolation des erreurs + sourceURL). URL versionnee (?v=pageVer) => cache immutable.
+// Repli : /?bundle=0 (fichiers Core separes).
+function compactCss(s) {
+  return s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]+|[ \t]+$/gm, '').replace(/\n{2,}/g, '\n').trim();
+}
+function buildJsBundle(files) {
+  if (files.length === 1) return files[0][1] + '\n//# sourceURL=/web/js/' + files[0][0] + '\n';
+  return '(function () {\n  var n = (document.currentScript && document.currentScript.nonce) || window._KLONI_NONCE || "", F = ' + JSON.stringify(files).replace(/<\/script/gi, '<\\/script') + ';\n' +
+    '  for (var i = 0; i < F.length; i++) { var s = document.createElement("script"); if (n) s.nonce = n; s.textContent = F[i][1] + "\\n//# sourceURL=/web/js/" + F[i][0]; document.body.appendChild(s); }\n})();\n';
+}
+let bundleCache = { ver: '', js: null, css: null, mods: null };
 function pageBundle() {
   const ver = pageVer();
   if (bundleCache.ver === ver && bundleCache.js) return bundleCache;
@@ -48,16 +105,37 @@ function pageBundle() {
   const jsNames = [...html.matchAll(/<script src="\/web\/js\/([\w.-]+\.js)\?v=__PAGE_VER__"><\/script>/g)].map(m => m[1]);
   const cssNames = [...html.matchAll(/<link rel="stylesheet" href="\/web\/css\/([\w.-]+\.css)\?v=__PAGE_VER__">/g)].map(m => m[1]);
   const files = jsNames.map(n => [n, fs.readFileSync(path.join(WEB, 'js', n), 'utf8')]);
-  const js = '(function () {\n  var n = document.currentScript && document.currentScript.nonce, F = ' + JSON.stringify(files).replace(/<\/script/gi, '<\\/script') + ';\n' +
-    '  for (var i = 0; i < F.length; i++) { var s = document.createElement("script"); if (n) s.nonce = n; s.textContent = F[i][1] + "\\n//# sourceURL=/web/js/" + F[i][0]; document.body.appendChild(s); }\n})();\n';
-  const css = cssNames.map(n => '/* ' + n + ' */\n' + fs.readFileSync(path.join(WEB, 'css', n), 'utf8')).join('\n');
-  bundleCache = { ver, js: Buffer.from(js), css: Buffer.from(css), jsN: jsNames.length, cssN: cssNames.length };
+  const js = buildJsBundle(files);
+  const css = compactCss(cssNames.map(n => fs.readFileSync(path.join(WEB, 'css', n), 'utf8')).join('\n'));
+  const modJs = new Map(), modCss = new Map();
+  for (const m of html.matchAll(/<script type="text\/kloni-lazy" data-mod="([a-z0-9-]+)" src="\/web\/js\/([\w.-]+\.js)\?v=__PAGE_VER__"><\/script>/g)) {
+    if (!modJs.has(m[1])) modJs.set(m[1], []);
+    modJs.get(m[1]).push([m[2], fs.readFileSync(path.join(WEB, 'js', m[2]), 'utf8')]);
+  }
+  for (const m of html.matchAll(/<link rel="kloni-lazy" data-mod="([a-z0-9-]+)" href="\/web\/css\/([\w.-]+\.css)\?v=__PAGE_VER__">/g)) {
+    if (!modCss.has(m[1])) modCss.set(m[1], []);
+    modCss.get(m[1]).push(fs.readFileSync(path.join(WEB, 'css', m[2]), 'utf8'));
+  }
+  const mods = Object.create(null);
+  for (const k of new Set([...modJs.keys(), ...modCss.keys()])) {
+    mods[k] = {
+      js: modJs.has(k) ? precomp(buildJsBundle(modJs.get(k))) : null,
+      css: modCss.has(k) ? precomp(compactCss(modCss.get(k).join('\n'))) : null,
+    };
+  }
+  bundleCache = { ver, js: precomp(js), css: precomp(css), mods, jsN: jsNames.length, cssN: cssNames.length };
   return bundleCache;
 }
-// index.html -> 2 balises au lieu de 68 (le reste de la page ne change pas)
+function stripLazyTags(html) {
+  return html
+    .replace(/<link rel="kloni-lazy" data-mod="[a-z0-9-]+" href="\/web\/css\/[\w.-]+\.css\?v=__PAGE_VER__">\r?\n?/g, '')
+    .replace(/<script type="text\/kloni-lazy" data-mod="[a-z0-9-]+" src="\/web\/js\/[\w.-]+\.js\?v=__PAGE_VER__"><\/script>\r?\n?/g, '');
+}
+// index.html -> 2 balises Core au lieu de 80+ (les modules lazy sont retires du HTML et charges au 1er besoin)
 function bundleHtml(html) {
   let js = false, css = false;
-  html = html.replace(/<link rel="stylesheet" href="\/web\/css\/[\w.-]+\.css\?v=__PAGE_VER__">\n?/g, () => css ? '' : (css = true, '<link rel="stylesheet" href="/web/all.css?v=__PAGE_VER__">\n'));
-  html = html.replace(/<script src="\/web\/js\/[\w.-]+\.js\?v=__PAGE_VER__"><\/script>\n?/g, () => js ? '' : (js = true, '<script src="/web/all.js?v=__PAGE_VER__"></script>\n'));
+  html = stripLazyTags(html);
+  html = html.replace(/<link rel="stylesheet" href="\/web\/css\/[\w.-]+\.css\?v=__PAGE_VER__">\r?\n?/g, () => css ? '' : (css = true, '<link rel="stylesheet" href="/web/all.css?v=__PAGE_VER__">\n'));
+  html = html.replace(/<script src="\/web\/js\/[\w.-]+\.js\?v=__PAGE_VER__"><\/script>\r?\n?/g, () => js ? '' : (js = true, '<script src="/web/all.js?v=__PAGE_VER__"></script>\n'));
   return html;
 }
