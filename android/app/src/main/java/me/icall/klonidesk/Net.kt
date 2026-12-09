@@ -22,9 +22,13 @@ class HttpException(val code: Int, msg: String) : Exception(msg)
  * Supporte l'appairage natif X-Kloni-App (open source), les en-tetes Cloudflare Access optionnels, et le pont Option A (/api/m/<id>/...).
  */
 object Net {
+    private val DIRECT_APP_PATHS = setOf("/api/app/me", "/api/app/login", "/api/app/pair-claim", "/api/app/fcm", "/api/app/fcm-test", "/api/app/update", "/api/app/apk", "/api/app/devices")
     private fun resolvePath(path: String, direct: Boolean = false): String {
         val mid = if (direct) "" else Store.machineId
-        return if (mid.isNotBlank() && path.startsWith("/api/") && !path.startsWith("/api/m/") && !path.startsWith("/api/app/")) "/api/m/$mid$path" else path
+        if (mid.isBlank() || !path.startsWith("/api/") || path.startsWith("/api/m/")) return path
+        val base = path.substringBefore('?')
+        if (base in DIRECT_APP_PATHS || base.endsWith("-token")) return path
+        return "/api/m/$mid$path"
     }
     private fun open(path: String, method: String, timeoutMs: Int, direct: Boolean = false): HttpURLConnection {
         val c = URL(Store.server + resolvePath(path, direct)).openConnection() as HttpURLConnection

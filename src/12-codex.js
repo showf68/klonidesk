@@ -272,7 +272,7 @@ function handoff(s, to) {
 // ---- quota atteint : la session ne reste pas plantee (Claude ET Codex) ----
 // Claude : un autre compte Claude a de la marge -> la session repart dessus tout de suite (« continue »).
 // Sinon (ou Codex, dont le fil reste lie a son compte) : « continue » envoye tout seul a la remise a zero.
-const QUOTA_RE = /usage limit|rate.?limit|limit reached|hit your (weekly |usage |session |5.hour )?limit|weekly limit|quota/i; // 03/12 : « You've hit your weekly limit » n'etait pas reconnu => pas de bascule auto sur un autre compte
+const QUOTA_RE = /usage limit|rate.?limit|limit reached|hit your (weekly |usage |session |5.hour )?limit|weekly limit|quota|resource_exhausted|too many requests|\b429\b|exceeded.*limit|capacity.*exhausted/i; // 03/12 : weekly limit ; 09/12 : erreurs quota Google/ACP
 function quotaArm(s, at) {
   clearTimeout(s.quotaTimer);
   s.quotaAt = at;
@@ -285,6 +285,7 @@ function applyPendingAccount(s) {
 }
 function quotaGuard(s, o) {
   if (!o || !o.is_error || !QUOTA_RE.test(String(o.result || '')) || s.quotaTimer) return;
+  if (s.taskId && typeof taskOnQuota === 'function' && taskOnQuota(s, o)) return;
   if (s.engine !== 'codex') {
     const room = a => { const r = rateOf(a.alias), w = r && r.unifiedWindows, p = x => x ? x.utilization : 0; return !!w && p(w.five_hour) < 0.9 && p(w.seven_day) < 0.95; };
     const curA = s.account || (accActive() || {}).alias, util = a => { const r = rateOf(a.alias), w = r && r.unifiedWindows; return Math.max(w && w.five_hour ? w.five_hour.utilization : 0, w && w.seven_day ? w.seven_day.utilization : 0); };
@@ -300,7 +301,8 @@ function quotaGuard(s, o) {
     }
   }
   let at = 0;
-  if (s.engine === 'codex') { const r = cxRates.get(s.account) || {}; const w = [r.h5, r.d7].filter(x => x && x.pct >= 99 && x.resetsAt); at = w.length ? Math.max(...w.map(x => x.resetsAt * 1000)) : 0; }
+  if (s.agy && typeof ggRates !== 'undefined') { const r = ggRates.get(s.account) || {}, fam = /claude|gpt/i.test(s.model || '') ? r.cl : r.gem; const w = fam ? [fam.h5, fam.d7].filter(x => x && x.pct >= 95 && x.resetsAt) : []; at = w.length ? Math.max(...w.map(x => x.resetsAt * 1000)) : 0; }
+  else if (s.engine === 'codex') { const r = cxRates.get(s.account) || {}; const w = [r.h5, r.d7].filter(x => x && x.pct >= 99 && x.resetsAt); at = w.length ? Math.max(...w.map(x => x.resetsAt * 1000)) : 0; }
   else { const r = rateOf(s.account), w = r && r.unifiedWindows; const c = [w && w.five_hour, w && w.seven_day].filter(x => x && x.utilization >= 0.99 && x.resetsAt); at = c.length ? Math.max(...c.map(x => x.resetsAt * 1000)) : 0; }
   const m = String(o.result).match(/\|(\d{10})\b/); if (m) at = Number(m[1]) * 1000; // « ...limit reached|1763380800 » de Claude
   if (!(at > Date.now())) at = Date.now() + 30 * 60000; // echeance inconnue : nouvel essai dans 30 min

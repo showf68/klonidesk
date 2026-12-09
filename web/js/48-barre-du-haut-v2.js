@@ -243,7 +243,7 @@ if (!EMBED) {
   $('#morebtn').addEventListener('click', () => {
     if (!moreToolsReady) { moreToolsReady = true; kloniLazy('more-tools').then(() => { if (window._moreToolsRefresh) window._moreToolsRefresh(); }); }
     else if (window._moreToolsRefresh) window._moreToolsRefresh();
-    api('/api/taches').then(j => { const L = (j && j.tasks) || []; const n = L.filter(t => t.state === 'attente' || (t.state === 'lancee' && /en_cours|attend/.test(t.live))).length; tachb.textContent = 'Tâches planifiées' + (n ? ' (' + n + ')' : ''); }).catch(() => {});
+    api('/api/taches').then(j => { const L = (j && j.tasks) || []; const n = L.filter(t => t.state === 'attente' || (t.state === 'lancee' && /en_cours|attend|quota/.test(t.live))).length; tachb.textContent = 'Tâches planifiées' + (n ? ' (' + n + ')' : ''); }).catch(() => {});
   });
   menu.replaceChildren(
     sec('Page', ['pgreload', 'srvreload', updb]),

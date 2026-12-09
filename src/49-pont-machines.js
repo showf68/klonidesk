@@ -120,7 +120,7 @@ server.on('upgrade', async (req, socket) => {
   const id = dev.id;
   const prev = bridgedMachines.get(id);
   if (prev) prev.close();
-  const pending = new Map();
+  const pending = new Map(), streams = new Map();
   let alive = true;
   const send = o => { if (!alive) return; try { socket.write(wsFrame(1, Buffer.from(JSON.stringify(o)))); } catch (e) { /* coupe */ } };
   const close = () => {
@@ -128,12 +128,14 @@ server.on('upgrade', async (req, socket) => {
     if (bridgedMachines.get(id) === entry) bridgedMachines.delete(id);
     for (const [, p] of pending) { clearTimeout(p.t); p.resolve({ status: 502, ct: 'application/json', body: JSON.stringify({ error: 'machine deconnectee' }) }); }
     pending.clear();
+    for (const [, r] of streams) { try { r.end(); } catch (e) {} }
+    streams.clear();
     try { socket.destroy(); } catch (e) {}
     log('pont : machine deconnectee', entry.name);
   };
   const entry = {
     id, devId: dev.id, name: dev.name, os: '', host: '', since: Date.now(), lastSeen: Date.now(),
-    summary: { sessions: 0, working: 0, waiting: 0 }, send, pending, close,
+    summary: { sessions: 0, working: 0, waiting: 0 }, send, pending, streams, close,
   };
   bridgedMachines.set(id, entry);
   log('pont : machine connectee', entry.name, '(' + id + ')');
@@ -150,6 +152,10 @@ server.on('upgrade', async (req, socket) => {
       send({ op: 'hb', t: m.t || Date.now() });
     } else if (m.op === 'res' && m.rid && pending.has(m.rid)) {
       const p = pending.get(m.rid); pending.delete(m.rid); clearTimeout(p.t); p.resolve(m);
+    } else if (m.op === 'sse_chunk' && m.sid && streams.has(m.sid)) {
+      try { streams.get(m.sid).write(String(m.data || '')); } catch (e) { /* ferme */ }
+    } else if (m.op === 'sse_end' && m.sid && streams.has(m.sid)) {
+      const r = streams.get(m.sid); streams.delete(m.sid); try { r.end(); } catch (e) {}
     }
   }, close);
 });
@@ -173,10 +179,21 @@ function bridgeMachinesView() {
     bridgeClient: bridgeClientView(),
   };
 }
+const BRIDGE_SSE_RE = /^\/api\/(list|events|app\/events|livefeed|pend)(\?|$)/;
 async function bridgeProxyHttp(req, res, machineId, subPath) {
   const m = bridgedMachines.get(machineId);
   if (!m) return json(res, 503, { error: 'machine hors ligne ou inconnue' });
   if (!subPath.startsWith('/api/') || subPath.startsWith('/api/m/')) return json(res, 404, { error: 'route refusee' });
+  // Flux SSE en direct (/api/list, /api/app/events, /api/events...) : relaie chunk par chunk en temps reel
+  if (req.method === 'GET' && (BRIDGE_SSE_RE.test(subPath) || /text\/event-stream/i.test(String(req.headers.accept || '')))) {
+    const sid = crypto.randomBytes(6).toString('hex');
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.write(': bridge\n\n');
+    m.streams.set(sid, res);
+    m.send({ op: 'sse_open', sid, path: subPath });
+    req.on('close', () => { if (m.streams.delete(sid)) m.send({ op: 'sse_close', sid }); });
+    return;
+  }
   let body = '';
   if (req.method === 'POST') {
     body = await new Promise((ok, ko) => { let d = ''; req.setEncoding('utf8'); req.on('data', c => { d += c; if (d.length > 10e6) { ko(new Error('trop gros')); req.destroy(); } }); req.on('end', () => ok(d)); req.on('error', ko); });
@@ -245,7 +262,26 @@ function bridgeClientConnect() {
     bridgeHbT = setInterval(() => send({ op: 'hb', t: Date.now(), summary: selfMachineSummary() }), 15000);
     bridgeHbT.unref();
     log('pont client : connecte a', bridgeCfg.url);
+    const localStreams = new Map();
+    const closeAllLocal = () => { for (const [, lr] of localStreams) { try { lr.destroy(); } catch (e) {} } localStreams.clear(); };
     wsDecodeLoop(socket, false, m => {
+      if (m.op === 'sse_open' && m.sid && typeof m.path === 'string' && m.path.startsWith('/api/')) {
+        const lreq = http.get({
+          host: '127.0.0.1', port: PORT, path: m.path,
+          headers: { 'X-Kloni-Token': TOKEN, Accept: 'text/event-stream' },
+        }, lres => {
+          lres.on('data', chunk => send({ op: 'sse_chunk', sid: m.sid, data: chunk.toString('utf8') }));
+          lres.on('end', () => { localStreams.delete(m.sid); send({ op: 'sse_end', sid: m.sid }); });
+          lres.on('error', () => { localStreams.delete(m.sid); send({ op: 'sse_end', sid: m.sid }); });
+        });
+        lreq.on('error', () => { localStreams.delete(m.sid); send({ op: 'sse_end', sid: m.sid }); });
+        localStreams.set(m.sid, lreq);
+        return;
+      }
+      if (m.op === 'sse_close' && m.sid) {
+        const lr = localStreams.get(m.sid); if (lr) { localStreams.delete(m.sid); try { lr.destroy(); } catch (e) {} }
+        return;
+      }
       if (m.op === 'req' && m.rid && typeof m.path === 'string' && m.path.startsWith('/api/')) {
         const lreq = http.request({
           host: '127.0.0.1', port: PORT, path: m.path, method: m.method === 'POST' ? 'POST' : 'GET',
@@ -263,7 +299,7 @@ function bridgeClientConnect() {
         if (m.method === 'POST' && m.body) lreq.write(String(m.body));
         lreq.end();
       }
-    }, () => { if (bridgeSock === socket) { bridgeSock = null; sched('connexion coupee'); } });
+    }, () => { closeAllLocal(); if (bridgeSock === socket) { bridgeSock = null; sched('connexion coupee'); } });
   });
   req.on('response', res => { res.resume(); sched('refuse (HTTP ' + res.statusCode + ')'); });
   req.on('error', e => sched(e.message));

@@ -59,6 +59,23 @@ async function startNode(name, port) {
     assert(prox.ok && prox.pid === pc.pid && prox.pid !== cloud.pid, 'proxy /api/m/ n a pas atteint PCLocal : ' + JSON.stringify(prox));
     console.log('OK   proxy /api/m/<id>/api/ping : atteint bien PCLocal (pid ' + prox.pid + ' != cloud ' + cloud.pid + ')');
 
+    // 3b. Flux SSE en direct a travers le pont (/api/m/<id>/api/list) : ce que lit l'appli Android
+    const ac = new AbortController();
+    const sseRes = await fetch(cloud.base + '/api/m/' + mach.id + '/api/list', { headers: { 'X-Kloni-App': cl.token, Accept: 'text/event-stream' }, signal: ac.signal });
+    assert(sseRes.status === 200 && /text\/event-stream/i.test(sseRes.headers.get('content-type') || ''), 'SSE pont status/type invalide');
+    const reader = sseRes.body.getReader(), dec = new TextDecoder();
+    let sseBuf = '', gotData = false;
+    const t0 = Date.now();
+    while (!gotData && Date.now() - t0 < 5000) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuf += dec.decode(value, { stream: true });
+      if (/^data: \[/m.test(sseBuf)) gotData = true;
+    }
+    ac.abort();
+    assert(gotData, 'flux SSE /api/m/<id>/api/list n a pas recu de trame data: [...] : ' + sseBuf.slice(0, 120));
+    console.log('OK   flux SSE temps reel /api/m/<id>/api/list recu a travers le pont');
+
     // 4. Deconnexion propre
     const disc = await (await fetch(pc.base + '/api/bridge/disconnect', { method: 'POST', headers: { 'X-Kloni-Token': pc.token, 'Content-Type': 'application/json' }, body: '{}' })).json();
     assert(disc.ok && !disc.bridge.configured, 'bridge/disconnect echoue');

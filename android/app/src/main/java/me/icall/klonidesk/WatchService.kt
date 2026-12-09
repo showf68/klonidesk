@@ -49,7 +49,7 @@ class WatchService : Service() {
             AdbBridge.sync(c) // ADB a distance : meme moments (demarrage, connexion, reglages), reglage propre
             val i = Intent(c, WatchService::class.java)
             // Firebase prouve ET recent (battement serveur 3 h) : plus besoin de connexion ouverte en permanence
-            if (Store.watch && Store.token != null && !Store.fcmLive) {
+            if (Store.watch && Store.server.isNotBlank() && Store.token != null && !Store.fcmLive) {
                 try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (e: Exception) { /* demarrage refuse en arriere-plan */ }
             } else c.stopService(i)
         }

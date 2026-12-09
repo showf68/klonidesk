@@ -95,7 +95,7 @@ object AdbBridge {
     /** Lance ou arrete le service selon le reglage et la connexion de l'appareil. Sans danger a appeler souvent. */
     fun sync(c: Context) {
         val i = Intent(c, AdbService::class.java)
-        if (Store.adbRemote && Store.token != null) {
+        if (Store.adbRemote && Store.server.isNotBlank() && Store.token != null) {
             try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (e: Exception) { /* demarrage refuse en arriere-plan */ }
         } else {
             c.stopService(i)
