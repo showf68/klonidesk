@@ -38,7 +38,13 @@ async function cwdOpen(anchor, start) {
   pop = el('div', '', ''); pop.id = 'cwdpop'; document.body.appendChild(pop);
   const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: (innerWidth - 340) / 2, top: innerHeight / 2, bottom: innerHeight / 2 };
   pop.style.left = Math.max(8, Math.min(r.left, innerWidth - 348)) + 'px';
-  pop.style.top = (r.bottom + 360 > innerHeight && r.top > 280 ? Math.max(12, r.top - 436) : Math.min(r.bottom + 6, Math.max(12, innerHeight - 440))) + 'px';
+  if (r.bottom + 360 > innerHeight && r.top > 240) {
+    pop.style.top = 'auto';
+    pop.style.bottom = Math.max(12, innerHeight - r.top + 8) + 'px';
+  } else {
+    pop.style.bottom = 'auto';
+    pop.style.top = Math.min(r.bottom + 6, Math.max(12, innerHeight - 440)) + 'px';
+  }
   const close = () => { pop.remove(); document.removeEventListener('mousedown', outside, true); };
   const outside = e => { if (!pop.contains(e.target) && (!anchor || !anchor.contains(e.target))) close(); };
   setTimeout(() => document.addEventListener('mousedown', outside, true), 0);

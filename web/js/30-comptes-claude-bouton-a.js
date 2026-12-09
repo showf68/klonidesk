@@ -145,9 +145,13 @@ function accChooser() {
 // ouvre l'onglet tout de suite (pendant le clic : sinon le navigateur bloque la fenetre), l'adresse arrive apres
 function preOpen() { try { const w = window.open('about:blank', '_blank'); if (w) { w.document.title = 'Connexion…'; } return w; } catch (e) { return null; } }
 function goTo(w, url) { try { if (w && !w.closed) { w.location.href = url; return true; } } catch (e) { /* bloque */ } return false; }
+function accFormEl() {
+  return (typeof loginGateOn !== 'undefined' && loginGateOn && document.querySelector('#logingate #accform')) || $('#accform');
+}
 function accForm(kind) {
-  const f = $('#accform'); f.classList.add('on');
+  const f = accFormEl(); if (!f) return; f.classList.add('on');
   const msg = (t, err) => { const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = t; } };
+  const close = () => { f.classList.remove('on'); f.innerHTML = ''; };
   const back = '<div class="row"><button id="acccancel">Annuler</button></div><div class="msg"></div>';
   if (kind === 'token') {
     f.innerHTML = '<div class="msg">Copie le jeton de <b>claude setup-token</b> (<code>sk-ant-oat01-…</code>) puis clique sur <b>Coller</b>.</div>'
@@ -173,27 +177,30 @@ function accForm(kind) {
   f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<span>Préparation de la connexion Claude…</span></div>';
   (async () => {
     const r = await api('/api/account', { op: 'add-login' });
-    if (r.error) { if (w) w.close(); f.innerHTML = back; $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; }; return msg(esc(r.error), true); }
+    if (r.error) { if (w) w.close(); f.innerHTML = back; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
+    const cancelLogin = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'remove', alias }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
     // 25/11 : lien AUTOMATIQUE (page sur la meme machine) = apres « Autoriser », claude.ai rend la main au CLI tout seul :
     // rien a copier ; on attend la fin de la connexion, puis on ferme l'onglet ouvert et on revient ici.
-    if (r.auto && opened) {
-      f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<div><b>En attente de votre connexion sur claude.ai…</b><br><span>Choisissez votre compte dans l’onglet ouvert puis cliquez sur Autoriser. KloniDesk détectera automatiquement la connexion.</span> <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Rouvrir la page</a></div></div><div class="row"><button id="acccancel">Annuler</button></div>';
-      $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
+    if (r.auto) {
+      f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<div><b>En attente de votre connexion sur claude.ai…</b><br><span>'
+        + (opened ? 'Choisissez votre compte dans l’onglet ouvert puis cliquez sur Autoriser. KloniDesk détectera automatiquement la connexion.' : 'Cliquez sur le lien ci-dessous pour ouvrir claude.ai, puis cliquez sur Autoriser. KloniDesk détectera automatiquement la connexion.')
+        + '</span> <a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + (opened ? 'Rouvrir la page' : 'Ouvrir la page de connexion Claude') + '</a></div></div><div class="row"><button id="acccancel">Annuler</button></div>';
+      f.querySelector('#acccancel').onclick = cancelLogin;
       for (let i = 0; i < 900 && f.classList.contains('on'); i++) {
         await new Promise(res => setTimeout(res, 1000));
         const st = await api('/api/account/login?alias=' + encodeURIComponent(alias)).catch(() => ({}));
         if (!st.done) continue;
-        if (st.ok) { try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ } try { window.focus(); } catch (e) { /* refuse */ } toast('Compte Claude connecté'); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; }
-        f.innerHTML = '<div class="msg err">Échec de la connexion : ' + esc(st.tail || '?') + '</div>' + back; $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; }; return;
+        if (st.ok) { try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ } try { window.focus(); } catch (e) { /* refuse */ } toast('Compte Claude connecté'); close(); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; }
+        f.innerHTML = '<div class="msg err">Échec de la connexion : ' + esc(st.tail || '?') + '</div>' + back; f.querySelector('#acccancel').onclick = cancelLogin; return;
       }
       return;
     }
     f.innerHTML = '<div class="msg">' + (opened ? '1. La page de connexion Claude s’est ouverte dans un nouvel onglet : choisis le <b>bon compte</b> (en haut à droite de claude.ai), autorise et copie le code.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page de connexion Claude</a>, choisir le <b>bon compte</b>, autoriser et copier le code.') + '<br>2. Reviens ici et clique sur <b>Coller</b>.</div>'
       + '<div class="paste-wrap"><button type="button" id="accpaste" class="paste-btn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Coller</button></div>'
       + '<div id="acccodefb" style="display:none"><input id="acccode" autocomplete="off" placeholder="Ctrl+V" style="margin-top:8px"></div>' + back;
-    $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
-    const pbtn = $('#accpaste'), inp = $('#acccode'), fb = $('#acccodefb'); let busy = false;
+    f.querySelector('#acccancel').onclick = cancelLogin;
+    const pbtn = f.querySelector('#accpaste'), inp = f.querySelector('#acccode'), fb = f.querySelector('#acccodefb'); let busy = false;
     const go = async raw => {
       const v = String(raw || '').trim();
       if (busy) return;
@@ -319,21 +326,23 @@ async function cxClick(t, card) {
   toast('Compte Codex actif : ' + alias + ' (prochain message des sessions Codex)'); loadAcc();
 }
 function cxForm() {
-  const f = $('#accform'); f.classList.add('on');
+  const f = accFormEl(); if (!f) return; f.classList.add('on');
   const w = preOpen();
+  const close = () => { f.classList.remove('on'); f.innerHTML = ''; };
   f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<span>Préparation de la connexion ChatGPT / Codex…</span></div>';
   const msg = (h, err) => { const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
   (async () => {
     const r = await api('/api/account', { op: 'cx-add' });
-    if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; }; return msg(esc(r.error), true); }
+    if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
+    const cancelCx = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'cx-remove', alias }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
     f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<div>' + (opened ? '1. La page OpenAI s’est ouverte dans un nouvel onglet : connecte-toi avec le <b>bon compte ChatGPT</b>.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page OpenAI</a> et se connecter avec le <b>bon compte ChatGPT</b>.')
       + '<br>2. Tape ce code : <b style="font:700 20px var(--mono);letter-spacing:2px;user-select:all">' + esc(r.code || '?') + '</b><br><span class="note">En attente de votre connexion…</span></div></div><div class="row"><button id="acccancel">Annuler</button></div>';
-    $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
+    f.querySelector('#acccancel').onclick = cancelCx;
     for (let i = 0; i < 180 && f.classList.contains('on'); i++) {
       await new Promise(res => setTimeout(res, 2000));
       const st = await api('/api/account/cx-login?alias=' + encodeURIComponent(alias));
-      if (st.done) { if (st.ok) { try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ } toast('Compte Codex connecté'); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; } return msg('Échec de la connexion : ' + esc(st.tail || '?'), true); }
+      if (st.done) { if (st.ok) { try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ } toast('Compte Codex connecté'); close(); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; } return msg('Échec de la connexion : ' + esc(st.tail || '?'), true); }
     }
   })();
 }

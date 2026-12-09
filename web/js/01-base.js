@@ -236,5 +236,8 @@ function scClose() { if (window._scClose) return window._scClose(); }
   const apk = $('#apkdl'); if (apk) apk.onclick = () => { location.href = '/api/app/apk?t=' + encodeURIComponent(TOKEN); };
   document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a.flink'); if (!a) return; e.preventDefault(); e.stopPropagation(); openFilePane(a.dataset.fp); }, true);
   // Connexion obligatoire : ne charge 51-connexion-obligatoire + son CSS QUE si le serveur demande une connexion
-  api('/api/login-state').then(st => { if (st && st.need) kloniLazy('login-gate', true).then(() => window._loginGateShow && window._loginGateShow(st)); }).catch(() => {});
+  api('/api/login-state').then(st => {
+    let keep = false; try { keep = sessionStorage.getItem('kloni.onboarding') === '1'; } catch (e) { /* stockage ferme */ }
+    if (st && (st.need || keep)) kloniLazy('login-gate', true).then(() => window._loginGateShow && window._loginGateShow(st));
+  }).catch(() => {});
 }

@@ -3,10 +3,13 @@
 // Charge uniquement a la demande (module lazy `login-gate`) quand aucun compte Claude, Codex ni Gemini n'est connecte.
 // Propose 14 langues (menu deroulant), 3 cartes Claude / Codex / Gemini avec vrais logos SVG et etat connecte en direct,
 // choix du dossier de depart, et bouton « Demarrer KloniDesk » (reste sur l'ecran apres la 1re connexion pour ajouter d'autres moteurs).
-let loginGateOn = false, lgState = null, lgPollT = 0;
+let loginGateOn = false, lgState = null, lgPollT = 0, lgLastSig = '';
 
 function lgHasAnyAccount(st) {
   return !!(st && (st.claude || st.codex || st.google));
+}
+function lgSig(st) {
+  return st ? JSON.stringify([!!st.claude, !!st.codex, !!st.google, st.claudeAccount || '', st.codexAccount || '', st.googleAccount || '', st.claudeInstalled !== false, !!st.codexInstalled, !!st.googleInstalled, st.googleDiscover || []]) : '';
 }
 
 async function loginGateCheck() {
@@ -18,7 +21,8 @@ async function loginGateCheck() {
   if ((st.need || keepOnboarding) && !loginGateOn) {
     loginGateShow(st);
   } else if (loginGateOn) {
-    lgRenderCards(st);
+    const sig = lgSig(st);
+    if (sig !== lgLastSig) { lgLastSig = sig; lgRenderCards(st); }
     lgRenderStart(st);
   }
 }
@@ -43,7 +47,7 @@ async function lgInstallCli(target, label, btn) {
     }
     if (prog) { prog.className = 'lg-prog on ok'; prog.textContent = label + ' installé. Actualisation…'; }
     const fresh = await api('/api/login-state').catch(() => null);
-    if (fresh) { lgState = fresh; lgRenderCards(fresh); lgRenderStart(fresh); }
+    if (fresh) { lgState = fresh; lgLastSig = lgSig(fresh); lgRenderCards(fresh); lgRenderStart(fresh); }
     try { meta = await api('/api/meta'); } catch (e) { /* ok */ }
   } catch (e) {
     if (prog) { prog.className = 'lg-prog on err'; prog.textContent = 'Erreur réseau : ' + e.message; }
@@ -194,6 +198,7 @@ function loginGateShow(st) {
   const rtl = () => { g.dir = /^(he|ar|fa)/.test(document.documentElement.lang || '') ? 'rtl' : 'ltr'; };
   rtl(); new MutationObserver(rtl).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   document.body.appendChild(g);
+  lgLastSig = lgSig(st);
   lgRenderCards(st);
   lgRenderStart(st);
 

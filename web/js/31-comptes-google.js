@@ -74,7 +74,9 @@ async function ggRefresh(btn, alias) {
   await loadAcc();
 }
 function ggForm() {
-  const f = $('#accform'); f.classList.add('on');
+  const f = typeof accFormEl === 'function' ? accFormEl() : $('#accform');
+  if (!f) return;
+  f.classList.add('on');
   const w = preOpen();
   const spin = typeof ACC_SPIN !== 'undefined' ? ACC_SPIN : '<span class="acc-spin" aria-hidden="true"></span>';
   f.innerHTML = '<div class="msg acc-wait">' + spin + '<span>Préparation de la connexion Google…</span></div>';
@@ -82,15 +84,15 @@ function ggForm() {
   const close = () => { f.classList.remove('on'); f.innerHTML = ''; };
   (async () => {
     const r = await api('/api/account', { op: 'gg-add' });
-    if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; $('#acccancel').onclick = close; return msg(esc(r.error), true); }
+    if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
     f.innerHTML = '<div class="msg acc-wait">' + spin + '<div>' + (opened ? '1. La page Google s’est ouverte dans un nouvel onglet : choisis le <b>compte de l’abonnement</b> et copie le code affiché.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page Google</a>, choisir le <b>compte de l’abonnement</b> et copier le code affiché.')
       + '<br>2. Reviens ici et clique sur <b>Coller</b> (valable 60 s).<br><span class="note" id="ggleft"></span></div></div>'
       + '<div class="paste-wrap"><button type="button" id="ggpaste" class="paste-btn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Coller</button></div>'
       + '<div id="ggfb" style="display:none"><input id="ggcode" autocomplete="off" spellcheck="false" placeholder="Ctrl+V"></div>'
       + '<div class="row"><button id="acccancel">Annuler</button></div>';
-    $('#acccancel').onclick = async () => { close(); await api('/api/account', { op: 'gg-remove', alias }); loadAcc(); };
-    const pbtn = $('#ggpaste'), inp = $('#ggcode'), fb = $('#ggfb');
+    f.querySelector('#acccancel').onclick = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'gg-remove', alias }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
+    const pbtn = f.querySelector('#ggpaste'), inp = f.querySelector('#ggcode'), fb = f.querySelector('#ggfb');
     let sent = false;
     const sendCode = async raw => {
       const code = String(raw || '').trim();
@@ -115,7 +117,7 @@ function ggForm() {
     inp.onkeydown = ev => { if (ev.key === 'Enter') sendCode(inp.value); ev.stopPropagation(); };
     for (let i = 0; i < 100 && f.classList.contains('on'); i++) {
       await new Promise(res => setTimeout(res, 1500));
-      const left = Math.round((r.expires - Date.now()) / 1000), lf = $('#ggleft'); if (lf && !sent) lf.textContent = left > 0 ? 'Temps restant : ' + left + ' s' : 'Lien expiré : fermer et recommencer.';
+      const left = Math.round((r.expires - Date.now()) / 1000), lf = f.querySelector('#ggleft'); if (lf && !sent) lf.textContent = left > 0 ? 'Temps restant : ' + left + ' s' : 'Lien expiré : fermer et recommencer.';
       const st = await api('/api/account/gg-login?alias=' + encodeURIComponent(alias));
       if (st.done) {
         if (st.ok) {
