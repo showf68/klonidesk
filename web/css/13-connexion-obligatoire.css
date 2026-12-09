@@ -365,10 +365,10 @@
   text-align: start;
   margin-top: 16px;
   padding: 16px 18px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--ap, var(--accent)) 35%, var(--line));
   border-radius: 16px;
-  background: var(--bg);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, .05);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ap, var(--accent)) 5%, var(--panel)), var(--bg) 90%);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ap, var(--accent)) 8%, rgba(0, 0, 0, .04));
 }
 #logingate #accform:not(.on) { display: none; }
 #logingate #accform input {
@@ -387,14 +387,21 @@
   justify-content: flex-end;
   margin-top: 12px;
 }
-#logingate #accform .row button {
+#logingate #accform .row button,
+#logingate #accform .acc-cancel {
   border: 1px solid var(--line);
   background: var(--panel);
-  color: var(--text);
+  color: var(--muted);
   border-radius: 9px;
   padding: 6px 13px;
   font: 600 12.5px var(--sans);
   cursor: pointer;
+  transition: color .14s, border-color .14s;
+}
+#logingate #accform .row button:hover,
+#logingate #accform .acc-cancel:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text) 30%, var(--line));
 }
 #logingate #accform .msg { font-size: 13.5px; line-height: 1.5; margin-top: 0; }
 #logingate #accform .msg.err { color: var(--err, #c0392b); }

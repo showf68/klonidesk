@@ -118,6 +118,8 @@ public static class KloniConPtyV2 {
 
             STARTUPINFOEX si = new STARTUPINFOEX();
             si.StartupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));
+            si.StartupInfo.dwFlags = 1; // STARTF_USESHOWWINDOW
+            si.StartupInfo.wShowWindow = 0; // SW_HIDE
             si.lpAttributeList = attrList;
 
             // EXTENDED_STARTUPINFO_PRESENT SEUL (jamais CREATE_NO_WINDOW avec ConPTY : cela casserait le pseudo-terminal)
@@ -175,7 +177,31 @@ if (Test-Path $dll) {
     Add-Type -Path $dll
 } else {
     $tmpDll = Join-Path $cacheDir ("kloni-conpty-v2.$PID.dll")
-    Add-Type -TypeDefinition $cs -Language CSharp -OutputAssembly $tmpDll
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $compiled = $false
+    if (Test-Path $csc) {
+        $tmpCs = Join-Path $cacheDir ("kloni-conpty-v2.$PID.cs")
+        try {
+            [System.IO.File]::WriteAllText($tmpCs, $cs, [System.Text.Encoding]::UTF8)
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $csc
+            $psi.Arguments = "/nologo /target:library /out:`"$tmpDll`" `"$tmpCs`""
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $cp = [System.Diagnostics.Process]::Start($psi)
+            $cp.StandardOutput.ReadToEnd() | Out-Null
+            $cp.StandardError.ReadToEnd() | Out-Null
+            $cp.WaitForExit(30000) | Out-Null
+            if ($cp.ExitCode -eq 0 -and (Test-Path $tmpDll)) { $compiled = $true }
+        } catch {}
+        Remove-Item -Path $tmpCs -Force -ErrorAction SilentlyContinue
+    }
+    if (-not $compiled) {
+        Add-Type -TypeDefinition $cs -Language CSharp -OutputAssembly $tmpDll
+    }
     try { Move-Item -Path $tmpDll -Destination $dll -Force } catch { Remove-Item -Path $tmpDll -Force -ErrorAction SilentlyContinue }
     Add-Type -Path $dll
 }

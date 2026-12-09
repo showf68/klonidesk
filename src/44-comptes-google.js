@@ -191,7 +191,7 @@ function ggLogin(a) {
   const psWrap = path.join(__dirname, 'tools', 'agy-login-pty.ps1');
   let p;
   if (IS_WIN && fs.existsSync(psWrap)) {
-    p = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psWrap, AGY], { cwd: os.tmpdir(), env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    p = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', psWrap, AGY], { cwd: os.tmpdir(), env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   } else if (!IS_WIN && fs.existsSync(pyWrap)) {
     p = spawn('python3', [pyWrap, AGY, '-p', 'ok'], { cwd: os.tmpdir(), env, windowsHide: true, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
   } else {

@@ -101,12 +101,36 @@
 #accform .row , #cxform .row { display: flex; gap: 6px; margin-top: 8px; justify-content: flex-end; }
 #accform button.go , #cxform button.go { border: 0; background: var(--accent); color: #fff; font-weight: 600; }
 #accform .msg , #cxform .msg { font-size: 12px; margin-top: 6px; color: var(--muted); }
+#accform .msg:empty , #cxform .msg:empty { display: none; }
 #accform .msg a , #cxform .msg a { color: var(--accent); font-weight: 600; }
 #accform .msg.err , #cxform .msg.err { color: var(--err); }
-#accform .acc-wait , #cxform .acc-wait { display: flex; align-items: flex-start; gap: 11px; color: var(--text); }
-#accform .acc-wait b , #cxform .acc-wait b { display: block; margin-bottom: 3px; font-weight: 650; }
-#accform .acc-wait span , #cxform .acc-wait span { color: var(--muted); }
-.acc-spin { display: inline-block; width: 18px; height: 18px; flex: none; margin-top: 2px; border-radius: 50%; border: 2.5px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-top-color: var(--accent); animation: accspin .75s linear infinite; }
+#accform[data-prov="claude"] { --ap: #c96442; }
+#accform[data-prov="codex"] { --ap: #10a37f; }
+#accform[data-prov="google"] { --ap: #4f6ef7; }
+#accform .acc-wait , #cxform .acc-wait { display: flex; align-items: center; gap: 11px; color: var(--text); }
+#accform .acc-title , #cxform .acc-title { display: block; font-size: 14px; font-weight: 700; color: var(--text); margin: 0 0 2px; }
+#accform .acc-box { display: flex; flex-direction: column; gap: 12px; }
+#accform .acc-head { display: flex; align-items: center; gap: 10px; }
+#accform .acc-head-ico { width: 30px; height: 30px; border-radius: 9px; background: color-mix(in srgb, var(--ap, var(--accent)) 14%, var(--panel)); color: var(--ap, var(--accent)); display: grid; place-items: center; flex: none; }
+#accform .acc-head-ico svg { width: 17px; height: 17px; display: block; }
+#accform .acc-head-txt { flex: 1; min-width: 0; }
+#accform .acc-head-txt small { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; }
+#accform .acc-steps { display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.45; color: var(--text); }
+#accform .acc-step { display: flex; align-items: flex-start; gap: 9px; }
+#accform .acc-num { width: 20px; height: 20px; border-radius: 50%; background: color-mix(in srgb, var(--ap, var(--accent)) 16%, var(--panel)); color: var(--ap, var(--accent)); font: 700 11.5px var(--sans); display: grid; place-items: center; flex: none; margin-top: 1px; }
+#accform .acc-step a { color: var(--ap, var(--accent)); font-weight: 600; text-decoration: none; }
+#accform .acc-step a:hover { text-decoration: underline; }
+#accform .acc-code-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--ap, var(--accent)) 30%, var(--line)); border-radius: 12px; background: var(--panel); }
+#accform .acc-code-val { font: 750 21px/1 var(--mono); letter-spacing: 3px; color: var(--text); user-select: all; padding: 2px 4px; flex: 1; min-width: 140px; }
+#accform .acc-copy-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid color-mix(in srgb, var(--ap, var(--accent)) 40%, var(--line)); background: color-mix(in srgb, var(--ap, var(--accent)) 10%, var(--panel)); color: var(--ap, var(--accent)); border-radius: 9px; padding: 6px 12px; font: 650 12.5px var(--sans); cursor: pointer; transition: background .14s, color .14s, border-color .14s; }
+#accform .acc-copy-btn:hover { background: var(--ap, var(--accent)); color: #fff; border-color: var(--ap, var(--accent)); }
+#accform .acc-copy-btn.copied { background: color-mix(in srgb, var(--ok, #16a34a) 16%, var(--panel)); color: var(--ok, #16a34a); border-color: color-mix(in srgb, var(--ok, #16a34a) 45%, var(--line)); }
+#accform .acc-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--line); }
+#accform .acc-status-l { display: inline-flex; align-items: center; gap: 9px; font-size: 12.5px; color: var(--muted); }
+#accform .acc-status-r { display: inline-flex; align-items: center; gap: 8px; }
+#accform .acc-reopen { font-size: 12px; font-weight: 600; color: var(--ap, var(--accent)); text-decoration: none; }
+#accform .acc-reopen:hover { text-decoration: underline; }
+.acc-spin { display: inline-block; width: 17px; height: 17px; flex: none; border-radius: 50%; border: 2.5px solid color-mix(in srgb, var(--ap, var(--accent)) 22%, var(--line)); border-top-color: var(--ap, var(--accent)); animation: accspin .75s linear infinite; }
 @keyframes accspin { to { transform: rotate(360deg); } }
 #settings .lang-select { padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: 600 13px var(--sans); cursor: pointer; min-width: 170px; }
 #settings .lang-select:focus { outline: none; border-color: var(--accent); }

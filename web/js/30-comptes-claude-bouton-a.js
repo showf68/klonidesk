@@ -47,6 +47,8 @@ const PROVIDER_LOGOS = {
   google: '<svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M12 1.5C12.8 7.2 16.8 11.2 22.5 12c-5.7.8-9.7 4.8-10.5 10.5C11.2 16.8 7.2 12.8 1.5 12 7.2 11.2 11.2 7.2 12 1.5z"/></svg>',
 };
 const ACC_SPIN = '<span class="acc-spin" aria-hidden="true"></span>';
+const ACC_COPY_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const ACC_CHECK_SVG = '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5l4 4 8-9"/></svg>';
 
 function renderAcc() {
   const d = accData; if (!d) return;
@@ -152,9 +154,10 @@ function accFormEl() {
 function accForm(kind) {
   const f = accFormEl(); if (!f) return;
   const seq = ++accFormSeq;
+  f.dataset.prov = 'claude';
   f.classList.add('on');
   const msg = (t, err) => { if (seq !== accFormSeq) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = t; } };
-  const close = () => { if (seq === accFormSeq) accFormSeq++; f.classList.remove('on'); f.innerHTML = ''; };
+  const close = () => { if (seq === accFormSeq) accFormSeq++; f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = ''; };
   const back = '<div class="row"><button id="acccancel">Annuler</button></div><div class="msg"></div>';
   if (kind === 'token') {
     f.innerHTML = '<div class="msg">Copie le jeton de <b>claude setup-token</b> (<code>sk-ant-oat01-…</code>) puis clique sur <b>Coller</b>.</div>'
@@ -187,9 +190,13 @@ function accForm(kind) {
     // 25/11 : lien AUTOMATIQUE (page sur la meme machine) = apres « Autoriser », claude.ai rend la main au CLI tout seul :
     // rien a copier ; on attend la fin de la connexion, puis on ferme l'onglet ouvert et on revient ici.
     if (r.auto) {
-      f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<div><b>En attente de votre connexion sur claude.ai…</b><br><span>'
-        + (opened ? 'Choisissez votre compte dans l’onglet ouvert puis cliquez sur Autoriser. KloniDesk détectera automatiquement la connexion.' : 'Cliquez sur le lien ci-dessous pour ouvrir claude.ai, puis cliquez sur Autoriser. KloniDesk détectera automatiquement la connexion.')
-        + '</span> <a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + (opened ? 'Rouvrir la page' : 'Ouvrir la page de connexion Claude') + '</a></div></div><div class="row"><button id="acccancel">Annuler</button></div>';
+      f.innerHTML = '<div class="acc-box">'
+        + '<div class="acc-head"><span class="acc-head-ico">' + PROVIDER_LOGOS.claude + '</span><div class="acc-head-txt"><b class="acc-title">Connexion à Claude</b><small>'
+        + (opened ? 'Choisissez votre compte dans l’onglet ouvert puis cliquez sur Autoriser.' : 'Ouvrez la page claude.ai ci-dessous puis cliquez sur Autoriser.')
+        + '</small></div></div>'
+        + '<div class="acc-status"><span class="acc-status-l">' + ACC_SPIN + '<span>En attente de votre connexion sur claude.ai…</span></span>'
+        + '<span class="acc-status-r"><a class="acc-reopen" href="' + esc(r.url) + '" target="_blank" rel="noopener">' + (opened ? 'Rouvrir la page' : 'Ouvrir claude.ai') + '</a><button type="button" id="acccancel" class="acc-cancel">Annuler</button></span></div>'
+        + '</div>';
       f.querySelector('#acccancel').onclick = cancelLogin;
       for (let i = 0; i < 900 && seq === accFormSeq && f.classList.contains('on'); i++) {
         await new Promise(res => setTimeout(res, 1000));
@@ -337,20 +344,58 @@ async function cxClick(t, card) {
 function cxForm() {
   const f = accFormEl(); if (!f) return;
   const seq = ++accFormSeq;
+  f.dataset.prov = 'codex';
   f.classList.add('on');
   const w = preOpen();
-  const close = () => { if (seq === accFormSeq) accFormSeq++; f.classList.remove('on'); f.innerHTML = ''; };
+  const close = () => { if (seq === accFormSeq) accFormSeq++; f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = ''; };
   f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<span>Préparation de la connexion ChatGPT / Codex…</span></div>';
   const msg = (h, err) => { if (seq !== accFormSeq) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
   (async () => {
     const r = await api('/api/account', { op: 'cx-add' }).catch(e => ({ error: e.message || 'erreur réseau' }));
     if (seq !== accFormSeq) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'cx-remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
-    const alias = r.alias, opened = goTo(w, r.url);
+    const alias = r.alias, code = String(r.code || ''), opened = goTo(w, r.url);
     const cancelCx = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'cx-remove', alias, onlyPending: true }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
-    f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<div>' + (opened ? '1. La page OpenAI s’est ouverte dans un nouvel onglet : connecte-toi avec le <b>bon compte ChatGPT</b>.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page OpenAI</a> et se connecter avec le <b>bon compte ChatGPT</b>.')
-      + '<br>2. Tape ce code : <b style="font:700 20px var(--mono);letter-spacing:2px;user-select:all">' + esc(r.code || '?') + '</b><br><span class="note">En attente de votre connexion…</span></div></div><div class="row"><button id="acccancel">Annuler</button></div>';
+    f.innerHTML = '<div class="acc-box">'
+      + '<div class="acc-head"><span class="acc-head-ico">' + PROVIDER_LOGOS.codex + '</span><div class="acc-head-txt"><b class="acc-title">Connexion à Codex (ChatGPT)</b><small>Code d’appareil à usage unique</small></div></div>'
+      + '<div class="acc-steps">'
+      + '<div class="acc-step"><span class="acc-num">1</span><div>' + (opened ? 'Dans l’onglet OpenAI ouvert, connectez-vous avec votre <b>compte ChatGPT</b>.' : '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrez la page OpenAI</a> et connectez-vous avec votre <b>compte ChatGPT</b>.') + '</div></div>'
+      + '<div class="acc-step"><span class="acc-num">2</span><div>Collez ce code sur la page OpenAI :</div></div>'
+      + '</div>'
+      + '<div class="acc-code-bar"><span class="acc-code-val" data-noi18n>' + esc(code || '?') + '</span>'
+      + '<button type="button" id="cxcopy" class="acc-copy-btn">' + ACC_COPY_SVG + '<span>Copier</span></button></div>'
+      + '<div class="msg"></div>'
+      + '<div class="acc-status"><span class="acc-status-l">' + ACC_SPIN + '<span>En attente de votre connexion…</span></span>'
+      + '<span class="acc-status-r"><a class="acc-reopen" href="' + esc(r.url) + '" target="_blank" rel="noopener">Rouvrir OpenAI</a><button type="button" id="acccancel" class="acc-cancel">Annuler</button></span></div>'
+      + '</div>';
     f.querySelector('#acccancel').onclick = cancelCx;
+    const cbtn = f.querySelector('#cxcopy');
+    let copyT = 0;
+    const markCopied = () => {
+      if (!cbtn) return;
+      clearTimeout(copyT);
+      cbtn.classList.add('copied');
+      cbtn.innerHTML = ACC_CHECK_SVG + '<span>Copié !</span>';
+      copyT = setTimeout(() => { if (cbtn.isConnected) { cbtn.classList.remove('copied'); cbtn.innerHTML = ACC_COPY_SVG + '<span>Copier</span>'; } }, 2400);
+    };
+    const copyCode = async silent => {
+      if (!code) return;
+      try {
+        await navigator.clipboard.writeText(code);
+        markCopied();
+        if (!silent) toast('Code copié : ' + code);
+      } catch (e) {
+        try {
+          const ta = document.createElement('textarea'); ta.value = code; ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none'; document.body.appendChild(ta); ta.select();
+          const ok = document.execCommand('copy'); ta.remove();
+          if (ok) { markCopied(); if (!silent) toast('Code copié : ' + code); }
+          else if (!silent) toast('Copie impossible : sélectionnez le code');
+        } catch (err) { if (!silent) toast('Copie impossible : sélectionnez le code'); }
+      }
+    };
+    if (cbtn) cbtn.onclick = () => copyCode(false);
+    // Copie automatique dans le presse-papiers des que le code est pret
+    if (code) copyCode(true);
     for (let i = 0; i < 180 && seq === accFormSeq && f.classList.contains('on'); i++) {
       await new Promise(res => setTimeout(res, 2000));
       if (seq !== accFormSeq) return;
