@@ -7,17 +7,23 @@ function ggSub(w) { return w && w.pct >= 100 && !w.resetsAt ? 'épuisé' : undef
 function ggRings(n, f) { return '<div class="gf g' + n.slice(0, 2).toLowerCase() + '"><i class="gfl">' + esc(n) + '</i><div class="rr">' + accRing(n + ' 5 h', f && f.h5, ggSub(f && f.h5), 0, 0, '5 h') + (!f || f.d7 ? accRing(n + ' 7 j', f && f.d7, ggSub(f && f.d7), 0, 0, '7 j') : '') + '</div></div>'; }
 function ggHtml(g) {
   if (!g || !g.available) return '';
-  let h = accFam('Gemini', 'google', '<button class="grefresh" title="Mesurer le quota maintenant">&#8635;</button>');
-  for (const a of g.list) {
-    h += '<div class="acc gx' + (a.on ? ' on' : '') + '" data-a="' + esc(a.alias) + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + '</small>' : '') + '</span>'
-      + '<span class="tag" title="Compte Google actif pour Gemini (Neon, Hydrogen)">' + (a.pending ? 'connexion en cours' : a.on ? 'actif pour Gemini' : 'utiliser') + '</span>'
-      + '<button class="ic ren-b" title="Renommer">&#9998;</button></div>' + (a.on || a.pending ? '' : '<button class="use-b">Utiliser pour Gemini</button>')
-      + (a.error && !a.gem && !a.cl ? '<div class="bd gerr">' + esc(a.error) + '</div>' : (a.gem || a.cl) ? accMini([...(a.gem && a.gem.h5 ? [['5 h', a.gem.h5]] : []), ['7 j', a.gem && a.gem.d7]]) + '<div class="bd"><div class="rings">' + ggRings('Gemini', a.gem) + ggRings('Claude', a.cl) + '</div></div>' : !a.gem && !a.cl ? '<div class="bd"><div class="rings"><span class="gnone">non mesuré</span></div></div>' : '<div class="bd"><div class="rings">' + ggRings('Gemini', a.gem) + ggRings('Claude', a.cl) + '</div></div>')
-      + '<div class="meta">' + (a.error ? esc(a.error) : a.at ? accAgo(a.at) : g.busy ? 'mesure en cours…' : 'jamais mesure') + ' · Claude = Claude + GPT-OSS (quota séparé chez Google ; 5 h et semaine)</div></div>';
+  const hasList = Array.isArray(g.list) && g.list.length > 0;
+  const hasDisc = Array.isArray(g.discover) && g.discover.length > 0;
+  if (!hasList && !hasDisc) return '';
+  let h = '';
+  if (hasList) {
+    h += accFam('Gemini', 'google', '<button class="grefresh" title="Mesurer le quota maintenant">&#8635;</button>');
+    for (const a of g.list) {
+      h += '<div class="acc gx' + (a.on ? ' on' : '') + '" data-a="' + esc(a.alias) + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + '</small>' : '') + '</span>'
+        + '<span class="tag" title="Compte Google actif pour Gemini (Neon, Hydrogen)">' + (a.pending ? 'connexion en cours' : a.on ? 'actif pour Gemini' : 'utiliser') + '</span>'
+        + '<button class="ic ren-b" title="Renommer">&#9998;</button></div>' + (a.on || a.pending ? '' : '<button class="use-b">Utiliser pour Gemini</button>')
+        + (a.error && !a.gem && !a.cl ? '<div class="bd gerr">' + esc(a.error) + '</div>' : (a.gem || a.cl) ? accMini([...(a.gem && a.gem.h5 ? [['5 h', a.gem.h5]] : []), ['7 j', a.gem && a.gem.d7]]) + '<div class="bd"><div class="rings">' + ggRings('Gemini', a.gem) + ggRings('Claude', a.cl) + '</div></div>' : !a.gem && !a.cl ? '<div class="bd"><div class="rings"><span class="gnone">non mesuré</span></div></div>' : '<div class="bd"><div class="rings">' + ggRings('Gemini', a.gem) + ggRings('Claude', a.cl) + '</div></div>')
+        + '<div class="meta">' + (a.error ? esc(a.error) : a.at ? accAgo(a.at) : g.busy ? 'mesure en cours…' : 'jamais mesure') + ' · Claude = Claude + GPT-OSS (quota séparé chez Google ; 5 h et semaine)</div></div>';
+    }
+    h += '</div></section>';
   }
-  h += '</div></section>';
-  if (g.discover && g.discover.length) h += '<div class="gdisc">Déjà connectés sur ce serveur : ' + g.discover.map(n => '<button class="gimp" data-a="' + esc(n) + '" title="Suivre le quota de ce compte Google">+ ' + esc(n) + '</button>').join(' ') + '</div>';
-  if (g.list.some(a => !a.at && !a.error && !a.pending) && !ggWait) { ggWait = setTimeout(() => { ggWait = 0; if (typeof loadAcc === 'function') loadAcc(); }, 2500); } // mesure en cours : on redemande vite, sans attendre la minute
+  if (hasDisc) h += '<div class="gdisc">Déjà connectés sur ce serveur : ' + g.discover.map(n => '<button class="gimp" data-a="' + esc(n) + '" title="Suivre le quota de ce compte Google">+ ' + esc(n) + '</button>').join(' ') + '</div>';
+  if (hasList && g.list.some(a => !a.at && !a.error && !a.pending) && !ggWait) { ggWait = setTimeout(() => { ggWait = 0; if (typeof loadAcc === 'function') loadAcc(); }, 2500); } // mesure en cours : on redemande vite, sans attendre la minute
   return h;
 }
 // 05/12 : un compte Google sert AUSSI de compte Claude (Opus / Sonnet 5.5 par Google) : carte rangee SOUS « Comptes Claude », jauges Claude seulement.
@@ -70,15 +76,16 @@ async function ggRefresh(btn, alias) {
 function ggForm() {
   const f = $('#accform'); f.classList.add('on');
   const w = preOpen();
-  f.innerHTML = '<div class="msg">Préparation du lien…</div>';
+  const spin = typeof ACC_SPIN !== 'undefined' ? ACC_SPIN : '<span class="acc-spin" aria-hidden="true"></span>';
+  f.innerHTML = '<div class="msg acc-wait">' + spin + '<span>Préparation de la connexion Google…</span></div>';
   const msg = (h, err) => { const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
   const close = () => { f.classList.remove('on'); f.innerHTML = ''; };
   (async () => {
     const r = await api('/api/account', { op: 'gg-add' });
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; $('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
-    f.innerHTML = '<div class="msg">' + (opened ? '1. La page Google s’est ouverte dans un nouvel onglet : choisis le <b>compte de l’abonnement</b> et copie le code affiché.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page Google</a>, choisir le <b>compte de l’abonnement</b> et copier le code affiché.')
-      + '<br>2. Reviens ici et clique sur <b>Coller</b> (valable 60 s).<br><span class="note" id="ggleft"></span></div>'
+    f.innerHTML = '<div class="msg acc-wait">' + spin + '<div>' + (opened ? '1. La page Google s’est ouverte dans un nouvel onglet : choisis le <b>compte de l’abonnement</b> et copie le code affiché.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page Google</a>, choisir le <b>compte de l’abonnement</b> et copier le code affiché.')
+      + '<br>2. Reviens ici et clique sur <b>Coller</b> (valable 60 s).<br><span class="note" id="ggleft"></span></div></div>'
       + '<div class="paste-wrap"><button type="button" id="ggpaste" class="paste-btn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Coller</button></div>'
       + '<div id="ggfb" style="display:none"><input id="ggcode" autocomplete="off" spellcheck="false" placeholder="Ctrl+V"></div>'
       + '<div class="row"><button id="acccancel">Annuler</button></div>';
@@ -92,7 +99,7 @@ function ggForm() {
       sent = true; pbtn.disabled = true; pbtn.textContent = 'Connexion…';
       const x = await api('/api/account', { op: 'gg-code', alias, code });
       if (x.error) { sent = false; pbtn.disabled = false; pbtn.textContent = 'Coller'; return msg(esc(x.error), true); }
-      msg('Code envoyé : connexion en cours…');
+      msg('<span class="acc-wait">' + spin + '<span>Code envoyé : connexion en cours…</span></span>');
     };
     pbtn.onclick = async () => {
       if (sent) return;
@@ -112,9 +119,10 @@ function ggForm() {
       const st = await api('/api/account/gg-login?alias=' + encodeURIComponent(alias));
       if (st.done) {
         if (st.ok) {
+          try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ }
           toast('Compte Google connecté'); close();
           try { meta = await api('/api/meta'); } catch (e) { /* loadAcc met a jour */ }
-          return loadAcc();
+          loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return;
         }
         const tail = st.tail ? '<br><small>' + esc(st.tail.trim().slice(-180)) + '</small>' : '';
         return msg('Échec de la connexion (lien expiré ou code refusé). Fermer et recommencer.' + tail, true);

@@ -5,7 +5,26 @@
 // au chargement puis a chaque changement de la page. Un texte sans traduction reste en francais (rien ne casse).
 // ⛔ Jamais dans le contenu d'une conversation (messages, code, sorties d'outils, titres de sessions, noms de fichiers) : seulement l'habillage.
 // Choix : Parametres > Langue de l'interface. Depart : reglage du serveur (uiLang), sinon la langue du navigateur, sinon l'anglais.
-const KLONI_LANGS = { fr: 'Français', en: 'English', he: 'עברית' };
+const KLONI_LANGS = {
+  fr: 'Français',
+  en: 'English',
+  he: 'עברית',
+  es: 'Español',
+  de: 'Deutsch',
+  it: 'Italiano',
+  pt: 'Português',
+  nl: 'Nederlands',
+  ru: 'Русский',
+  ar: 'العربية',
+  zh: '中文',
+  ja: '日本語',
+  ko: '한국어',
+  tr: 'Türkçe',
+};
+const KLONI_LANG_FLAGS = {
+  fr: '🇫🇷', en: '🇬🇧', he: '🇮🇱', es: '🇪🇸', de: '🇩🇪', it: '🇮🇹', pt: '🇧🇷',
+  nl: '🇳🇱', ru: '🇷🇺', ar: '🇸🇦', zh: '🇨🇳', ja: '🇯🇵', ko: '🇰🇷', tr: '🇹🇷',
+};
 const KLONI_RTL = ['he', 'ar', 'fa'];
 const kloniI18n = (() => {
   const SKIP = '.msg-ai, .msg-user, pre, code, textarea, input, script, style, .tt, .fn, .ou, .iask, .bq, .tool .b, [data-noi18n], #scview, iframe';
@@ -48,7 +67,7 @@ const kloniI18n = (() => {
     new MutationObserver(ms => { for (const m of ms) { if (m.type === 'characterData') node(m.target); else if (m.type === 'attributes') node(m.target); else for (const a of m.addedNodes) node(a); } })
       .observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
   }
-  return { start, get lang() { return lang; }, want, t: s => (dict && one(String(s))) || s,
+  return { start, get lang() { return lang; }, want, langs: KLONI_LANGS, flags: KLONI_LANG_FLAGS, t: s => (dict && one(String(s))) || s,
     set(l) { try { localStorage.setItem('kloni.uilang', l); } catch (e) { /* tant pis */ } location.reload(); } };
 })();
 kloniI18n.start();
@@ -58,8 +77,14 @@ addEventListener('DOMContentLoaded', () => {
   if (!row0) return;
   const cur = (() => { try { return localStorage.getItem('kloni.uilang') || 'auto'; } catch (e) { return 'auto'; } })();
   const row = document.createElement('div'); row.className = 'row';
-  row.innerHTML = '<span>Langue de l\'interface<small>Menus, boutons, messages (la conversation n\'est pas traduite)</small></span><span class="seg" data-noi18n></span>';
-  const seg = row.lastChild;
-  for (const [k, n] of [['auto', 'Auto']].concat(Object.entries(KLONI_LANGS))) { const b = document.createElement('button'); b.type = 'button'; b.textContent = n; if (k === cur) b.className = 'on'; b.onclick = () => kloniI18n.set(k); seg.appendChild(b); }
+  row.innerHTML = '<span>Langue de l\'interface<small>Menus, boutons, messages (la conversation n\'est pas traduite)</small></span><select class="lang-select" data-noi18n aria-label="Langue de l\'interface"></select>';
+  const sel = row.lastChild;
+  const opt0 = document.createElement('option'); opt0.value = 'auto'; opt0.textContent = '🌐 Auto'; if (cur === 'auto') opt0.selected = true; sel.appendChild(opt0);
+  for (const [k, n] of Object.entries(KLONI_LANGS)) {
+    const o = document.createElement('option'); o.value = k; o.textContent = (KLONI_LANG_FLAGS[k] ? KLONI_LANG_FLAGS[k] + ' ' : '') + n;
+    if (k === cur) o.selected = true;
+    sel.appendChild(o);
+  }
+  sel.onchange = () => kloniI18n.set(sel.value);
   row0.parentNode.insertBefore(row, row0);
 });

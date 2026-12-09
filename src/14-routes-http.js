@@ -93,8 +93,8 @@ const server = http.createServer(async (req, res) => {
     const nonce = crypto.randomBytes(16).toString('base64');
     const html0 = fs.readFileSync(PAGE, 'utf8'), html = u.searchParams.get('bundle') === '0' ? stripLazyTags(html0) : bundleHtml(html0);
     const ver = pageVer();
-    // langue de depart de l'interface : reglage uiLang (fr, en, he) ou « auto » = celle du navigateur (web/js/00-i18n.js)
-    const uiLang = /^(fr|en|he|auto)$/.test(String(CONFIG.uiLang || '')) ? CONFIG.uiLang : 'auto';
+    // langue de depart de l'interface : reglage uiLang ou « auto » = celle du navigateur (web/js/00-i18n.js)
+    const uiLang = /^(fr|en|he|es|de|it|pt|nl|ru|ar|zh|ja|ko|tr|auto)$/.test(String(CONFIG.uiLang || '')) ? CONFIG.uiLang : 'auto';
     const outHtml = html.replace(/<script(?=[ >])/g, '<script nonce="' + nonce + '"').replace(/__PAGE_VER__/g, ver).replace(/__UI_LANG__/g, uiLang);
     sendRawComp(req, res, 200, {
       'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',

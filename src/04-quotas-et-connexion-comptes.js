@@ -72,13 +72,14 @@ async function refreshUsage(a, force) {
   usageBusy.delete(a.alias);
 }
 async function accountsView() {
-  await Promise.all(ACC.list.map(a => refreshUsage(a)));
+  const visible = ACC.list.filter(a => a.kind !== 'main' || a.pending || (typeof claudeLogged === 'function' ? claudeLogged(a) : accHasCreds(a)));
+  await Promise.all(visible.map(a => refreshUsage(a)));
   return {
     codex: await cxView(), // comptes Codex (12-codex.js), memes jauges
     google: typeof ggView === 'function' ? ggView() : { available: false, list: [], discover: [] }, // comptes Google / Antigravity (44-comptes-google.js)
-    active: ACC.active, canLogin: !IS_WIN, rlModels: RL_MODELS, // modeles du secours RouterLab (03-comptes.js)
+    active: visible.some(a => a.alias === ACC.active) ? ACC.active : (visible[0] ? visible[0].alias : ''), canLogin: !IS_WIN, rlModels: RL_MODELS, // modeles du secours RouterLab (03-comptes.js)
     alerts: typeof accAlerts !== 'undefined' ? accAlerts : [], // 21-alertes-comptes.js
-    list: ACC.list.map(a => {
+    list: visible.map(a => {
       // grants = remises a zero des limites en reserve : montrees seulement si allowLimitReset (version publique : non, 25/11)
       const r = rateOf(a.alias), uw = r && r.unifiedWindows;
       const win = x => x ? { pct: x.resetsAt && x.resetsAt * 1000 < Date.now() ? 0 : Math.round(x.utilization * 100), resetsAt: x.resetsAt } : null; // fenetre deja finie = repartie de zero (22/11)

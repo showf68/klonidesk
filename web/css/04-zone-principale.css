@@ -103,6 +103,13 @@
 #accform .msg , #cxform .msg { font-size: 12px; margin-top: 6px; color: var(--muted); }
 #accform .msg a , #cxform .msg a { color: var(--accent); font-weight: 600; }
 #accform .msg.err , #cxform .msg.err { color: var(--err); }
+#accform .acc-wait , #cxform .acc-wait { display: flex; align-items: flex-start; gap: 11px; color: var(--text); }
+#accform .acc-wait b , #cxform .acc-wait b { display: block; margin-bottom: 3px; font-weight: 650; }
+#accform .acc-wait span , #cxform .acc-wait span { color: var(--muted); }
+.acc-spin { display: inline-block; width: 18px; height: 18px; flex: none; margin-top: 2px; border-radius: 50%; border: 2.5px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-top-color: var(--accent); animation: accspin .75s linear infinite; }
+@keyframes accspin { to { transform: rotate(360deg); } }
+#settings .lang-select { padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: 600 13px var(--sans); cursor: pointer; min-width: 170px; }
+#settings .lang-select:focus { outline: none; border-color: var(--accent); }
 .tbtn.on { background: color-mix(in srgb, var(--ok) 18%, var(--panel)); color: var(--ok); }
 .tbtn.on::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-inline-end: 6px; vertical-align: 1px; }
 .chip { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 20px; padding: 2px 9px; white-space: nowrap; }

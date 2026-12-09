@@ -10,7 +10,7 @@
 function claudeLogged(a) {
   if (!a || a.pending) return false;
   if (accHasCreds(a)) return true; // 06/12 : presence seule (le jeton n'est lu que si claudeToken, src/03)
-  return a.kind === 'main' && !!accEmail(a); // macOS : identifiants dans le trousseau, pas dans .credentials.json
+  return process.platform === 'darwin' && a.kind === 'main' && !!accEmail(a); // macOS uniquement : identifiants dans le trousseau, pas dans .credentials.json
 }
 function codexLogged(a) {
   const au = a && cxAuth(a);
@@ -23,12 +23,20 @@ function googleLogged() {
 function loginState() {
   const gate = String(process.env.KLONIDESK_LOGIN_GATE || '').toLowerCase();
   const forced = gate === 'on';
-  const claude = !forced && (ACC.list.some(claudeLogged) || !!process.env.CLAUDE_CODE_OAUTH_TOKEN || !!process.env.ANTHROPIC_API_KEY);
-  const codex = !forced && !!CODEX && CX.list.some(codexLogged);
-  const google = !forced && googleLogged();
+  const clAcc = !forced ? (ACC.list.find(a => a.alias === ACC.active && claudeLogged(a)) || ACC.list.find(claudeLogged) || null) : null;
+  const cxAcc = !forced && CODEX ? (CX.list.find(a => a.alias === CX.active && codexLogged(a)) || CX.list.find(codexLogged) || null) : null;
+  const ggAcc = !forced && typeof AGY !== 'undefined' && AGY && typeof GG !== 'undefined' && Array.isArray(GG.list)
+    ? (GG.list.find(a => a.alias === GG.active && !a.pending && typeof ggConnected === 'function' && ggConnected(a)) || GG.list.find(a => !a.pending && typeof ggConnected === 'function' && ggConnected(a)) || null)
+    : null;
+  const claude = !forced && (!!clAcc || !!process.env.CLAUDE_CODE_OAUTH_TOKEN || !!process.env.ANTHROPIC_API_KEY);
+  const codex = !!cxAcc;
+  const google = !!ggAcc;
   const googleDiscover = !forced && typeof ggDiscover === 'function' ? ggDiscover() : [];
   return {
     claude, codex, google,
+    claudeAccount: clAcc ? (clAcc.alias || accEmail(clAcc) || '') : '',
+    codexAccount: cxAcc ? (cxAcc.alias || '') : '',
+    googleAccount: ggAcc ? (ggAcc.alias || '') : '',
     need: gate !== 'off' && !claude && !codex && !google,
     claudeInstalled: !!CLAUDE,
     codexInstalled: !!CODEX,

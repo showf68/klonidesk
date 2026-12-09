@@ -40,6 +40,14 @@ function accMini(rows) {
   return '<div class="mini' + (rows.length === 1 ? ' solo' : '') + '">' + rows.map(([l, w]) => { const p = w ? Math.max(0, Math.min(100, w.pct)) : null, c = p === null ? 'x' : p >= 90 ? 'hi' : p >= 70 ? 'md' : 'lo', t = w && w.resetsAt ? accWhen(w.resetsAt) : '';
     return '<div class="m ' + c + '" title="' + esc(l + (t ? ' : ' + t : '')) + '"><span>' + esc(l.replace(' ', '')) + '</span><div class="bar"><i style="width:' + (p === null ? 0 : p) + '%"></i></div><em>' + (p === null ? '?' : p + '%') + '</em></div>'; }).join('') + '</div>';
 }
+// Vrais logos SVG des 3 fournisseurs (partages entre panneau Comptes et ecran de bienvenue)
+const PROVIDER_LOGOS = {
+  claude: '<svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M17.3 3.5 13.7 10l5.9-3.9 1.2 1.8-6.4 3.4 7.1.3v2.1l-7.1-.3 6.2 3.7-1.1 1.8-5.9-4.1 3.3 6.6-1.9 1-3.1-6.9-1.9 7.1-2.1-.6 2.1-6.9-5.1 5.3-1.5-1.5 5.4-5-6.9 1.8-.6-2.1 7.1-1.6-6.7-3.4 1-1.9 6.6 3.6-3.9-6.2 1.8-1.1 3.7 6.3.6-7.3h2.1l-.5 7.3 4.3-6.1 1.7 1.3z"/></svg>',
+  codex: '<svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9 5.98 5.98 0 0 0 4.5 2.01 6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.73-7.07zM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zM3.6 18.3a4.47 4.47 0 0 1-.54-3.01l.14.08 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06l-4.84 2.79a4.5 4.5 0 0 1-6.13-1.64zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.83-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.85-5.84-3.38 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.67a.79.79 0 0 0-.4-.68zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.8.8 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></svg>',
+  google: '<svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M12 1.5C12.8 7.2 16.8 11.2 22.5 12c-5.7.8-9.7 4.8-10.5 10.5C11.2 16.8 7.2 12.8 1.5 12 7.2 11.2 11.2 7.2 12 1.5z"/></svg>',
+};
+const ACC_SPIN = '<span class="acc-spin" aria-hidden="true"></span>';
+
 function renderAcc() {
   const d = accData; if (!d) return;
   const act = d.list.find(a => a.alias === d.active) || d.list[0];
@@ -54,19 +62,21 @@ function renderAcc() {
   if (accPanel.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // ne pas effacer une saisie
   if (accPanel.querySelector('#accform.on')) return; // ajout de compte en cours : ne pas effacer le formulaire (22/11)
   if (accPanel.querySelector('.gconf')) return; // confirmation de reinitialisation ouverte : ne pas l'effacer
-  // Claude puis Codex puis Gemini : en-tete rapide (+ Ajouter / Actualiser) + cartes compactes
+  // Claude puis Codex puis Gemini : uniquement les familles qui ont au moins un compte connecte
   let h = '<div class="acctop"><b>Comptes &amp; quotas</b><span class="acctop-b"><button type="button" id="accref-top" title="Actualiser les quotas">&#8635;</button><button type="button" id="accadd-top" class="prim">+ Ajouter</button></span></div>';
   if (alerts.length) h += '<div class="accalerts">' + alerts.map(x => '<div class="al-' + x.kind + '">' + esc(x.text) + '</div>').join('') + '</div>';
-  h += accFam('Claude', 'claude'); // 05/12 : les comptes d'une famille COTE A COTE (grille)
-  for (const a of d.list) {
-    const on = a.alias === d.active && !(typeof ggViaActive === 'function' && ggViaActive(d.google));
-    h += '<div class="acc' + (on ? ' on' : '') + '" data-a="' + esc(a.alias) + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + '</small>' : '') + '</span>'
-      + '<span class="tag">' + (a.pending ? 'connexion en cours' : on ? 'actif' : a.kind === 'token' ? 'jeton' : a.kind === 'routerlab' ? 'secours payant' : 'utiliser') + '</span>'
-      + '<button class="ic ren-b" title="Renommer">&#9998;</button>' + '' + '</div>' + (on ? '' : '<button class="use-b">Utiliser ce compte</button>')
-      + (a.kind === 'routerlab' ? '' : accMini([...(a.h5 || !a.d7 ? [['5 h', a.h5]] : []), ['7 j', a.d7]])) + (a.kind === 'routerlab' ? rlCreditHtml(a.credit) : '<div class="bd"><div class="rings">' + (a.h5 || !a.d7 ? accRing('5 h', a.h5) : '') + accRing('7 j', a.d7) + '</div>' + accGrants(a) + '</div>')
-      + '<div class="meta">' + accAgo(a.at) + (a.sub && a.sub.plan ? ' · ' + esc(a.sub.plan) + (a.sub.status && a.sub.status !== 'active' ? ' (' + esc(a.sub.status) + ')' : a.sub.renewAt ? ' · renouvellement ' + new Date(a.sub.renewAt).toLocaleDateString('fr-FR') : '') : '') + (a.sessions ? ' · ' + a.sessions + ' session(s) ouverte(s) dessus' : '') + (a.kind === 'token' ? ' · jeton : pas de Claude in Chrome' : '') + (a.kind === 'routerlab' ? 'RouterLab, payé à l’usage · Haiku seulement · pas de Claude in Chrome · à n’utiliser que si tous les quotas sont pleins' : '') + '</div></div>';
+  if (d.list.length) {
+    h += accFam('Claude', 'claude'); // 05/12 : les comptes d'une famille COTE A COTE (grille)
+    for (const a of d.list) {
+      const on = a.alias === d.active && !(typeof ggViaActive === 'function' && ggViaActive(d.google));
+      h += '<div class="acc' + (on ? ' on' : '') + '" data-a="' + esc(a.alias) + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + '</small>' : '') + '</span>'
+        + '<span class="tag">' + (a.pending ? 'connexion en cours' : on ? 'actif' : a.kind === 'token' ? 'jeton' : a.kind === 'routerlab' ? 'secours payant' : 'utiliser') + '</span>'
+        + '<button class="ic ren-b" title="Renommer">&#9998;</button>' + '' + '</div>' + (on ? '' : '<button class="use-b">Utiliser ce compte</button>')
+        + (a.kind === 'routerlab' ? '' : accMini([...(a.h5 || !a.d7 ? [['5 h', a.h5]] : []), ['7 j', a.d7]])) + (a.kind === 'routerlab' ? rlCreditHtml(a.credit) : '<div class="bd"><div class="rings">' + (a.h5 || !a.d7 ? accRing('5 h', a.h5) : '') + accRing('7 j', a.d7) + '</div>' + accGrants(a) + '</div>')
+        + '<div class="meta">' + accAgo(a.at) + (a.sub && a.sub.plan ? ' · ' + esc(a.sub.plan) + (a.sub.status && a.sub.status !== 'active' ? ' (' + esc(a.sub.status) + ')' : a.sub.renewAt ? ' · renouvellement ' + new Date(a.sub.renewAt).toLocaleDateString('fr-FR') : '') : '') + (a.sessions ? ' · ' + a.sessions + ' session(s) ouverte(s) dessus' : '') + (a.kind === 'token' ? ' · jeton : pas de Claude in Chrome' : '') + (a.kind === 'routerlab' ? 'RouterLab, payé à l’usage · Haiku seulement · pas de Claude in Chrome · à n’utiliser que si tous les quotas sont pleins' : '') + '</div></div>';
+    }
+    h += '</div></section>';
   }
-  h += '</div></section>';
   if (typeof ggClaudeHtml === 'function') h += ggClaudeHtml(d.google);
   h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + '<div class="add one"><button id="accadd"><span class="pl">+</span><b>Ajouter un compte</b><small>Claude, Codex ou Google, en 2 clics</small></button></div><div id="accform"></div>';
   accPanel.innerHTML = h;
@@ -110,16 +120,16 @@ function accChooser() {
     + '<div class="po">' + main + (alts ? '<span class="pa">' + alts + '</span>' : '') + '</div></section>';
   f.innerHTML = '<div class="provs">'
     + (hasCl
-      ? prov('p-claude', 'A', 'Anthropic \u00b7 Claude', 'Fable, Opus, Sonnet \u2014 abonnement claude.ai', '<button id="acc-c" class="main">Se connecter avec claude.ai</button>',
+      ? prov('p-claude', PROVIDER_LOGOS.claude, 'Anthropic \u00b7 Claude', 'Fable, Opus, Sonnet \u2014 abonnement claude.ai', '<button id="acc-c" class="main">Se connecter avec claude.ai</button>',
         '<button id="acc-t" title="Avance : jeton claude setup-token">Coller un jeton</button>' + (hasRl ? '' : '<button id="acc-r" title="Claude Code par RouterLab, payé à l’usage, Haiku seulement">Secours RouterLab</button>'))
-      : prov('p-claude', 'A', 'Anthropic \u00b7 Claude', 'Claude Code CLI manquant sur cette machine', '<button id="acc-c-inst" class="main">Installer Claude Code</button>',
+      : prov('p-claude', PROVIDER_LOGOS.claude, 'Anthropic \u00b7 Claude', 'Claude Code CLI manquant sur cette machine', '<button id="acc-c-inst" class="main">Installer Claude Code</button>',
         '<button id="acc-t" title="Avance : jeton claude setup-token">Coller un jeton</button>'))
     + (hasCx
-      ? prov('p-codex', 'O', 'OpenAI \u00b7 Codex', 'Astra, Sol, Terra \u2014 compte ChatGPT', '<button id="acc-x" class="main">Se connecter avec ChatGPT</button>', '')
-      : prov('p-codex', 'O', 'OpenAI \u00b7 Codex', 'Codex CLI manquant sur cette machine', '<button id="acc-x-inst" class="main">Installer Codex</button>', ''))
+      ? prov('p-codex', PROVIDER_LOGOS.codex, 'OpenAI \u00b7 Codex', 'Astra, Sol, Terra \u2014 compte ChatGPT', '<button id="acc-x" class="main">Se connecter avec ChatGPT</button>', '')
+      : prov('p-codex', PROVIDER_LOGOS.codex, 'OpenAI \u00b7 Codex', 'Codex CLI manquant sur cette machine', '<button id="acc-x-inst" class="main">Installer Codex</button>', ''))
     + (hasG
-      ? prov('p-google', 'G', 'Google \u00b7 Gemini', 'Neon, Hydrogen, et Claude Opus / Sonnet 5.5 \u2014 AI Pro ou Ultra', '<button id="acc-g" class="main">Se connecter avec Google</button>', gDisc)
-      : prov('p-google', 'G', 'Google \u00b7 Gemini', 'Antigravity (agy) manquant sur cette machine', '<button id="acc-g-inst" class="main">Installer Antigravity</button>', ''))
+      ? prov('p-google', PROVIDER_LOGOS.google, 'Google \u00b7 Gemini', 'Neon, Hydrogen, et Claude Opus / Sonnet 5.5 \u2014 AI Pro ou Ultra', '<button id="acc-g" class="main">Se connecter avec Google</button>', gDisc)
+      : prov('p-google', PROVIDER_LOGOS.google, 'Google \u00b7 Gemini', 'Antigravity (agy) manquant sur cette machine', '<button id="acc-g-inst" class="main">Installer Antigravity</button>', ''))
     + '</div><div class="row"><button id="acccancel">Annuler</button></div>';
   $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
   { const cb = $('#acc-c'); if (cb) cb.onclick = () => accForm('login'); }
@@ -160,7 +170,7 @@ function accForm(kind) {
     return;
   }
   const w = preOpen();
-  f.innerHTML = '<div class="msg">Préparation du lien…</div>';
+  f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<span>Préparation de la connexion Claude…</span></div>';
   (async () => {
     const r = await api('/api/account', { op: 'add-login' });
     if (r.error) { if (w) w.close(); f.innerHTML = back; $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; }; return msg(esc(r.error), true); }
@@ -168,13 +178,13 @@ function accForm(kind) {
     // 25/11 : lien AUTOMATIQUE (page sur la meme machine) = apres « Autoriser », claude.ai rend la main au CLI tout seul :
     // rien a copier ; on attend la fin de la connexion, puis on ferme l'onglet ouvert et on revient ici.
     if (r.auto && opened) {
-      f.innerHTML = '<div class="msg"><span>La page de connexion Claude s’est ouverte : choisis le bon compte puis clique sur Autoriser.</span><br><span>KloniDesk se connecte tout seul ensuite, rien à copier.</span></div><div class="row"><button id="acccancel">Annuler</button></div>';
+      f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<div><b>En attente de votre connexion sur claude.ai…</b><br><span>Choisissez votre compte dans l’onglet ouvert puis cliquez sur Autoriser. KloniDesk détectera automatiquement la connexion.</span> <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Rouvrir la page</a></div></div><div class="row"><button id="acccancel">Annuler</button></div>';
       $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
       for (let i = 0; i < 900 && f.classList.contains('on'); i++) {
         await new Promise(res => setTimeout(res, 1000));
         const st = await api('/api/account/login?alias=' + encodeURIComponent(alias)).catch(() => ({}));
         if (!st.done) continue;
-        if (st.ok) { try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ } try { window.focus(); } catch (e) { /* refuse */ } toast('Compte Claude connecté'); f.classList.remove('on'); f.innerHTML = ''; return loadAcc(); }
+        if (st.ok) { try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ } try { window.focus(); } catch (e) { /* refuse */ } toast('Compte Claude connecté'); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; }
         f.innerHTML = '<div class="msg err">Échec de la connexion : ' + esc(st.tail || '?') + '</div>' + back; $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; }; return;
       }
       return;
@@ -188,14 +198,14 @@ function accForm(kind) {
       const v = String(raw || '').trim();
       if (busy) return;
       if (v.length < 10) return msg('Presse-papiers vide ou code trop court : copie d’abord le code Claude puis clique Coller.', true);
-      busy = true; pbtn.disabled = true; inp.disabled = true; pbtn.textContent = 'Vérification…'; msg('Vérification…');
+      busy = true; pbtn.disabled = true; inp.disabled = true; pbtn.textContent = 'Vérification…'; msg('<span class="acc-wait">' + ACC_SPIN + '<span>Vérification en cours…</span></span>');
       const c = await api('/api/account', { op: 'code', alias, code: v });
       if (c.error) { busy = false; pbtn.disabled = false; inp.disabled = false; pbtn.textContent = 'Coller'; return msg(esc(c.error), true); }
       for (let i = 0; i < 40; i++) {
         await new Promise(res => setTimeout(res, 1000));
         const st = await api('/api/account/login?alias=' + encodeURIComponent(alias));
         if (st.done) {
-          if (st.ok) { toast('Compte Claude connecté'); f.classList.remove('on'); f.innerHTML = ''; return loadAcc(); }
+          if (st.ok) { toast('Compte Claude connecté'); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; }
           busy = false; pbtn.disabled = false; inp.disabled = false; pbtn.textContent = 'Coller'; return msg('Échec de la connexion : ' + esc(st.tail || '?') + '<br>Recommence : ferme ce cadre et clique « Ajouter un compte ».', true);
         }
       }
@@ -276,7 +286,7 @@ accPanel.addEventListener('click', async e => {
 
 // ---------- Comptes Codex (OpenAI) : meme carte, memes jauges rondes, clic = compte des prochaines sessions Codex ----------
 function cxHtml(c) {
-  if (!c || !c.available) return '';
+  if (!c || !c.available || !(c.list || []).length) return '';
   let h = accFam('Codex', 'codex');
   for (const a of c.list) {
     const on = a.alias === c.active;
@@ -311,19 +321,19 @@ async function cxClick(t, card) {
 function cxForm() {
   const f = $('#accform'); f.classList.add('on');
   const w = preOpen();
-  f.innerHTML = '<div class="msg">Préparation du lien…</div>';
+  f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<span>Préparation de la connexion ChatGPT / Codex…</span></div>';
   const msg = (h, err) => { const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
   (async () => {
     const r = await api('/api/account', { op: 'cx-add' });
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; }; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
-    f.innerHTML = '<div class="msg">' + (opened ? '1. La page OpenAI s’est ouverte dans un nouvel onglet : connecte-toi avec le <b>bon compte ChatGPT</b>.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page OpenAI</a> et se connecter avec le <b>bon compte ChatGPT</b>.')
-      + '<br>2. Tape ce code : <b style="font:700 20px var(--mono);letter-spacing:2px;user-select:all">' + esc(r.code || '?') + '</b><br><span class="note">Ensuite c’est automatique : en attente de la connexion…</span></div><div class="row"><button id="acccancel">Annuler</button></div>';
+    f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<div>' + (opened ? '1. La page OpenAI s’est ouverte dans un nouvel onglet : connecte-toi avec le <b>bon compte ChatGPT</b>.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page OpenAI</a> et se connecter avec le <b>bon compte ChatGPT</b>.')
+      + '<br>2. Tape ce code : <b style="font:700 20px var(--mono);letter-spacing:2px;user-select:all">' + esc(r.code || '?') + '</b><br><span class="note">En attente de votre connexion…</span></div></div><div class="row"><button id="acccancel">Annuler</button></div>';
     $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
     for (let i = 0; i < 180 && f.classList.contains('on'); i++) {
       await new Promise(res => setTimeout(res, 2000));
       const st = await api('/api/account/cx-login?alias=' + encodeURIComponent(alias));
-      if (st.done) { if (st.ok) { toast('Compte Codex connecté'); f.classList.remove('on'); f.innerHTML = ''; return loadAcc(); } return msg('Échec de la connexion : ' + esc(st.tail || '?'), true); }
+      if (st.done) { if (st.ok) { try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ } toast('Compte Codex connecté'); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; } return msg('Échec de la connexion : ' + esc(st.tail || '?'), true); }
     }
   })();
 }

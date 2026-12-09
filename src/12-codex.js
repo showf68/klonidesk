@@ -52,8 +52,13 @@ async function cxUsage(a, force) {
 // fenetre deja finie (remise a zero passee) = repartie de zero, pas l'ancien % (22/11)
 function cxFresh(w) { return w ? (w.resetsAt && w.resetsAt * 1000 < Date.now() ? Object.assign({}, w, { pct: 0 }) : w) : null; }
 async function cxView() {
-  await Promise.all(CX.list.map(a => cxUsage(a)));
-  return { active: CX.active, available: !!CODEX, list: CX.list.map(a => { const r = cxRates.get(a.alias) || {};
+  const visible = CX.list.filter(a => {
+    if (a.id !== 'main' || a.pending) return true;
+    const au = cxAuth(a);
+    return !!(au && ((au.tokens && au.tokens.access_token) || au.OPENAI_API_KEY));
+  });
+  await Promise.all(visible.map(a => cxUsage(a)));
+  return { active: visible.some(a => a.alias === CX.active) ? CX.active : (visible[0] ? visible[0].alias : ''), available: !!CODEX, list: visible.map(a => { const r = cxRates.get(a.alias) || {};
     return { alias: a.alias, kind: a.id === 'main' ? 'main' : 'login', pending: !!a.pending, email: r.email || '', plan: r.plan || '', h5: cxFresh(r.h5), d7: cxFresh(r.d7), at: r.at || null, error: r.error || '', sub: typeof cxSubOf === 'function' ? cxSubOf(a) : null,
       sessions: [...sessions.values()].filter(s => s.engine === 'codex' && s.proc && s.account === a.alias).length }; }) };
 }

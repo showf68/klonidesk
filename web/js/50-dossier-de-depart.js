@@ -16,6 +16,13 @@ function cwdSet(p) {
     localStorage.setItem('kloni.cwds', JSON.stringify(rec.slice(0, 6)));
   } catch (e) { /* tant pis */ }
   cwdPaint();
+  const lgb = document.getElementById('lg-cwd');
+  if (lgb) {
+    lgb.classList.add('chosen');
+    lgb.title = p;
+    const lbl = lgb.querySelector('.lg-cwd-lbl');
+    if (lbl) { lbl.setAttribute('data-noi18n', ''); lbl.textContent = shortCwd(p); }
+  }
   if (!cur) showWelcome();
   toast('Dossier de départ : ' + shortCwd(p));
 }
@@ -29,11 +36,11 @@ async function cwdOpen(anchor, start) {
   let pop = $('#cwdpop');
   if (pop) { pop.remove(); return; }
   pop = el('div', '', ''); pop.id = 'cwdpop'; document.body.appendChild(pop);
-  const r = anchor.getBoundingClientRect();
+  const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: (innerWidth - 340) / 2, top: innerHeight / 2, bottom: innerHeight / 2 };
   pop.style.left = Math.max(8, Math.min(r.left, innerWidth - 348)) + 'px';
-  pop.style.top = Math.min(r.bottom + 6, innerHeight - 440) + 'px';
+  pop.style.top = (r.bottom + 360 > innerHeight && r.top > 280 ? Math.max(12, r.top - 436) : Math.min(r.bottom + 6, Math.max(12, innerHeight - 440))) + 'px';
   const close = () => { pop.remove(); document.removeEventListener('mousedown', outside, true); };
-  const outside = e => { if (!pop.contains(e.target) && e.target !== anchor) close(); };
+  const outside = e => { if (!pop.contains(e.target) && (!anchor || !anchor.contains(e.target))) close(); };
   setTimeout(() => document.addEventListener('mousedown', outside, true), 0);
   pop.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); } }); // Echap ferme la fenetre, PAS Claude
   let rec = []; try { rec = JSON.parse(localStorage.getItem('kloni.cwds') || '[]'); } catch (e) { /* rien */ }
@@ -67,7 +74,7 @@ async function cwdOpen(anchor, start) {
   };
   // ouvert sur le dossier qui CONTIENT le dossier actuel : on voit ses voisins (passer d'un projet a l'autre), l'actuel en surbrillance
   const c0 = startCwd(), up = c0.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]+$/, '');
-  show(start || up || c0);
+  show(start === null ? '' : (start || up || c0));
 }
 document.addEventListener('click', e => {
   const b = e.target.closest && e.target.closest('#cwdbtn, .cwdlink');
