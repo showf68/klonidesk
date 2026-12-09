@@ -76,7 +76,7 @@ function updRenderModal() {
   const k = updData.klonidesk || {};
   const tools = updData.tools || [];
   const cnt = updCountIssues(updData);
-  const hasUpd = (k.canUpdate && (k.behind > 0 || k.serverPending)) || tools.some(t => t.installed && t.outdated && t.canUpdate);
+  const hasUpd = (k.canUpdate && (k.behind > 0 || k.serverPending)) || tools.some(t => t.installed && t.outdated && t.canUpdate) || !!(updData.models && updData.models.outdated > 0);
   allBtn.disabled = anyBusy || !hasUpd;
   allBtn.style.display = hasUpd || updRunning.has('all') ? '' : 'none';
   allBtn.textContent = updRunning.has('all') ? 'Mise à jour…' : 'Tout mettre à jour';

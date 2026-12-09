@@ -224,7 +224,7 @@ function settingsApply(b) {
       if (b.ggEfforts[k] === undefined) continue;
       const v = String(b.ggEfforts[k] || '').trim().toLowerCase();
       if (v && !GG_EFFORTS_VAL.includes(v)) return 'google ' + k + ' : reflexion invalide';
-      if (v) out[k] = v;
+      if (v) out[k] = (v === 'xhigh' && /carbon|claude/.test(k)) ? 'high' : v;
     }
     next.ggEfforts = out;
   }

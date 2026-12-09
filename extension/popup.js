@@ -1,7 +1,7 @@
 // Popup KloniDesk Chrome : vue principale simple et informative + vue Reglages dediee
 const $ = s => document.querySelector(s);
 const send = m => chrome.runtime.sendMessage(m);
-let lastSt = null, msgTimer = null, pcDirty = false;
+let lastSt = null, msgTimer = null, pcDirty = false, lastJournalSig = '';
 
 const ICO_CLOUD = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H7a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18.2 8.2 3.8 3.8 0 0 1 17.5 19z"/></svg>';
 const ICO_PC = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
@@ -173,20 +173,24 @@ async function paint() {
   const jr = st.journal || [];
   $('#jcnt').textContent = String(jr.length);
   $('#jclear').style.display = jr.length ? '' : 'none';
-  const jl = $('#journal'); jl.textContent = '';
-  for (const x of jr) {
-    const li = document.createElement('li'); if (x.e) li.className = 'err';
-    const d = new Date(x.at);
-    const tm = document.createElement('span'); tm.className = 'tm';
-    tm.textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-    const ac = document.createElement('span'); ac.className = 'ac';
-    ac.textContent = x.t.replace(/_mcp$/, '').replace(/_/g, ' ') + (x.h ? ' · ' + x.h : '');
-    const sh = document.createElement('span'); sh.className = 'sh';
-    sh.textContent = (x.s || 'session') + (x.e ? ' — ' + x.e : '');
-    li.append(tm, ac, sh); jl.append(li);
-  }
-  if (!jl.children.length) {
-    const li = document.createElement('li'); li.className = 'emptyrow'; li.textContent = 'Aucune action récente.'; jl.append(li);
+  const jSig = jr.length + ':' + (jr[0] ? jr[0].at : 0);
+  if (jSig !== lastJournalSig) {
+    lastJournalSig = jSig;
+    const jl = $('#journal'); jl.textContent = '';
+    for (const x of jr) {
+      const li = document.createElement('li'); if (x.e) li.className = 'err';
+      const d = new Date(x.at);
+      const tm = document.createElement('span'); tm.className = 'tm';
+      tm.textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      const ac = document.createElement('span'); ac.className = 'ac';
+      ac.textContent = x.t.replace(/_mcp$/, '').replace(/_/g, ' ') + (x.h ? ' · ' + x.h : '');
+      const sh = document.createElement('span'); sh.className = 'sh';
+      sh.textContent = (x.s || 'session') + (x.e ? ' — ' + x.e : '');
+      li.append(tm, ac, sh); jl.append(li);
+    }
+    if (!jl.children.length) {
+      const li = document.createElement('li'); li.className = 'emptyrow'; li.textContent = 'Aucune action récente.'; jl.append(li);
+    }
   }
 }
 
@@ -208,6 +212,7 @@ $('#pause').onchange = async e => { await send({ op: 'pause', paused: e.target.c
 $('#scanEmpty').onclick = doScan;
 $('#scanSet').onclick = doScan;
 $('#pcInput').oninput = () => { pcDirty = true; };
+$('#pcInput').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#pcSave').click(); } };
 $('#pcSave').onclick = async () => {
   const v = $('#pcInput').value.trim();
   const r = await send({ op: 'set_pc', pc: v }).catch(() => null);
