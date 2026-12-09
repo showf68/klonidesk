@@ -29,19 +29,24 @@ function ggHtml(g) {
 // 05/12 : un compte Google sert AUSSI de compte Claude (Opus / Sonnet 5.5 par Google) : carte rangee SOUS « Comptes Claude », jauges Claude seulement.
 // « actif » = compte Claude choisi pour les prochaines sessions (kloni.claudevia = google) ; clic sur un compte Claude normal = retour a Anthropic.
 function ggViaActive(g) { return !!(g && typeof claudeViaGoogle === 'function' && claudeViaGoogle() && (g.list || []).some(a => a.on)); }
-function ggClaudeHtml(g) {
+function ggClaudeCardsHtml(g) {
   if (!g || !g.available || !(g.list || []).length) return '';
   const via = ggViaActive(g);
-  let h = accFam('Via Google', 'google');
+  const starSvg = '<svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M12 1.5C12.8 7.2 16.8 11.2 22.5 12c-5.7.8-9.7 4.8-10.5 10.5C11.2 16.8 7.2 12.8 1.5 12 7.2 11.2 11.2 7.2 12 1.5z"/></svg>';
+  let h = '';
   for (const a of g.list) {
     const on = via && a.on;
-    h += '<div class="acc gx gxc' + (on ? ' on' : '') + '" data-a="' + esc(a.alias) + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + '</small>' : '') + '</span>'
+    h += '<div class="acc gx gxc' + (on ? ' on' : '') + '" data-a="' + esc(a.alias) + '"><div class="hd"><span class="nm">' + esc(a.alias) + '<em class="gvia" title="Claude via abonnement Google">' + starSvg + 'Google</em>' + (a.email ? '<small>' + esc(a.email) + '</small>' : '') + '</span>'
       + '<span class="tag" title="Compte Google actif pour Claude (Opus, Sonnet)">' + (a.pending ? 'connexion en cours' : on ? 'actif pour Claude' : 'utiliser') + '</span>'
       + '<button class="ic ren-b" title="Renommer">&#9998;</button></div>' + (on || a.pending ? '' : '<button class="use-b">Utiliser pour Claude</button>')
       + (a.error && !a.cl ? '<div class="bd gerr">' + esc(a.error) + '</div>' : !a.cl ? '<div class="bd"><div class="rings"><span class="gnone">non mesuré</span></div></div>' : accMini([...(a.cl.h5 ? [['5 h', a.cl.h5]] : []), ['7 j', a.cl.d7]]) + '<div class="bd"><div class="rings">' + ggRings('Claude', a.cl) + '</div></div>')
       + '<div class="meta">' + (a.error ? esc(a.error) : a.at ? accAgo(a.at) : g.busy ? 'mesure en cours…' : 'jamais mesure') + ' · Claude + GPT-OSS (quota séparé chez Google)</div></div>';
   }
-  return h + '</div></section>';
+  return h;
+}
+function ggClaudeHtml(g) {
+  const cards = ggClaudeCardsHtml(g);
+  return cards ? accFam('Via Google', 'google') + cards + '</div></section>' : '';
 }
 let ggWait = 0;
 async function ggClick(t, card) {
@@ -91,20 +96,36 @@ function ggForm() {
     if (!alive()) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'gg-remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
+    let clipPerm = 'unknown', clipBefore = '';
+    try {
+      if (navigator.permissions && navigator.permissions.query) {
+        const ps = await navigator.permissions.query({ name: 'clipboard-read' });
+        clipPerm = ps.state; // 'granted' | 'prompt' | 'denied'
+      }
+    } catch (e) { /* navigateur sans permissions API */ }
+    if (!alive()) return;
+    if (clipPerm === 'granted') {
+      try { clipBefore = String(await navigator.clipboard.readText() || '').trim(); } catch (e) { /* sans focus */ }
+    }
+    const isGoogleCode = s => !!(s && s !== clipBefore && !/\s/.test(s) && (/^4\/[0-9A-Za-z._-]{15,}$/.test(s) || /[?&]code=[0-9A-Za-z%._/-]{12,}/.test(s)));
     f.innerHTML = '<div class="acc-box">'
       + '<div class="acc-head"><span class="acc-head-ico">' + gLogo + '</span><div class="acc-head-txt"><b class="acc-title">Connexion à Google (Gemini)</b><small id="ggleft">Valable 60 s</small></div></div>'
       + '<div class="acc-steps">'
       + '<div class="acc-step"><span class="acc-num">1</span><div>' + (opened ? 'Dans l’onglet Google ouvert, choisissez votre <b>compte d’abonnement</b> et copiez le code affiché.' : '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrez la page Google</a>, choisissez votre <b>compte d’abonnement</b> et copiez le code affiché.') + '</div></div>'
-      + '<div class="acc-step"><span class="acc-num">2</span><div>Revenez ici et cliquez sur <b>Coller</b>.</div></div>'
+      + '<div class="acc-step"><span class="acc-num">2</span><div id="ggstep2">' + (clipPerm === 'granted' ? 'Revenez simplement ici : le code copié sera <b>détecté automatiquement</b>.' : 'Revenez ici et collez le code dans le champ ci-dessous (<b>Ctrl+V</b>).') + '</div></div>'
       + '</div>'
-      + '<div class="paste-wrap" style="margin-top:0"><button type="button" id="ggpaste" class="paste-btn" style="background:var(--ap,var(--accent))"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Coller</button></div>'
-      + '<div id="ggfb" style="display:none"><input id="ggcode" autocomplete="off" spellcheck="false" placeholder="Ctrl+V"></div>'
+      + '<div id="ggclipzone" class="acc-clip-row"></div>'
+      + '<div id="ggfb"><input id="ggcode" autocomplete="off" spellcheck="false" placeholder="Collez le code Google ici (Ctrl+V)…"></div>'
       + '<div class="msg"></div>'
       + '<div class="acc-status"><span class="acc-status-l">' + spin + '<span>En attente du code Google…</span></span>'
       + '<span class="acc-status-r"><a class="acc-reopen" href="' + esc(r.url) + '" target="_blank" rel="noopener">Rouvrir Google</a><button type="button" id="acccancel" class="acc-cancel">Annuler</button></span></div>'
       + '</div>';
-    f.querySelector('#acccancel').onclick = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'gg-remove', alias, onlyPending: true }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
+    let onFocusClip = null;
+    const cleanupClip = () => { if (onFocusClip) { window.removeEventListener('focus', onFocusClip); document.removeEventListener('visibilitychange', onFocusClip); onFocusClip = null; } };
+    const closeAll = () => { cleanupClip(); close(); };
+    f.querySelector('#acccancel').onclick = async () => { closeAll(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'gg-remove', alias, onlyPending: true }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
     const showRetry = (reason, detail) => {
+      cleanupClip();
       if (!alive()) return;
       api('/api/account', { op: 'gg-remove', alias, onlyPending: true }).catch(() => {});
       f.innerHTML = '<div class="acc-box">'
@@ -114,47 +135,92 @@ function ggForm() {
         + '<button type="button" id="acccancel" class="acc-cancel">Fermer</button></div>'
         + '</div>';
       const rb = f.querySelector('#ggretry'); if (rb) rb.onclick = () => ggForm();
-      const cb = f.querySelector('#acccancel'); if (cb) cb.onclick = close;
+      const cb = f.querySelector('#acccancel'); if (cb) cb.onclick = closeAll;
     };
-    const pbtn = f.querySelector('#ggpaste'), inp = f.querySelector('#ggcode'), fb = f.querySelector('#ggfb');
+    const clipZone = f.querySelector('#ggclipzone'), inp = f.querySelector('#ggcode'), step2 = f.querySelector('#ggstep2');
     let sent = false;
     const sendCode = async raw => {
       const code = String(raw || '').trim();
       if (sent || !alive()) return;
-      if (code.length < 8) return msg('Presse-papiers vide ou code trop court : copie d’abord le code Google puis clique Coller.', true);
-      sent = true; pbtn.disabled = true; pbtn.textContent = 'Connexion…';
+      if (code.length < 8) return msg('Code trop court : copiez d’abord le code Google puis collez-le ici.', true);
+      sent = true; cleanupClip();
+      if (inp) inp.disabled = true;
+      const pbtn = f.querySelector('#ggpaste'); if (pbtn) { pbtn.disabled = true; pbtn.textContent = 'Connexion…'; }
       const x = await api('/api/account', { op: 'gg-code', alias, code }).catch(e => ({ error: e.message || 'erreur réseau' }));
       if (!alive()) return;
       if (x.error) {
         if (/expir/i.test(x.error)) return showRetry('Le lien Google a expiré (60 s). Cliquez ci-dessous pour en ouvrir un nouveau.');
-        sent = false; pbtn.disabled = false; pbtn.textContent = 'Coller'; return msg(esc(x.error), true);
+        sent = false; if (inp) inp.disabled = false; if (pbtn) { pbtn.disabled = false; pbtn.textContent = 'Coller'; } return msg(esc(x.error), true);
       }
-      msg('<span class="acc-wait">' + spin + '<span>Code envoyé : connexion en cours…</span></span>');
+      msg('<span class="acc-wait">' + spin + '<span>Code reçu : finalisation de la connexion…</span></span>');
     };
-    pbtn.onclick = async () => {
-      if (sent || !alive()) return;
+    const checkClipAuto = async () => {
+      if (sent || !alive() || clipPerm !== 'granted' || !document.hasFocus()) return;
       try {
-        const txt = await navigator.clipboard.readText();
-        await sendCode(txt);
-      } catch (e) {
-        fb.style.display = 'block'; inp.focus();
-        msg('Presse-papiers bloqué par le navigateur : fais Ctrl+V dans le champ ci-dessous.', true);
+        const txt = String(await navigator.clipboard.readText() || '').trim();
+        if (isGoogleCode(txt)) await sendCode(txt);
+      } catch (e) { /* lecture refusee */ }
+    };
+    const renderClipControls = () => {
+      if (!clipZone || !alive()) return;
+      if (clipPerm === 'granted') {
+        if (step2) step2.innerHTML = 'Revenez simplement ici : le code copié sera <b>détecté automatiquement</b>.';
+        clipZone.innerHTML = '<span class="acc-clip-on">✓ Détection automatique du presse-papiers active</span>'
+          + '<button type="button" id="ggpaste" class="acc-clip-btn">Coller maintenant</button>';
+        const pbtn = f.querySelector('#ggpaste');
+        if (pbtn) pbtn.onclick = async () => {
+          if (sent || !alive()) return;
+          try { await sendCode(await navigator.clipboard.readText()); } catch (e) { if (inp) inp.focus(); msg('Lecture presse-papiers refusée : faites Ctrl+V dans le champ ci-dessous.', true); }
+        };
+        if (!onFocusClip) {
+          onFocusClip = () => { if (!document.hidden) checkClipAuto(); };
+          window.addEventListener('focus', onFocusClip);
+          document.addEventListener('visibilitychange', onFocusClip);
+        }
+        checkClipAuto();
+      } else if (clipPerm === 'prompt' || clipPerm === 'unknown') {
+        clipZone.innerHTML = '<button type="button" id="ggallowclip" class="acc-clip-btn">⚡ Autoriser la détection auto du presse-papiers</button>';
+        const ab = f.querySelector('#ggallowclip');
+        if (ab) ab.onclick = async () => {
+          try {
+            const curTxt = String(await navigator.clipboard.readText() || '').trim();
+            clipPerm = 'granted';
+            if (isGoogleCode(curTxt)) { renderClipControls(); return sendCode(curTxt); }
+            clipBefore = curTxt;
+            renderClipControls();
+            toast('Détection auto activée : copiez le code Google puis revenez ici');
+          } catch (e) {
+            clipPerm = 'denied';
+            renderClipControls();
+            if (inp) inp.focus();
+            msg('Accès au presse-papiers refusé : utilisez simplement Ctrl+V dans le champ ci-dessous.', true);
+          }
+        };
+      } else {
+        clipZone.innerHTML = '';
       }
     };
-    inp.onpaste = () => setTimeout(() => sendCode(inp.value), 50);
-    inp.onkeydown = ev => { if (ev.key === 'Enter') sendCode(inp.value); ev.stopPropagation(); };
+    renderClipControls();
+    if (inp) {
+      inp.onpaste = () => setTimeout(() => sendCode(inp.value), 40);
+      inp.oninput = () => { const v = inp.value.trim(); if (v.length >= 24 && !/\s/.test(v)) sendCode(v); };
+      inp.onkeydown = ev => { if (ev.key === 'Enter') sendCode(inp.value); ev.stopPropagation(); };
+      if (clipPerm !== 'granted') setTimeout(() => { if (alive() && inp.isConnected) inp.focus(); }, 100);
+    }
     for (let i = 0; i < 100 && alive() && f.classList.contains('on'); i++) {
       await new Promise(res => setTimeout(res, 1500));
-      if (!alive()) return;
+      if (!alive()) { cleanupClip(); return; }
+      if (!sent && clipPerm === 'granted') await checkClipAuto();
+      if (!alive()) { cleanupClip(); return; }
       const left = Math.round((r.expires - Date.now()) / 1000), lf = f.querySelector('#ggleft');
       if (!sent && left <= 0) return showRetry('Le lien Google a expiré (60 s). Cliquez ci-dessous pour en ouvrir un nouveau.');
       if (lf && !sent) lf.textContent = 'Temps restant : ' + left + ' s';
       const st = await api('/api/account/gg-login?alias=' + encodeURIComponent(alias)).catch(() => ({}));
-      if (!alive()) return;
+      if (!alive()) { cleanupClip(); return; }
       if (st.done) {
         if (st.ok) {
           try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ }
-          toast('Compte Google connecté'); close();
+          toast('Compte Google connecté'); closeAll();
           try { meta = await api('/api/meta'); } catch (e) { /* loadAcc met a jour */ }
           loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return;
         }

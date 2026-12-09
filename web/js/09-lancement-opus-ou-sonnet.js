@@ -350,6 +350,7 @@ function bindWelcomeEngines(root) {
   const add = root.querySelector('[data-wadd]');
   if (add) add.onclick = e => {
     e.stopPropagation();
+    if (typeof openAccountsHub === 'function') return openAccountsHub();
     if (typeof accPanel !== 'undefined') { accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc(); if (typeof accChooser === 'function') accChooser(); }
   };
   const upd = root.querySelector('[data-wupd]');

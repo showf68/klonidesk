@@ -67,8 +67,9 @@ function renderAcc() {
   // Claude puis Codex puis Gemini : uniquement les familles qui ont au moins un compte connecte
   let h = '<div class="acctop"><b>Comptes &amp; quotas</b><span class="acctop-b"><button type="button" id="accref-top" title="Actualiser les quotas">&#8635;</button><button type="button" id="accadd-top" class="prim">+ Ajouter</button></span></div>';
   if (alerts.length) h += '<div class="accalerts">' + alerts.map(x => '<div class="al-' + x.kind + '">' + esc(x.text) + '</div>').join('') + '</div>';
-  if (d.list.length) {
-    h += accFam('Claude', 'claude'); // 05/12 : les comptes d'une famille COTE A COTE (grille)
+  const gClaudeCards = typeof ggClaudeCardsHtml === 'function' ? ggClaudeCardsHtml(d.google) : '';
+  if (d.list.length || gClaudeCards) {
+    h += accFam('Claude', 'claude'); // bandeau CLAUDE continu sur Anthropic + Claude via Google
     for (const a of d.list) {
       const on = a.alias === d.active && !(typeof ggViaActive === 'function' && ggViaActive(d.google));
       h += '<div class="acc' + (on ? ' on' : '') + '" data-a="' + esc(a.alias) + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + '</small>' : '') + '</span>'
@@ -77,10 +78,10 @@ function renderAcc() {
         + (a.kind === 'routerlab' ? '' : accMini([...(a.h5 || !a.d7 ? [['5 h', a.h5]] : []), ['7 j', a.d7]])) + (a.kind === 'routerlab' ? rlCreditHtml(a.credit) : '<div class="bd"><div class="rings">' + (a.h5 || !a.d7 ? accRing('5 h', a.h5) : '') + accRing('7 j', a.d7) + '</div>' + accGrants(a) + '</div>')
         + '<div class="meta">' + accAgo(a.at) + (a.sub && a.sub.plan ? ' · ' + esc(a.sub.plan) + (a.sub.status && a.sub.status !== 'active' ? ' (' + esc(a.sub.status) + ')' : a.sub.renewAt ? ' · renouvellement ' + new Date(a.sub.renewAt).toLocaleDateString('fr-FR') : '') : '') + (a.sessions ? ' · ' + a.sessions + ' session(s) ouverte(s) dessus' : '') + (a.kind === 'token' ? ' · jeton : pas de Claude in Chrome' : '') + (a.kind === 'routerlab' ? 'RouterLab, payé à l’usage · Haiku seulement · pas de Claude in Chrome · à n’utiliser que si tous les quotas sont pleins' : '') + '</div></div>';
     }
+    h += gClaudeCards;
     h += '</div></section>';
   }
-  if (typeof ggClaudeHtml === 'function') h += ggClaudeHtml(d.google);
-  h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + '<div class="add one"><button id="accadd"><span class="pl">+</span><b>Ajouter un compte</b><small>Claude, Codex ou Google, en 2 clics</small></button></div><div id="accform"></div>';
+  h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + '<div class="add one"><button id="accadd"><span class="pl">+</span><b>Gérer / ajouter un compte</b><small>Claude, Codex ou Google — renommer, supprimer, quotas</small></button></div><div id="accform"></div>';
   accPanel.innerHTML = h;
   // Liste = noms + petites jauges ; clic sur un compte = sa fiche (e-mail, grandes jauges, reinitialisations, utiliser / renommer / retirer)
   const open = accOpen && [...accPanel.querySelectorAll('.acc')].find(c => (c.classList.contains('cx') ? 'x:' : c.classList.contains('gxc') ? 'gc:' : c.classList.contains('gx') ? 'g:' : 'c:') + c.dataset.a === accOpen);
@@ -110,6 +111,17 @@ setInterval(() => { if (!document.hidden) loadAcc(); }, 60000); setTimeout(loadA
 // ---------- Ajouter un compte (22/11, « plus facilement ») : un bouton, 2 gros choix, plus de nom a taper ----------
 // Le nom est facultatif : « claude 2 » / « codex 2 » puis, une fois connecte, le debut de l'e-mail (renomme par le serveur).
 // Le lien s'ouvre TOUT SEUL dans un nouvel onglet ; le code colle est valide tout seul (plus de bouton « Valider »).
+function openAccountsHub() {
+  accPanel.classList.remove('on');
+  if (typeof kloniLazy === 'function') {
+    kloniLazy('login-gate', true).then(() => {
+      if (typeof window._loginGateOpenManage === 'function') window._loginGateOpenManage();
+      else accChooser();
+    }).catch(() => accChooser());
+  } else {
+    accChooser();
+  }
+}
 function accChooser() {
   const f = $('#accform'); f.classList.add('on'); const d0 = accData || { list: [] };
   const hasRl = d0.list.some(a => a.kind === 'routerlab'), hasG = d0.google && d0.google.available, hasCx = !d0.codex || d0.codex.available !== false;
@@ -254,7 +266,7 @@ accPanel.addEventListener('click', async e => {
   // plus rien. Un clic sur une carte le referme d'abord.
   if (card) { const fo = $('#accform.on'); if (fo) { fo.classList.remove('on'); fo.innerHTML = ''; } }
   if (card && !accPanel.classList.contains('detail')) { accOpen = (card.classList.contains('cx') ? 'x:' : card.classList.contains('gxc') ? 'gc:' : card.classList.contains('gx') ? 'g:' : 'c:') + alias; return renderAcc(); }
-  if (t.closest('#accadd') || t.closest('#accadd-top')) return accChooser();
+  if (t.closest('#accadd') || t.closest('#accadd-top')) return openAccountsHub();
   if (t.closest('#accref-top')) { toast('Actualisation des quotas…'); return loadAcc(); }
   { const gi = t.closest('.gimp'); if (gi) { gi.disabled = true; const r = await api('/api/account', { op: 'gg-import', alias: gi.dataset.a }); if (r.error) toast(r.error); else toast('Compte Google ajouté : ' + gi.dataset.a + ' (mesure du quota en cours)'); await loadAcc(); setTimeout(loadAcc, 2500); return; } }
   { const gr = t.closest('.grefresh'); if (gr) return ggRefresh(gr); }

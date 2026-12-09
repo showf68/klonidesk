@@ -130,6 +130,10 @@
 #accform .acc-status-r { display: inline-flex; align-items: center; gap: 8px; }
 #accform .acc-reopen { font-size: 12px; font-weight: 600; color: var(--ap, var(--accent)); text-decoration: none; }
 #accform .acc-reopen:hover { text-decoration: underline; }
+#accform .acc-clip-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#accform .acc-clip-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid color-mix(in srgb, var(--ap, var(--accent)) 40%, var(--line)); background: color-mix(in srgb, var(--ap, var(--accent)) 9%, var(--panel)); color: var(--ap, var(--accent)); border-radius: 9px; padding: 6px 11px; font: 600 12px var(--sans); cursor: pointer; }
+#accform .acc-clip-btn:hover { background: var(--ap, var(--accent)); color: #fff; border-color: var(--ap, var(--accent)); }
+#accform .acc-clip-on { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ok, #16a34a); background: color-mix(in srgb, var(--ok, #16a34a) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--ok, #16a34a) 30%, var(--line)); border-radius: 9px; padding: 5px 10px; }
 .acc-spin { display: inline-block; width: 17px; height: 17px; flex: none; border-radius: 50%; border: 2.5px solid color-mix(in srgb, var(--ap, var(--accent)) 22%, var(--line)); border-top-color: var(--ap, var(--accent)); animation: accspin .75s linear infinite; }
 @keyframes accspin { to { transform: rotate(360deg); } }
 #settings .lang-select { padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: 600 13px var(--sans); cursor: pointer; min-width: 170px; }
@@ -813,6 +817,10 @@ pre.rtlpre .copy { right: auto; left: 6px; }
 #accpanel:not(.detail) .accfam .acc.on { border-color: color-mix(in srgb, var(--pc) 60%, var(--line)); background: linear-gradient(180deg, color-mix(in srgb, var(--pc) 11%, var(--panel)), var(--panel) 80%); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc) 15%, transparent), 0 3px 10px color-mix(in srgb, var(--pc) 14%, transparent); }
 #accpanel:not(.detail) .accfam .acc .hd { gap: 4px; flex-wrap: nowrap; }
 #accpanel:not(.detail) .accfam .acc .nm { font: 700 12px var(--sans); letter-spacing: -.1px; }
+#accpanel .acc.gxc { --pc: #4f6ef7; border-color: color-mix(in srgb, #4f6ef7 28%, var(--line)); background: linear-gradient(180deg, color-mix(in srgb, #4f6ef7 5%, var(--panel)), var(--panel) 85%); }
+#accpanel .acc.gxc .gvia { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 5px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, #4f6ef7 14%, var(--panel)); color: #4f6ef7; font: 700 9.5px var(--sans); font-style: normal; vertical-align: 1px; white-space: nowrap; }
+#accpanel .acc.gxc .gvia svg { flex: none; }
+#accpanel .acc.gxc .ring.w7 .rl em { background: color-mix(in srgb, #4f6ef7 14%, var(--panel)); color: color-mix(in srgb, #4f6ef7 82%, var(--text)); }
 #accpanel:not(.detail) .accfam .acc.on .tag { display: inline-block; font: 700 8.5px var(--sans); padding: 2px 6px; letter-spacing: .3px; }
 #accpanel:not(.detail) .accfam .acc .bd { display: block; }
 #accpanel .mini { display: grid; gap: 5px; }
