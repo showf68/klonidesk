@@ -23,8 +23,12 @@ function agyRamReady(accId) {
     if (!migrated) return true;
     const ramRoot = path.join(GG_RAM_DIR, name);
     if (!fs.existsSync(path.join(ramRoot, '.ready'))) return false;
-    return ['conversations', 'brain'].every(sub => {
-      try { return fs.existsSync(path.join(ramRoot, sub)) && fs.lstatSync(path.join(cdir, sub)).isSymbolicLink(); } catch (e) { return false; }
+    return ['conversations', 'brain', 'log'].every(sub => {
+      try {
+        const exp = path.resolve(ramRoot, sub), lp = path.join(cdir, sub);
+        if (!fs.existsSync(exp) || !fs.lstatSync(lp).isSymbolicLink()) return false;
+        return path.resolve(cdir, fs.readlinkSync(lp)) === exp;
+      } catch (e) { return false; }
     });
   };
   if (accId) return checkOne(accId);

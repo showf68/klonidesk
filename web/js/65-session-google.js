@@ -6,7 +6,7 @@
 // Desormais : apiHttp passe en redirect:'manual' (detection 0 ms sur opaqueredirect) ET cfProbe teste 400/401/403/302 + JSON.err.
 // actif UNIQUEMENT quand le serveur utilise Cloudflare Access (data-cf="1" pose par 14-routes-http.js) ; jamais en local, LAN, Android WebView ou embed
 const cfActive = () => window.__cfForce || (document.documentElement.dataset.cf === '1' && !/; wv\)/.test(navigator.userAgent) && !(typeof EMBED !== 'undefined' && EMBED));
-let cfExpired = false, cfT = 0, cfBusy = false;
+let cfExpired = false, cfT = 0, cfBusy = false, cfEpoch = 0;
 const cfChan = typeof BroadcastChannel === 'function' ? (() => { try { return new BroadcastChannel('kloni-cf'); } catch (e) { return null; } })() : null;
 if (cfChan) cfChan.onmessage = e => { if (e.data === 'ok' && cfExpired) cfProbe(); };
 
@@ -25,23 +25,32 @@ function cfSet(out) {
 
 function cfMarkExpired() {
   if (!cfActive()) return;
+  cfEpoch++;
   cfSet(true);
 }
 
 async function cfProbe() {
   if (!cfActive() || cfBusy) return;
   cfBusy = true;
+  const ep = cfEpoch;
   try {
     const r = await fetch('/cdn-cgi/access/get-identity', { credentials: 'same-origin', cache: 'no-store', redirect: 'manual' });
     if (r.status >= 500) return; // erreur serveur transitoire : ne pas afficher faux « expiree »
     const json = (r.headers.get('content-type') || '').includes('json');
     let out = r.type === 'opaqueredirect' || (r.status === 0 && r.type !== 'error') || r.status === 302 || r.status === 400 || r.status === 401 || r.status === 403 || (r.ok && !json);
+    let valid = false;
     if (!out && r.ok && json) {
       const d = await r.json().catch(() => null);
       if (!d || d.err || (!d.email && !d.user_uuid && !d.common_name)) out = true;
+      else valid = true;
     }
-    cfSet(out);
-    if (!out && cfChan) try { cfChan.postMessage('ok'); } catch (e) { /* tant pis */ }
+    if (out) {
+      cfEpoch++;
+      cfSet(true);
+    } else if (valid && ep === cfEpoch) {
+      cfSet(false);
+      if (cfChan) try { cfChan.postMessage('ok'); } catch (e) { /* tant pis */ }
+    }
   } catch (e) { /* reseau coupe : on ne sait pas, on ne dit rien (le bandeau « hors ligne » existe deja) */ }
   finally { cfBusy = false; }
 }

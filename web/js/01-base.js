@@ -14,7 +14,7 @@ applyTheme();
 window._KLONI_NONCE = (document.currentScript && document.currentScript.nonce) || '';
 // Ouvert par le tunnel (desk.example.com) = « KloniDesk Cloud » (autre nom, autre icone, appli installable a part)
 const IS_CLOUD = !/^(127\.0\.0\.1|localhost)$/.test(location.hostname);
-const CF_ON = document.documentElement.dataset.cf === '1';
+const CF_ON = document.documentElement.dataset.cf === '1' && !/; wv\)/.test(navigator.userAgent) && !EMBED;
 const APP_NAME = IS_CLOUD ? 'KloniDesk Cloud' : 'KloniDesk';
 document.title = APP_NAME;
 if (IS_CLOUD) document.documentElement.classList.add('cloud');

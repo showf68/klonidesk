@@ -23,16 +23,20 @@ function parseJwks(j) {
   for (const jwk of (j && j.keys || [])) { try { k[jwk.kid] = crypto.createPublicKey({ key: jwk, format: 'jwk' }); } catch (e) { /* cle illisible */ } }
   return k;
 }
+const CF_CERTS_MAX_AGE = 6 * 3600000; // 6 h max sur disque ; rafraichi toutes les 1 h en memoire
 function loadAccessKeysCache() {
   if (accessKeys.loaded) return;
   accessKeys.loaded = true;
   const f = cfCertsFile();
   if (!f) return;
   try {
-    const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-    const k = parseJwks(j);
-    if (Object.keys(k).length) accessKeys.keys = k;
-  } catch (e) { /* pas encore en cache */ }
+    const raw = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (!raw || raw.team !== ACCESS_TEAM) return;
+    const savedAt = Number(raw.savedAt || 0);
+    if (!savedAt || Date.now() - savedAt > CF_CERTS_MAX_AGE) return;
+    const k = parseJwks(raw.jwks);
+    if (Object.keys(k).length) { accessKeys.keys = k; accessKeys.at = savedAt; }
+  } catch (e) { /* pas encore en cache ou ancien format */ }
 }
 function fetchJson(url) {
   return new Promise((resolve, reject) => {
@@ -41,16 +45,19 @@ function fetchJson(url) {
 }
 async function accessKey(kid) {
   loadAccessKeysCache();
-  if (!accessKeys.keys[kid] && Date.now() - accessKeys.at > 60000) { // cles tournantes : relues au plus 1 fois / min si inconnue
+  const stale = Date.now() - accessKeys.at > 3600000; // rotation/retrait : relecture max 1 fois / h meme si kid connu
+  const miss = !accessKeys.keys[kid] && Date.now() - accessKeys.at > 60000; // kid inconnu : relecture max 1 fois / min
+  if (miss || stale) {
     if (!accessKeysInflight) {
       accessKeysInflight = (async () => {
         try {
           const j = await fetchJson('https://' + ACCESS_TEAM + '.cloudflareaccess.com/cdn-cgi/access/certs');
           const k = parseJwks(j);
           if (Object.keys(k).length) {
-            accessKeys = { at: Date.now(), keys: k, loaded: true };
+            const now = Date.now();
+            accessKeys = { at: now, keys: k, loaded: true };
             const f = cfCertsFile();
-            if (f) try { const tmp = f + '.tmp.' + process.pid; fs.writeFileSync(tmp, JSON.stringify(j), { mode: 0o600 }); fs.renameSync(tmp, f); } catch (e) { /* tant pis */ }
+            if (f) try { const tmp = f + '.tmp.' + process.pid; fs.writeFileSync(tmp, JSON.stringify({ team: ACCESS_TEAM, savedAt: now, jwks: j }), { mode: 0o600 }); fs.renameSync(tmp, f); } catch (e) { /* tant pis */ }
           } else {
             accessKeys.at = Date.now() - 55000; // reessayer dans 5 s si reponse vide
           }

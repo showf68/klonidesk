@@ -71,9 +71,16 @@ async function modelsStatusAndUpdate(apply) {
 
   // 2) OpenAI (Codex) : dernieres versions du cache Codex (Astra, Sol, Terra, Luna)
   const cxList = typeof cxModels === 'function' ? cxModels() : [];
-  const cxVer = x => Number((String(x.slug || '').match(/(\d+(?:\.\d+)?)/) || [0, 0])[1]);
+  const cxVerCmp = (a, b) => {
+    const pa = (String(a && a.slug || '').match(/(\d+(?:\.\d+)*)/) || ['', '0'])[1].split('.').map(Number);
+    const pb = (String(b && b.slug || '').match(/(\d+(?:\.\d+)*)/) || ['', '0'])[1].split('.').map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+    }
+    return 0;
+  };
   const cxItems = ['astra', 'sol', 'terra', 'luna'].map(f => {
-    const m = cxList.filter(x => new RegExp('-' + f + '$', 'i').test(x.slug)).sort((a, b) => cxVer(b) - cxVer(a))[0];
+    const m = cxList.filter(x => new RegExp('-' + f + '$', 'i').test(x.slug)).sort((a, b) => cxVerCmp(b, a))[0];
     return {
       key: f,
       label: f[0].toUpperCase() + f.slice(1),
@@ -84,17 +91,21 @@ async function modelsStatusAndUpdate(apply) {
   });
 
   // 3) Google (Gemini + Claude via Google) : rafraichir les modeles du compte actif si demande
+  let ggRefreshErr = false;
   if (apply && typeof GG !== 'undefined' && typeof ggUsage === 'function' && typeof ggConnected === 'function') {
     const activeG = GG.list.filter(a => !a.pending && a.on !== false && ggConnected(a));
-    if (activeG.length) await Promise.all(activeG.map(a => ggUsage(a, true).catch(() => null)));
-    updated.push('Google (liste rafraîchie)');
+    if (activeG.length) {
+      const res = await Promise.all(activeG.map(a => ggUsage(a, true).then(r => !!r).catch(() => false)));
+      if (res.some(Boolean)) updated.push('Google (liste rafraîchie)');
+      else ggRefreshErr = true;
+    }
   }
   const ggSet = new Set();
   if (typeof ggRates !== 'undefined') {
     for (const [, r] of ggRates) if (r && Array.isArray(r.models)) for (const m of r.models) ggSet.add(m);
   }
   const ggArr = [...ggSet];
-  const pickG = (re, fb) => ggArr.find(x => re.test(x)) || fb;
+  const pickG = (re, fb) => ggArr.find(x => re.test(x)) || (ggArr.length ? fb : '—');
   const ggItems = [
     { key: 'neon', label: 'Neon', current: pickG(/^gemini-4-neon/, 'gemini-4-neon-high') },
     { key: 'carbon', label: 'Carbon', current: pickG(/^gemini-4-carbon/, 'gemini-4-carbon-high') },
@@ -102,17 +113,20 @@ async function modelsStatusAndUpdate(apply) {
     { key: 'hydrogen', label: 'Hydrogen', current: pickG(/^gemini-4-hydrogen/, 'gemini-4-hydrogen-medium') },
     { key: 'opus-g', label: 'Opus G', current: pickG(/^claude-opus-5-5/, pickG(/^claude-opus-/, '—')) },
     { key: 'sonnet-g', label: 'Sonnet G', current: pickG(/^claude-sonnet-5-5/, pickG(/^claude-sonnet-/, '—')) },
-  ].map(x => Object.assign(x, { latest: x.current, outdated: false }));
+  ].map(x => Object.assign(x, { latest: ggArr.length && x.current !== '—' ? x.current : '', outdated: false }));
 
   const clOut = clItems.filter(x => x.outdated).length;
+  const clStatus = clOut > 0 ? 'outdated' : (apiList.length ? 'ok' : 'unverified');
+  const cxStatus = cxList.length ? 'ok' : 'unverified';
+  const ggStatus = ggRefreshErr ? 'error' : (ggArr.length ? 'ok' : 'unverified');
   return {
     at: Date.now(),
     outdated: clOut,
     updated,
     providers: [
-      { id: 'claude', name: 'Anthropic · Claude', items: clItems, note: apiList.length ? 'Synchronisé avec l’API Anthropic' : 'Basé sur la configuration locale (alias auto = dernière version)' },
-      { id: 'codex', name: 'OpenAI · Codex', items: cxItems, note: cxList.length ? 'Dernière version automatique par famille (cache Codex)' : 'Codex non installé ou cache absent' },
-      { id: 'agy', name: 'Google · Gemini & Claude', items: ggItems, note: ggArr.length ? ggArr.length + ' variantes actives sur le compte Google' : 'Connectez un compte Google pour lire les modèles' },
+      { id: 'claude', name: 'Anthropic · Claude', status: clStatus, items: clItems, note: apiList.length ? 'Synchronisé avec l’API Anthropic' : 'API Anthropic non consultée (aucun jeton ou hors ligne)' },
+      { id: 'codex', name: 'OpenAI · Codex', status: cxStatus, items: cxItems, note: cxList.length ? 'Dernière version automatique par famille (cache Codex)' : 'Codex non installé ou cache absent' },
+      { id: 'agy', name: 'Google · Gemini & Claude', status: ggStatus, items: ggItems, note: ggRefreshErr ? 'Échec du rafraîchissement des modèles Google' : (ggArr.length ? ggArr.length + ' variantes actives sur le compte Google' : 'Connectez un compte Google pour lire les modèles') },
     ]
   };
 }

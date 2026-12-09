@@ -88,16 +88,28 @@ let qsCache = { at: 0, v: null }, cdCache = { at: 0, n: 0, v: null }, clokDirty 
 const CONSO_SNAP = path.join(DATA_DIR, 'conso-snap.json');
 const consoMem = { ulOff: 0, qhOff: 0, led: [], clokLed: [], qh: [], lastPrune: 0, snapTried: false, snapAt: 0, snapSaving: false };
 const poolKey = (p, acc, fam) => p + '|' + acc + '|' + (fam || '');
+function fileHead(f) {
+  try {
+    const fd = fs.openSync(f, 'r'), b = Buffer.alloc(128);
+    const n = fs.readSync(fd, b, 0, 128, 0);
+    fs.closeSync(fd);
+    return b.slice(0, n).toString('utf8');
+  } catch (e) { return ''; }
+}
 function consoSnapLoad(cutoff) {
   if (consoMem.snapTried) return;
   consoMem.snapTried = true;
   try {
     const s = JSON.parse(fs.readFileSync(CONSO_SNAP, 'utf8'));
-    if (!s || s.v !== 1 || !Array.isArray(s.led) || !Array.isArray(s.qh)) return;
+    if (!s || s.v !== 2 || !Array.isArray(s.led) || !Array.isArray(s.qh)) return;
     const ulSize = (() => { try { return fs.statSync(UL_FILE).size; } catch (e) { return 0; } })();
     const qhSize = (() => { try { return fs.statSync(QH_FILE).size; } catch (e) { return 0; } })();
-    if (s.ulOff > 0 && s.ulOff <= ulSize) { consoMem.ulOff = s.ulOff; consoMem.led = s.led.filter(x => x && x.at >= cutoff); }
-    if (s.qhOff > 0 && s.qhOff <= qhSize) { consoMem.qhOff = s.qhOff; consoMem.qh = s.qh.filter(x => x && x.at >= cutoff); }
+    if (s.ulOff > 0 && s.ulOff <= ulSize && s.ulHead && s.ulHead === fileHead(UL_FILE)) {
+      consoMem.ulOff = s.ulOff; consoMem.led = s.led.filter(x => x && x.at >= cutoff);
+    }
+    if (s.qhOff > 0 && s.qhOff <= qhSize && s.qhHead && s.qhHead === fileHead(QH_FILE)) {
+      consoMem.qhOff = s.qhOff; consoMem.qh = s.qh.filter(x => x && x.at >= cutoff);
+    }
     consoMem.snapAt = Date.now();
   } catch (e) { /* pas de snapshot valide : lecture complete une fois */ }
 }
@@ -106,7 +118,7 @@ function consoSnapSave(force) {
   if (!consoMem.ulOff && !consoMem.qhOff) return;
   consoMem.snapSaving = true;
   consoMem.snapAt = Date.now();
-  const payload = JSON.stringify({ v: 1, ulOff: consoMem.ulOff, qhOff: consoMem.qhOff, led: consoMem.led, qh: consoMem.qh });
+  const payload = JSON.stringify({ v: 2, ulOff: consoMem.ulOff, ulHead: fileHead(UL_FILE), qhOff: consoMem.qhOff, qhHead: fileHead(QH_FILE), led: consoMem.led, qh: consoMem.qh });
   const tmp = CONSO_SNAP + '.tmp.' + process.pid;
   fs.writeFile(tmp, payload, err => {
     if (!err) fs.rename(tmp, CONSO_SNAP, () => { consoMem.snapSaving = false; });

@@ -56,9 +56,14 @@ function launchHtml(big) {
   if (haiku && (pSon || pOpus)) add('haiku', 'haiku', 'Haiku', 'data-p="' + esc((pSon || pOpus).id) + '" data-model="' + esc(haiku.id) + '"', 'Nouvelle session ' + haiku.name + tip, 'Claude', haiku.name + ' : rapide & léger');
   // Codex : le plus recent de chaque famille (Astra, Sol, Terra, Luna)
   if (meta.codex) for (const fam of ['astra', 'sol', 'terra', 'luna']) {
-    // 19/11 : la version la PLUS HAUTE de la famille (gpt-6.2-sol > gpt-6.1-sol > gpt-6-sol), pas l'ordre de la liste
-    const ver = x => Number((x.slug.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1]);
-    const m = (meta.codexModels || []).filter(x => new RegExp('-' + fam + '$', 'i').test(x.slug)).sort((a, b) => ver(b) - ver(a))[0];
+    // 19/11 + 10/12 : version numerique par composantes (gpt-6.10-sol > gpt-6.2-sol > gpt-6-sol)
+    const verCmp = (a, b) => {
+      const pa = (String(a.slug || '').match(/(\d+(?:\.\d+)*)/) || ['', '0'])[1].split('.').map(Number);
+      const pb = (String(b.slug || '').match(/(\d+(?:\.\d+)*)/) || ['', '0'])[1].split('.').map(Number);
+      for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+      return 0;
+    };
+    const m = (meta.codexModels || []).filter(x => new RegExp('-' + fam + '$', 'i').test(x.slug)).sort((a, b) => verCmp(b, a))[0];
     if (m) add('cx:' + fam, 'codex cx-' + fam, fam[0].toUpperCase() + fam.slice(1), 'data-engine="codex" data-model="' + esc(m.slug) + '"', 'Nouvelle session Codex ' + m.name + tip, 'Codex', m.name);
   }
   // 19/11 : Astra / Sol / Terra TOUJOURS affiches (meme compte Codex gratuit), sous Fable / Opus / Sonnet

@@ -505,10 +505,11 @@ def all_init_ready(homes_dir, ram_dir, only_name=None):
         if not (
             os.path.exists(os.path.join(ram_root, ".ready"))
             and all(
-                os.path.isdir(os.path.join(ram_root, s)) and os.path.islink(os.path.join(cdir, s))
-                for s in SYNC_SUBS
+                os.path.isdir(os.path.join(ram_root, s))
+                and os.path.islink(os.path.join(cdir, s))
+                and os.path.realpath(os.path.join(cdir, s)) == os.path.realpath(os.path.join(ram_root, s))
+                for s in SYNC_SUBS + ("log",)
             )
-            and os.path.islink(os.path.join(cdir, "log"))
         ):
             return False
     return True

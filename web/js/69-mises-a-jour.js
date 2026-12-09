@@ -164,7 +164,10 @@ function updRenderModal() {
   if (mod && Array.isArray(mod.providers)) {
     for (const p of mod.providers) {
       const pOut = (p.items || []).filter(x => x.outdated).length;
-      const pill = pOut > 0 ? '<span class="upill upd">' + pOut + ' MAJ</span>' : '<span class="upill ok">À jour</span>';
+      const pill = pOut > 0 ? '<span class="upill upd">' + pOut + ' MAJ</span>'
+        : p.status === 'error' ? '<span class="upill miss">Erreur</span>'
+        : p.status === 'unverified' ? '<span class="upill">Non vérifié</span>'
+        : '<span class="upill ok">À jour</span>';
       const rows = (p.items || []).map(x => '<span class="umchip' + (x.outdated ? ' upd' : '') + '" title="' + esc(x.current + (x.outdated && x.latest ? ' → ' + x.latest : '')) + '">'
         + '<b>' + esc(x.label) + '</b>'
         + '<code>' + esc(x.current) + '</code>'

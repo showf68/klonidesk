@@ -127,8 +127,13 @@ async function loop(srv) {
       if (ep === '/api/ext/hello') patch.ms = elapsed;
       probed = true;
       await setState(srv.url, patch);
+      if (me.stop || loops.get(srv.url) !== me) break;
       if (Array.isArray(r.json.blocked)) { setBlocked(r.json.blocked); chrome.storage.local.set({ blocked: r.json.blocked }); }
-      for (const c of r.json.cmds || []) execute(srv, c); // en parallele : chaque session a son onglet
+      for (const c of r.json.cmds || []) {
+        if (me.stop || loops.get(srv.url) !== me) break;
+        execute(srv, c); // en parallele : chaque session a son onglet
+      }
+      if (me.stop || loops.get(srv.url) !== me) break;
       if (r.json.extVersion && newer(r.json.extVersion, VERSION) && !(r.json.cmds || []).length) await maybeReload(r.json.extVersion, /^http:\/\/(127\.0\.0\.1|localhost):/.test(srv.url));
       continue;
     }
@@ -309,10 +314,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const { groups = {} } = await chrome.storage.session.get('groups');
       const { journal: jr = [] } = await chrome.storage.local.get('journal');
       const activeGroups = [];
+      const managedIds = new Set(Object.values(groups).map(g => g && g.groupId).filter(id => typeof id === 'number'));
       try {
         const tg = await chrome.tabGroups.query({});
         for (const g of tg) {
-          if (!/^Kloni\b/i.test(g.title || '')) continue;
+          if (!managedIds.has(g.id)) continue;
           const tabs = await chrome.tabs.query({ groupId: g.id }).catch(() => []);
           if (!tabs.length) continue;
           activeGroups.push({ groupId: g.id, title: (g.title || '').replace(/^Kloni\s*·\s*/i, ''), count: tabs.length, windowId: g.windowId, firstTabId: tabs[0].id });
@@ -343,19 +349,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg.op === 'close_group' && typeof msg.groupId === 'number') {
       try {
+        const { groups = {} } = await chrome.storage.session.get('groups');
+        const managedEntries = Object.entries(groups).filter(([, g]) => g && g.groupId === msg.groupId);
+        if (!managedEntries.length) return sendResponse({ ok: false, error: 'Groupe non géré par KloniDesk' });
         const tabs = await chrome.tabs.query({ groupId: msg.groupId });
         if (tabs.length) await chrome.tabs.remove(tabs.map(t => t.id));
+        for (const [sid] of managedEntries) delete groups[sid];
+        await chrome.storage.session.set({ groups });
         return sendResponse({ ok: true });
       } catch (e) { return sendResponse({ ok: false, error: e.message }); }
     }
     if (msg.op === 'pause') { await chrome.storage.local.set({ paused: !!msg.paused }); badge(); return sendResponse({ ok: true }); }
     if (msg.op === 'forget') {
+      const l = loops.get(msg.url); if (l) { stopLoop(l); loops.delete(msg.url); }
       const { servers = [] } = await chrome.storage.local.get('servers');
       await chrome.storage.local.set({ servers: servers.filter(s => s.url !== msg.url) });
       const { state = {} } = await chrome.storage.session.get('state');
       delete state[msg.url];
       await chrome.storage.session.set({ state });
-      const l = loops.get(msg.url); if (l) { stopLoop(l); loops.delete(msg.url); }
       await ensureLoops(); return sendResponse({ ok: true });
     }
     if (msg.op === 'retry') {

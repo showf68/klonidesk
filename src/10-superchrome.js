@@ -208,23 +208,25 @@ function settingsApply(b) {
   }
   if (b.cxEfforts !== undefined) {
     if (!b.cxEfforts || typeof b.cxEfforts !== 'object' || Array.isArray(b.cxEfforts)) return 'cxEfforts : objet invalide';
-    const out = {};
+    const out = Object.assign({}, SETTINGS.cxEfforts || {});
     for (const k of ['astra', 'sol', 'terra', 'luna']) {
       if (b.cxEfforts[k] === undefined) continue;
       const v = String(b.cxEfforts[k] || '').trim().toLowerCase();
       if (v && !CX_EFFORTS.includes(v)) return 'codex ' + k + ' : reflexion invalide';
       if (v && (k !== 'luna' || v !== 'ultra')) out[k] = v;
+      else delete out[k];
     }
     next.cxEfforts = out;
   }
   if (b.ggEfforts !== undefined) {
     if (!b.ggEfforts || typeof b.ggEfforts !== 'object' || Array.isArray(b.ggEfforts)) return 'ggEfforts : objet invalide';
-    const out = {};
+    const out = Object.assign({}, SETTINGS.ggEfforts || {});
     for (const k of ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'claude-opus-5-5', 'claude-sonnet-5-5']) {
       if (b.ggEfforts[k] === undefined) continue;
       const v = String(b.ggEfforts[k] || '').trim().toLowerCase();
       if (v && !GG_EFFORTS_VAL.includes(v)) return 'google ' + k + ' : reflexion invalide';
       if (v) out[k] = (v === 'xhigh' && /carbon|claude/.test(k)) ? 'high' : v;
+      else delete out[k];
     }
     next.ggEfforts = out;
   }

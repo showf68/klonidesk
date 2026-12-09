@@ -448,12 +448,10 @@ function updateTop(info) {
           let w;
           if (isGg) {
             if (!ggBase) return;
-            const ggEfforts = Object.assign({}, st.ggEfforts || {}, { [ggBase]: v });
-            w = await api('/api/settings', { ggEfforts });
+            w = await api('/api/settings', { ggEfforts: { [ggBase]: v } });
           } else if (isCx) {
             if (!cxFam) return;
-            const cxEfforts = Object.assign({}, st.cxEfforts || {}, { [cxFam]: v === 'auto' ? '' : v });
-            w = await api('/api/settings', { cxEfforts });
+            w = await api('/api/settings', { cxEfforts: { [cxFam]: v === 'auto' ? '' : v } });
           } else {
             if (!fam) return;
             const models = (st.models || []).map(m => m.key === fam ? Object.assign({}, m, { effort: v === 'auto' ? '' : v }) : m);
