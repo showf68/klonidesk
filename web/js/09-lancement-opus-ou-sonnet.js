@@ -331,14 +331,43 @@ async function newSessionsGo(presetId, count, prompt, model, account) {
   openSession(r.id);
   if (prompt) { await api('/api/send', { id: r.id, text: prompt }); }
 }
+function welcomeEnginesHtml() {
+  const d = typeof accData !== 'undefined' ? accData : null;
+  const cl = d && d.list && d.list.find(a => a.alias === d.active && !a.pending);
+  const cx = d && d.codex && d.codex.available && d.codex.list && d.codex.list.find(a => a.alias === d.codex.active && !a.pending);
+  const gg = d && d.google && d.google.available && d.google.list && d.google.list.find(a => a.on && !a.pending);
+  const pill = (cls, name, who) => '<button type="button" class="wep ' + cls + (who ? ' on' : '') + '" data-wacc="1">'
+    + '<i></i><b>' + name + '</b><span>' + esc(who || 'connecter') + '</span></button>';
+  const miss = (meta && (!meta.claude || !meta.codex || !meta.google)) ? '<button type="button" class="wep-tools" data-wupd="1">Outils CLI</button>' : '';
+  return pill('pc-c', 'Claude', cl && cl.alias)
+    + pill('pc-x', 'Codex', cx && cx.alias)
+    + pill('pc-g', 'Gemini', gg && gg.alias)
+    + '<button type="button" class="wep-add" data-wadd="1">+ Comptes</button>' + miss;
+}
+function bindWelcomeEngines(root) {
+  if (!root) return;
+  root.querySelectorAll('[data-wacc]').forEach(b => { b.onclick = () => { const ab = $('#accbtn'); if (ab) ab.click(); }; });
+  const add = root.querySelector('[data-wadd]');
+  if (add) add.onclick = e => {
+    e.stopPropagation();
+    if (typeof accPanel !== 'undefined') { accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc(); if (typeof accChooser === 'function') accChooser(); }
+  };
+  const upd = root.querySelector('[data-wupd]');
+  if (upd) upd.onclick = () => { if (typeof openUpdatesPanel === 'function') openUpdatesPanel(); };
+}
 function showWelcome() {
   if (es) es.close(); es = null; saveDraft(); cur = null; liveSid = null; st = newState();
   $('#livebar').style.display = 'none';
   $('#ttl').textContent = 'Nouvelle session'; setStatus('');
   $('#composer').style.display = 'none';
   conv.classList.add('center');
-  conv.innerHTML = '<div id="welcome"><h2>Nouvelle session</h2><p><span>Meme Claude Code que dans le terminal (CLAUDE.md, skills, hooks, mémoire, MCP), dans</span> <button type="button" class="cwdlink" data-noi18n title="Changer le dossier de départ">📁 ' + esc(shortCwd(startCwd())) + ' ▾</button><span>' + (((meta.presets || [])[0] || {}).mode === 'bypassPermissions' ? ', tout autorise' : ', Claude demande avant d’agir') + '</span><span>. Choisissez le modèle :</span></p><div class="launch">' + launchHtml(true) + '</div><div class="actions">' + actionsHtml() + '</div></div>';
+  const permTxt = (((meta.presets || [])[0] || {}).mode === 'bypassPermissions') ? 'tout autorisé' : 'demande avant d’agir';
+  conv.innerHTML = '<div id="welcome">'
+    + '<div class="whd"><h2>Nouvelle session</h2><div id="weng" class="weng">' + welcomeEnginesHtml() + '</div></div>'
+    + '<p><span>Claude, Codex et Gemini dans le même espace —</span> <button type="button" class="cwdlink" data-noi18n title="Changer le dossier de départ">📁 ' + esc(shortCwd(startCwd())) + ' ▾</button><span> · ' + permTxt + '.</span></p>'
+    + '<div class="launch">' + launchHtml(true) + '</div><div class="actions">' + actionsHtml() + '</div></div>';
   bindLaunch($('#welcome'));
+  bindWelcomeEngines($('#welcome'));
   updateTop({ title: 'Nouvelle session' }); refreshStatus();
   renderLive();
 }

@@ -1,18 +1,54 @@
-/* Connexion obligatoire (25/11/2026) : ecran unique tant qu'aucun compte Claude ou Codex n'est connecte */
-#logingate { position: fixed; inset: 0; z-index: 100000; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 24px; overflow: auto; }
-#logingate .lg-card { width: min(460px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 32px 28px 22px; text-align: center; box-shadow: 0 10px 40px rgba(0,0,0,.08); }
-#logingate .lg-logo { width: 72px; height: 72px; border-radius: 16px; margin-bottom: 10px; }
-#logingate h1 { font-size: 22px; margin: 0 0 8px; }
-#logingate p { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
-#logingate .lg-btns { display: flex; gap: 12px; }
-#logingate .lg-btns button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 16px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); cursor: pointer; font: inherit; }
-#logingate .lg-btns button:hover { border-color: var(--accent); background: var(--accent-soft); }
-#logingate .lg-btns .pl { width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; margin-bottom: 4px; }
-#logingate .lg-btns small { color: var(--muted); font-size: 12px; }
-#logingate #accform { text-align: left; margin-top: 14px; }
+/* Assistant de 1er lancement (charge a la demande avec 51-connexion-obligatoire.js) */
+#logingate { position: fixed; inset: 0; z-index: 100000; background: radial-gradient(circle at 20% 0%, color-mix(in srgb, var(--accent) 8%, var(--bg)), var(--bg) 60%); display: flex; align-items: center; justify-content: center; padding: 24px; overflow: auto; }
+#logingate .lg-card { width: min(760px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 28px 28px 22px; box-shadow: 0 18px 60px rgba(0, 0, 0, .12); }
+#logingate .lg-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+#logingate .lg-brand { display: flex; align-items: center; gap: 14px; text-align: start; }
+#logingate .lg-logo { width: 52px; height: 52px; border-radius: 14px; flex: none; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); }
+#logingate h1 { font-size: 21px; font-weight: 750; letter-spacing: -.02em; margin: 0 0 4px; }
+#logingate .lg-brand p { color: var(--muted); margin: 0; font-size: 13.5px; line-height: 1.45; }
+#logingate .lg-langs { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); flex: none; }
+#logingate .lg-langs button { border: 0; background: transparent; color: var(--muted); font: 600 11.5px var(--sans); padding: 4px 8px; border-radius: 7px; cursor: pointer; }
+#logingate .lg-langs button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .1); }
+#logingate .lg-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+#logingate .lg-p { display: flex; flex-direction: column; gap: 12px; padding: 15px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); text-align: start; transition: border-color .15s, box-shadow .15s; }
+#logingate .lg-p:hover { border-color: color-mix(in srgb, var(--pc, var(--accent)) 55%, var(--line)); box-shadow: 0 6px 20px rgba(0, 0, 0, .06); }
+#logingate .lg-p.p-claude { --pc: var(--pc-claude, #c2603f); }
+#logingate .lg-p.p-codex { --pc: var(--pc-codex, #10a37f); }
+#logingate .lg-p.p-google { --pc: var(--pc-google, #3b6fd8); }
+#logingate .lg-ph { display: flex; align-items: flex-start; gap: 10px; }
+#logingate .lg-ph .pl { width: 32px; height: 32px; border-radius: 10px; background: var(--pc); color: #fff; display: grid; place-items: center; font-weight: 750; font-size: 14px; flex: none; }
+#logingate .lg-pt { min-width: 0; flex: 1; }
+#logingate .lg-pt b { display: block; font-size: 14.5px; font-weight: 700; line-height: 1.25; }
+#logingate .lg-pt small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.35; margin-top: 2px; }
+#logingate .lg-st { font-size: 10.5px; font-weight: 650; padding: 2px 7px; border-radius: 999px; white-space: nowrap; flex: none; }
+#logingate .lg-st.ok { background: color-mix(in srgb, var(--ok, #16a34a) 14%, transparent); color: var(--ok, #16a34a); }
+#logingate .lg-st.miss { background: color-mix(in srgb, var(--warn, #d97706) 15%, transparent); color: var(--warn, #d97706); }
+#logingate .lg-cta { margin-top: auto; width: 100%; border: 0; border-radius: 10px; padding: 9px 12px; font: 650 13px var(--sans); background: var(--pc); color: #fff; cursor: pointer; transition: opacity .15s, transform .08s; }
+#logingate .lg-cta:hover:not(:disabled) { opacity: .92; }
+#logingate .lg-cta:active:not(:disabled) { transform: scale(.99); }
+#logingate .lg-cta:disabled { opacity: .6; cursor: default; }
+#logingate .lg-cta.inst { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+#logingate .lg-cta.inst:hover:not(:disabled) { border-color: var(--pc); color: var(--pc); }
+#logingate .lg-disc { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+#logingate .lg-imp { border: 1px dashed var(--line); background: var(--panel); color: var(--text); border-radius: 7px; padding: 2px 7px; font: 600 11px var(--sans); cursor: pointer; }
+#logingate .lg-imp:hover { border-color: var(--pc); color: var(--pc); }
+#logingate .lg-prog { display: none; margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; background: var(--code-bg); color: var(--text); text-align: start; }
+#logingate .lg-prog.on { display: block; }
+#logingate .lg-prog.ok { background: color-mix(in srgb, var(--ok, #16a34a) 13%, var(--bg)); color: var(--ok, #16a34a); }
+#logingate .lg-prog.err { background: color-mix(in srgb, var(--err, #c0392b) 12%, var(--bg)); color: var(--err, #c0392b); }
+#logingate #accform { text-align: start; margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 #logingate #accform:not(.on) { display: none; }
-#logingate #accform input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
-#logingate #accform .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
-#logingate #accform .msg { font-size: 13px; margin-top: 6px; }
+#logingate #accform input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; }
+#logingate #accform .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+#logingate #accform .row button { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 8px; padding: 6px 12px; font: 600 12.5px var(--sans); cursor: pointer; }
+#logingate #accform .msg { font-size: 13px; line-height: 1.45; }
 #logingate #accform .msg.err { color: var(--err, #c0392b); }
-#logingate .lg-link { margin-top: 16px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline; }
+#logingate .lg-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+#logingate .lg-cwd { border: 1px solid var(--line); background: var(--bg); color: var(--muted); border-radius: 8px; padding: 5px 10px; font: 550 12px var(--sans); cursor: pointer; }
+#logingate .lg-cwd:hover { color: var(--text); border-color: var(--accent); }
+#logingate .lg-link { background: none; border: 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline; }
+#logingate .lg-link:hover { color: var(--text); }
+@media (max-width: 720px) {
+  #logingate .lg-cards { grid-template-columns: 1fr; }
+  #logingate .lg-top { flex-direction: column; }
+}

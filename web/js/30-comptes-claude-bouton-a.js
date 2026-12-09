@@ -54,8 +54,9 @@ function renderAcc() {
   if (accPanel.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // ne pas effacer une saisie
   if (accPanel.querySelector('#accform.on')) return; // ajout de compte en cours : ne pas effacer le formulaire (22/11)
   if (accPanel.querySelector('.gconf')) return; // confirmation de reinitialisation ouverte : ne pas l'effacer
-  // Claude puis Codex en dessous, cartes COMPACTES (nom a gauche, petites jauges a droite) : tout tient sans defiler (17/11)
-  let h = alerts.length ? '<div class="accalerts">' + alerts.map(x => '<div class="al-' + x.kind + '">' + esc(x.text) + '</div>').join('') + '</div>' : '';
+  // Claude puis Codex puis Gemini : en-tete rapide (+ Ajouter / Actualiser) + cartes compactes
+  let h = '<div class="acctop"><b>Comptes &amp; quotas</b><span class="acctop-b"><button type="button" id="accref-top" title="Actualiser les quotas">&#8635;</button><button type="button" id="accadd-top" class="prim">+ Ajouter</button></span></div>';
+  if (alerts.length) h += '<div class="accalerts">' + alerts.map(x => '<div class="al-' + x.kind + '">' + esc(x.text) + '</div>').join('') + '</div>';
   h += accFam('Claude', 'claude'); // 05/12 : les comptes d'une famille COTE A COTE (grille)
   for (const a of d.list) {
     const on = a.alias === d.active && !(typeof ggViaActive === 'function' && ggViaActive(d.google));
@@ -87,6 +88,7 @@ async function loadAcc() {
     const nowGgOn = !!(accData && accData.google && accData.google.available && (accData.google.list || []).some(a => !a.pending));
     if (typeof meta !== 'undefined' && meta && nowGgOn !== wasGgOn) meta.google = nowGgOn;
     renderAcc();
+    const we = document.getElementById('weng'); if (we && typeof welcomeEnginesHtml === 'function') { we.innerHTML = welcomeEnginesHtml(); bindWelcomeEngines(we); }
     if ((codexPaid() !== was || rlActive() !== wasRl || nowGgOn !== wasGgOn || JSON.stringify((accData.google && accData.google.models) || null) !== wasGg) && $('#launch')) { $('#launch').innerHTML = launchHtml(false); bindLaunch($('#launch')); } // ligne Codex payant / Google
   } catch (e) { /* hors ligne */ }
 }
@@ -99,27 +101,36 @@ setInterval(() => { if (!document.hidden) loadAcc(); }, 60000); setTimeout(loadA
 function accChooser() {
   const f = $('#accform'); f.classList.add('on'); const d0 = accData || { list: [] };
   const hasRl = d0.list.some(a => a.kind === 'routerlab'), hasG = d0.google && d0.google.available, hasCx = !d0.codex || d0.codex.available !== false;
-  // 05/12 : un bloc par FOURNISSEUR (couleur, ce qu'il apporte, geste de connexion), les options avancees rangees dans SON bloc
+  const hasCl = !(typeof meta !== 'undefined' && meta && meta.claude === false);
+  const gDisc = (hasG && d0.google.discover && d0.google.discover.length)
+    ? d0.google.discover.map(n => '<button class="gimp" data-a="' + esc(n) + '" title="Importer ce compte Google déjà présent sur la machine">+ ' + esc(n) + '</button>').join('')
+    : '';
+  // 05/12 + 09/12 : un bloc symetrique par FOURNISSEUR (Claude, Codex, Gemini) avec install CLI 1 clic si absent
   const prov = (cls, logo, name, what, main, alts) => '<section class="prov ' + cls + '"><header><i class="pv">' + logo + '</i><div><b>' + name + '</b><small>' + what + '</small></div></header>'
     + '<div class="po">' + main + (alts ? '<span class="pa">' + alts + '</span>' : '') + '</div></section>';
   f.innerHTML = '<div class="provs">'
-    + prov('p-claude', 'A', 'Anthropic \u00b7 Claude', 'Fable, Opus, Sonnet \u2014 abonnement claude.ai', '<button id="acc-c" class="main">Se connecter avec claude.ai</button>',
-      '<button id="acc-t" title="Avance : jeton claude setup-token">Coller un jeton</button>' + (hasRl ? '' : '<button id="acc-r" title="Claude Code par RouterLab, payé à l’usage, Haiku seulement">Secours RouterLab</button>'))
+    + (hasCl
+      ? prov('p-claude', 'A', 'Anthropic \u00b7 Claude', 'Fable, Opus, Sonnet \u2014 abonnement claude.ai', '<button id="acc-c" class="main">Se connecter avec claude.ai</button>',
+        '<button id="acc-t" title="Avance : jeton claude setup-token">Coller un jeton</button>' + (hasRl ? '' : '<button id="acc-r" title="Claude Code par RouterLab, payé à l’usage, Haiku seulement">Secours RouterLab</button>'))
+      : prov('p-claude', 'A', 'Anthropic \u00b7 Claude', 'Claude Code CLI manquant sur cette machine', '<button id="acc-c-inst" class="main">Installer Claude Code</button>',
+        '<button id="acc-t" title="Avance : jeton claude setup-token">Coller un jeton</button>'))
     + (hasCx
       ? prov('p-codex', 'O', 'OpenAI \u00b7 Codex', 'Astra, Sol, Terra \u2014 compte ChatGPT', '<button id="acc-x" class="main">Se connecter avec ChatGPT</button>', '')
       : prov('p-codex', 'O', 'OpenAI \u00b7 Codex', 'Codex CLI manquant sur cette machine', '<button id="acc-x-inst" class="main">Installer Codex</button>', ''))
     + (hasG
-      ? prov('p-google', 'G', 'Google \u00b7 Gemini', 'Neon, Hydrogen, et Claude Opus / Sonnet 5.5 \u2014 AI Pro ou Ultra', '<button id="acc-g" class="main">Se connecter avec Google</button>', '')
+      ? prov('p-google', 'G', 'Google \u00b7 Gemini', 'Neon, Hydrogen, et Claude Opus / Sonnet 5.5 \u2014 AI Pro ou Ultra', '<button id="acc-g" class="main">Se connecter avec Google</button>', gDisc)
       : prov('p-google', 'G', 'Google \u00b7 Gemini', 'Antigravity (agy) manquant sur cette machine', '<button id="acc-g-inst" class="main">Installer Antigravity</button>', ''))
     + '</div><div class="row"><button id="acccancel">Annuler</button></div>';
   $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
-  $('#acc-c').onclick = () => accForm('login');
+  { const cb = $('#acc-c'); if (cb) cb.onclick = () => accForm('login'); }
+  { const ci = $('#acc-c-inst'); if (ci) ci.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('claude'); }; }
   { const xb = $('#acc-x'); if (xb) xb.onclick = () => cxForm(); }
   { const xi = $('#acc-x-inst'); if (xi) xi.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('codex'); }; }
   { const gb = $('#acc-g'); if (gb) gb.onclick = () => ggForm(); }
   { const gi = $('#acc-g-inst'); if (gi) gi.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('agy'); }; }
-  $('#acc-t').onclick = () => accForm('token');
+  { const tb = $('#acc-t'); if (tb) tb.onclick = () => accForm('token'); }
   const rb = $('#acc-r'); if (rb) rb.onclick = async () => { const r = await api('/api/account', { op: 'add-routerlab' }); if (r.error) return toast(r.error); toast('Secours RouterLab ajouté (Haiku, payé à l’usage) : « Utiliser ce compte » quand tous les quotas sont pleins'); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); };
+  f.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 // ouvre l'onglet tout de suite (pendant le clic : sinon le navigateur bloque la fenetre), l'adresse arrive apres
 function preOpen() { try { const w = window.open('about:blank', '_blank'); if (w) { w.document.title = 'Connexion…'; } return w; } catch (e) { return null; } }
@@ -210,7 +221,8 @@ accPanel.addEventListener('click', async e => {
   // plus rien. Un clic sur une carte le referme d'abord.
   if (card) { const fo = $('#accform.on'); if (fo) { fo.classList.remove('on'); fo.innerHTML = ''; } }
   if (card && !accPanel.classList.contains('detail')) { accOpen = (card.classList.contains('cx') ? 'x:' : card.classList.contains('gxc') ? 'gc:' : card.classList.contains('gx') ? 'g:' : 'c:') + alias; return renderAcc(); }
-  if (t.closest('#accadd')) return accChooser();
+  if (t.closest('#accadd') || t.closest('#accadd-top')) return accChooser();
+  if (t.closest('#accref-top')) { toast('Actualisation des quotas…'); return loadAcc(); }
   { const gi = t.closest('.gimp'); if (gi) { gi.disabled = true; const r = await api('/api/account', { op: 'gg-import', alias: gi.dataset.a }); if (r.error) toast(r.error); else toast('Compte Google ajouté : ' + gi.dataset.a + ' (mesure du quota en cours)'); await loadAcc(); setTimeout(loadAcc, 2500); return; } }
   { const gr = t.closest('.grefresh'); if (gr) return ggRefresh(gr); }
   if (t.closest('#accform')) return; // les boutons du formulaire d'ajout ont leurs propres gestes

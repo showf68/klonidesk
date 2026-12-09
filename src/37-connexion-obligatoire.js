@@ -16,12 +16,27 @@ function codexLogged(a) {
   const au = a && cxAuth(a);
   return !!(au && ((au.tokens && au.tokens.access_token) || au.OPENAI_API_KEY));
 }
+function googleLogged() {
+  return typeof AGY !== 'undefined' && !!AGY && typeof GG !== 'undefined' && Array.isArray(GG.list)
+    && GG.list.some(a => !a.pending && typeof ggConnected === 'function' && ggConnected(a));
+}
 function loginState() {
   const gate = String(process.env.KLONIDESK_LOGIN_GATE || '').toLowerCase();
   const forced = gate === 'on';
   const claude = !forced && (ACC.list.some(claudeLogged) || !!process.env.CLAUDE_CODE_OAUTH_TOKEN || !!process.env.ANTHROPIC_API_KEY);
   const codex = !forced && !!CODEX && CX.list.some(codexLogged);
-  return { claude, codex, need: gate !== 'off' && !claude && !codex, codexInstalled: !!CODEX };
+  const google = !forced && googleLogged();
+  const googleDiscover = !forced && typeof ggDiscover === 'function' ? ggDiscover() : [];
+  return {
+    claude, codex, google,
+    need: gate !== 'off' && !claude && !codex && !google,
+    claudeInstalled: !!CLAUDE,
+    codexInstalled: !!CODEX,
+    googleInstalled: typeof AGY !== 'undefined' && !!AGY,
+    googleDiscover,
+    defaultCwd: DEFAULT_CWD,
+    claudeToken: CONFIG.claudeToken === true,
+  };
 }
 // Un compte vient de se connecter alors que le compte ACTIF ne l'est pas (1er lancement) : il devient le compte actif,
 // sinon la 1re session partirait encore sur le compte vide.
@@ -30,4 +45,7 @@ function loginAdopt(a) {
 }
 function cxLoginAdopt(a) {
   if (codexLogged(a) && !codexLogged(cxActive())) { CX.active = a.alias; cxSave(); log('compte codex actif', a.alias, '(le precedent n’etait pas connecte)'); }
+}
+function ggLoginAdopt(a) {
+  if (a && typeof GG !== 'undefined' && typeof ggConnected === 'function' && ggConnected(a) && !GG.active) { GG.active = a.alias; if (typeof ggSave === 'function') ggSave(); log('compte google actif', a.alias); }
 }
