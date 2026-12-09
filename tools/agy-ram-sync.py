@@ -492,12 +492,37 @@ def cmd_status(homes_dir, ram_dir):
     return {"ok": True, "ramDir": ram_dir, "totalRamMB": dir_mb(ram_dir), "homes": rows}
 
 
+def all_init_ready(homes_dir, ram_dir, only_name=None):
+    for name in list_homes(homes_dir, only_name):
+        cdir = cli_dir(homes_dir, name)
+        sd_root = sd_backup_dir(homes_dir, name)
+        ram_root = os.path.join(ram_dir, name)
+        is_migrated = os.path.isdir(sd_root) or any(
+            os.path.islink(os.path.join(cdir, s)) for s in SYNC_SUBS
+        )
+        if not is_migrated:
+            continue
+        if not (
+            os.path.exists(os.path.join(ram_root, ".ready"))
+            and all(
+                os.path.isdir(os.path.join(ram_root, s)) and os.path.islink(os.path.join(cdir, s))
+                for s in SYNC_SUBS
+            )
+            and os.path.islink(os.path.join(cdir, "log"))
+        ):
+            return False
+    return True
+
+
 def main():
     if len(sys.argv) < 4:
         sys.stderr.write("Usage: agy-ram-sync.py <init|sync|migrate|status> <googleHomesDir> <ramDir> [homeName]\n")
         sys.exit(2)
     cmd, homes_dir, ram_dir = sys.argv[1], sys.argv[2], sys.argv[3]
     only_name = sys.argv[4] if len(sys.argv) > 4 else None
+    if cmd == "init" and all_init_ready(homes_dir, ram_dir, only_name):
+        print(json.dumps({"ok": True, "restored": 0}))
+        sys.exit(0)
     os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
     with open(LOCK_FILE, "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)

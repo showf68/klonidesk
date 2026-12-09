@@ -13,7 +13,8 @@ function shutdown(keep) {
       if (s.proc && s.proc.sock && s.proc.c && !s.proc.c.destroyed) { try { s.proc.c.destroy(); } catch (e) { /* ferme */ } }
       else if (s.proc && !s.proc.sock) { try { s.proc.stdin.end(); } catch (e) { /* ferme */ } } // Codex : processus direct
     }
-    if (typeof agyRamSyncNow === 'function') agyRamSyncNow(false);
+    // 09/12 : relance a chaud = /dev/shm reste intact et le cron */5 synchronise deja ; ne PAS lancer agy-ram-sync ici
+    // (il bloquait la SD et tenait /tmp/agy-ram-sync.lock pendant le redemarrage du nouveau kloni.js).
     setTimeout(() => process.exit(0), 300);
     return;
   }

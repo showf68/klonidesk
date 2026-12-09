@@ -85,8 +85,34 @@ function clokRefresh() {
 }
 if (!IS_WIN && fs.existsSync(appTool('clok-usage.php'))) { setTimeout(clokRefresh, 15000).unref(); setInterval(clokRefresh, 10 * 60000).unref(); }
 let qsCache = { at: 0, v: null }, cdCache = { at: 0, n: 0, v: null }, clokDirty = true;
-const consoMem = { ulOff: 0, qhOff: 0, led: [], clokLed: [], qh: [], lastPrune: 0 };
+const CONSO_SNAP = path.join(DATA_DIR, 'conso-snap.json');
+const consoMem = { ulOff: 0, qhOff: 0, led: [], clokLed: [], qh: [], lastPrune: 0, snapTried: false, snapAt: 0, snapSaving: false };
 const poolKey = (p, acc, fam) => p + '|' + acc + '|' + (fam || '');
+function consoSnapLoad(cutoff) {
+  if (consoMem.snapTried) return;
+  consoMem.snapTried = true;
+  try {
+    const s = JSON.parse(fs.readFileSync(CONSO_SNAP, 'utf8'));
+    if (!s || s.v !== 1 || !Array.isArray(s.led) || !Array.isArray(s.qh)) return;
+    const ulSize = (() => { try { return fs.statSync(UL_FILE).size; } catch (e) { return 0; } })();
+    const qhSize = (() => { try { return fs.statSync(QH_FILE).size; } catch (e) { return 0; } })();
+    if (s.ulOff > 0 && s.ulOff <= ulSize) { consoMem.ulOff = s.ulOff; consoMem.led = s.led.filter(x => x && x.at >= cutoff); }
+    if (s.qhOff > 0 && s.qhOff <= qhSize) { consoMem.qhOff = s.qhOff; consoMem.qh = s.qh.filter(x => x && x.at >= cutoff); }
+    consoMem.snapAt = Date.now();
+  } catch (e) { /* pas de snapshot valide : lecture complete une fois */ }
+}
+function consoSnapSave(force) {
+  if (consoMem.snapSaving || (!force && Date.now() - consoMem.snapAt < 5 * 60000)) return;
+  if (!consoMem.ulOff && !consoMem.qhOff) return;
+  consoMem.snapSaving = true;
+  consoMem.snapAt = Date.now();
+  const payload = JSON.stringify({ v: 1, ulOff: consoMem.ulOff, qhOff: consoMem.qhOff, led: consoMem.led, qh: consoMem.qh });
+  const tmp = CONSO_SNAP + '.tmp';
+  fs.writeFile(tmp, payload, err => {
+    if (!err) fs.rename(tmp, CONSO_SNAP, () => { consoMem.snapSaving = false; });
+    else consoMem.snapSaving = false;
+  });
+}
 function readDeltaLines(f, prevOff, maxInit) {
   try {
     const st = fs.statSync(f);
@@ -113,6 +139,8 @@ function readDeltaLines(f, prevOff, maxInit) {
 }
 function consoLoad() {
   const cutoff = Date.now() - 21 * 86400000; // 21 jours suffisent pour quotaShare (7 j) + consoDays (14 j)
+  consoSnapLoad(cutoff);
+  const prevUl = consoMem.ulOff, prevQh = consoMem.qhOff;
   const ul = readDeltaLines(UL_FILE, consoMem.ulOff, 16 * 1048576);
   if (ul.reset) consoMem.led = [];
   consoMem.ulOff = ul.off;
@@ -153,6 +181,8 @@ function consoLoad() {
     consoMem.led = consoMem.led.filter(x => x.at >= cutoff);
     consoMem.qh = consoMem.qh.filter(x => x.at >= cutoff);
   }
+  const bigRead = (consoMem.ulOff - prevUl > 100000) || (consoMem.qhOff - prevQh > 50000);
+  if (bigRead || consoMem.ulOff !== prevUl || consoMem.qhOff !== prevQh) consoSnapSave(bigRead);
   return { led: consoMem.clokLed.length ? consoMem.led.concat(consoMem.clokLed) : consoMem.led, qh: consoMem.qh };
 }
 function quotaShare() {

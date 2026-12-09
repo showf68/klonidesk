@@ -11,10 +11,36 @@ const GG_FILE = path.join(DATA_DIR, 'google-accounts.json');
 const GG_DIR = path.join(DATA_DIR, 'google-homes');
 const GG_RAM_DIR = (!IS_WIN && CONFIG.googleRamDir) ? String(CONFIG.googleRamDir) : '';
 const GG_RAM_SYNC = typeof __dirname !== 'undefined' ? path.join(__dirname, 'tools', 'agy-ram-sync.py') : '';
+function agyRamReady(accId) {
+  if (!GG_RAM_DIR) return true;
+  const checkOne = name => {
+    const cdir = path.join(GG_DIR, name, '.gemini', 'antigravity-cli');
+    if (!fs.existsSync(cdir)) return true;
+    const sdRoot = path.join(GG_DIR.replace(/[\\/]+$/, '') + '-sd', name);
+    const migrated = fs.existsSync(sdRoot) || ['conversations', 'brain'].some(sub => {
+      try { return fs.lstatSync(path.join(cdir, sub)).isSymbolicLink(); } catch (e) { return false; }
+    });
+    if (!migrated) return true;
+    const ramRoot = path.join(GG_RAM_DIR, name);
+    if (!fs.existsSync(path.join(ramRoot, '.ready'))) return false;
+    return ['conversations', 'brain'].every(sub => {
+      try { return fs.existsSync(path.join(ramRoot, sub)) && fs.lstatSync(path.join(cdir, sub)).isSymbolicLink(); } catch (e) { return false; }
+    });
+  };
+  if (accId) return checkOne(accId);
+  try {
+    for (const name of fs.readdirSync(GG_DIR)) {
+      if (!name || name[0] === '.') continue;
+      if (!checkOne(name)) return false;
+    }
+    return true;
+  } catch (e) { return true; }
+}
 function agyRamInit(accId) {
   if (!GG_RAM_DIR || !fs.existsSync(GG_RAM_SYNC)) return;
   try { fs.mkdirSync(path.join(path.dirname(GG_RAM_DIR), 'chromium-cache-kdr'), { recursive: true }); } catch (e) { /* best effort */ }
-  if (accId && fs.existsSync(path.join(GG_RAM_DIR, accId, '.ready'))) return;
+  // 09/12 : en relance a chaud, /dev/shm/.ready est deja la -> ne PAS lancer python3 (evite le deadlock 120 s sur le lock d'un sync en cours)
+  if (agyRamReady(accId)) return;
   try { execFileSync('python3', [GG_RAM_SYNC, 'init', GG_DIR, GG_RAM_DIR].concat(accId ? [accId] : []), { stdio: 'ignore', timeout: 120000 }); } catch (e) { log('google ram init', e.message); }
 }
 function agyRamSyncNow(blocking) {
