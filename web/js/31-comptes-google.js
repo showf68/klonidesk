@@ -85,29 +85,40 @@ function ggForm() {
   const alive = () => typeof accFormSeq === 'undefined' || seq === accFormSeq;
   f.dataset.prov = 'google';
   f.classList.add('on');
-  const w = preOpen();
   const spin = typeof ACC_SPIN !== 'undefined' ? ACC_SPIN : '<span class="acc-spin" aria-hidden="true"></span>';
   const gLogo = typeof PROVIDER_LOGOS !== 'undefined' && PROVIDER_LOGOS.google ? PROVIDER_LOGOS.google : 'G';
   f.innerHTML = '<div class="msg acc-wait">' + spin + '<span>Préparation de la connexion Google…</span></div>';
   const msg = (h, err) => { if (!alive()) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
   const close = () => { if (typeof accFormSeq !== 'undefined' && seq === accFormSeq) accFormSeq++; f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = ''; };
+  // Capturer l'etat du presse-papiers AVANT d'ouvrir l'onglet Google (pendant que KloniDesk a le focus)
+  const clipInitP = (async () => {
+    let perm = 'unknown', before = '';
+    try {
+      if (navigator.permissions && navigator.permissions.query) {
+        perm = (await navigator.permissions.query({ name: 'clipboard-read' })).state;
+      }
+    } catch (e) { /* sans permissions API */ }
+    if (perm === 'granted') {
+      try { before = String(await navigator.clipboard.readText() || '').trim(); } catch (e) { /* ok */ }
+    }
+    return { perm, before };
+  })();
+  const w = preOpen();
   (async () => {
-    const r = await api('/api/account', { op: 'gg-add' }).catch(e => ({ error: e.message || 'erreur réseau' }));
+    const [clipInit, r] = await Promise.all([
+      clipInitP,
+      api('/api/account', { op: 'gg-add' }).catch(e => ({ error: e.message || 'erreur réseau' })),
+    ]);
     if (!alive()) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'gg-remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
-    let clipPerm = 'unknown', clipBefore = '';
-    try {
-      if (navigator.permissions && navigator.permissions.query) {
-        const ps = await navigator.permissions.query({ name: 'clipboard-read' });
-        clipPerm = ps.state; // 'granted' | 'prompt' | 'denied'
-      }
-    } catch (e) { /* navigateur sans permissions API */ }
-    if (!alive()) return;
-    if (clipPerm === 'granted') {
-      try { clipBefore = String(await navigator.clipboard.readText() || '').trim(); } catch (e) { /* sans focus */ }
-    }
-    const isGoogleCode = s => !!(s && s !== clipBefore && !/\s/.test(s) && (/^4\/[0-9A-Za-z._-]{15,}$/.test(s) || /[?&]code=[0-9A-Za-z%._/-]{12,}/.test(s)));
+    let clipPerm = clipInit.perm, clipBefore = clipInit.before;
+    // Detecte tout vrai code Google OAuth (token >= 16 car. sans espaces, ou URL contenant ?code= / &code=), different de clipBefore
+    const isGoogleCode = s => {
+      if (!s || s === clipBefore || /\s/.test(s)) return false;
+      if (/^https?:\/\//i.test(s)) return /[?&]code=[\w\-./~%+=:@]{8,}/.test(s);
+      return /^[\w\-./~%+=:@]{16,1200}$/.test(s);
+    };
     f.innerHTML = '<div class="acc-box">'
       + '<div class="acc-head"><span class="acc-head-ico">' + gLogo + '</span><div class="acc-head-txt"><b class="acc-title">Connexion à Google (Gemini)</b><small id="ggleft">Valable 60 s</small></div></div>'
       + '<div class="acc-steps">'
@@ -139,27 +150,28 @@ function ggForm() {
     };
     const clipZone = f.querySelector('#ggclipzone'), inp = f.querySelector('#ggcode'), step2 = f.querySelector('#ggstep2');
     let sent = false;
-    const sendCode = async raw => {
+    const sendCode = async (raw, auto) => {
       const code = String(raw || '').trim();
       if (sent || !alive()) return;
       if (code.length < 8) return msg('Code trop court : copiez d’abord le code Google puis collez-le ici.', true);
       sent = true; cleanupClip();
-      if (inp) inp.disabled = true;
+      if (inp) { inp.value = code; inp.disabled = true; }
       const pbtn = f.querySelector('#ggpaste'); if (pbtn) { pbtn.disabled = true; pbtn.textContent = 'Connexion…'; }
+      if (auto) toast('Code Google détecté automatiquement !');
       const x = await api('/api/account', { op: 'gg-code', alias, code }).catch(e => ({ error: e.message || 'erreur réseau' }));
       if (!alive()) return;
       if (x.error) {
         if (/expir/i.test(x.error)) return showRetry('Le lien Google a expiré (60 s). Cliquez ci-dessous pour en ouvrir un nouveau.');
-        sent = false; if (inp) inp.disabled = false; if (pbtn) { pbtn.disabled = false; pbtn.textContent = 'Coller'; } return msg(esc(x.error), true);
+        sent = false; if (inp) inp.disabled = false; if (pbtn) { pbtn.disabled = false; pbtn.textContent = 'Coller maintenant'; } return msg(esc(x.error), true);
       }
       msg('<span class="acc-wait">' + spin + '<span>Code reçu : finalisation de la connexion…</span></span>');
     };
     const checkClipAuto = async () => {
-      if (sent || !alive() || clipPerm !== 'granted' || !document.hasFocus()) return;
+      if (sent || !alive() || clipPerm !== 'granted') return;
       try {
         const txt = String(await navigator.clipboard.readText() || '').trim();
-        if (isGoogleCode(txt)) await sendCode(txt);
-      } catch (e) { /* lecture refusee */ }
+        if (isGoogleCode(txt)) await sendCode(txt, true);
+      } catch (e) { /* fenetre sans focus ou refuse */ }
     };
     const renderClipControls = () => {
       if (!clipZone || !alive()) return;
@@ -170,10 +182,10 @@ function ggForm() {
         const pbtn = f.querySelector('#ggpaste');
         if (pbtn) pbtn.onclick = async () => {
           if (sent || !alive()) return;
-          try { await sendCode(await navigator.clipboard.readText()); } catch (e) { if (inp) inp.focus(); msg('Lecture presse-papiers refusée : faites Ctrl+V dans le champ ci-dessous.', true); }
+          try { await sendCode(await navigator.clipboard.readText(), false); } catch (e) { if (inp) inp.focus(); msg('Lecture presse-papiers refusée : faites Ctrl+V dans le champ ci-dessous.', true); }
         };
         if (!onFocusClip) {
-          onFocusClip = () => { if (!document.hidden) checkClipAuto(); };
+          onFocusClip = () => { if (!document.hidden) { checkClipAuto(); setTimeout(checkClipAuto, 180); } };
           window.addEventListener('focus', onFocusClip);
           document.addEventListener('visibilitychange', onFocusClip);
         }
@@ -185,7 +197,7 @@ function ggForm() {
           try {
             const curTxt = String(await navigator.clipboard.readText() || '').trim();
             clipPerm = 'granted';
-            if (isGoogleCode(curTxt)) { renderClipControls(); return sendCode(curTxt); }
+            if (isGoogleCode(curTxt)) { renderClipControls(); return sendCode(curTxt, true); }
             clipBefore = curTxt;
             renderClipControls();
             toast('Détection auto activée : copiez le code Google puis revenez ici');
@@ -202,29 +214,31 @@ function ggForm() {
     };
     renderClipControls();
     if (inp) {
-      inp.onpaste = () => setTimeout(() => sendCode(inp.value), 40);
-      inp.oninput = () => { const v = inp.value.trim(); if (v.length >= 24 && !/\s/.test(v)) sendCode(v); };
-      inp.onkeydown = ev => { if (ev.key === 'Enter') sendCode(inp.value); ev.stopPropagation(); };
+      inp.onpaste = () => setTimeout(() => sendCode(inp.value, false), 40);
+      inp.oninput = () => { const v = inp.value.trim(); if (v.length >= 16 && !/\s/.test(v)) sendCode(v, false); };
+      inp.onkeydown = ev => { if (ev.key === 'Enter') sendCode(inp.value, false); ev.stopPropagation(); };
       if (clipPerm !== 'granted') setTimeout(() => { if (alive() && inp.isConnected) inp.focus(); }, 100);
     }
-    for (let i = 0; i < 100 && alive() && f.classList.contains('on'); i++) {
-      await new Promise(res => setTimeout(res, 1500));
+    for (let i = 0; i < 160 && alive() && f.classList.contains('on'); i++) {
+      await new Promise(res => setTimeout(res, 850));
       if (!alive()) { cleanupClip(); return; }
       if (!sent && clipPerm === 'granted') await checkClipAuto();
       if (!alive()) { cleanupClip(); return; }
       const left = Math.round((r.expires - Date.now()) / 1000), lf = f.querySelector('#ggleft');
       if (!sent && left <= 0) return showRetry('Le lien Google a expiré (60 s). Cliquez ci-dessous pour en ouvrir un nouveau.');
       if (lf && !sent) lf.textContent = 'Temps restant : ' + left + ' s';
-      const st = await api('/api/account/gg-login?alias=' + encodeURIComponent(alias)).catch(() => ({}));
-      if (!alive()) { cleanupClip(); return; }
-      if (st.done) {
-        if (st.ok) {
-          try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ }
-          toast('Compte Google connecté'); closeAll();
-          try { meta = await api('/api/meta'); } catch (e) { /* loadAcc met a jour */ }
-          loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return;
+      if (i % 2 === 1 || sent) {
+        const st = await api('/api/account/gg-login?alias=' + encodeURIComponent(alias)).catch(() => ({}));
+        if (!alive()) { cleanupClip(); return; }
+        if (st.done) {
+          if (st.ok) {
+            try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ }
+            toast('Compte Google connecté'); closeAll();
+            try { meta = await api('/api/meta'); } catch (e) { /* loadAcc met a jour */ }
+            loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return;
+          }
+          return showRetry('Échec de la connexion (lien expiré ou code refusé).', st.tail ? st.tail.trim().slice(-180) : '');
         }
-        return showRetry('Échec de la connexion (lien expiré ou code refusé).', st.tail ? st.tail.trim().slice(-180) : '');
       }
     }
     if (alive() && f.classList.contains('on')) showRetry('Le lien Google a expiré. Cliquez ci-dessous pour en ouvrir un nouveau.');
