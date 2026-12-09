@@ -188,7 +188,8 @@ function openLaunchPanel(anchor) {
         acct = '<small class="lpv">via Google' + (gAcc ? ' \u00b7 ' + esc(gAcc.alias) : '') + '</small>';
       }
       if (!its.length) continue;
-      h += '<div class="lpg"><b>' + esc(name) + '</b>' + acct + '</div><div class="lpl" style="grid-template-columns:repeat(' + its.length + ',1fr)">' + its.map(i => {
+      const cols = its.length === 4 ? 2 : Math.min(its.length, 3);
+      h += '<div class="lpg"><b>' + esc(name) + '</b>' + acct + '</div><div class="lpl" style="grid-template-columns:repeat(' + cols + ',minmax(0,1fr))">' + its.map(i => {
         const t = tierOf(i), isPin = pins.includes(i.key);
         const badge = launchEdit ? '<span class="lppin">' + (isPin ? '\u2713' : '+') + '</span>' : (isPin ? '<span class="lppin on" title="Épinglé en accès rapide">\u2605</span>' : '');
         return '<button type="button" class="lpr t' + t + (isPin ? ' pinned' : '') + '" draggable="true" role="menuitem" data-key="' + esc(i.key) + '" title="' + esc(launchEdit ? 'Glisser vers la barre du haut ou cliquer pour ' + (isPin ? 'retirer' : 'ajouter') : i.title + ' (' + TIER_TXT[t] + ')') + '">' + badge + '<span class="lpn">' + esc(i.label) + '</span><span class="lpm"><span class="lpver">' + esc(lpVer(i)) + '</span><span class="lpp" aria-hidden="true">' + [3, 2, 1].map(n => '<i' + (n >= t ? ' class="on"' : '') + '></i>').join('') + '</span></span>' + '</button>';

@@ -194,18 +194,32 @@ function ggForm() {
         clipZone.innerHTML = '<button type="button" id="ggallowclip" class="acc-clip-btn">⚡ Autoriser la détection auto du presse-papiers</button>';
         const ab = f.querySelector('#ggallowclip');
         if (ab) ab.onclick = async () => {
-          try {
-            const curTxt = String(await navigator.clipboard.readText() || '').trim();
+          const onGranted = curTxt => {
             clipPerm = 'granted';
             if (isGoogleCode(curTxt)) { renderClipControls(); return sendCode(curTxt, true); }
-            clipBefore = curTxt;
+            if (curTxt) clipBefore = curTxt;
             renderClipControls();
             toast('Détection auto activée : copiez le code Google puis revenez ici');
+          };
+          try {
+            const curTxt = String(await navigator.clipboard.readText() || '').trim();
+            onGranted(curTxt);
           } catch (e) {
-            clipPerm = 'denied';
-            renderClipControls();
-            if (inp) inp.focus();
-            msg('Accès au presse-papiers refusé : utilisez simplement Ctrl+V dans le champ ci-dessous.', true);
+            // Dans Chrome --app, la bulle « Autoriser » vole le focus pendant le 1er readText() alors que la permission EST accordee !
+            await new Promise(res => setTimeout(res, 120));
+            if (!alive()) return;
+            let st2 = 'denied';
+            try { if (navigator.permissions && navigator.permissions.query) st2 = (await navigator.permissions.query({ name: 'clipboard-read' })).state; } catch (err) { /* ok */ }
+            if (st2 === 'granted') {
+              let curTxt = '';
+              try { window.focus(); curTxt = String(await navigator.clipboard.readText() || '').trim(); } catch (err) { /* sera lu au retour focus */ }
+              onGranted(curTxt);
+            } else {
+              clipPerm = st2 === 'prompt' ? 'prompt' : 'denied';
+              renderClipControls();
+              if (inp) inp.focus();
+              if (clipPerm === 'denied') msg('Accès au presse-papiers refusé : utilisez simplement Ctrl+V dans le champ ci-dessous.', true);
+            }
           }
         };
       } else {

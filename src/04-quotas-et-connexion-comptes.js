@@ -126,8 +126,12 @@ async function usageTick() {
   usageTickBusy = false;
 }
 if (!process.env.KLONIDESK_NO_ALERTS) { setTimeout(usageTick, 20 * 1000); setInterval(usageTick, 3 * 60 * 1000); }
-// Nom automatique d'un compte ajoute sans nom : « claude 2 », « codex 2 »... puis renomme d'apres l'e-mail une fois connecte
-function freeAlias(base, taken) { for (let i = 2; i < 100; i++) { const n = base + ' ' + i; if (!taken(n)) return n; } return base + ' ' + Date.now() % 1000; }
+// Nom automatique d'un compte ajoute sans nom : « claude » / « google » / « codex 1 »... puis renomme d'apres l'e-mail une fois connecte
+function freeAlias(base, taken) {
+  if (!taken(base)) return base;
+  for (let i = 1; i < 100; i++) { const n = base + ' ' + i; if (!taken(n)) return n; }
+  return base + ' ' + Date.now() % 1000;
+}
 function autoRename(a) {
   try {
     if (!a || !a.auto || a.pending) return;

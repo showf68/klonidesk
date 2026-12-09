@@ -543,7 +543,15 @@ const server = http.createServer(async (req, res) => {
           if (!acc) { acc = { alias, id: crypto.randomBytes(6).toString('hex'), pending: true, auto }; CX.list.push(acc); cxSave(); }
           const L = cxLogin(acc);
           for (let i = 0; i < 60 && !(L.url && L.code) && !L.done; i++) await new Promise(r => setTimeout(r, 250));
-          return L.url ? json(res, 200, { url: L.url, code: L.code, alias: acc.alias }) : json(res, 500, { error: 'pas de lien de connexion : ' + L.out.slice(-200) });
+          const here = !req.appService && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(String(req.headers.host || ''));
+          let copied = false;
+          if (here && L.code) {
+            try {
+              if (IS_WIN) { execFileSync('clip.exe', [], { input: String(L.code), windowsHide: true, timeout: 2000 }); copied = true; }
+              else if (process.platform === 'darwin') { execFileSync('pbcopy', [], { input: String(L.code), timeout: 2000 }); copied = true; }
+            } catch (e) { /* repli navigateur */ }
+          }
+          return L.url ? json(res, 200, { url: L.url, code: L.code, alias: acc.alias, copied }) : json(res, 500, { error: 'pas de lien de connexion : ' + L.out.slice(-200) });
         }
         return json(res, 400, { error: 'operation inconnue' });
       }

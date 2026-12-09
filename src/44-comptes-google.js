@@ -159,6 +159,15 @@ async function ggUsage(a, force) {
   const out = r.error ? Object.assign({}, old || {}, { at: Date.now(), error: r.error }) : Object.assign({ at: Date.now(), error: '' }, r);
   if (!r.error) { const keep = old && old.models && Date.now() - (old.modelsAt || 0) < 6 * 3600e3; if (keep) { out.models = old.models; out.modelsAt = old.modelsAt; } else { const m = await ggModelsOf(a); if (m) { out.models = m; out.modelsAt = Date.now(); } else if (old && old.models) { out.models = old.models; out.modelsAt = old.modelsAt; } } }
   ggRates.set(a.alias, out); ggRatesSave();
+  if (a.auto && !a.pending && out.email) {
+    const nv = String(out.email).split('@')[0].replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 24);
+    if (nv && ALIAS_RE.test(nv) && !ggGet(nv)) {
+      const r0 = ggRates.get(a.alias); ggRates.delete(a.alias); if (r0) ggRates.set(nv, r0);
+      if (GG.active === a.alias) GG.active = nv;
+      a.alias = nv; delete a.auto; ggSave(); ggRatesSave();
+      log('compte google renomme d apres l e-mail', nv);
+    }
+  }
   if (!out.error && typeof poolJournal === 'function') { const W = f => f && (f.d7 || f.h5), SP = f => f && f.d7 ? 604800 : 18000; poolJournal('google', a.alias, 'gem', W(out.gem), SP(out.gem)); poolJournal('google', a.alias, 'cl', W(out.cl), SP(out.cl)); }
   return out;
 }

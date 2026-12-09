@@ -107,8 +107,9 @@ function lgBarHtml(lbl, w) {
 }
 
 function lgAccountsHtml(prov, list, activeAlias) {
-  if (!Array.isArray(list) || !list.length) return '';
-  return '<div class="lg-acclist">' + list.map(a => {
+  const readyList = Array.isArray(list) ? list.filter(a => !a.pending) : [];
+  if (!readyList.length) return '';
+  return '<div class="lg-acclist">' + readyList.map(a => {
     const isAct = prov === 'google' ? !!a.on : a.alias === activeAlias;
     const canDel = !a.pending && a.kind !== 'main';
     let gauges = '';
@@ -407,8 +408,16 @@ function loginGateShow(st, manage) {
         bclip.style.display = 'none';
         toast('Détection automatique du presse-papiers activée');
       } catch (e) {
-        bclip.style.display = 'none';
-        toast('Presse-papiers non autorisé : vous pourrez coller avec Ctrl+V');
+        await new Promise(res => setTimeout(res, 120));
+        let st2 = '';
+        try { st2 = (await navigator.permissions.query({ name: 'clipboard-read' })).state; } catch (err) { /* ok */ }
+        if (st2 === 'granted') {
+          bclip.style.display = 'none';
+          toast('Détection automatique du presse-papiers activée');
+        } else if (st2 === 'denied') {
+          bclip.style.display = 'none';
+          toast('Presse-papiers refusé : vous pourrez coller avec Ctrl+V');
+        }
       }
     };
   }

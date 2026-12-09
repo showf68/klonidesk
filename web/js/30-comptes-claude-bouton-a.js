@@ -358,14 +358,14 @@ function cxForm() {
   const seq = ++accFormSeq;
   f.dataset.prov = 'codex';
   f.classList.add('on');
-  let w = null;
+  const w = preOpen();
   const close = () => { if (seq === accFormSeq) accFormSeq++; f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = ''; };
   f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<span>Préparation du code ChatGPT / Codex…</span></div>';
   const msg = (h, err) => { if (seq !== accFormSeq) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
   (async () => {
     const r = await api('/api/account', { op: 'cx-add' }).catch(e => ({ error: e.message || 'erreur réseau' }));
-    if (seq !== accFormSeq) { if (r && r.alias) api('/api/account', { op: 'cx-remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
-    if (r.error) { f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
+    if (seq !== accFormSeq) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'cx-remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
+    if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, code = String(r.code || '').trim();
     const cancelCx = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'cx-remove', alias, onlyPending: true }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
     const writeClip = async text => {
@@ -378,22 +378,25 @@ function cxForm() {
         return !!ok;
       } catch (e) { return false; }
     };
-    // KloniDesk a encore le focus : on copie le BON code AVANT d'ouvrir OpenAI
-    const autoCopied = await writeClip(code);
+    const autoCopied = !!r.copied || await writeClip(code);
+    const opened = goTo(w, r.url);
     if (seq !== accFormSeq) return;
     f.innerHTML = '<div class="acc-box">'
       + '<div class="acc-head"><span class="acc-head-ico">' + PROVIDER_LOGOS.codex + '</span><div class="acc-head-txt"><b class="acc-title">Connexion à Codex (ChatGPT)</b><small>'
-      + (autoCopied ? 'Code copié dans votre presse-papiers — il suffit de faire Ctrl+V sur OpenAI' : 'Copiez le code ci-dessous puis collez-le sur OpenAI')
+      + (autoCopied ? 'Code déjà copié dans votre presse-papiers — collez-le (Ctrl+V) dans l’onglet OpenAI' : 'Copiez le code ci-dessous et collez-le dans l’onglet OpenAI')
       + '</small></div></div>'
+      + '<div class="acc-steps">'
+      + '<div class="acc-step"><span class="acc-num">1</span><div>' + (opened ? 'Dans l’onglet OpenAI ouvert, connectez-vous avec votre <b>compte ChatGPT</b>.' : '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrez la page OpenAI</a> et connectez-vous avec votre <b>compte ChatGPT</b>.') + '</div></div>'
+      + '<div class="acc-step"><span class="acc-num">2</span><div>' + (autoCopied ? 'Faites simplement <b>Ctrl+V</b> (code déjà copié) :' : 'Copiez puis collez ce code sur OpenAI :') + '</div></div>'
+      + '</div>'
       + '<div class="acc-code-bar"><span class="acc-code-val" data-noi18n>' + esc(code || '?') + '</span>'
       + '<button type="button" id="cxcopy" class="acc-copy-btn' + (autoCopied ? ' copied' : '') + '">' + (autoCopied ? ACC_CHECK_SVG + '<span>Copié !</span>' : ACC_COPY_SVG + '<span>Copier</span>') + '</button></div>'
-      + '<div class="paste-wrap" style="margin-top:0"><button type="button" id="cxopen" class="paste-btn" style="background:var(--ap,var(--accent))">' + (autoCopied ? 'Ouvrir OpenAI et coller le code →' : 'Copier le code et ouvrir OpenAI →') + '</button></div>'
       + '<div class="msg"></div>'
       + '<div class="acc-status"><span class="acc-status-l">' + ACC_SPIN + '<span>En attente de votre connexion…</span></span>'
-      + '<span class="acc-status-r"><button type="button" id="acccancel" class="acc-cancel">Annuler</button></span></div>'
+      + '<span class="acc-status-r"><a class="acc-reopen" href="' + esc(r.url) + '" target="_blank" rel="noopener">Rouvrir OpenAI</a><button type="button" id="acccancel" class="acc-cancel">Annuler</button></span></div>'
       + '</div>';
     f.querySelector('#acccancel').onclick = cancelCx;
-    const cbtn = f.querySelector('#cxcopy'), obtn = f.querySelector('#cxopen');
+    const cbtn = f.querySelector('#cxcopy');
     let copyT = 0;
     const markCopied = () => {
       if (!cbtn) return;
@@ -405,10 +408,6 @@ function cxForm() {
     if (cbtn) cbtn.onclick = async () => {
       if (await writeClip(code)) { markCopied(); toast('Code copié : ' + code); }
       else toast('Sélectionnez le code pour le copier');
-    };
-    if (obtn) obtn.onclick = async () => {
-      if (await writeClip(code)) markCopied();
-      w = window.open(r.url, '_blank');
     };
     for (let i = 0; i < 180 && seq === accFormSeq && f.classList.contains('on'); i++) {
       await new Promise(res => setTimeout(res, 2000));
