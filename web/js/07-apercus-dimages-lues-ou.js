@@ -306,6 +306,7 @@ function setWorking(w) {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) document.title = APP_NAME; });
 
 function updateTop(info) {
+  const hb = $('#homebtn'); if (hb) hb.classList.toggle('on', !cur && !liveSid);
   const s = info || sessions.find(x => x.id === cur) || {};
   const live = !cur && liveSid;
   $('#ttl').textContent = s.title || APP_NAME;

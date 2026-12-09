@@ -1,11 +1,13 @@
 /* Taches planifiees (24/11/2026) : web/js/49-taches-planifiees.js - meme famille que le tableau des sessions (#kanban) */
-#tasks { display: none; position: fixed; inset: 0; z-index: 85; background: rgba(20,18,15,.35); padding: 4vh 3vw; }
+#tasks { display: none; position: fixed; inset: 0; z-index: 95; background: rgba(15,14,12,.45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); padding: 4vh 3vw; }
 #tasks.on { display: block; }
-#tasks .tkb { position: relative; max-width: 860px; height: 100%; margin: 0 auto; display: flex; flex-direction: column; border-radius: 18px; background: var(--bg); box-shadow: 0 20px 60px rgba(0,0,0,.3); overflow: hidden; }
-#tasks .tkh { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+#tasks .tkb { position: relative; max-width: 880px; height: 100%; margin: 0 auto; display: flex; flex-direction: column; border-radius: 20px; background: var(--bg); border: 1px solid var(--line); box-shadow: 0 28px 80px rgba(0,0,0,.3); overflow: hidden; animation: lpin .15s ease-out; }
+#tasks .tkh { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
 #tasks .tkh span { flex: 1; color: var(--muted); font-size: 12.5px; }
-#tasks .kbx, #tasks .tknew { border: 0; background: var(--code-bg); border-radius: 8px; padding: 5px 11px; cursor: pointer; font: inherit; font-size: 13px; }
-#tasks .tknew { background: var(--accent); color: #fff; font-weight: 600; }
+#tasks .kbx, #tasks .tknew { border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 10px; padding: 6px 13px; cursor: pointer; font: 600 13px var(--sans); transition: border-color .13s, filter .13s; }
+#tasks .kbx:hover { border-color: color-mix(in srgb, var(--text) 30%, var(--line)); }
+#tasks .tknew { background: linear-gradient(135deg, #c96442, #e0835e); border-color: transparent; color: #fff; box-shadow: 0 4px 12px rgba(201,100,66,.26); }
+#tasks .tknew:hover { filter: brightness(1.06); }
 #tasks .tkbody { flex: 1; overflow: auto; padding: 6px 16px 18px; }
 #tasks h4 { margin: 16px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 #tasks h4 span { margin-left: 6px; font-weight: 500; }

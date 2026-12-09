@@ -484,12 +484,12 @@ a.rlink .rli { font-size: 16px; } a.rlink .rlt { display: flex; flex-direction: 
 /* ---- Idees GUI lot 3 (19/11) ---- */
 #vbars { display: inline-flex; align-items: center; gap: 2px; height: 26px; margin-right: 6px; }
 #vbars i { display: block; width: 3px; height: 3px; border-radius: 2px; background: var(--err); transition: height .08s; }
-#welcome #agdash { margin-top: 14px; padding: 12px 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); text-align: left; }
-#agdash h4 { margin: 0 0 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-#agdash .agg { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
-#agdash .agc { --c: var(--opus); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 8px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--panel); cursor: pointer; color: var(--text); font: 13px var(--sans); }
+#welcome #agdash { margin-top: 0; padding: 16px 18px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0,0,0,.03); text-align: left; }
+#agdash h4 { margin: 0 0 10px; font-size: 13.5px; font-weight: 740; color: var(--text); letter-spacing: -.01em; text-transform: none; }
+#agdash .agg { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 9px; }
+#agdash .agc { --c: var(--opus); display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 12px 10px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; color: var(--text); font: 600 13px var(--sans); transition: transform .13s, border-color .14s, box-shadow .14s, background .14s; }
 #agdash .agc.sonnet { --c: var(--sonnet); } #agdash .agc.fable { --c: #8a5cc2; } #agdash .agc.haiku { --c: #2a9d8f; }
-#agdash .agc:hover { border-color: var(--c); transform: translateY(-2px); box-shadow: 0 6px 16px color-mix(in srgb, var(--c) 18%, transparent); }
+#agdash .agc:hover { border-color: var(--c); background: color-mix(in srgb, var(--c) 8%, var(--panel)); transform: translateY(-2px); box-shadow: 0 8px 20px color-mix(in srgb, var(--c) 16%, transparent); }
 #agdash .agi { font-size: 22px; } #agdash .agc small { color: var(--c); font-weight: 700; font-size: 11px; }
 .pvbtn { border: 0; background: transparent; cursor: pointer; font-size: 12px; padding: 0 3px; opacity: .55; vertical-align: middle; } .pvbtn:hover { opacity: 1; }
 #preview { position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 55vw); z-index: 80; display: none; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); box-shadow: -12px 0 30px rgba(0,0,0,.18); }
@@ -533,18 +533,20 @@ html.embed #main { margin-left: 0 !important; }
 #splitpick button:hover { background: var(--code-bg); }
 #splitpick .dot, #kanban .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; } #splitpick .dot.waiting { background: #e08a1e; } #splitpick .dot.working { background: #3c6db0; }
 /* 22 : kanban */
-#kanban { display: none; position: fixed; inset: 0; z-index: 85; background: rgba(20,18,15,.35); padding: 4vh 3vw; }
+#kanban { display: none; position: fixed; inset: 0; z-index: 85; background: rgba(15,15,20,.48); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); padding: 4vh 3vw; }
 #kanban.on { display: block; }
-#kanban .kb { height: 100%; display: flex; flex-direction: column; border-radius: 18px; background: var(--bg); box-shadow: 0 20px 60px rgba(0,0,0,.3); overflow: hidden; }
-#kanban .kbh { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
-#kanban .kbh span { flex: 1; color: var(--muted); font-size: 12.5px; } #kanban .kbx { border: 0; background: var(--code-bg); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
-#kanban .kbc { flex: 1; display: grid; grid-template-columns: repeat(5, minmax(180px, 1fr)); gap: 12px; padding: 14px; overflow: auto; }
-#kanban .kcol { border-radius: 14px; background: color-mix(in srgb, var(--panel) 70%, transparent); border: 1px solid var(--line); padding: 10px; min-height: 120px; overflow: auto; }
+#kanban .kb { height: 100%; display: flex; flex-direction: column; border-radius: 20px; background: var(--bg); border: 1px solid var(--line); box-shadow: 0 28px 80px rgba(0,0,0,.32); overflow: hidden; }
+#kanban .kbh { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+#kanban .kbh b { font-size: 16px; font-weight: 740; letter-spacing: -.015em; }
+#kanban .kbh span { flex: 1; color: var(--muted); font-size: 12.5px; } #kanban .kbx { width: 32px; height: 32px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); border-radius: 10px; font-size: 15px; display: grid; place-items: center; cursor: pointer; }
+#kanban .kbx:hover { color: var(--text); background: var(--panel); }
+#kanban .kbc { flex: 1; display: grid; grid-template-columns: repeat(5, minmax(190px, 1fr)); gap: 12px; padding: 16px; overflow: auto; }
+#kanban .kcol { border-radius: 15px; background: color-mix(in srgb, var(--panel) 82%, var(--bg)); border: 1px solid var(--line); padding: 11px; min-height: 120px; overflow: auto; }
 #kanban .kcol.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
-#kanban .kcol h4 { margin: 0 0 8px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); } #kanban .kcol h4 span { float: right; }
+#kanban .kcol h4 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; font-size: 11.5px; font-weight: 750; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); } #kanban .kcol h4 span { float: none; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--code-bg); color: var(--muted); }
 #kanban .k-wait h4 { color: #e08a1e; } #kanban .k-work h4 { color: #3c6db0; } #kanban .k-done h4 { color: var(--ok); }
-#kanban .kcard { padding: 9px 10px; margin-bottom: 8px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); cursor: grab; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
-#kanban .kcard:hover { border-color: var(--accent); } #kanban .kcard b { display: block; font-size: 13px; line-height: 1.3; } #kanban .kcard small { color: var(--muted); font-size: 11px; }
+#kanban .kcard { padding: 10px 11px; margin-bottom: 8px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); cursor: grab; box-shadow: 0 2px 6px rgba(0,0,0,.04); transition: border-color .13s, transform .1s, box-shadow .13s; }
+#kanban .kcard:hover { border-color: var(--accent); transform: translateY(-1px); box-shadow: 0 6px 14px rgba(0,0,0,.08); } #kanban .kcard b { display: block; font-size: 13px; line-height: 1.35; } #kanban .kcard small { color: var(--muted); font-size: 11px; }
 #kanban .k-wait .kcard { border-left: 3px solid #e08a1e; } #kanban .k-work .kcard { border-left: 3px solid #3c6db0; } #kanban .k-done .kcard { border-left: 3px solid var(--ok); }
 
 /* Ajout de compte unique (22/11) */

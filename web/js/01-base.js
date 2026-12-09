@@ -220,7 +220,7 @@ async function rewindMenu(b, btn) { await kloniLazy('rewind'); return window._re
 async function openChanges() { await kloniLazy('changes'); return window._openChanges(); }
 async function openCosts(force) { await kloniLazy('costs'); return window._openCosts(force); }
 async function openPalette() { await kloniLazy('palette'); return window._openPalette(); }
-async function openSettings() { await kloniLazy('settings'); return window._openSettings(); }
+async function openSettings(tab) { await kloniLazy('settings'); return window._openSettings(tab); }
 async function openTasks() { await kloniLazy('tasks', true); return window._openTasks(); }
 async function openKanban() { await kloniLazy('kanban'); return window._openKanban(); }
 async function openUpdatesPanel(id) { await kloniLazy('updates', true); return window._openUpdatesPanel(id); }

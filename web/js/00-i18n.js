@@ -71,10 +71,12 @@ const kloniI18n = (() => {
     set(l) { try { localStorage.setItem('kloni.uilang', l); } catch (e) { /* tant pis */ } location.reload(); } };
 })();
 kloniI18n.start();
-// Parametres : « Langue de l'interface », au-dessus de la langue de la dictee
+// Parametres : « Langue de l'interface », place dans #set-lang-slot (ou au-dessus de la 1re ligne)
 addEventListener('DOMContentLoaded', () => {
-  const st = document.querySelector('#settings'); const row0 = st && st.querySelector('.row');
-  if (!row0) return;
+  const st = document.querySelector('#settings');
+  const slot = st && st.querySelector('#set-lang-slot');
+  const row0 = st && st.querySelector('.row');
+  if (!slot && !row0) return;
   const cur = (() => { try { return localStorage.getItem('kloni.uilang') || 'auto'; } catch (e) { return 'auto'; } })();
   const row = document.createElement('div'); row.className = 'row';
   row.innerHTML = '<span>Langue de l\'interface<small>Menus, boutons, messages (la conversation n\'est pas traduite)</small></span><select class="lang-select" data-noi18n aria-label="Langue de l\'interface"></select>';
@@ -86,5 +88,6 @@ addEventListener('DOMContentLoaded', () => {
     sel.appendChild(o);
   }
   sel.onchange = () => kloniI18n.set(sel.value);
-  row0.parentNode.insertBefore(row, row0);
+  if (slot) slot.replaceWith(row);
+  else row0.parentNode.insertBefore(row, row0);
 });

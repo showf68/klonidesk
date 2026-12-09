@@ -53,6 +53,7 @@
        Gauche = la session (titre, modele, permissions) ; droite = ce qui vaut pour tout KloniDesk. En cote a cote, #sessL passe sur une 2e ligne (une par moitie). -->
   <div id="top">
     <button class="tbtn" id="sidebtn" title="Replier / déplier la barre latérale (Ctrl+B)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+    <button class="tbtn" id="homebtn" title="Accueil — modèles, comptes, statistiques et réglages (Alt+H)" aria-label="Accueil"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg></button>
     <div class="sessgrp" id="sessL"><div class="ttlbox"><span class="ttl" id="ttl">KloniDesk</span><span class="sub" id="sub"></span></div>
     <div class="bgrp" id="gSess" role="group" aria-label="Réglages de la session"><div class="tpop" id="mdlpop"><button class="tbtn" id="mdlbtn" title="Modèle de la session"><span id="mdlname">Modèle</span><span id="effname"></span><span id="effdots" aria-hidden="true"></span><span id="modeico" aria-hidden="true"></span> &#9662;</button>
     <div class="tmenu">
@@ -111,36 +112,98 @@
 <div id="agentview"><header><b></b><button type="button" id="agx" title="Fermer (Échap)">Fermer</button></header><div class="body"></div></div>
 <div id="lb"><button class="lbx" title="Fermer (Échap)">&#x2715;</button><button class="lbp" title="Précédente (flèche gauche)">&#x2039;</button><figure><img alt=""><figcaption></figcaption></figure><button class="lbn" title="Suivante (flèche droite)">&#x203a;</button></div>
 <div class="modal" id="palette"><div class="card"><input placeholder="Session, action, modèle, réglage...  (Échap pour fermer)" autocomplete="off"><div class="list"></div></div></div>
-<div id="settings"><div class="card"><button class="close" title="Fermer">&#x2715;</button><h3>Paramètres</h3>
-  <div class="row"><span>Mises à jour et outils<small>Mettre à jour KloniDesk et détecter/installer Claude Code, Codex et Antigravity</small></span><span class="opts"><button id="openupd" type="button">Ouvrir</button></span></div>
-  <div class="row"><span>Langue de la dictée<small>Micro et Espace maintenu</small></span><span class="opts" data-k="lang"><button data-v="fr">Français</button><button data-v="he">Hébreu</button><button data-v="en">Anglais</button></span></div>
-  <div class="row"><span>Notifications Windows<small>Quand Claude a fini ou attend votre accord, fenêtre cachée</small></span><span class="opts" data-k="notif"><button data-v="on">Oui</button><button data-v="off">Non</button></span></div>
-  <div class="row"><span>Apparence</span><span class="opts" data-k="theme"><button data-v="auto">Auto</button><button data-v="light">Clair</button><button data-v="dark">Sombre</button></span></div>
-  <div class="row"><span>Panneau d'informations à droite<small>État de la session, quotas, étapes, tâches, fichiers (écran large)</small></span><span class="opts" data-k="info"><button data-v="on">Oui</button><button data-v="off">Non</button></span></div>
-  <div class="row"><span>Boutons d'action<small>vos raccourcis de lancement : fichier KloniDesk\actions.json</small></span><span></span></div>
-  <h4>Modèles <small>communs à tous les appareils</small></h4>
-  <div class="row"><span>Toujours la dernière version<small>Opus, Sonnet... suivent tout seuls la version la plus récente (alias de Claude Code)</small></span><span class="opts" id="setlatest"><button data-v="1">Oui</button><button data-v="0">Non</button></span></div>
-  <div class="row"><span>Tâches planifiées (ordre auto)<small>Premier modèle avec du quota libre ; bascule automatique sur le suivant si un quota est plein</small></span><span class="opts" id="settaskchain"><button data-v="neon,sonnet-g,sonnet">Neon → Sonnet G → Sonnet</button><button data-v="sonnet-g,neon,sonnet">Sonnet G → Neon → Sonnet</button><button data-v="sonnet,sonnet-g,neon">Sonnet → Sonnet G → Neon</button></span></div>
-  <div id="setmodels"></div>
-  <h4>Boutons au-dessus de la saisie <small>nom affiché + texte envoyé dans la conversation</small></h4>
-  <div id="setquick"></div>
-  <div class="srow"><button id="qadd">+ Ajouter un bouton</button><button id="qreset">Remettre ceux d'origine</button></div>
-  <h4>Sessions</h4>
-  <div class="row"><span>Toujours tout autoriser (bypass)<small>Aucune demande d'accord ; le mode ne change plus tout seul (bouton, Maj+Tab, fin de plan). Les questions de Claude restent posées.</small></span><span class="opts" id="setbypass"><button data-v="1">Oui</button><button data-v="0">Non</button></span></div>
-  <div class="row"><span>Navigateur des sessions<small id="extstate">Extension KloniDesk Chrome : marche avec tous les comptes et tous les modèles</small></span><span class="opts" id="setchrome"><button data-v="auto">Auto</button><button data-v="kloni">KloniDesk</button><button data-v="claude">Claude in Chrome</button></span></div>
-  <div class="row extblk"><span>Sites interdits aux sessions<small id="extblkstate">Aucune session ne peut agir sur ces sites dans ton Chrome (banques, paiements…). Un site par ligne.</small><textarea id="extblk" rows="5" spellcheck="false" dir="ltr"></textarea></span><span class="opts"><button id="extblksave" type="button">Enregistrer</button><button id="extblkreset" type="button" title="Revenir a la liste de depart (cartes, paiements, dons, impots ; banques permises)">Liste de départ</button></span></div>
-  <div class="row"><span>Fil de la session<small>Après chaque tour, Haiku résume l'étape et « où on en est » dans le panneau de droite (quota de l'abonnement, ~0,02 centime par tour)</small></span><span class="opts" id="setrecap"><button data-v="1">Oui</button><button data-v="0">Non</button></span></div>
-  <div class="row"><span>Garder les sessions éveillées<small>Remote Control toujours joignable (claude.ai, téléphone) ; ~280 Mo de mémoire par session ouverte</small></span><span class="opts" id="setkeep"><button data-v="1">Oui</button><button data-v="0">Non</button></span></div>
-  <div class="row" id="setidlerow"><span>Sinon, mettre en pause après<small>minutes sans activité (reprise au message suivant)</small></span><span><input id="setidle" type="number" min="1" max="600" style="width:70px"> min</span></div>
-  <details class="setadv">
-    <summary>Accès distant, Cloud &amp; appli mobile (optionnel)</summary>
-    <div class="row"><span>Notifications sur cet appareil<small id="pushstate">Téléphone ou PC : prévenu quand une session t'attend ou a fini, même appli fermée</small></span><span class="opts"><button id="pushon">Activer</button><button id="pushtest">Tester</button><button id="pushoff">Couper</button></span></div>
-    <div class="row"><span>Appli Android &amp; appareils<small id="appdevs">Appareils connectés à ce KloniDesk (code d’appairage ou compte Google)</small></span><span class="opts" id="appdevbtns"></span></div>
-    <div class="row"><span>Appairer un téléphone ou un PC<small id="pairinfo">Génère un code à usage unique (10 min), sans compte Google ni serveur tiers</small></span><span class="opts"><button id="pairapp" type="button">Code téléphone</button><button id="pairpc" type="button">Code PC</button></span></div>
-    <div class="row" id="bridgerow"><span>Relier ce PC à mon KloniDesk Cloud<small id="bridgest">Pont WebSocket sortant (Option A) : piloter ce PC depuis le téléphone sans ouvrir de port</small></span><span class="opts"><button id="bridgebtn" type="button">Configurer</button></span></div>
-    <div class="row"><span>Télécharger l’appli Android<small>Dernière version compilée (empreinte vérifiée) : à installer à la main si la mise à jour automatique ne peut pas agir</small></span><span class="opts"><button id="apkdl" type="button">Télécharger l’APK</button></span></div>
-  </details>
-  <div class="sfoot"><span id="setmsg"></span><button id="setsave">Enregistrer</button></div>
+<div id="settings"><div class="card">
+  <aside class="set-nav">
+    <div class="set-brand">
+      <img src="/icon-512.png" alt="" class="set-ico">
+      <div><h3>Paramètres</h3><small>KloniDesk</small></div>
+    </div>
+    <nav class="set-tabs" role="tablist" aria-label="Catégories de paramètres">
+      <button type="button" class="set-tab on" data-tab="general" role="tab" aria-selected="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Général</span></button>
+      <button type="button" class="set-tab" data-tab="models" role="tab" aria-selected="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg><span>Modèles</span></button>
+      <button type="button" class="set-tab" data-tab="sessions" role="tab" aria-selected="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg><span>Sessions &amp; Chrome</span></button>
+      <button type="button" class="set-tab" data-tab="quick" role="tab" aria-selected="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg><span>Boutons rapides</span></button>
+      <button type="button" class="set-tab" data-tab="remote" role="tab" aria-selected="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z"/></svg><span>Cloud &amp; Mobile</span></button>
+    </nav>
+    <div class="set-nav-foot">
+      <button type="button" id="setaccbtn" class="set-linkbtn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg><span>Comptes IA</span></button>
+      <button type="button" id="openupd" class="set-linkbtn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-6.36-2.64L3 16"/><path d="M3 12a9 9 0 0 1 9-9 9 9 0 0 1 6.36 2.64L21 8"/><path d="M3 21v-5h5M21 3v5h-5"/></svg><span>Mises à jour &amp; outils</span></button>
+    </div>
+  </aside>
+  <div class="set-main">
+    <header class="set-head">
+      <div class="set-head-txt"><h4 id="set-pane-title">Général</h4><small id="set-pane-sub">Langue, apparence, dictée et espace de travail</small></div>
+      <button type="button" class="close" title="Fermer (Échap)" aria-label="Fermer">&#x2715;</button>
+    </header>
+    <div class="set-body">
+      <section class="set-pane on" data-pane="general">
+        <div class="set-group">
+          <div class="set-gtitle">Interface</div>
+          <div id="set-lang-slot"></div>
+          <div class="row"><span>Apparence<small>Thème clair, sombre ou suivi automatique du système</small></span><span class="opts" data-k="theme"><button data-v="auto">Auto</button><button data-v="light">Clair</button><button data-v="dark">Sombre</button></span></div>
+          <div class="row"><span>Panneau d’informations à droite<small>État de la session, quotas, étapes, tâches, fichiers (écran large)</small></span><span class="opts" data-k="info"><button data-v="on">Oui</button><button data-v="off">Non</button></span></div>
+        </div>
+        <div class="set-group">
+          <div class="set-gtitle">Voix &amp; Notifications</div>
+          <div class="row"><span>Langue de la dictée<small>Micro et touche Espace maintenue</small></span><span class="opts" data-k="lang"><button data-v="fr">Français</button><button data-v="he">Hébreu</button><button data-v="en">Anglais</button></span></div>
+          <div class="row"><span>Notifications Windows<small>Quand une session a fini ou attend votre accord, fenêtre cachée</small></span><span class="opts" data-k="notif"><button data-v="on">Oui</button><button data-v="off">Non</button></span></div>
+        </div>
+        <div class="set-group">
+          <div class="set-gtitle">Raccourcis personnalisés</div>
+          <div class="row"><span>Boutons d’action<small>Vos raccourcis de lancement : fichier KloniDesk\actions.json</small></span><span class="set-chip">actions.json</span></div>
+        </div>
+      </section>
+      <section class="set-pane" data-pane="models">
+        <div class="set-group">
+          <div class="set-gtitle">Versions &amp; Routage automatique</div>
+          <div class="row"><span>Toujours la dernière version<small>Opus, Sonnet… suivent automatiquement la version la plus récente (alias Claude Code)</small></span><span class="opts" id="setlatest"><button data-v="1">Oui</button><button data-v="0">Non</button></span></div>
+          <div class="row stack"><span>Tâches planifiées (ordre auto)<small>Premier modèle avec du quota libre ; bascule automatique si plein</small></span><span class="opts" id="settaskchain"><button data-v="neon,sonnet-g,sonnet">Neon → Sonnet G → Sonnet</button><button data-v="sonnet-g,neon,sonnet">Sonnet G → Neon → Sonnet</button><button data-v="sonnet,sonnet-g,neon">Sonnet → Sonnet G → Neon</button></span></div>
+        </div>
+        <div class="set-group">
+          <div class="set-gtitle">Familles de modèles <small>communs à tous les appareils</small></div>
+          <div id="setmodels"></div>
+        </div>
+      </section>
+      <section class="set-pane" data-pane="sessions">
+        <div class="set-group">
+          <div class="set-gtitle">Permissions &amp; Suivi</div>
+          <div class="row"><span>Toujours tout autoriser (bypass)<small>Aucune demande d’accord ; le mode reste verrouillé. Les questions posées à l’utilisateur restent actives.</small></span><span class="opts" id="setbypass"><button data-v="1">Oui</button><button data-v="0">Non</button></span></div>
+          <div class="row"><span>Fil de la session<small>Après chaque tour, Haiku résume l’étape et « où on en est » à droite (~0,02 c/tour)</small></span><span class="opts" id="setrecap"><button data-v="1">Oui</button><button data-v="0">Non</button></span></div>
+          <div class="row"><span>Garder les sessions éveillées<small>Remote Control toujours joignable ; ~280 Mo de mémoire par session ouverte</small></span><span class="opts" id="setkeep"><button data-v="1">Oui</button><button data-v="0">Non</button></span></div>
+          <div class="row" id="setidlerow"><span>Sinon, mettre en pause après<small>Minutes sans activité (reprise transparente au message suivant)</small></span><span class="set-num"><input id="setidle" type="number" min="1" max="600"><span>min</span></span></div>
+        </div>
+        <div class="set-group">
+          <div class="set-gtitle">Extension Chrome &amp; Sécurité</div>
+          <div class="row"><span>Navigateur des sessions<small id="extstate">Extension KloniDesk Chrome : marche avec tous les comptes et tous les modèles</small></span><span class="opts" id="setchrome"><button data-v="auto">Auto</button><button data-v="kloni">KloniDesk</button><button data-v="claude">Claude in Chrome</button></span></div>
+          <div class="row extblk"><span>Sites interdits aux sessions<small id="extblkstate">Aucune session ne peut agir sur ces sites dans ton Chrome (paiements, impôts…). Un site par ligne.</small><textarea id="extblk" rows="5" spellcheck="false" dir="ltr"></textarea></span><span class="opts"><button id="extblksave" type="button">Enregistrer</button><button id="extblkreset" type="button" title="Revenir à la liste de départ">Liste de départ</button></span></div>
+        </div>
+      </section>
+      <section class="set-pane" data-pane="quick">
+        <div class="set-group">
+          <div class="set-gtitle">Boutons au-dessus de la saisie <small>nom affiché + texte envoyé dans la conversation</small></div>
+          <div id="setquick"></div>
+          <div class="srow"><button type="button" id="qadd" class="set-btn-prim">+ Ajouter un bouton</button><button type="button" id="qreset">Remettre ceux d’origine</button></div>
+        </div>
+      </section>
+      <section class="set-pane" data-pane="remote">
+        <div class="set-group">
+          <div class="set-gtitle">Notifications Push &amp; Appareils</div>
+          <div class="row"><span>Notifications sur cet appareil<small id="pushstate">Téléphone ou PC : prévenu quand une session t’attend ou a fini, même appli fermée</small></span><span class="opts"><button id="pushon">Activer</button><button id="pushtest">Tester</button><button id="pushoff">Couper</button></span></div>
+          <div class="row"><span>Appli Android &amp; appareils<small id="appdevs">Appareils connectés à ce KloniDesk (code d’appairage ou compte Google)</small></span><span class="opts" id="appdevbtns"></span></div>
+          <div class="row"><span>Appairer un téléphone ou un PC<small id="pairinfo">Génère un code à usage unique (10 min), sans compte Google ni serveur tiers</small></span><span class="opts"><button id="pairapp" type="button">Code téléphone</button><button id="pairpc" type="button">Code PC</button></span></div>
+        </div>
+        <div class="set-group">
+          <div class="set-gtitle">Pont Cloud &amp; Application Android</div>
+          <div class="row" id="bridgerow"><span>Relier ce PC à mon KloniDesk Cloud<small id="bridgest">Pont WebSocket sortant : piloter ce PC depuis le téléphone sans ouvrir de port</small></span><span class="opts"><button id="bridgebtn" type="button">Configurer</button></span></div>
+          <div class="row"><span>Télécharger l’appli Android<small>Dernière version compilée (empreinte vérifiée)</small></span><span class="opts"><button id="apkdl" type="button">Télécharger l’APK</button></span></div>
+        </div>
+      </section>
+    </div>
+    <footer class="sfoot">
+      <span id="setmsg"></span>
+      <button type="button" id="setsave">Enregistrer les réglages serveur</button>
+    </footer>
+  </div>
 </div></div>
 <script src="/web/js/00-i18n.js?v=__PAGE_VER__"></script>
 <script src="/web/js/00-fin-de-tour.js?v=__PAGE_VER__"></script>

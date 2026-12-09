@@ -102,6 +102,8 @@ async function loadAcc() {
     if (typeof meta !== 'undefined' && meta && nowGgOn !== wasGgOn) meta.google = nowGgOn;
     renderAcc();
     const we = document.getElementById('weng'); if (we && typeof welcomeEnginesHtml === 'function') { we.innerHTML = welcomeEnginesHtml(); bindWelcomeEngines(we); }
+    const wl = document.getElementById('wlaunch'); if (wl && !cur && typeof launchHtml === 'function') { wl.innerHTML = launchHtml(true); bindLaunch(wl); bindWelcomeEngines(wl); }
+    if (typeof syncWelcomeQuotas === 'function') syncWelcomeQuotas();
     if ((codexPaid() !== was || rlActive() !== wasRl || nowGgOn !== wasGgOn || JSON.stringify((accData.google && accData.google.models) || null) !== wasGg) && $('#launch')) { $('#launch').innerHTML = launchHtml(false); bindLaunch($('#launch')); } // ligne Codex payant / Google
   } catch (e) { /* hors ligne */ }
 }

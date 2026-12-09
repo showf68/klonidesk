@@ -43,15 +43,18 @@ function updEnsureModal() {
   m.querySelector('#updclose').onclick = () => m.classList.remove('on');
   m.querySelector('#updcheck').onclick = () => updRefresh(true);
   m.querySelector('#updall').onclick = () => updRunAction('all', 'update');
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && m.classList.contains('on')) { e.stopPropagation(); m.classList.remove('on'); } });
   return m;
 }
 
-const UPD_ICONS = {
-  klonidesk: ['KD', 'ic-kloni'],
-  claude: ['A', 'ic-claude'],
-  codex: ['O', 'ic-codex'],
-  agy: ['G', 'ic-agy'],
-};
+function updIconHtml(id) {
+  const L = typeof PROVIDER_LOGOS !== 'undefined' ? PROVIDER_LOGOS : null;
+  if (id === 'klonidesk') return '<span class="uico ic-kloni"><img src="/icon-512.png" alt="" style="width:100%;height:100%;border-radius:10px;display:block"></span>';
+  if (id === 'claude') return '<span class="uico ic-claude">' + (L && L.claude ? L.claude : 'A') + '</span>';
+  if (id === 'codex') return '<span class="uico ic-codex">' + (L && L.codex ? L.codex : 'O') + '</span>';
+  if (id === 'agy') return '<span class="uico ic-agy">' + (L && L.google ? L.google : 'G') + '</span>';
+  return '<span class="uico">?</span>';
+}
 
 function updRenderModal() {
   const m = updEnsureModal();
@@ -103,7 +106,7 @@ function updRenderModal() {
     : '';
   const kMsg = updMsgs.klonidesk;
   parts.push('<div class="uitem ukloni' + (kBusy ? ' busy' : '') + '"><div class="utop">'
-    + '<span class="uico ic-kloni">KD</span>'
+    + updIconHtml('klonidesk')
     + '<div class="uinfo"><div class="uname"><b>KloniDesk</b>' + kPill + '</div>'
     + '<div class="udesc">Interface web et serveur local</div>'
     + (kVer ? '<div class="uver">' + kVer + '</div>' : '')
@@ -118,7 +121,6 @@ function updRenderModal() {
   parts.push('<div class="usec">Outils CLI sur cette machine</div>');
   for (const t of tools) {
     const tBusy = updRunning.has(t.id) || t.busy;
-    const [mon, icls] = UPD_ICONS[t.id] || ['?', ''];
     let pill = '<span class="upill ok">À jour</span>';
     let rightHtml = '';
     if (!t.installed) {
@@ -142,7 +144,7 @@ function updRenderModal() {
       ? '<button type="button" class="ulink" data-openacc="' + esc(t.id) + '">Ajouter un compte</button>'
       : '';
     parts.push('<div class="uitem' + (!t.installed ? ' miss' : '') + (tBusy ? ' busy' : '') + '"' + (t.path ? ' title="' + esc(t.path) + '"' : '') + '><div class="utop">'
-      + '<span class="uico ' + icls + '">' + mon + '</span>'
+      + updIconHtml(t.id)
       + '<div class="uinfo"><div class="uname"><b>' + esc(t.name) + '</b>' + pill + '</div>'
       + '<div class="udesc">' + esc(t.desc) + '</div>'
       + '<div class="uver">' + verLine + '</div>'

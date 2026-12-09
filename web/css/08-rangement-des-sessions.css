@@ -147,21 +147,138 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 #slash div.on, #slash div:hover { background: var(--accent-soft); }
 #slash div small { display: block; font-family: var(--sans); font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #slash div.no { color: var(--muted); text-decoration: line-through; }
-/* ecran d'accueil / nouvelle session */
-#welcome { max-width: 640px; margin: 7vh auto 0; padding: 0 24px; }
-#welcome .whd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin-bottom: 6px; }
-#welcome h2 { font-size: 22px; margin: 0; }
-#welcome p { color: var(--muted); margin: 0 0 18px; font-size: 13.5px; line-height: 1.5; }
-#welcome .weng { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-#welcome .wep, #welcome .wep-add, #welcome .wep-tools { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 999px; padding: 4px 10px; font: 550 11.5px var(--sans); cursor: pointer; transition: border-color .15s, background .15s; }
-#welcome .wep i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); flex: none; }
-#welcome .wep.on.pc-c i { background: var(--pc-claude, #c2603f); }
-#welcome .wep.on.pc-x i { background: var(--pc-codex, #10a37f); }
-#welcome .wep.on.pc-g i { background: var(--pc-google, #3b6fd8); }
-#welcome .wep span { color: var(--muted); font-weight: 450; }
-#welcome .wep:hover, #welcome .wep-add:hover, #welcome .wep-tools:hover { border-color: var(--accent); background: var(--accent-soft); }
-#welcome .wep-add { border-style: dashed; color: var(--accent); font-weight: 650; }
-#welcome .wep-tools { color: var(--muted); }
+/* ecran d'accueil / hub central (refonte 09/12/2026) */
+#welcome { max-width: 920px; width: 100%; margin: 18px auto 34px; padding: 0 18px; display: flex; flex-direction: column; gap: 18px; }
+#welcome .whero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 18px; padding: 18px 20px; border-radius: 20px; background: linear-gradient(135deg, color-mix(in srgb, #c96442 7%, var(--panel)), color-mix(in srgb, #3b82f6 5%, var(--panel))); border: 1px solid var(--line); box-shadow: 0 8px 28px rgba(0,0,0,.04); }
+#welcome .whero-l { display: flex; align-items: center; gap: 14px; min-width: 0; }
+#welcome .wlogo { width: 42px; height: 42px; border-radius: 12px; box-shadow: 0 4px 14px rgba(194,96,63,.22); flex: none; }
+#welcome h2 { font-size: 21px; font-weight: 760; letter-spacing: -.02em; margin: 0 0 5px; line-height: 1.15; }
+#welcome .wctx { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+#welcome .wchip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 600 12px var(--sans); cursor: pointer; max-width: 260px; transition: border-color .14s, background .14s; }
+#welcome .wchip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#welcome .wchip:hover { border-color: var(--accent); background: var(--accent-soft); }
+#welcome .wchip b { color: var(--muted); font-weight: 600; }
+#welcome .wchip.wperm { color: var(--muted); font-weight: 550; }
+#welcome .wchip.wperm.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); background: color-mix(in srgb, var(--ok) 8%, var(--panel)); }
+#welcome .wchip.wback { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); max-width: 240px; }
+#welcome .wchip.wback span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#welcome .wtools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#welcome .wtbtn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 11px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 600 12.5px var(--sans); cursor: pointer; transition: border-color .14s, color .14s, transform .08s, box-shadow .14s; }
+#welcome .wtbtn:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,.06); }
+#welcome .wtbtn.prim { background: linear-gradient(135deg, #c96442, #e0835e); border-color: transparent; color: #fff; box-shadow: 0 4px 14px rgba(201,100,66,.26); }
+#welcome .wtbtn.prim:hover { color: #fff; filter: brightness(1.06); }
+/* Cartes moteurs 3 colonnes */
+#welcome .launch { padding: 0; margin: 0; }
+#welcome .wlgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+#welcome .wlcard { --pc: #c96442; --pc2: #e0835e; display: flex; flex-direction: column; gap: 11px; padding: 15px 15px 14px; border-radius: 18px; border: 1px solid var(--line); background: linear-gradient(180deg, color-mix(in srgb, var(--pc) 5%, var(--panel)), var(--panel) 85%); box-shadow: 0 4px 16px rgba(0,0,0,.035); transition: border-color .15s, box-shadow .15s; }
+#welcome .wlcard:hover { border-color: color-mix(in srgb, var(--pc) 45%, var(--line)); box-shadow: 0 8px 24px color-mix(in srgb, var(--pc) 10%, rgba(0,0,0,.05)); }
+#welcome .wlcard.pc-claude { --pc: #c96442; --pc2: #e0835e; }
+#welcome .wlcard.pc-codex { --pc: #10a37f; --pc2: #18b992; }
+#welcome .wlcard.pc-google { --pc: #3b6fd8; --pc2: #8b5cf6; }
+#welcome .wchd { display: flex; align-items: center; gap: 10px; }
+#welcome .wclogo { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, var(--pc), var(--pc2)); color: #fff; display: grid; place-items: center; flex: none; box-shadow: 0 4px 12px color-mix(in srgb, var(--pc) 28%, transparent); }
+#welcome .wclogo svg { width: 19px; height: 19px; display: block; }
+#welcome .wct { min-width: 0; flex: 1; }
+#welcome .wct b { display: block; font-size: 15px; font-weight: 740; line-height: 1.2; }
+#welcome .wct small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+#welcome .wcadd { width: 28px; height: 28px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font: 700 16px/1 var(--sans); display: grid; place-items: center; flex: none; cursor: pointer; transition: border-color .13s, color .13s, background .13s; }
+#welcome .wcadd:hover { border-color: var(--pc); color: var(--pc); background: color-mix(in srgb, var(--pc) 10%, var(--panel)); }
+#welcome .wcaccs { display: flex; flex-direction: column; gap: 5px; margin-top: auto; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent); }
+#welcome .wcchip { display: flex; align-items: center; gap: 3px; padding: 3px 5px 3px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); transition: border-color .13s, background .13s; }
+#welcome .wcchip.on { border-color: color-mix(in srgb, var(--pc) 50%, var(--line)); background: color-mix(in srgb, var(--pc) 8%, var(--panel)); }
+#welcome .wcchip-sel { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 2px 0; color: var(--text); font: 600 12px var(--sans); cursor: pointer; text-align: start; }
+#welcome .wcchip-sel i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); flex: none; }
+#welcome .wcchip.on .wcchip-sel i { background: var(--pc); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--pc) 25%, transparent); }
+#welcome .wcchip-sel > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#welcome .wcchip-ic { border: 0; background: transparent; color: var(--muted); border-radius: 6px; padding: 2px 5px; font-size: 11px; cursor: pointer; opacity: .55; transition: opacity .12s, color .12s, background .12s; }
+#welcome .wcchip:hover .wcchip-ic { opacity: 1; }
+#welcome .wcchip-ic:hover { color: var(--text); background: var(--code-bg); }
+#welcome .wcchip-del:hover { color: var(--err); }
+#welcome .wcchip-del.armed { opacity: 1; background: var(--err); color: #fff; font: 700 10px var(--sans); padding: 2px 6px; }
+#welcome .wqp { font: 700 10px var(--sans); padding: 1px 6px; border-radius: 999px; font-variant-numeric: tabular-nums; flex: none; }
+#welcome .wqp.lo { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+#welcome .wqp.md { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+#welcome .wqp.hi { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); }
+#welcome .wmgrid, #welcome .wmgrid.g2 { display: flex; flex-direction: column; gap: 7px; }
+#welcome .launch .wmbtn { --c: var(--t3); display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; height: auto; min-height: 38px; width: 100%; padding: 8px 11px; border-radius: 11px; border: 1px solid var(--line); border-inline-start: 3.5px solid var(--c); background: color-mix(in srgb, var(--c) 5%, var(--bg)); color: var(--text); text-align: start; box-shadow: none; transition: transform .12s, background .14s, box-shadow .14s, border-color .14s; min-width: 0; }
+#welcome .launch .wmbtn::before { display: none !important; content: none !important; }
+#welcome .launch .wmbtn.t1 { --c: var(--t1, #7c3aed); }
+#welcome .launch .wmbtn.t2 { --c: var(--t2, #c96442); }
+#welcome .launch .wmbtn.t3 { --c: var(--t3, #3b6fd8); }
+#welcome .launch .wmbtn:hover { transform: translateX(2px); background: color-mix(in srgb, var(--c) 12%, var(--panel)); border-color: color-mix(in srgb, var(--c) 55%, var(--line)); box-shadow: 0 4px 12px color-mix(in srgb, var(--c) 16%, transparent); }
+#welcome .wmn { font: 700 13.5px var(--sans); color: var(--c); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#welcome .wmm { display: inline-flex; align-items: center; gap: 7px; flex: none; }
+#welcome .wmv { font: 600 11px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+#welcome .wmdots { display: inline-flex; gap: 2.5px; }
+#welcome .wmdots i { width: 5px; height: 5px; border-radius: 50%; background: var(--line); }
+#welcome .wmdots i.on { background: var(--c); }
+#welcome .wmempty { margin-top: auto; }
+#welcome .wmconn { width: 100%; border: 1px dashed var(--line); background: var(--bg); color: var(--pc); border-radius: 11px; padding: 10px; font: 650 12.5px var(--sans); cursor: pointer; }
+#welcome .wmconn:hover { border-color: var(--pc); background: color-mix(in srgb, var(--pc) 8%, var(--panel)); }
+/* Sections dashboard (Stats + Reglages rapides + Agents) */
+#welcome #dash { display: flex; flex-direction: column; gap: 16px; margin-top: 0; }
+#welcome .wsec { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px 18px; box-shadow: 0 4px 16px rgba(0,0,0,.03); }
+#welcome .wsec-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+#welcome .wsec-h h3 { margin: 0; font-size: 14.5px; font-weight: 740; letter-spacing: -.01em; }
+#welcome .wsec-link { border: 0; background: transparent; color: var(--accent); font: 650 12.5px var(--sans); cursor: pointer; padding: 2px 4px; }
+#welcome .wsec-link:hover { text-decoration: underline; }
+#welcome .wkpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+#welcome .wkpi { padding: 12px 13px; border-radius: 13px; background: var(--bg); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; min-width: 0; transition: border-color .14s, transform .1s; }
+#welcome .wkpi.click { cursor: pointer; }
+#welcome .wkpi.click:hover { border-color: var(--accent); transform: translateY(-1px); }
+#welcome .wkpi.warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); background: color-mix(in srgb, var(--warn) 7%, var(--bg)); }
+#welcome .wkpi > span { font: 650 11px var(--sans); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+#welcome .wkpi > b { font: 760 22px/1.15 var(--sans); font-variant-numeric: tabular-nums; color: var(--text); }
+#welcome .wkpi > small { font-size: 11px; color: var(--muted); line-height: 1.3; }
+#welcome .wqlist { display: flex; flex-direction: column; gap: 5px; margin-top: 3px; }
+#welcome .wqrow { display: grid; grid-template-columns: 44px 1fr 28px; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+#welcome .wqrow b { font-size: 11px; font-weight: 700; color: var(--text); text-align: end; font-variant-numeric: tabular-nums; }
+#welcome .wqbar { height: 5px; border-radius: 99px; background: color-mix(in srgb, var(--line) 85%, transparent); overflow: hidden; }
+#welcome .wqbar i { display: block; height: 100%; border-radius: 99px; background: var(--ok); }
+#welcome .wqrow.md .wqbar i { background: var(--warn); }
+#welcome .wqrow.hi .wqbar i { background: var(--err); }
+#welcome .wqrow.hi b { color: var(--err); }
+#welcome .wstats-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px; }
+#welcome .wpanel { padding: 12px 14px; border-radius: 14px; background: var(--bg); border: 1px solid var(--line); min-width: 0; }
+#welcome .wpanel h4 { margin: 0 0 10px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+#welcome .wbars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; height: 108px; align-items: end; padding-top: 6px; }
+#welcome .wbcol { display: flex; flex-direction: column; align-items: center; gap: 5px; height: 100%; }
+#welcome .wbstack { flex: 1; width: 100%; max-width: 28px; display: flex; flex-direction: column-reverse; justify-content: flex-start; gap: 1px; background: color-mix(in srgb, var(--line) 42%, transparent); border-radius: 7px; overflow: hidden; padding: 2px; }
+#welcome .wbstack i { display: block; width: 100%; border-radius: 4px; min-height: 3px; }
+#welcome .wc-c { background: #c96442; }
+#welcome .wc-x { background: #10a37f; }
+#welcome .wc-g { background: #4f6ef7; }
+#welcome .wbcol span { font-size: 10.5px; color: var(--muted); text-transform: capitalize; }
+#welcome .wbcol.today span { color: var(--text); font-weight: 700; }
+#welcome .wbleg { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); font-size: 11.5px; color: var(--muted); }
+#welcome .wbleg i { display: inline-block; width: 8px; height: 8px; border-radius: 3px; margin-inline-end: 4px; vertical-align: -0.5px; }
+#welcome .wstat-more { margin-inline-start: auto; border: 0; background: transparent; color: var(--accent); font: 600 11.5px var(--sans); cursor: pointer; }
+#welcome .wstat-more:hover { text-decoration: underline; }
+#welcome .wchart-empty { color: var(--muted); font-size: 12.5px; padding: 14px 4px; }
+#welcome .drec { display: flex; flex-direction: column; gap: 4px; }
+#welcome .drec .dr { display: flex; align-items: center; gap: 8px; width: 100%; border: 1px solid transparent; background: var(--panel); color: var(--text); border-radius: 10px; padding: 7px 10px; font: 550 12.5px var(--sans); text-align: start; cursor: pointer; transition: border-color .13s, background .13s; }
+#welcome .drec .dr:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+#welcome .drec .dr .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#welcome .drec .dr small { color: var(--muted); font-size: 11px; flex: none; }
+/* Parametres rapides sur l'accueil */
+#welcome .wpgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
+#welcome .wpitem { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; border-radius: 13px; background: var(--bg); border: 1px solid var(--line); }
+#welcome .wpitem > span { font: 650 11px var(--sans); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+#welcome .wseg { display: inline-flex; background: var(--code-bg); border-radius: 9px; padding: 2.5px; gap: 2px; }
+#welcome .wseg button { flex: 1; border: 0; background: transparent; color: var(--muted); font: 600 11.5px var(--sans); padding: 4px 7px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+#welcome .wseg button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+#welcome .wlangsel { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--text); font: 600 12px var(--sans); cursor: pointer; }
+#welcome .wextpill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font: 600 12px var(--sans); cursor: pointer; text-align: start; }
+#welcome .wextpill i { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
+#welcome .wextpill.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
+#welcome .wextpill.ok i { background: var(--ok); }
+#welcome .wextpill:hover { border-color: var(--accent); }
+#welcome .actions:empty { display: none; }
+@media (max-width: 860px) {
+  #welcome .wlgrid { grid-template-columns: 1fr; }
+  #welcome .wkpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #welcome .wstats-grid { grid-template-columns: 1fr; }
+}
 /* En-tete rapide du panneau Comptes */
 #accpanel .acctop { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 10px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
 #accpanel .acctop b { font-size: 13.5px; font-weight: 700; }

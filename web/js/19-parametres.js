@@ -1,8 +1,31 @@
 'use strict';
-// ---------- Parametres ----------
-window._openSettings = function () {
+// ---------- Parametres (refonte 2 colonnes a onglets 09/12/2026) ----------
+const SET_META = {
+  general: ['Général', 'Langue, apparence, dictée et espace de travail'],
+  models: ['Modèles', 'Versions automatiques, chaînes de tâches et niveau de réflexion'],
+  sessions: ['Sessions & Chrome', 'Permissions, extension Chrome, sécurité et mise en veille'],
+  quick: ['Boutons rapides', 'Raccourcis de texte affichés au-dessus de la zone de saisie'],
+  remote: ['Cloud & Mobile', 'Notifications push, appairage, pont Cloud et appli Android'],
+};
+function setSwitchTab(name) {
+  const box = $('#settings'); if (!box) return;
+  const k = SET_META[name] ? name : 'general';
+  box.querySelectorAll('.set-tab').forEach(b => {
+    const on = b.dataset.tab === k;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  box.querySelectorAll('.set-pane').forEach(p => p.classList.toggle('on', p.dataset.pane === k));
+  const [t, s] = SET_META[k];
+  const ht = $('#set-pane-title'), hs = $('#set-pane-sub');
+  if (ht) ht.textContent = t;
+  if (hs) hs.textContent = s;
+  const body = box.querySelector('.set-body'); if (body) body.scrollTop = 0;
+}
+window._openSettings = function (tab) {
   const box = $('#settings');
   const vals = { lang: prefGet('lang', 'fr'), theme: prefGet('theme', 'auto'), notif: prefGet('notif', 'off'), info: prefGet('info', 'on') };
+  if (tab) setSwitchTab(tab);
   fillServerSettings();
   box.querySelectorAll('.opts[data-k]').forEach(o => o.querySelectorAll('button').forEach(b => {
     b.classList.toggle('on', b.dataset.v === vals[o.dataset.k]);
@@ -10,14 +33,17 @@ window._openSettings = function () {
       prefSet(o.dataset.k, b.dataset.v);
       o.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
       if (o.dataset.k === 'lang') voiceLang = b.dataset.v;
-      if (o.dataset.k === 'theme') applyTheme();
-      if (o.dataset.k === 'info') applyInfo();
+      if (o.dataset.k === 'theme') { applyTheme(); if (typeof syncWelcomePrefs === 'function') syncWelcomePrefs(); }
+      if (o.dataset.k === 'info') { applyInfo(); if (typeof syncWelcomePrefs === 'function') syncWelcomePrefs(); }
       if (o.dataset.k === 'notif' && b.dataset.v === 'on' && 'Notification' in window && Notification.permission !== 'granted') Notification.requestPermission();
     };
   }));
   box.classList.add('on');
-}
-$('#settings').onclick = e => { if (e.target.id === 'settings' || e.target.classList.contains('close')) $('#settings').classList.remove('on'); };
+};
+$('#settings').onclick = e => { if (e.target.id === 'settings' || e.target.closest('.close')) $('#settings').classList.remove('on'); };
+$('#settings').querySelectorAll('.set-tab').forEach(b => { b.onclick = () => setSwitchTab(b.dataset.tab); });
+{ const ab = $('#setaccbtn'); if (ab) ab.onclick = () => { $('#settings').classList.remove('on'); if (typeof openAccountsHub === 'function') openAccountsHub(); }; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#settings.on')) { e.stopPropagation(); $('#settings').classList.remove('on'); } });
 // Reglages du SERVEUR (communs a tous les appareils) : modeles, boutons rapides, sessions eveillees
 let setDraft = null;
 async function fillServerSettings() {

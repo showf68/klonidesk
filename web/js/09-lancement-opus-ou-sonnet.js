@@ -64,9 +64,58 @@ function launchHtml(big) {
   if (meta.google) for (const [cls, lbl, mid, tp] of ggShown())
     add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + tip, /neon|carbon|hydrogen|orchestrator/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, ''));
   launchItems = items;
-  if (big) { // accueil : tout, par familles (comme avant)
-    const grp = g => items.filter(i => i.group === g).map(i => launchBtn(i.cls + ' t' + tierOf(i), i.label, i.attrs, i.title)).join('');
-    return '<div class="lrow">' + grp('Claude') + '</div>' + (grp('Codex') ? '<div class="lrow cx">' + grp('Codex') + '</div>' : '') + (grp('Google') ? '<div class="lrow cx">' + grp('Google') + '</div>' : '');
+  if (big) { // accueil : 3 cartes moteurs modernes (Claude / Codex / Gemini) avec vrais logos, gestion directe des comptes (changer, renommer, supprimer, ajouter) et modeles
+    const d = typeof accData !== 'undefined' ? accData : null;
+    const logos = typeof PROVIDER_LOGOS !== 'undefined' ? PROVIDER_LOGOS : { claude: 'A', codex: 'O', google: 'G' };
+    const clList = (d && d.list || []).filter(a => !a.pending);
+    const cxList = (d && d.codex && d.codex.list || []).filter(a => !a.pending);
+    const ggList = (d && d.google && d.google.list || []).filter(a => !a.pending);
+    const clActive = d && d.active;
+    const cxActive = d && d.codex && d.codex.active;
+    const qPill = (w, lbl) => {
+      if (!w || typeof w.pct !== 'number') return '';
+      const cls = w.pct >= 90 ? 'hi' : w.pct >= 70 ? 'md' : 'lo';
+      return '<span class="wqp ' + cls + '" title="Quota ' + lbl + ' : ' + w.pct + ' %">' + lbl + ' ' + w.pct + '%</span>';
+    };
+    const modelBtn = i => {
+      const t = tierOf(i), v = lpVer(i);
+      return '<button type="button" class="lbtn wmbtn ' + i.cls + ' t' + t + '" ' + i.attrs + ' title="' + esc(i.title) + '">'
+        + '<span class="wmn">' + esc(i.label) + '</span>'
+        + '<span class="wmm">' + (v ? '<span class="wmv">' + esc(v) + '</span>' : '<span></span>')
+        + '<span class="wmdots" aria-hidden="true">' + [3, 2, 1].map(n => '<i' + (n >= t ? ' class="on"' : '') + '></i>').join('') + '</span></span>'
+        + '</button>';
+    };
+    const accChips = (prov, list) => {
+      if (!list.length) return '';
+      return '<div class="wcaccs">' + list.map(a => {
+        const on = prov === 'claude' ? a.alias === clActive : prov === 'codex' ? a.alias === cxActive : !!a.on;
+        const w = prov === 'google' ? ((a.gem && (a.gem.d7 || a.gem.h5)) || (a.cl && a.cl.d7)) : (a.d7 || a.h5);
+        const wLbl = prov === 'google' ? (a.gem && a.gem.d7 ? '7j' : '5h') : (a.d7 ? '7j' : '5h');
+        return '<div class="wcchip' + (on ? ' on' : '') + '" data-wcprov="' + prov + '" data-wcalias="' + esc(a.alias) + '">'
+          + '<button type="button" class="wcchip-sel" title="' + esc(on ? 'Compte actif' : 'Utiliser ce compte') + '"><i></i><span data-noi18n>' + esc(a.alias) + '</span>' + qPill(w, wLbl) + '</button>'
+          + '<button type="button" class="wcchip-ic wcchip-ren" title="Renommer">&#9998;</button>'
+          + '<button type="button" class="wcchip-ic wcchip-del" title="Supprimer (2 clics)">&#10005;</button>'
+          + '</div>';
+      }).join('') + '</div>';
+    };
+    const card = (prov, cls, title, list, groupKey, emptyTxt) => {
+      const its = items.filter(i => i.group === groupKey);
+      const body = its.length
+        ? '<div class="wmgrid' + (its.length === 4 ? ' g2' : '') + '">' + its.map(modelBtn).join('') + '</div>'
+        : '<div class="wmempty"><button type="button" class="wmconn" data-wadd="1">' + esc(emptyTxt) + '</button></div>';
+      return '<section class="wlcard ' + cls + '">'
+        + '<header class="wchd"><span class="wclogo">' + (logos[prov] || prov[0].toUpperCase()) + '</span>'
+        + '<div class="wct"><b>' + esc(title) + '</b><small>' + (list.length ? list.length + ' compte' + (list.length > 1 ? 's' : '') : 'Non connecté') + '</small></div>'
+        + '<button type="button" class="wcadd" data-wadd="1" title="Ajouter ou gérer les comptes">+</button></header>'
+        + body
+        + accChips(prov, list)
+        + '</section>';
+    };
+    return '<div class="wlgrid">'
+      + card('claude', 'pc-claude', 'Claude', clList, 'Claude', 'Connecter Claude')
+      + card('codex', 'pc-codex', 'Codex', cxList, 'Codex', 'Connecter ChatGPT')
+      + card('google', 'pc-google', 'Gemini', ggList, 'Google', 'Connecter Google')
+      + '</div>';
   }
   // 08/12 : acces rapide personnalise (plus de remplacement auto par les 3 derniers) : l'utilisateur choisit, glisse depuis « ... » ou retire avec × en mode edition
   const pins = pinnedModels(items);
@@ -345,32 +394,122 @@ function welcomeEnginesHtml() {
     + pill('pc-g', 'Gemini', gg && gg.alias)
     + '<button type="button" class="wep-add" data-wadd="1">+ Comptes</button>' + miss;
 }
+let lastHomeCur = null;
+function goHome(toggleBack) {
+  if (cur) {
+    lastHomeCur = cur;
+    showWelcome();
+    if (typeof renderList === 'function') renderList();
+    return;
+  }
+  if (toggleBack && lastHomeCur && sessions.some(s => s.id === lastHomeCur)) {
+    openSession(lastHomeCur);
+    return;
+  }
+  showWelcome();
+  if (typeof renderList === 'function') renderList();
+}
+{
+  const hb = $('#homebtn');
+  if (hb) hb.onclick = () => goHome(true);
+  document.addEventListener('keydown', e => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'h') { e.preventDefault(); goHome(true); }
+  });
+}
 function bindWelcomeEngines(root) {
   if (!root) return;
   root.querySelectorAll('[data-wacc]').forEach(b => { b.onclick = () => { const ab = $('#accbtn'); if (ab) ab.click(); }; });
-  const add = root.querySelector('[data-wadd]');
-  if (add) add.onclick = e => {
-    e.stopPropagation();
-    if (typeof openAccountsHub === 'function') return openAccountsHub();
-    if (typeof accPanel !== 'undefined') { accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc(); if (typeof accChooser === 'function') accChooser(); }
-  };
-  const upd = root.querySelector('[data-wupd]');
-  if (upd) upd.onclick = () => { if (typeof openUpdatesPanel === 'function') openUpdatesPanel(); };
+  root.querySelectorAll('[data-wback]').forEach(b => { b.onclick = () => { const id = b.dataset.wback; if (id && sessions.some(s => s.id === id)) openSession(id); }; });
+  root.querySelectorAll('[data-wadd]').forEach(add => {
+    add.onclick = e => {
+      e.stopPropagation();
+      if (typeof openAccountsHub === 'function') return openAccountsHub();
+      if (typeof accPanel !== 'undefined') { accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc(); if (typeof accChooser === 'function') accChooser(); }
+    };
+  });
+  root.querySelectorAll('[data-wupd]').forEach(upd => { upd.onclick = () => { if (typeof openUpdatesPanel === 'function') openUpdatesPanel(); }; });
+  root.querySelectorAll('[data-wset]').forEach(b => { b.onclick = () => { if (typeof openSettings === 'function') openSettings(b.dataset.wset || ''); }; });
+  root.querySelectorAll('[data-wcosts]').forEach(b => { b.onclick = () => { if (typeof openCosts === 'function') openCosts(false); }; });
+  root.querySelectorAll('[data-wtasks]').forEach(b => { b.onclick = () => { if (typeof openTasks === 'function') openTasks(); }; });
+  // Gestion directe des comptes dans les cartes Home (changer actif, renommer, supprimer 2 clics)
+  root.querySelectorAll('.wcchip').forEach(chip => {
+    const prov = chip.dataset.wcprov, alias = chip.dataset.wcalias;
+    const sel = chip.querySelector('.wcchip-sel');
+    if (sel) sel.onclick = async () => {
+      if (chip.classList.contains('on')) return;
+      const op = prov === 'claude' ? 'use' : prov === 'codex' ? 'cx-use' : 'gg-use';
+      const r = await api('/api/account', { op, alias }).catch(e => ({ error: e.message }));
+      if (r && r.error) return toast(r.error);
+      toast('Compte actif : ' + alias);
+      if (typeof loadAcc === 'function') loadAcc();
+    };
+    const ren = chip.querySelector('.wcchip-ren');
+    if (ren) ren.onclick = async e => {
+      e.stopPropagation();
+      const next = prompt('Nouveau nom pour « ' + alias + ' » :', alias);
+      if (!next || next.trim() === alias) return;
+      const op = prov === 'claude' ? 'rename' : prov === 'codex' ? 'cx-rename' : 'gg-rename';
+      const r = await api('/api/account', { op, alias, to: next.trim() }).catch(err => ({ error: err.message }));
+      if (r && r.error) return toast(r.error);
+      toast('Compte renommé : ' + next.trim());
+      if (typeof loadAcc === 'function') loadAcc();
+    };
+    const del = chip.querySelector('.wcchip-del');
+    if (del) del.onclick = async e => {
+      e.stopPropagation();
+      if (!del.classList.contains('armed')) {
+        del.classList.add('armed'); del.textContent = 'Suppr ?';
+        setTimeout(() => { if (del.isConnected) { del.classList.remove('armed'); del.innerHTML = '&#10005;'; } }, 3500);
+        return;
+      }
+      const op = prov === 'claude' ? 'remove' : prov === 'codex' ? 'cx-remove' : 'gg-remove';
+      const r = await api('/api/account', { op, alias }).catch(err => ({ error: err.message }));
+      if (r && r.error) return toast(r.error);
+      toast('Compte supprimé : ' + alias);
+      if (typeof loadAcc === 'function') loadAcc();
+    };
+  });
 }
 function showWelcome() {
   if (es) es.close(); es = null; saveDraft(); cur = null; liveSid = null; st = newState();
   $('#livebar').style.display = 'none';
-  $('#ttl').textContent = 'Nouvelle session'; setStatus('');
+  $('#ttl').textContent = 'Accueil'; setStatus('');
   $('#composer').style.display = 'none';
-  conv.classList.add('center');
-  const permTxt = (((meta.presets || [])[0] || {}).mode === 'bypassPermissions') ? 'tout autorisé' : 'demande avant d’agir';
+  conv.classList.remove('center');
+  const backSess = lastHomeCur && sessions.find(s => s.id === lastHomeCur);
+  const isBypass = (((meta.presets || [])[0] || {}).mode === 'bypassPermissions');
+  const permTxt = isBypass ? 'Tout autorisé' : 'Validation manuelle';
+  const icoAcc = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>';
+  const icoGear = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
+  const icoUpd = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-6.36-2.64L3 16"/><path d="M3 12a9 9 0 0 1 9-9 9 9 0 0 1 6.36 2.64L21 8"/><path d="M3 21v-5h5M21 3v5h-5"/></svg>';
+  const icoCost = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 3 5-6"/></svg>';
+  const icoTask = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+  const icoDir = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>';
+  const dirFull = startCwd(), dirShort = String(dirFull || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || shortCwd(dirFull);
   conv.innerHTML = '<div id="welcome">'
-    + '<div class="whd"><h2>Nouvelle session</h2><div id="weng" class="weng">' + welcomeEnginesHtml() + '</div></div>'
-    + '<p><span>Claude, Codex et Gemini dans le même espace —</span> <button type="button" class="cwdlink" data-noi18n title="Changer le dossier de départ">📁 ' + esc(shortCwd(startCwd())) + ' ▾</button><span> · ' + permTxt + '.</span></p>'
-    + '<div class="launch">' + launchHtml(true) + '</div><div class="actions">' + actionsHtml() + '</div></div>';
+    + '<header class="whero">'
+    + '<div class="whero-l">'
+    + '<img class="wlogo" src="/icon-512.png" alt="">'
+    + '<div><h2>Accueil</h2>'
+    + '<div class="wctx">'
+    + '<button type="button" class="cwdlink wchip" data-noi18n title="' + esc('Dossier de départ : ' + (dirFull || '')) + '">' + icoDir + '<span>' + esc(dirShort) + '</span><b>▾</b></button>'
+    + '<button type="button" class="wchip wperm' + (isBypass ? ' on' : '') + '" data-wset="sessions" title="Changer le mode de permissions">' + esc(permTxt) + '</button>'
+    + (backSess ? '<button type="button" class="wchip wback" data-wback="' + esc(backSess.id) + '" title="Revenir à cette session">← <span data-noi18n>' + esc(backSess.title || 'Session') + '</span></button>' : '')
+    + '</div></div></div>'
+    + '<nav class="wtools" aria-label="Accès rapides">'
+    + '<button type="button" class="wtbtn" data-wadd="1">' + icoAcc + '<span>Comptes</span></button>'
+    + '<button type="button" class="wtbtn" data-wcosts="1">' + icoCost + '<span>Statistiques</span></button>'
+    + '<button type="button" class="wtbtn" data-wtasks="1">' + icoTask + '<span>Tâches</span></button>'
+    + '<button type="button" class="wtbtn" data-wupd="1">' + icoUpd + '<span>Outils</span></button>'
+    + '<button type="button" class="wtbtn prim" data-wset="general">' + icoGear + '<span>Paramètres</span></button>'
+    + '</nav>'
+    + '</header>'
+    + '<div class="launch" id="wlaunch">' + launchHtml(true) + '</div>'
+    + '<div class="actions">' + actionsHtml() + '</div>'
+    + '</div>';
   bindLaunch($('#welcome'));
   bindWelcomeEngines($('#welcome'));
-  updateTop({ title: 'Nouvelle session' }); refreshStatus();
+  updateTop({ title: 'Accueil' }); refreshStatus();
   renderLive();
 }
 async function resume(h, cwd) {

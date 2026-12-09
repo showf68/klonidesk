@@ -10,7 +10,11 @@ window._openTasks = function () {
   if (!k) {
     k = el('div', ''); k.id = 'tasks'; document.body.appendChild(k);
     k.addEventListener('mousedown', e => { if (e.target === k) closeTasks(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#tasks.on') && !$('#tasks .tkform.on')) closeTasks(); });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !$('#tasks.on')) return;
+      const tf = $('#tasks .tkform.on');
+      if (tf) tf.classList.remove('on'); else closeTasks();
+    });
   }
   k.classList.add('on'); drawTasks();
   clearInterval(window._openTasks.t); window._openTasks.t = setInterval(() => { if ($('#tasks.on') && !$('#tasks .tkform.on')) drawTasks(); }, 5000);

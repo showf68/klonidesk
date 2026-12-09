@@ -1,7 +1,7 @@
 /* Panneau Mises a jour & outils (charge a la demande avec 69-mises-a-jour.js) */
-#updmodal { position: fixed; inset: 0; background: rgba(15, 14, 12, .48); backdrop-filter: blur(3px); z-index: 95; display: none; align-items: center; justify-content: center; padding: 16px; }
+#updmodal { position: fixed; inset: 0; background: rgba(15, 14, 12, .45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); z-index: 95; display: none; align-items: center; justify-content: center; padding: 16px; }
 #updmodal.on { display: flex; }
-#updmodal .ucard { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; width: min(650px, 96vw); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 24px 64px rgba(0, 0, 0, .28); }
+#updmodal .ucard { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; width: min(670px, 96vw); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 28px 80px rgba(0, 0, 0, .28), 0 4px 16px rgba(0, 0, 0, .08); animation: lpin .15s ease-out; }
 #updmodal .uhead { display: flex; align-items: center; gap: 8px; padding: 15px 18px 13px; border-bottom: 1px solid var(--line); }
 #updmodal .uhead h3 { margin: 0; font-size: 16.5px; font-weight: 700; letter-spacing: -.01em; flex: 1; }
 #updmodal .uhead button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 9px; padding: 6px 11px; font-size: 12.5px; font-weight: 600; transition: border-color .15s, color .15s, background .15s; }
@@ -23,10 +23,12 @@
 #updmodal .uitem.busy::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 60% 100%; animation: updbar 1.1s linear infinite; }
 @keyframes updbar { 0% { background-position: -100% 0; } 100% { background-position: 200% 0; } }
 #updmodal .uitem .utop { display: flex; align-items: center; gap: 12px; }
-#updmodal .uitem .uico { width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0; display: grid; place-items: center; font-weight: 750; font-size: 14px; letter-spacing: -.02em; color: #fff; background: var(--accent); }
-#updmodal .uitem .uico.ic-claude { background: #c2603f; }
-#updmodal .uitem .uico.ic-codex { background: #0f8a6c; }
-#updmodal .uitem .uico.ic-agy { background: #3b76e1; }
+#updmodal .uitem .uico { width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0; display: grid; place-items: center; font-weight: 750; font-size: 14px; letter-spacing: -.02em; color: #fff; background: var(--accent); box-shadow: 0 4px 12px rgba(0,0,0,.14); }
+#updmodal .uitem .uico svg { width: 20px; height: 20px; display: block; }
+#updmodal .uitem .uico.ic-kloni { background: transparent; padding: 0; }
+#updmodal .uitem .uico.ic-claude { background: linear-gradient(135deg, #c96442, #e0835e); }
+#updmodal .uitem .uico.ic-codex { background: linear-gradient(135deg, #10a37f, #18b992); }
+#updmodal .uitem .uico.ic-agy { background: linear-gradient(135deg, #3b6fd8, #8b5cf6); }
 #updmodal .uitem .uinfo { flex: 1; min-width: 0; }
 #updmodal .uitem .uname { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 #updmodal .uitem .uname b { font-size: 14.5px; font-weight: 650; }

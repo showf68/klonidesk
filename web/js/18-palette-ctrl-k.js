@@ -27,8 +27,13 @@ function palCommands() {
   const q0 = ($('#palette input') || {}).value || '';
   if (q0.trim().length >= 3) L.push({ k: 'Chercher', t: '« ' + q0.trim() + ' » dans toutes les conversations', keep: true, run: () => palSearch(q0.trim()) });
   for (const r of palFound) L.push({ k: 'Trouve', t: r.title + ' — ' + r.who + ' : ' + r.snippet, run: () => resume({ id: r.id, title: r.title }, r.cwd) });
-  L.push({ k: 'Outil', t: 'Couts au tarif API', run: () => openCosts() });
-  L.push({ k: 'Outil', t: 'Paramètres', run: openSettings });
+  L.push({ k: 'Outil', t: 'Accueil (modèles, comptes, stats & réglages)', run: () => typeof goHome === 'function' && goHome(false) });
+  L.push({ k: 'Outil', t: 'Comptes IA & quotas', run: () => typeof openAccountsHub === 'function' && openAccountsHub() });
+  L.push({ k: 'Outil', t: 'Coûts au tarif API', run: () => openCosts() });
+  L.push({ k: 'Outil', t: 'Tâches planifiées', run: () => typeof openTasks === 'function' && openTasks() });
+  L.push({ k: 'Outil', t: 'Tableau des sessions (Kanban)', run: () => typeof openKanban === 'function' && openKanban() });
+  L.push({ k: 'Outil', t: 'Mises à jour & outils CLI', run: () => typeof openUpdatesPanel === 'function' && openUpdatesPanel() });
+  L.push({ k: 'Outil', t: 'Paramètres', run: () => openSettings('general') });
   return L;
 }
 window._openPalette = function () {
