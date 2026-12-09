@@ -1,17 +1,87 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><title>KloniDesk Chrome</title><link rel="stylesheet" href="popup.css"></head>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>KloniDesk Chrome</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
 <body>
-<header><img src="icons/icon-32.png" alt=""><div><b>KloniDesk Chrome</b><small id="ver"></small></div><span id="pc" class="pc"></span></header>
-<main>
-  <section id="servers"></section>
-  <p id="empty" hidden>Ouvre KloniDesk dans ce Chrome : la liaison se fait toute seule.<br><button id="open" type="button">Ouvrir KloniDesk Cloud</button></p>
-  <p id="sessions" class="muted"></p>
-  <details id="jbox"><summary>Journal des actions</summary><ol id="journal"></ol></details>
-  <div class="place"><span>Onglets des sessions</span><span class="seg" id="place"><button type="button" data-v="same">Dans ma fenêtre</button><button type="button" data-v="window">Fenêtre à part</button></span></div>
-</main>
-<footer>
-  <label class="sw"><input type="checkbox" id="pause"><span class="track"><span class="knob"></span></span><span id="pausel">Pilotage autorisé</span></label>
-  <button id="retry" type="button" class="link">Reconnecter</button>
-</footer>
-<script src="popup.js" type="module"></script>
-</body></html>
+  <header class="hd">
+    <div class="brand">
+      <img src="icons/icon-48.png" alt="" class="logo">
+      <div class="btxt">
+        <div class="btitle"><b>KloniDesk Chrome</b><span id="ver" class="ver"></span></div>
+        <div class="bsub"><span id="gdot" class="gdot"></span><span id="gstatus">Vérification…</span></div>
+      </div>
+    </div>
+    <span id="pc" class="pc" title="Nom de ce PC"></span>
+  </header>
+
+  <main>
+    <div class="sechd">
+      <span>Serveurs reliés</span>
+      <button id="scan" type="button" class="scanbtn" title="Détecter et relier un onglet KloniDesk déjà ouvert (local ou Cloud)">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Relier</span>
+      </button>
+    </div>
+
+    <section id="servers" class="servers"></section>
+
+    <div id="empty" class="empty" hidden>
+      <div class="eico">🔌</div>
+      <b>Aucun serveur KloniDesk relié</b>
+      <p>Ouvre KloniDesk (local ou Cloud) dans ce Chrome : la liaison se fait automatiquement.</p>
+      <div class="eacts">
+        <button id="scan2" type="button" class="btn prim">Détecter un onglet ouvert</button>
+        <button id="open" type="button" class="btn">Ouvrir</button>
+      </div>
+    </div>
+
+    <div id="sessions" class="sesspill" hidden></div>
+
+    <div class="cardrow place">
+      <div class="pltxt">
+        <b>Onglets des sessions</b>
+        <small>Où ouvrir les onglets pilotés</small>
+      </div>
+      <div class="seg" id="place" role="radiogroup" aria-label="Placement des onglets">
+        <button type="button" data-v="same" title="Groupe discret dans cette fenêtre">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>
+          <span>Même fenêtre</span>
+        </button>
+        <button type="button" data-v="window" title="Ouvrir dans une fenêtre Chrome dédiée">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="13" height="11" rx="2"/><rect x="8" y="9" width="13" height="11" rx="2"/></svg>
+          <span>À part</span>
+        </button>
+      </div>
+    </div>
+
+    <details id="jbox" class="jbox">
+      <summary>
+        <span class="jsum-l">
+          <svg class="jchev" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+          <span>Journal des actions</span>
+          <span id="jcnt" class="jcnt">0</span>
+        </span>
+        <button id="jclear" type="button" class="jclear" title="Effacer le journal">Vider</button>
+      </summary>
+      <ol id="journal" class="journal"></ol>
+    </details>
+  </main>
+
+  <footer class="ft">
+    <label class="sw">
+      <input type="checkbox" id="pause">
+      <span class="track"><span class="knob"></span></span>
+      <span id="pausel">Pilotage autorisé</span>
+    </label>
+    <button id="retry" type="button" class="retrybtn" title="Relancer la connexion aux serveurs maintenant">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+      <span>Reconnecter</span>
+    </button>
+  </footer>
+  <div id="msg" class="msg" hidden></div>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

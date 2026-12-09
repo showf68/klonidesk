@@ -55,6 +55,7 @@ async function kextLink(force) {
   }
 }
 setTimeout(() => kextLink(false), 2500);
+window.addEventListener('message', e => { if (e.source === window && e.data && e.data.__kdExtReady === 1) kextLink(false); });
 setInterval(() => { if (!document.hidden) kextMsg({ op: 'kick' }); }, 5 * 60000);
 { const ms = document.getElementById('machsel'); if (ms) ms.addEventListener('change', () => { if (ms.value) kextMsg({ op: 'pc', pc: ms.value }); }); }
 

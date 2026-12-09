@@ -44,8 +44,10 @@ async function info() {
 }
 
 // ---------- boucle par serveur ----------
-async function call(srv, path, body, ms) {
+async function call(srv, path, body, ms, extSignal) {
   const ac = new AbortController(), to = setTimeout(() => ac.abort(), ms || 15000);
+  const onExt = () => ac.abort();
+  if (extSignal) { if (extSignal.aborted) ac.abort(); else extSignal.addEventListener('abort', onExt, { once: true }); }
   try {
     const r = await fetch(srv.url + path, { method: 'POST', credentials: 'include', redirect: 'manual', signal: ac.signal, cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'X-Kloni-Ext': srv.key }, body: JSON.stringify(body || {}) });
@@ -59,7 +61,10 @@ async function call(srv, path, body, ms) {
     }
     if (!ct.includes('json')) return { cf: true }; // page de connexion Cloudflare
     return { json: await r.json() };
-  } finally { clearTimeout(to); }
+  } finally {
+    clearTimeout(to);
+    if (extSignal) extSignal.removeEventListener('abort', onExt);
+  }
 }
 
 async function execute(srv, c) {
@@ -93,28 +98,43 @@ async function journal(c, out) {
   } catch (e) { /* journal jamais bloquant */ }
 }
 
+function stopLoop(l) {
+  if (!l) return;
+  l.stop = true;
+  if (l.ac) try { l.ac.abort(); } catch (e) { /* deja */ }
+  if (l.wake) try { l.wake(); } catch (e) { /* deja */ }
+}
+
 async function loop(srv) {
-  const me = { stop: false };
+  const me = { stop: false, ac: null, wake: null };
   loops.set(srv.url, me);
-  let wait = 1000;
+  let wait = 1000, probed = false;
   while (!me.stop) {
+    me.ac = new AbortController();
+    // 09/12 : premier contact (ou apres erreur) par /api/ext/hello (50 ms) au lieu d'attendre 25 s de long-poll en etat « connexion... »
+    const ep = probed ? '/api/ext/poll' : '/api/ext/hello';
+    const tmo = probed ? POLL_MS + 15000 : 10000;
     let r = null;
-    try { r = await call(srv, '/api/ext/poll', await info(), POLL_MS + 15000); }
+    try { r = await call(srv, ep, await info(), tmo, me.ac.signal); }
     catch (e) { r = { net: e.name === 'AbortError' ? 'delai' : (e.message || 'reseau') }; }
+    me.ac = null;
     if (me.stop) break;
-    if (r.json) {
+    if (r.json && (ep === '/api/ext/poll' || r.json.ok)) {
       wait = 1000;
+      probed = true;
       await setState(srv.url, { ok: true, err: '', name: r.json.name || '', browserId: r.json.browserId || '' });
       if (Array.isArray(r.json.blocked)) { setBlocked(r.json.blocked); chrome.storage.local.set({ blocked: r.json.blocked }); }
       for (const c of r.json.cmds || []) execute(srv, c); // en parallele : chaque session a son onglet
       if (r.json.extVersion && newer(r.json.extVersion, VERSION) && !(r.json.cmds || []).length) await maybeReload(r.json.extVersion, /^http:\/\/(127\.0\.0\.1|localhost):/.test(srv.url));
       continue;
     }
-    const err = r.unknown ? 'cle refusee : rouvre KloniDesk dans ce Chrome pour relier a nouveau' : r.cf ? 'connexion Cloudflare a refaire : ouvre ' + srv.url + ' une fois' : r.http ? 'erreur HTTP ' + r.http : 'injoignable (' + r.net + ')';
+    probed = false;
+    const err = r.unknown ? 'Clé refusée : ouvre KloniDesk pour relier à nouveau' : r.cf ? 'Session Google/Cloudflare expirée : ouvre ' + srv.url : r.http ? 'Erreur serveur HTTP ' + r.http : 'Serveur injoignable (' + r.net + ')';
     await setState(srv.url, { ok: false, err });
     if (r.unknown) break; // plus rien a faire tant que la page ne relie pas a nouveau
-    await new Promise(res => setTimeout(res, wait));
-    wait = Math.min(r.cf ? 60000 : 30000, wait * 2);
+    await new Promise(res => { me.wake = res; setTimeout(res, wait); });
+    me.wake = null;
+    wait = Math.min(r.cf ? 30000 : 15000, wait * 2);
   }
   if (loops.get(srv.url) === me) loops.delete(srv.url);
 }
@@ -133,7 +153,7 @@ async function maybeReload(v, local) {
 
 async function ensureLoops() {
   const { servers = [] } = await chrome.storage.local.get('servers');
-  for (const [url, l] of loops) if (!servers.some(s => s.url === url)) { l.stop = true; loops.delete(url); }
+  for (const [url, l] of loops) if (!servers.some(s => s.url === url)) { stopLoop(l); loops.delete(url); }
   for (const s of servers) if (!loops.has(s.url)) loop(s);
   // garde le service worker en vie tant qu'une boucle tourne (un appel d'API d'extension remet son compteur a zero)
   if (servers.length && !keepTimer) keepTimer = setInterval(() => { chrome.runtime.getPlatformInfo(); }, 20000);
@@ -176,7 +196,7 @@ async function handlePageMsg(msg, origin) {
     const upd = { servers: keep };
     if (msg.pc && /^[A-Za-z0-9 ._-]{1,30}$/.test(msg.pc)) upd.pc = msg.pc;
     await chrome.storage.local.set(upd);
-    for (const [url, l] of loops) if (url === origin || !keep.some(s => s.url === url)) { l.stop = true; loops.delete(url); }
+    for (const [url, l] of loops) if (url === origin || !keep.some(s => s.url === url)) { stopLoop(l); loops.delete(url); }
     await ensureLoops();
     return { ok: true, browserId: r.json.browserId };
   }
@@ -290,27 +310,78 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.op === 'forget') {
       const { servers = [] } = await chrome.storage.local.get('servers');
       await chrome.storage.local.set({ servers: servers.filter(s => s.url !== msg.url) });
-      const l = loops.get(msg.url); if (l) { l.stop = true; loops.delete(msg.url); }
+      const { state = {} } = await chrome.storage.session.get('state');
+      delete state[msg.url];
+      await chrome.storage.session.set({ state });
+      const l = loops.get(msg.url); if (l) { stopLoop(l); loops.delete(msg.url); }
       await ensureLoops(); return sendResponse({ ok: true });
     }
-    if (msg.op === 'retry') { for (const [, l] of loops) l.stop = true; loops.clear(); await ensureLoops(); return sendResponse({ ok: true }); }
+    if (msg.op === 'retry') {
+      for (const [, l] of loops) stopLoop(l);
+      loops.clear();
+      await ensureLoops();
+      injectOpenKloniTabs().catch(() => {});
+      return sendResponse({ ok: true });
+    }
+    if (msg.op === 'scan') {
+      const n = await injectOpenKloniTabs();
+      return sendResponse({ ok: true, count: n });
+    }
+    if (msg.op === 'clear_journal') {
+      await chrome.storage.local.set({ journal: [] });
+      return sendResponse({ ok: true });
+    }
+    if (msg.op === 'open_srv' && msg.url) {
+      const base = String(msg.url).replace(/\/+$/, '');
+      const tabs = await chrome.tabs.query({ url: base + '/*' });
+      if (tabs.length) {
+        const tb = tabs[0];
+        await chrome.tabs.update(tb.id, { active: true });
+        if (tb.windowId) await chrome.windows.update(tb.windowId, { focused: true }).catch(() => {});
+      } else {
+        await chrome.tabs.create({ url: base + '/', active: true });
+      }
+      return sendResponse({ ok: true });
+    }
     sendResponse({ error: 'op inconnue' });
   })().catch(e => sendResponse({ error: e.message }));
   return true;
 });
 
-// ---------- reinjection Gmail apres mise a jour (evite « Extension context invalidated » sans F5) ----------
+// ---------- reinjection Gmail + onglets KloniDesk deja ouverts (evite F5 apres chargement/MAJ) ----------
 async function injectOpenGmailTabs() {
   try {
     const tabs = await chrome.tabs.query({ url: 'https://mail.google.com/*' });
     for (const tb of tabs) if (tb.id) chrome.scripting.executeScript({ target: { tabId: tb.id }, files: ['gmail-kd.js'] }).catch(() => {});
   } catch (e) { /* aucun onglet */ }
 }
+async function injectOpenKloniTabs() {
+  let n = 0;
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tb of tabs) {
+      if (!tb.id || !tb.url || !/^https?:\/\//.test(tb.url)) continue;
+      let origin = ''; try { origin = new URL(tb.url).origin; } catch (e) { continue; }
+      if (!PAIR_ORIGIN.test(origin)) continue;
+      try {
+        const res = await chrome.scripting.executeScript({
+          target: { tabId: tb.id },
+          func: () => !!document.querySelector('meta[name="kloni-ver"]')
+        });
+        if (res && res[0] && res[0].result) {
+          n++;
+          await chrome.scripting.executeScript({ target: { tabId: tb.id }, files: ['kd-bridge.js'] }).catch(() => {});
+        }
+      } catch (e) { /* onglet protege */ }
+    }
+  } catch (e) { /* rien */ }
+  return n;
+}
 
 // ---------- reveil ----------
 chrome.alarms.create('kloni', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(a => { if (a.name === 'kloni') { ensureLoops(); detachIdle(); } });
-chrome.runtime.onStartup.addListener(ensureLoops);
-chrome.runtime.onInstalled.addListener(() => { ensureLoops(); injectOpenGmailTabs(); });
+chrome.runtime.onStartup.addListener(() => { ensureLoops(); injectOpenKloniTabs(); });
+chrome.runtime.onInstalled.addListener(() => { ensureLoops(); injectOpenGmailTabs(); injectOpenKloniTabs(); });
 chrome.storage.local.get('blocked').then(({ blocked }) => setBlocked(blocked || []));
 ensureLoops();
