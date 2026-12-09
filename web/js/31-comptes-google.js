@@ -76,14 +76,17 @@ async function ggRefresh(btn, alias) {
 function ggForm() {
   const f = typeof accFormEl === 'function' ? accFormEl() : $('#accform');
   if (!f) return;
+  const seq = typeof accFormSeq !== 'undefined' ? ++accFormSeq : 0;
+  const alive = () => typeof accFormSeq === 'undefined' || seq === accFormSeq;
   f.classList.add('on');
   const w = preOpen();
   const spin = typeof ACC_SPIN !== 'undefined' ? ACC_SPIN : '<span class="acc-spin" aria-hidden="true"></span>';
   f.innerHTML = '<div class="msg acc-wait">' + spin + '<span>Préparation de la connexion Google…</span></div>';
-  const msg = (h, err) => { const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
-  const close = () => { f.classList.remove('on'); f.innerHTML = ''; };
+  const msg = (h, err) => { if (!alive()) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
+  const close = () => { if (typeof accFormSeq !== 'undefined' && seq === accFormSeq) accFormSeq++; f.classList.remove('on'); f.innerHTML = ''; };
   (async () => {
-    const r = await api('/api/account', { op: 'gg-add' });
+    const r = await api('/api/account', { op: 'gg-add' }).catch(e => ({ error: e.message || 'erreur réseau' }));
+    if (!alive()) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'gg-remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
     f.innerHTML = '<div class="msg acc-wait">' + spin + '<div>' + (opened ? '1. La page Google s’est ouverte dans un nouvel onglet : choisis le <b>compte de l’abonnement</b> et copie le code affiché.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page Google</a>, choisir le <b>compte de l’abonnement</b> et copier le code affiché.')
@@ -91,20 +94,21 @@ function ggForm() {
       + '<div class="paste-wrap"><button type="button" id="ggpaste" class="paste-btn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Coller</button></div>'
       + '<div id="ggfb" style="display:none"><input id="ggcode" autocomplete="off" spellcheck="false" placeholder="Ctrl+V"></div>'
       + '<div class="row"><button id="acccancel">Annuler</button></div>';
-    f.querySelector('#acccancel').onclick = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'gg-remove', alias }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
+    f.querySelector('#acccancel').onclick = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'gg-remove', alias, onlyPending: true }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
     const pbtn = f.querySelector('#ggpaste'), inp = f.querySelector('#ggcode'), fb = f.querySelector('#ggfb');
     let sent = false;
     const sendCode = async raw => {
       const code = String(raw || '').trim();
-      if (sent) return;
+      if (sent || !alive()) return;
       if (code.length < 8) return msg('Presse-papiers vide ou code trop court : copie d’abord le code Google puis clique Coller.', true);
       sent = true; pbtn.disabled = true; pbtn.textContent = 'Connexion…';
-      const x = await api('/api/account', { op: 'gg-code', alias, code });
+      const x = await api('/api/account', { op: 'gg-code', alias, code }).catch(e => ({ error: e.message || 'erreur réseau' }));
+      if (!alive()) return;
       if (x.error) { sent = false; pbtn.disabled = false; pbtn.textContent = 'Coller'; return msg(esc(x.error), true); }
       msg('<span class="acc-wait">' + spin + '<span>Code envoyé : connexion en cours…</span></span>');
     };
     pbtn.onclick = async () => {
-      if (sent) return;
+      if (sent || !alive()) return;
       try {
         const txt = await navigator.clipboard.readText();
         await sendCode(txt);
@@ -115,10 +119,12 @@ function ggForm() {
     };
     inp.onpaste = () => setTimeout(() => sendCode(inp.value), 50);
     inp.onkeydown = ev => { if (ev.key === 'Enter') sendCode(inp.value); ev.stopPropagation(); };
-    for (let i = 0; i < 100 && f.classList.contains('on'); i++) {
+    for (let i = 0; i < 100 && alive() && f.classList.contains('on'); i++) {
       await new Promise(res => setTimeout(res, 1500));
+      if (!alive()) return;
       const left = Math.round((r.expires - Date.now()) / 1000), lf = f.querySelector('#ggleft'); if (lf && !sent) lf.textContent = left > 0 ? 'Temps restant : ' + left + ' s' : 'Lien expiré : fermer et recommencer.';
-      const st = await api('/api/account/gg-login?alias=' + encodeURIComponent(alias));
+      const st = await api('/api/account/gg-login?alias=' + encodeURIComponent(alias)).catch(() => ({}));
+      if (!alive()) return;
       if (st.done) {
         if (st.ok) {
           try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ }
@@ -130,5 +136,6 @@ function ggForm() {
         return msg('Échec de la connexion (lien expiré ou code refusé). Fermer et recommencer.' + tail, true);
       }
     }
+    if (alive() && f.classList.contains('on')) msg('Lien expiré. Cliquez sur Annuler puis réessayez.', true);
   })();
 }

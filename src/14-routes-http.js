@@ -533,7 +533,7 @@ const server = http.createServer(async (req, res) => {
         const a = cxGet(b.alias);
         if (b.op === 'cx-use') { if (!a || a.pending) return json(res, 400, { error: 'compte inconnu ou pas encore connecte' }); CX.active = a.alias; cxSave(); return json(res, 200, { ok: true }); }
         if (b.op === 'cx-rename') { const nv = String(b.to || '').trim(); if (!a || !ALIAS_RE.test(nv) || cxGet(nv)) return json(res, 400, { error: 'nom invalide ou deja pris' }); if (CX.active === a.alias) CX.active = nv; cxRates.delete(a.alias); a.alias = nv; cxSave(); return json(res, 200, { ok: true }); }
-        if (b.op === 'cx-remove') { if (!a) return json(res, 400, { error: 'compte inconnu' }); if (CX.list.length < 2) return json(res, 400, { error: 'dernier compte : il en faut au moins un' }); { const L = cxLogins.get(a.alias); if (L && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } } } /* connexion en cours abandonnee (22/11) */ if (CX.active === a.alias) { const nx = CX.list.find(x => x !== a && !x.pending) || CX.list.find(x => x !== a); CX.active = nx.alias; } CX.list = CX.list.filter(x => x !== a); cxSave(); try { if (a.id !== 'main') fs.rmSync(cxHome(a), { recursive: true, force: true }); /* principal = ~/.codex lui-meme : jamais efface */ } catch (e) { /* deja parti */ } return json(res, 200, { ok: true }); }
+        if (b.op === 'cx-remove') { if (!a) return json(res, 400, { error: 'compte inconnu' }); if (b.onlyPending && !a.pending) return json(res, 200, { ok: true, skipped: true }); if (CX.list.length < 2) return json(res, 400, { error: 'dernier compte : il en faut au moins un' }); { const L = cxLogins.get(a.alias); if (L && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } } } /* connexion en cours abandonnee (22/11) */ if (CX.active === a.alias) { const nx = CX.list.find(x => x !== a && !x.pending) || CX.list.find(x => x !== a); CX.active = nx.alias; } CX.list = CX.list.filter(x => x !== a); cxSave(); try { if (a.id !== 'main') fs.rmSync(cxHome(a), { recursive: true, force: true }); /* principal = ~/.codex lui-meme : jamais efface */ } catch (e) { /* deja parti */ } return json(res, 200, { ok: true }); }
         if (b.op === 'cx-add') {
           if (!CODEX) return json(res, 400, { error: 'Codex n\u2019est pas installe sur cette machine' });
           let alias = String(b.alias || '').trim(), auto = false;
@@ -560,6 +560,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (b.op === 'remove') {
           if (!a) return json(res, 400, { error: 'compte inconnu' });
+          if (b.onlyPending && !a.pending) return json(res, 200, { ok: true, skipped: true });
           if (ACC.list.length < 2) return json(res, 400, { error: 'dernier compte : il en faut au moins un' });
           { const L = logins.get(a.alias); if (L && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } } } // connexion en cours abandonnee (22/11)
           if (ACC.active === a.alias) { const nx = ACC.list.find(x => x !== a && !x.pending && !ASK_FIRST.has(x.alias)) || ACC.list.find(x => x !== a && !ASK_FIRST.has(x.alias)) || ACC.list.find(x => x !== a); accSwitch(nx.alias); } // bascule vers le suivant (22/11)

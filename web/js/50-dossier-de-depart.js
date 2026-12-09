@@ -4,12 +4,14 @@
 // derniers dossiers utilises, dossier parent, sous-dossiers (les depots git d'abord). Le choix est garde dans ce navigateur
 // (localStorage kloni.cwd) et part avec chaque nouvelle session (Opus, Sonnet, Fable, Codex, boutons d'action).
 // Le serveur n'accepte qu'un dossier SOUS le dossier des projets (devRoot) : /api/dirs ne montre rien au-dessus.
+let memCwd = '';
 function startCwd() {
   let c = ''; try { c = localStorage.getItem('kloni.cwd') || ''; } catch (e) { /* stockage ferme */ }
   const def = ((meta.presets || [])[0] || {}).cwd || meta.defaultCwd || '';
-  return c || def;
+  return c || memCwd || def;
 }
 function cwdSet(p) {
+  memCwd = p;
   try {
     localStorage.setItem('kloni.cwd', p);
     const rec = JSON.parse(localStorage.getItem('kloni.cwds') || '[]').filter(x => x !== p); rec.unshift(p);
@@ -34,7 +36,7 @@ function cwdPaint() {
 }
 async function cwdOpen(anchor, start) {
   let pop = $('#cwdpop');
-  if (pop) { pop.remove(); return; }
+  if (pop) { if (pop._close) pop._close(); else pop.remove(); return; }
   pop = el('div', '', ''); pop.id = 'cwdpop'; document.body.appendChild(pop);
   const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: (innerWidth - 340) / 2, top: innerHeight / 2, bottom: innerHeight / 2 };
   pop.style.left = Math.max(8, Math.min(r.left, innerWidth - 348)) + 'px';
@@ -46,13 +48,17 @@ async function cwdOpen(anchor, start) {
     pop.style.top = Math.min(r.bottom + 6, Math.max(12, innerHeight - 440)) + 'px';
   }
   const close = () => { pop.remove(); document.removeEventListener('mousedown', outside, true); };
+  pop._close = close;
   const outside = e => { if (!pop.contains(e.target) && (!anchor || !anchor.contains(e.target))) close(); };
   setTimeout(() => document.addEventListener('mousedown', outside, true), 0);
   pop.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); } }); // Echap ferme la fenetre, PAS Claude
   let rec = []; try { rec = JSON.parse(localStorage.getItem('kloni.cwds') || '[]'); } catch (e) { /* rien */ }
+  let showSeq = 0;
   const show = async p => {
+    const seq = ++showSeq;
     let d;
-    try { d = await api('/api/dirs' + (p ? '?p=' + encodeURIComponent(p) : '')); } catch (e) { pop.innerHTML = '<p class="cwderr"></p>'; pop.firstChild.textContent = String(e.message || e); return; }
+    try { d = await api('/api/dirs' + (p ? '?p=' + encodeURIComponent(p) : '')); } catch (e) { if (seq !== showSeq) return; pop.innerHTML = '<p class="cwderr"></p>'; pop.firstChild.textContent = String(e.message || e); return; }
+    if (seq !== showSeq || !pop.isConnected) return;
     const cur0 = startCwd();
     pop.innerHTML = '<div class="cwdh"><b>Dossier de départ</b><button type="button" class="cwdx" title="Fermer">✕</button></div>'
       + '<input class="cwdq" placeholder="Filtrer les dossiers…" dir="auto">'

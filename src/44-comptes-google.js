@@ -231,6 +231,7 @@ async function ggOp(b) {
   if (b.op === 'gg-rename') { const nv = String(b.to || '').trim(); if (!a || !ALIAS_RE.test(nv) || ggGet(nv)) return [400, { error: 'nom invalide ou deja pris' }]; const r = ggRates.get(a.alias); ggRates.delete(a.alias); if (r) ggRates.set(nv, r); if (GG.active === a.alias) GG.active = nv; a.alias = nv; ggSave(); ggRatesSave(); return [200, { ok: true }]; }
   if (b.op === 'gg-remove') {
     if (!a) return [400, { error: 'compte inconnu' }];
+    if (b.onlyPending && !a.pending) return [200, { ok: true, skipped: true }];
     { const L = ggLogins.get(a.alias); if (L && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } } }
     GG.list = GG.list.filter(x => x !== a); if (GG.active === a.alias) GG.active = ''; ggSave(); ggRates.delete(a.alias); ggRatesSave();
     try { fs.rmSync(ggHome(a), { recursive: true, force: true }); } catch (e) { /* deja parti */ } // notre COPIE du jeton seulement : ~/.gemini n'est jamais touche

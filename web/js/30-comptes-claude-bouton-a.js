@@ -145,13 +145,16 @@ function accChooser() {
 // ouvre l'onglet tout de suite (pendant le clic : sinon le navigateur bloque la fenetre), l'adresse arrive apres
 function preOpen() { try { const w = window.open('about:blank', '_blank'); if (w) { w.document.title = 'Connexion…'; } return w; } catch (e) { return null; } }
 function goTo(w, url) { try { if (w && !w.closed) { w.location.href = url; return true; } } catch (e) { /* bloque */ } return false; }
+let accFormSeq = 0;
 function accFormEl() {
   return (typeof loginGateOn !== 'undefined' && loginGateOn && document.querySelector('#logingate #accform')) || $('#accform');
 }
 function accForm(kind) {
-  const f = accFormEl(); if (!f) return; f.classList.add('on');
-  const msg = (t, err) => { const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = t; } };
-  const close = () => { f.classList.remove('on'); f.innerHTML = ''; };
+  const f = accFormEl(); if (!f) return;
+  const seq = ++accFormSeq;
+  f.classList.add('on');
+  const msg = (t, err) => { if (seq !== accFormSeq) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = t; } };
+  const close = () => { if (seq === accFormSeq) accFormSeq++; f.classList.remove('on'); f.innerHTML = ''; };
   const back = '<div class="row"><button id="acccancel">Annuler</button></div><div class="msg"></div>';
   if (kind === 'token') {
     f.innerHTML = '<div class="msg">Copie le jeton de <b>claude setup-token</b> (<code>sk-ant-oat01-…</code>) puis clique sur <b>Coller</b>.</div>'
@@ -176,10 +179,11 @@ function accForm(kind) {
   const w = preOpen();
   f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<span>Préparation de la connexion Claude…</span></div>';
   (async () => {
-    const r = await api('/api/account', { op: 'add-login' });
+    const r = await api('/api/account', { op: 'add-login' }).catch(e => ({ error: e.message || 'erreur réseau' }));
+    if (seq !== accFormSeq) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = back; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
-    const cancelLogin = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'remove', alias }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
+    const cancelLogin = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'remove', alias, onlyPending: true }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
     // 25/11 : lien AUTOMATIQUE (page sur la meme machine) = apres « Autoriser », claude.ai rend la main au CLI tout seul :
     // rien a copier ; on attend la fin de la connexion, puis on ferme l'onglet ouvert et on revient ici.
     if (r.auto) {
@@ -187,12 +191,17 @@ function accForm(kind) {
         + (opened ? 'Choisissez votre compte dans l’onglet ouvert puis cliquez sur Autoriser. KloniDesk détectera automatiquement la connexion.' : 'Cliquez sur le lien ci-dessous pour ouvrir claude.ai, puis cliquez sur Autoriser. KloniDesk détectera automatiquement la connexion.')
         + '</span> <a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + (opened ? 'Rouvrir la page' : 'Ouvrir la page de connexion Claude') + '</a></div></div><div class="row"><button id="acccancel">Annuler</button></div>';
       f.querySelector('#acccancel').onclick = cancelLogin;
-      for (let i = 0; i < 900 && f.classList.contains('on'); i++) {
+      for (let i = 0; i < 900 && seq === accFormSeq && f.classList.contains('on'); i++) {
         await new Promise(res => setTimeout(res, 1000));
+        if (seq !== accFormSeq) return;
         const st = await api('/api/account/login?alias=' + encodeURIComponent(alias)).catch(() => ({}));
+        if (seq !== accFormSeq) return;
         if (!st.done) continue;
         if (st.ok) { try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ } try { window.focus(); } catch (e) { /* refuse */ } toast('Compte Claude connecté'); close(); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; }
         f.innerHTML = '<div class="msg err">Échec de la connexion : ' + esc(st.tail || '?') + '</div>' + back; f.querySelector('#acccancel').onclick = cancelLogin; return;
+      }
+      if (seq === accFormSeq && f.classList.contains('on')) {
+        f.innerHTML = '<div class="msg err">Délai de connexion dépassé. Cliquez sur Annuler puis réessayez.</div>' + back; f.querySelector('#acccancel').onclick = cancelLogin;
       }
       return;
     }
@@ -326,23 +335,29 @@ async function cxClick(t, card) {
   toast('Compte Codex actif : ' + alias + ' (prochain message des sessions Codex)'); loadAcc();
 }
 function cxForm() {
-  const f = accFormEl(); if (!f) return; f.classList.add('on');
+  const f = accFormEl(); if (!f) return;
+  const seq = ++accFormSeq;
+  f.classList.add('on');
   const w = preOpen();
-  const close = () => { f.classList.remove('on'); f.innerHTML = ''; };
+  const close = () => { if (seq === accFormSeq) accFormSeq++; f.classList.remove('on'); f.innerHTML = ''; };
   f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<span>Préparation de la connexion ChatGPT / Codex…</span></div>';
-  const msg = (h, err) => { const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
+  const msg = (h, err) => { if (seq !== accFormSeq) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
   (async () => {
-    const r = await api('/api/account', { op: 'cx-add' });
+    const r = await api('/api/account', { op: 'cx-add' }).catch(e => ({ error: e.message || 'erreur réseau' }));
+    if (seq !== accFormSeq) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'cx-remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
-    const cancelCx = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'cx-remove', alias }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
+    const cancelCx = async () => { close(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } await api('/api/account', { op: 'cx-remove', alias, onlyPending: true }).catch(() => {}); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); };
     f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<div>' + (opened ? '1. La page OpenAI s’est ouverte dans un nouvel onglet : connecte-toi avec le <b>bon compte ChatGPT</b>.' : '1. <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrir la page OpenAI</a> et se connecter avec le <b>bon compte ChatGPT</b>.')
       + '<br>2. Tape ce code : <b style="font:700 20px var(--mono);letter-spacing:2px;user-select:all">' + esc(r.code || '?') + '</b><br><span class="note">En attente de votre connexion…</span></div></div><div class="row"><button id="acccancel">Annuler</button></div>';
     f.querySelector('#acccancel').onclick = cancelCx;
-    for (let i = 0; i < 180 && f.classList.contains('on'); i++) {
+    for (let i = 0; i < 180 && seq === accFormSeq && f.classList.contains('on'); i++) {
       await new Promise(res => setTimeout(res, 2000));
-      const st = await api('/api/account/cx-login?alias=' + encodeURIComponent(alias));
+      if (seq !== accFormSeq) return;
+      const st = await api('/api/account/cx-login?alias=' + encodeURIComponent(alias)).catch(() => ({}));
+      if (seq !== accFormSeq) return;
       if (st.done) { if (st.ok) { try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ } toast('Compte Codex connecté'); close(); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; } return msg('Échec de la connexion : ' + esc(st.tail || '?'), true); }
     }
+    if (seq === accFormSeq && f.classList.contains('on')) msg('Délai de connexion dépassé. Cliquez sur Annuler puis réessayez.', true);
   })();
 }

@@ -13,7 +13,8 @@ function claudeLogged(a) {
   return process.platform === 'darwin' && a.kind === 'main' && !!accEmail(a); // macOS uniquement : identifiants dans le trousseau, pas dans .credentials.json
 }
 function codexLogged(a) {
-  const au = a && cxAuth(a);
+  if (!a || a.pending) return false;
+  const au = cxAuth(a);
   return !!(au && ((au.tokens && au.tokens.access_token) || au.OPENAI_API_KEY));
 }
 function googleLogged() {

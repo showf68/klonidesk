@@ -3,7 +3,7 @@
 // Charge uniquement a la demande (module lazy `login-gate`) quand aucun compte Claude, Codex ni Gemini n'est connecte.
 // Propose 14 langues (menu deroulant), 3 cartes Claude / Codex / Gemini avec vrais logos SVG et etat connecte en direct,
 // choix du dossier de depart, et bouton « Demarrer KloniDesk » (reste sur l'ecran apres la 1re connexion pour ajouter d'autres moteurs).
-let loginGateOn = false, lgState = null, lgPollT = 0, lgLastSig = '';
+let loginGateOn = false, lgState = null, lgPollT = 0, lgLastSig = '', lgCheckSeq = 0, lgLastReady = null;
 
 function lgHasAnyAccount(st) {
   return !!(st && (st.claude || st.codex || st.google));
@@ -13,8 +13,9 @@ function lgSig(st) {
 }
 
 async function loginGateCheck() {
+  const seq = ++lgCheckSeq;
   let st; try { st = await api('/api/login-state'); } catch (e) { return; }
-  if (!st || typeof st.need !== 'boolean') return;
+  if (seq !== lgCheckSeq || !st || typeof st.need !== 'boolean') return;
   lgState = st;
   let keepOnboarding = false;
   try { keepOnboarding = sessionStorage.getItem('kloni.onboarding') === '1'; } catch (e) { /* stockage ferme */ }
@@ -33,12 +34,18 @@ async function lgInstallCli(target, label, btn) {
   if (prog) { prog.className = 'lg-prog on'; prog.textContent = 'Installation de ' + label + ' en cours…'; }
   try {
     let r = await api('/api/updates', { target, action: 'install' });
+    let finished = !(r && r.jobId);
     if (r && r.jobId) {
       for (let i = 0; i < 180; i++) {
         await new Promise(x => setTimeout(x, 1500));
         const j = await api('/api/updates?job=' + encodeURIComponent(r.jobId)).catch(() => null);
-        if (j && j.done) { r = j; break; }
+        if (j && j.done) { r = j; finished = true; break; }
       }
+    }
+    if (!finished) {
+      if (prog) { prog.className = 'lg-prog on err'; prog.textContent = 'Installation de ' + label + ' trop longue : vérifiez votre connexion puis réessayez.'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Réessayer'; }
+      return;
     }
     if (!r || !r.ok) {
       if (prog) { prog.className = 'lg-prog on err'; prog.textContent = 'Échec de l’installation de ' + label + ' : ' + ((r && (r.error || r.out)) || 'erreur inconnue'); }
@@ -114,6 +121,8 @@ function lgRenderCards(st) {
 
 function lgRenderStart(st) {
   const ready = lgHasAnyAccount(st);
+  if (ready === lgLastReady) return;
+  lgLastReady = ready;
   const btn = document.getElementById('lg-start');
   const hint = document.getElementById('lg-hint');
   if (btn) {
@@ -199,6 +208,7 @@ function loginGateShow(st) {
   rtl(); new MutationObserver(rtl).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   document.body.appendChild(g);
   lgLastSig = lgSig(st);
+  lgLastReady = null;
   lgRenderCards(st);
   lgRenderStart(st);
 
