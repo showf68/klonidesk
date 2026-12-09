@@ -116,8 +116,10 @@ function pcAutoUpdate() {
       const oldH = await git(['rev-parse', 'HEAD']), newH = await git(['rev-parse', 'origin/main']);
       if (!oldH || !newH || oldH === newH) return;
       if ((await git(['merge', '-q', '--ff-only', 'origin/main'])) === null) { log('maj auto', 'avance rapide impossible (changement local) : rien touche'); return; }
-      const chg = (await git(['diff', '--name-only', oldH, newH, '--', 'kloni.js', 'src', 'tools'])) || '';
-      log('maj auto', oldH.slice(0, 7), '->', newH.slice(0, 7));
+      const afterH = await git(['rev-parse', 'HEAD']);
+      if (!afterH || afterH === oldH) return; // 09/12 : HEAD deja en avance sur origin/main -> merge reussit ("Already up to date") sans bouger HEAD : ne jamais relancer en boucle
+      const chg = (await git(['diff', '--name-only', oldH, afterH, '--', 'kloni.js', 'src', 'tools'])) || '';
+      log('maj auto', oldH.slice(0, 7), '->', afterH.slice(0, 7));
       if (chg && !(typeof updBusy !== 'undefined' && updBusy.size > 0)) spawn(process.execPath, [path.join(__dirname, 'tools', 'restart-when-idle.js')], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } catch (e) { log('maj auto', e.message); } finally { pcAutoUpdate.busy = false; }
   })();

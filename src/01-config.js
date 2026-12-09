@@ -118,7 +118,7 @@ function findClaude() {
     if (fs.existsSync(npmExe)) return npmExe;
   }
   try {
-    const lines = execFileSync(IS_WIN ? 'where' : 'which', ['claude'], { encoding: 'utf8' }).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const lines = execFileSync(IS_WIN ? 'where' : 'which', ['claude'], { encoding: 'utf8', windowsHide: true }).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     return (IS_WIN ? lines.find(l => /\.exe$/i.test(l)) : lines[0]) || 'claude';
   } catch (e) { return 'claude'; }
 }
