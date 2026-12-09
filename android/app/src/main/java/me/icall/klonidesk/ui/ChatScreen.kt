@@ -1,0 +1,722 @@
+package me.icall.klonidesk.ui
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.icall.klonidesk.Chat
+import me.icall.klonidesk.Item
+import me.icall.klonidesk.Net
+import me.icall.klonidesk.Sessions
+import me.icall.klonidesk.Store
+import me.icall.klonidesk.Voice
+import org.json.JSONObject
+
+private fun copy(ctx: Context, t: String) {
+    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("KloniDesk", t))
+    Toast.makeText(ctx, "Copie", Toast.LENGTH_SHORT).show()
+}
+
+/** Image jointe : apercu + contenu JPEG en base64 (reduite a 1600 px : moins de jetons, meme lisibilite). */
+class Attach(val thumb: Bitmap, val b64: String)
+private suspend fun loadImage(ctx: Context, uri: Uri): Attach? = withContext(Dispatchers.IO) {
+    try {
+        val src = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return@withContext null
+        val k = minOf(1f, 1600f / maxOf(src.width, src.height))
+        val bmp = if (k < 1f) Bitmap.createScaledBitmap(src, (src.width * k).toInt(), (src.height * k).toInt(), true) else src
+        val out = java.io.ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        val t = 160f / maxOf(bmp.width, bmp.height)
+        Attach(Bitmap.createScaledBitmap(bmp, maxOf(1, (bmp.width * t).toInt()), maxOf(1, (bmp.height * t).toInt()), true), android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP))
+    } catch (e: Exception) { null }
+}
+
+/** Ligne d'affichage : un element, ou une suite d'outils regroupee (petit ecran : une ligne au lieu de dix). */
+private sealed class Row0(val key: String) { class One(val it: Item) : Row0(it.key); class Tools(val list: List<Item.Tool>) : Row0("g" + list.first().key)
+    /** images / fichiers touches par une suite d'outils : visibles meme quand les actions sont repliees (24/11) */
+    class Media(key: String, val imgs: List<String>, val files: List<String>) : Row0(key) }
+private fun rows(items: List<Item>): List<Row0> {
+    val out = ArrayList<Row0>(); var run = ArrayList<Item.Tool>()
+    fun flush() {
+        if (run.size == 1) out.add(Row0.One(run[0])) else if (run.isNotEmpty()) out.add(Row0.Tools(run))
+        if (run.isNotEmpty()) { val im = run.flatMap { it.imgs }.distinct().take(12); val fl = run.flatMap { it.files }.distinct().take(8); if (im.isNotEmpty() || fl.isNotEmpty()) out.add(Row0.Media("m" + run.first().key, im, fl)) }
+        run = ArrayList()
+    }
+    // 23/11 : plus de ligne « historique au-dessus » (comme la page)
+    for (i in items) if (i is Item.Tool) run.add(i) else if (i !is Item.Sep) { flush(); out.add(Row0.One(i)) }
+    flush(); return out
+}
+
+@Composable
+fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> Unit, back: () -> Unit, info: () -> Unit, menu: () -> Unit = back) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    // la conversation de CETTE session (memoire par session) : changer de session change toujours ce qui est affiche
+    val chat = remember(id) { me.icall.klonidesk.Chats.get(id) }
+    val list by Sessions.list.collectAsState()
+    val info0 = list.firstOrNull { it.id == id }
+    var text by remember(id) { mutableStateOf(Store.draft(id)) }
+    val quick = remember { mutableStateListOf<Pair<String, String>>() }
+    val attach = remember(id) { mutableStateListOf<Attach>() }
+    var sending by remember { mutableStateOf(false) }
+    val size = Store.textSizeState.intValue
+    var tune by remember { mutableStateOf(false) } // feuille « modele, reflexion, taille du texte » (pastille du modele, en haut)
+    var viewFile by remember { mutableStateOf<String?>(null) }
+    if (tune) list.firstOrNull { it.id == id }?.let { SessionTuneSheet(it, { tune = false }, { info() }) }
+    viewFile?.let { f -> FileViewer(f) { viewFile = null } }
+    // 25/11 (« dans une session, changer la taille de la police ») : pincer a deux doigts sur la conversation ; un doigt = defiler comme avant
+    var pinch by remember { mutableStateOf(1f) }
+    var sizeHint by remember { mutableStateOf(0L) }
+    val pinchState = androidx.compose.foundation.gestures.rememberTransformableState { zoom, _, _ ->
+        pinch *= zoom
+        if (pinch > 1.12f) { pinch = 1f; Store.textSize = Store.textSize + 1; sizeHint = System.currentTimeMillis() }
+        else if (pinch < 0.89f) { pinch = 1f; Store.textSize = Store.textSize - 1; sizeHint = System.currentTimeMillis() }
+    }
+    LaunchedEffect(sizeHint) { if (sizeHint > 0) { kotlinx.coroutines.delay(1200); sizeHint = 0 } }
+    val lazy = remember(id) { androidx.compose.foundation.lazy.LazyListState() }
+    // Pendant le rechargement de l'historique, on garde la COPIE en memoire (deja en bas) jusqu'a la FIN : avant, des le 1er
+    // element recu l'ecran passait sur l'historique en train d'arriver, qui commence par le HAUT (mesure F21 18/11 : ouverture
+    // en haut puis saut en bas 3 a 5 s plus tard).
+    val display by remember(chat) { derivedStateOf { rows(if (chat.replaying && chat.cached.isNotEmpty()) chat.cached else chat.items) } }
+    // 25/11 : toutes les images et tous les fichiers de la conversation, pour passer de l'un a l'autre dans la visionneuse (Media.kt)
+    val nItems = chat.items.size
+    LaunchedEffect(id, nItems, chat.replaying) {
+        val im = LinkedHashSet<String>(); val fl = LinkedHashSet<String>()
+        for (it in chat.items.toList()) when (it) {
+            is Item.User -> im.addAll(it.imgs)
+            is Item.Tool -> { im.addAll(it.imgs); fl.addAll(it.files) }
+            is Item.Ai -> for (p in me.icall.klonidesk.Files.find(it.text)) if (isImg(p)) im.add(p) else fl.add(p)
+            else -> {}
+        }
+        MediaCtx.imgs = im.toList(); MediaCtx.files = fl.toList()
+    }
+
+    DisposableEffect(id) {
+        chat.start(); Sessions.shown = id; Sessions.clearNotif(id)
+        onDispose { chat.stop(); if (Sessions.shown == id) Sessions.shown = null; scope.launch { try { Sessions.op("/api/read", id) } catch (e: Exception) { } } }
+    }
+    LaunchedEffect(shared) { if (shared != null) { text = if (text.isBlank()) shared else text + "\n" + shared; onShared() } }
+    LaunchedEffect(Unit) {
+        try {
+            val a = Net.getJson("/api/settings").optJSONArray("quick")
+            if (a != null) { quick.clear(); for (i in 0 until a.length()) { val q = a.getJSONObject(i); if (q.optString("text").isNotBlank()) quick.add((q.optString("label").ifBlank { q.optString("text") }) to q.optString("text")) } }
+        } catch (e: Exception) { }
+    }
+    // suit le bas tant qu'on y est (comme la page) ; sinon bouton « en bas »
+    val atEnd by remember { derivedStateOf { !lazy.canScrollForward } }
+    val n = display.size + (if (chat.working && !chat.replaying) 1 else 0)
+    // decalage enorme = tout en bas du dernier element (une longue carte de question reste visible en entier)
+    // Ouverture : la conversation reste CACHEE pendant son chargement, puis apparait d'un coup deja en bas (aucun defilement
+    // visible du debut a la fin). Une memoire (Chats) s'affiche aussitot, elle aussi deja en bas.
+    var ready by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(chat.replaying, chat.cached.isNotEmpty(), chat.failed, chat.closed) {
+        if (!chat.replaying || chat.cached.isNotEmpty() || chat.failed || chat.closed) {
+            if (n > 0) lazy.scrollToItem(n - 1, 1_000_000)
+            ready = true
+            // 08/12 : 2e calage apres mesure des blocs Markdown/cartes pour arriver pile tout en bas (plus de bouton ↓ a l'ouverture)
+            if (n > 0) { kotlinx.coroutines.delay(80); if (!lazy.isScrollInProgress) lazy.scrollToItem(n - 1, 1_000_000) }
+        }
+    }
+    LaunchedEffect(n, chat.items.lastOrNull()) { if (ready && !chat.replaying && atEnd && n > 0) lazy.scrollToItem(n - 1, 1_000_000) }
+
+    var dictating by remember { mutableStateOf(false) }
+    var dictBase by remember { mutableStateOf("") }
+    var dictState by remember { mutableStateOf("") }
+    // Fin de dictee SANS attente (18/11) : au carre rouge, le bouton Envoyer revient tout de suite avec le texte deja entendu ;
+    // le texte final remplace discretement l'interim. Envoyer pendant la finalisation = envoi automatique des que le final arrive.
+    var finishing by remember { mutableStateOf(false) }
+    var sendWhenFinal by remember { mutableStateOf<Boolean?>(null) } // null = rien en attente ; sinon « mettre en file » ou non
+    var finalTick by remember { mutableIntStateOf(0) }
+    val voice = remember(id) { Voice(scope, onText = { t, final -> text = (if (dictBase.isBlank()) "" else dictBase.trimEnd() + " ") + t; Store.setDraft(id, text); if (final) { dictating = false; finishing = false; finalTick++ } },
+        onError = { e -> dictating = false; val was = finishing; finishing = false
+            // 26/11 : le carre rouge envoie tout seul ; si RIEN n'a ete entendu, on n'envoie pas le seul texte tape avant (il reste dans le champ)
+            if (was && sendWhenFinal != null && text.trim() != dictBase.trim()) finalTick++
+            else { sendWhenFinal = null; Toast.makeText(ctx, "Dictée : " + e, Toast.LENGTH_LONG).show() } }, onState = { dictState = it }) }
+    DisposableEffect(id) { onDispose { voice.stop() } }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) { dictBase = text; dictating = true; voice.start() } else Toast.makeText(ctx, "Micro refusé : autorise-le dans les réglages", Toast.LENGTH_LONG).show() }
+    val startDict: () -> Unit = {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) { dictBase = text; dictating = true; voice.start() }
+        else micPerm.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
+    val dictate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val t = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!t.isNullOrBlank()) { text = if (text.isBlank()) t else text.trimEnd() + " " + t; Store.setDraft(id, text) }
+    }
+    // n'importe quel fichier (PDF, document...) : depose sur le serveur, son chemin est ajoute au message (Claude le lira)
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val (name, bytes) = withContext(Dispatchers.IO) {
+                    var n = "fichier"
+                    ctx.contentResolver.query(uri, null, null, null, null)?.use { c -> val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME); if (i >= 0 && c.moveToFirst()) n = c.getString(i) ?: n }
+                    n to (ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0))
+                }
+                if (bytes.size > 20_000_000) { Toast.makeText(ctx, "Fichier trop gros (20 Mo au plus)", Toast.LENGTH_LONG).show(); return@launch }
+                Toast.makeText(ctx, "Envoi de " + name + "\u2026", Toast.LENGTH_SHORT).show()
+                val r = Sessions.op("/api/upload", id, JSONObject().put("name", name).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
+                val pth = r.optString("path")
+                if (pth.isNotEmpty()) { text = (if (text.isBlank()) "" else text.trimEnd() + "\n") + "[Fichier joint : " + pth + "]"; Store.setDraft(id, text) }
+            } catch (e: Exception) { Toast.makeText(ctx, "Envoi impossible : " + e.message, Toast.LENGTH_LONG).show() }
+        }
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        scope.launch { for (u in uris.take(6)) loadImage(ctx, u)?.let { attach.add(it) } }
+    }
+
+    val isAgy = info0?.agy == true
+    val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
+    val kbd = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    fun send(t: String, queue: Boolean, fromInput: Boolean = false) {
+        val v = t.trim(); val imgs = if (fromInput) attach.map { it.b64 } else emptyList()
+        if (v.isEmpty() && imgs.isEmpty()) return
+        val realQueue = queue && !isAgy // Google ACP injecte en plein tour sans interrompre ni mettre en file
+        // 05/12 : « j'appuie sur envoyer, le clavier se ferme tout de suite » (un appui sur la saisie le rouvre)
+        if (fromInput) { focusMgr.clearFocus(); kbd?.hide() }
+        val prevText = if (fromInput) text else ""
+        val prevAttach = if (fromInput) attach.toList() else emptyList()
+        if (fromInput) { text = ""; Store.setDraft(id, ""); attach.clear() }
+        // 08/12 : echo instantane 0 ms (comme sur Web) quand le message part tout de suite
+        val localKey = if (!realQueue && !(chat.working && info0?.engine == "codex" && !isAgy)) chat.echoUser(v, imgs.size) else ""
+        if (localKey.isNotEmpty()) scope.launch { kotlinx.coroutines.delay(30); val last = lazy.layoutInfo.totalItemsCount - 1; if (last >= 0) lazy.scrollToItem(last, 1_000_000) }
+        sending = true
+        scope.launch {
+            try { chat.send(v, realQueue, imgs) }
+            catch (e: Exception) {
+                if (localKey.isNotEmpty()) chat.removeLocal(localKey)
+                if (fromInput) { text = prevText; Store.setDraft(id, prevText); attach.addAll(prevAttach) }
+                Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show()
+            }
+            sending = false
+        }
+    }
+    LaunchedEffect(finalTick) { val q = sendWhenFinal; if (q != null && !finishing) { sendWhenFinal = null; send(text, q, true) } }
+
+    val tint = androidx.compose.ui.graphics.lerp(Kc.bg, modelColor(info0?.model ?: ""), 0.045f) // comme body[data-model] #main
+    Column(Modifier.fillMaxSize().background(tint).imePadding()) {
+        // --- barre du haut : sessions (glisser vers la droite), titre, infos (glisser vers la gauche) ---
+        Row(Modifier.fillMaxWidth().background(Kc.card).padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = menu) { Icon(Icons.Default.Menu, "Sessions", tint = Kc.ink) }
+            Column(Modifier.weight(1f).clickable(onClick = info)) {
+                Text(info0?.title ?: "Session", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (info0 != null) {
+                        Box(Modifier.clip(RoundedCornerShape(6.dp)).clickable { tune = true }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                ModelBadge(info0.model, info0.agy)
+                                val mLbl = when (info0.mode) {
+                                    "bypassPermissions" -> "⚡"
+                                    "acceptEdits" -> "✎"
+                                    "auto" -> "◐"
+                                    "plan" -> "▤"
+                                    "default" -> "❓"
+                                    else -> ""
+                                }
+                                if (mLbl.isNotEmpty() && (info0.engine != "codex" || info0.agy)) Text(" $mLbl", fontSize = 10.sp, color = Kc.mute)
+                                Text(" ▾", fontSize = 10.sp, color = Kc.mute)
+                            }
+                        }
+                        Spacer(Modifier.width(5.dp))
+                    }
+                    if (info0 != null) { if (info0.busy && chat.online) Spinner(9) else Box(Modifier.size(7.dp).background(if (!chat.online) Kc.mute else statusColor(info0), CircleShape)) }
+                    Spacer(Modifier.width(5.dp))
+                    Text(when { chat.closed -> "session fermée"; !chat.online -> "connexion…"; chat.status.isNotEmpty() -> chat.status; info0 != null -> statusLabel(info0) + " · " + info0.folder + ""; else -> "" },
+                        fontSize = 11.sp, color = if (info0?.status == "waiting") Kc.err else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (chat.working) IconButton(onClick = { scope.launch { try { chat.interrupt() } catch (e: Exception) { } } }) { Icon(Icons.Default.Stop, "Interrompre", tint = Kc.err) }
+            IconButton(onClick = info) { Icon(Icons.Default.Info, "Infos", tint = Kc.mute) }
+        }
+        androidx.compose.material3.HorizontalDivider(color = Kc.line)
+        // --- conversation ---
+        Box(Modifier.weight(1f).fillMaxWidth().transformable(pinchState, canPan = { false })) {
+            if (sizeHint > 0) Text("Texte " + size, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).zIndex(2f).clip(RoundedCornerShape(999.dp)).background(Kc.ink.copy(alpha = 0.82f)).padding(horizontal = 14.dp, vertical = 6.dp))
+            if (!ready) CircularProgressIndicator(color = Kc.blue, modifier = Modifier.align(Alignment.Center))
+            LazyColumn(Modifier.fillMaxSize().alpha(if (ready) 1f else 0f), state = lazy, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (!chat.online && chat.failed && !chat.closed) item(key = "offline") {
+                    // pas de reseau : on le dit, et on montre le dernier etat connu (s'il existe) plutot qu'un ecran fige
+                    Text(if (display.isEmpty()) "Aucune connexion au serveur : nouvel essai automatique…" else "Déconnecté : dernière version connue, mise à jour dès que le réseau revient",
+                        color = Kc.err, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().background(Kc.claySoft, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+                if (chat.replaying && display.isEmpty() && !chat.failed && !chat.closed) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Kc.blue) } }
+                if (!chat.replaying && chat.items.isEmpty()) item { Text("Nouvelle conversation. Ecris ton premier message en bas.", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(16.dp)) }
+                items(display, key = { it.key }) { r ->
+                    when (r) {
+                        is Row0.Tools -> ToolGroup(r.list)
+                        is Row0.Media -> MediaBlock(r.imgs, r.files)
+                        is Row0.One -> when (val it = r.it) {
+                            is Item.User -> UserBubble(it, size)
+                            is Item.Ai -> AiBlock(it, size, id) { path ->
+                                if (viewable(path)) viewFile = path
+                                else scope.launch { me.icall.klonidesk.Files.open(ctx, path) }
+                            }
+                            is Item.Tool -> ToolLine(it)
+                            is Item.Note -> Text(it.text, fontSize = 11.sp, color = when (it.lvl) { "err" -> Kc.err; "warn" -> Kc.warn; else -> Kc.mute }, modifier = Modifier.padding(horizontal = 6.dp))
+                            is Item.Perm -> PermCard(it, chat, size)
+                            is Item.Peer -> PeerCard(it, size)
+                            is Item.Sep -> Unit
+                            is Item.More -> TextButton(onClick = { chat.loadAll() }) { Text("↑ Afficher le debut de la conversation", fontSize = 12.sp) }
+                        }
+                    }
+                }
+                if (chat.working && !chat.replaying && !chat.closed) item(key = "work") {
+                    // 03/12 : depuis combien de temps (orange 1 min, rouge 3 min) et, apres 90 s, « peut-etre bloque ? » avec Interrompre
+                    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+                    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); nowMs = System.currentTimeMillis() } }
+                    val since = me.icall.klonidesk.Sessions.workStart(id)
+                    val secs = if (since > 0) ((nowMs - since) / 1000).toInt() else -1
+                    // 08/12 : l'alerte « peut-etre bloque ? » mesure le SILENCE reel depuis le dernier evenement, pas la duree totale d'un tour actif
+                    val silent = if (chat.lastActAt > 0L) ((nowMs - chat.lastActAt) / 1000).toInt().coerceAtLeast(0) else secs
+                    val dur = if (secs < 0) "" else if (secs < 60) "$secs s" else "${secs / 60} min " + (secs % 60).toString().padStart(2, '0') + " s"
+                    Column(Modifier.padding(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spinner(12); Spacer(Modifier.width(8.dp))
+                            Text((if (chat.status.startsWith("Outil")) chat.ai + " travaille" else chat.status.ifEmpty { chat.ai + " travaille…" }) + (if (dur.isNotEmpty()) " · $dur" else ""), fontSize = 12.sp, color = if (silent >= 180) Kc.err else if (silent >= 60) Kc.warn else Kc.mute)
+                        }
+                        if (silent >= 90) {
+                            Text("Ça dure : peut-être bloqué ?", fontSize = 11.5.sp, color = Kc.warn, modifier = Modifier.padding(top = 2.dp))
+                            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (chat.items.any { x -> x is Item.Tool && !x.done && x.name == "Bash" })
+                                    OutlinedButton(onClick = { scope.launch { try { me.icall.klonidesk.Sessions.op("/api/kill-tool", id) } catch (e: Exception) { } } }, modifier = Modifier.weight(1f).height(36.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Arrêter la commande", fontSize = 12.sp, maxLines = 1) }
+                                OutlinedButton(onClick = { scope.launch { try { chat.interrupt() } catch (e: Exception) { } } }, modifier = Modifier.weight(1f).height(36.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Interrompre", fontSize = 12.sp, maxLines = 1) }
+                            }
+                        }
+                    }
+                }
+            }
+            if (ready && !atEnd && n > 0) SmallFloatingActionButton(onClick = { scope.launch { lazy.animateScrollToItem(n - 1, 1_000_000) } }, containerColor = Kc.card, contentColor = Kc.clay,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp)) { Icon(Icons.Default.KeyboardArrowDown, "En bas") }
+        }
+        // --- agents au travail (pastilles + panneau en direct, AgentsView.kt) ---
+        AgentsBar(chat.items)
+        // --- file d'attente ---
+        val q = info0?.queue ?: emptyList()
+        if (q.isNotEmpty()) Column(Modifier.fillMaxWidth().background(Kc.code).padding(horizontal = 10.dp, vertical = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Schedule, null, tint = Kc.mute, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(4.dp))
+                Text("En attente (" + q.size + ") : part a la fin du tour", fontSize = 11.sp, color = Kc.mute, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { scope.launch { try { Sessions.op("/api/queue", id, JSONObject().put("op", "now")) } catch (e: Exception) { } } }) { Text("Envoyer maintenant", fontSize = 11.sp) }
+            }
+            for ((i, m) in q.withIndex()) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(m, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), color = Kc.ink)
+                IconButton(onClick = { scope.launch { try { Sessions.op("/api/queue", id, JSONObject().put("op", "remove").put("index", i)) } catch (e: Exception) { } } }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Close, "Retirer", tint = Kc.mute, modifier = Modifier.size(16.dp)) }
+            }
+        }
+        // session fermee ailleurs : a la place des boutons et de la saisie, un bandeau clair (18/11 : il etait en haut, hors de vue)
+        if (chat.closed) {
+            Row(Modifier.fillMaxWidth().padding(10.dp).clip(RoundedCornerShape(16.dp)).background(Kc.claySoft).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Cette session a été fermée (sur un autre appareil).", color = Kc.ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Text("Voir les sessions", color = androidx.compose.ui.graphics.Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.clay).clickable { menu() }.padding(horizontal = 14.dp, vertical = 8.dp))
+            }
+            return@Column
+        }
+        // 04/12 : « tirer l'ecran vers le haut depuis le bas » ouvre le panneau modele + infos (un appui sur la poignee aussi)
+        run {
+            var drag by remember { mutableStateOf(0f) }
+            Box(Modifier.fillMaxWidth().height(22.dp).clickable { tune = true }
+                .pointerInput(Unit) { detectVerticalDragGestures(onDragStart = { drag = 0f }, onDragEnd = { drag = 0f }, onDragCancel = { drag = 0f }) { _, dy -> drag += dy; if (drag < -36f) { drag = 0f; tune = true } } },
+                contentAlignment = Alignment.Center) { Box(Modifier.width(38.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Kc.line)) }
+        }
+        // --- reponses proposees par Claude, sous la derniere reponse (comme la page : « Repondre : ») ---
+        // --- boutons en un geste : GO / Fermer (la regle de la page), puis les boutons rapides groupes ---
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Claude attend ton accord : pilule verte, envoie la phrase demandee (go, go ici, /goafond ici...)
+            if (chat.goText.isNotEmpty() && !chat.working) Text(chat.goLabel.ifBlank { "GO" }, fontSize = 13.5.sp, color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.height(32.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ok).clickable { val t = chat.goText; chat.clearFin(); send(t, false) }.padding(horizontal = 18.dp, vertical = 6.dp))
+            // 04/12 : reponses proposees dans la MEME ligne que GO et les boutons rapides (08/12 : 1er choix = conseil en avant)
+            if (chat.choices.isNotEmpty() && !chat.working && !chat.replaying) {
+                chat.choices.toList().forEachIndexed { idx, c ->
+                    val primary = idx == 0
+                    Text(c, fontSize = 13.sp, color = if (primary) Color.White else Kc.clay, fontWeight = if (primary) FontWeight.Bold else FontWeight.SemiBold,
+                        modifier = Modifier.height(32.dp).clip(RoundedCornerShape(999.dp))
+                            .background(if (primary) Kc.clay else Kc.claySoft)
+                            .border(1.dp, if (primary) Kc.clay else Kc.clay.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+                            .clickable { chat.clearFin(); send(c, false) }.padding(horizontal = 14.dp, vertical = 6.dp))
+                }
+                Box(Modifier.padding(horizontal = 3.dp).size(width = 1.dp, height = 18.dp).background(Kc.line))
+            }
+            // pas de Fermer tant qu'un agent ou une tache de fond travaille encore
+            if (chat.canClose && !chat.working && (info0?.bgN ?: 0) == 0) Button(onClick = { scope.launch { try { Sessions.op("/api/close", id); back() } catch (e: Exception) { } } }, colors = ButtonDefaults.buttonColors(containerColor = Kc.ok), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), modifier = Modifier.height(30.dp)) { Text("Fermer la session", fontSize = 12.sp) }
+            if (display.isNotEmpty()) {
+                var prevGroup = -1
+                for ((label, t) in quick.sortedBy { quickTheme(it.second).first }) {
+                    val (grp, c) = quickTheme(t)
+                    if (prevGroup != -1 && grp != prevGroup) Box(Modifier.padding(horizontal = 3.dp).size(width = 1.dp, height = 18.dp).background(Kc.line))
+                    prevGroup = grp
+                    Text(quickName(label, t), fontSize = 12.5.sp, color = androidx.compose.ui.graphics.lerp(c, Kc.ink, 0.25f), fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.height(30.dp).clip(RoundedCornerShape(999.dp)).background(c.copy(alpha = 0.09f)).border(1.dp, c.copy(alpha = 0.25f), RoundedCornerShape(999.dp)).clickable { chat.clearFin(); send(t, chat.working) }.padding(horizontal = 12.dp, vertical = 5.dp))
+                }
+            }
+        }
+        // --- dictee en cours : indicateur discret + bouton annuler (08/12) ---
+        if (dictating && dictState.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).background(Kc.err, CircleShape)); Spacer(Modifier.width(6.dp))
+            Text(dictState, fontSize = 12.sp, color = Kc.err, modifier = Modifier.weight(1f))
+            Text("Annuler", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.mute,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.code).clickable {
+                    voice.cancel(); dictating = false; finishing = false; sendWhenFinal = null
+                    text = dictBase; Store.setDraft(id, text)
+                }.padding(horizontal = 9.dp, vertical = 2.dp))
+        }
+        // --- images jointes ---
+        if (attach.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (a in attach.toList()) Box {
+                Image(a.thumb.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp).background(Kc.code, RoundedCornerShape(8.dp)))
+                Box(Modifier.align(Alignment.TopEnd).size(20.dp).background(Kc.ink, CircleShape).clickable { attach.remove(a) }, contentAlignment = Alignment.Center) { Icon(Icons.Default.Close, "Retirer", tint = Kc.bg, modifier = Modifier.size(14.dp)) }
+            }
+        }
+        // --- commandes « / » (25/11, « taper un skill avec slash et ca autocomplete ») : liste sous les doigts des le « / »,
+        // debut du nom d'abord, puis debut d'un mot, n'importe ou, la description ; un appui pose « /nom » dans la saisie
+        val slashHits = remember(text, chat.slash) { slashMatches(text, chat.slash) }
+        if (slashHits.isNotEmpty()) androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp).padding(horizontal = 10.dp, vertical = 2.dp)
+            .shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(16.dp))) {
+            items(slashHits.size, key = { slashHits[it].n }) { i ->
+                val c = slashHits[i]
+                Column(Modifier.fillMaxWidth().clickable { text = "/" + c.n + " "; Store.setDraft(id, text) }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Text("/" + c.n, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (c.term) Kc.mute else Kc.clay, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        textDecoration = if (c.term) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
+                    val d = if (c.term) "Seulement dans le terminal" else c.d
+                    if (d.isNotBlank()) Text(d, fontSize = 12.sp, color = Kc.mute, maxLines = 2, overflow = TextOverflow.Ellipsis, style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(d)))
+                }
+                if (i < slashHits.size - 1) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(Kc.line.copy(alpha = 0.5f)))
+            }
+        }
+        // --- saisie ---
+        // saisie : carte arrondie comme #composer de la page
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 8.dp).shadow(6.dp, RoundedCornerShape(24.dp), ambientColor = Kc.ink.copy(alpha = 0.12f), spotColor = Kc.ink.copy(alpha = 0.12f)).clip(RoundedCornerShape(24.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(24.dp)), verticalAlignment = Alignment.Bottom) {
+            var attachMenu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { attachMenu = true }) { Icon(Icons.Default.AddPhotoAlternate, "Joindre", tint = Kc.mute) }
+                androidx.compose.material3.DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Image") }, onClick = { attachMenu = false; pick.launch("image/*") })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Fichier (PDF, document...)") }, onClick = { attachMenu = false; pickFile.launch("*/*") })
+                }
+            }
+            // 25/11 (« quand je dicte, au bout de quelques lignes le texte disparait, je dois faire defiler ») : le champ recevait une simple
+            // chaine, le curseur restait ou il etait et le champ ne suivait pas. Texte venu d'ailleurs que du clavier (dictee, bouton, partage)
+            // => curseur pose a la FIN : le champ defile tout seul jusqu'aux derniers mots.
+            var tfv by remember(id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))) }
+            if (tfv.text != text) tfv = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
+            androidx.compose.foundation.text.BasicTextField(tfv, { tfv = it; if (it.text != text) { text = it.text; Store.setDraft(id, it.text) } }, Modifier.weight(1f).heightIn(min = 44.dp, max = if (dictating) 220.dp else 160.dp).padding(vertical = 12.dp),
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, color = Kc.ink, textDirection = dirOf(text)),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Kc.clay),
+                decorationBox = { inner -> Box { if (text.isEmpty()) Text(when { chat.working && isAgy -> "Envoyer à Google en cours de route\u2026"; chat.working -> "Sera envoyé à la fin du tour\u2026"; else -> "Écrire à ${chat.ai}\u2026" }, fontSize = 15.sp, color = Kc.mute); inner() } })
+            // dictee (08/12) : arreter la dictee = envoyer directement -> bouton Envoyer (fleche), plus de carre rouge Stop
+            if (dictating) Box(Modifier.padding(6.dp).size(36.dp).clip(CircleShape).background(Kc.clay).clickable { voice.stop(); dictating = false; finishing = true; sendWhenFinal = chat.working && !isAgy }, contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Filled.Send, "Envoyer la dictée", tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(18.dp)) }
+            // 26/11 (l’utilisateur : « je tape un morceau, apres je dicte ») : le micro reste a cote du bouton Envoyer quand il y a deja du texte ;
+            // la dictee s'ajoute a la suite (dictBase). Appui sur Envoyer pendant dictee = fin de dictee ET envoi automatique (sendWhenFinal).
+            else if (sending || sendWhenFinal != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Spinner(18, Kc.clay) }
+            else if (text.isBlank() && attach.isEmpty()) IconButton(onClick = startDict) { Icon(Icons.Default.Mic, "Dicter", tint = Kc.clay) }
+            else { IconButton(onClick = startDict, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Mic, "Continuer en dictant", tint = Kc.clay) }
+            val willQueue = chat.working && !isAgy
+            Box(Modifier.padding(6.dp).size(36.dp).clip(CircleShape).background(Kc.clay).clickable { if (finishing) sendWhenFinal = willQueue else send(text, willQueue, true) }, contentAlignment = Alignment.Center) { Icon(if (willQueue) Icons.Default.Schedule else Icons.AutoMirrored.Filled.Send, if (willQueue) "Mettre en attente" else "Envoyer", tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(18.dp)) } }
+        }
+        // IA travaille : envoyer quand meme tout de suite (l'Entree de la page = attente, 2e Entree = tout de suite ; Google envoie deja tout de suite)
+        if (chat.working && !isAgy && (text.isNotBlank() || attach.isNotEmpty())) TextButton(onClick = {
+            if (info0?.engine == "codex" && !isAgy) {
+                val v = text.trim(); val imgs = attach.map { it.b64 }
+                if (v.isNotEmpty() || imgs.isNotEmpty()) {
+                    focusMgr.clearFocus(); kbd?.hide(); sending = true
+                    scope.launch {
+                        try { chat.send(v, true, imgs); text = ""; Store.setDraft(id, ""); attach.clear(); Sessions.op("/api/queue", id, JSONObject().put("op", "now")) }
+                        catch (e: Exception) { Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show() }
+                        sending = false
+                    }
+                }
+            } else send(text, false, true)
+        }, modifier = Modifier.padding(start = 6.dp)) { Text("Envoyer maintenant, sans attendre la fin du tour", fontSize = 11.sp) }
+    }
+}
+
+/** commandes « / » qui correspondent a la saisie (meme regle que la page, 29-demandes-de-permission-comme.js) */
+internal fun slashMatches(text: String, all: List<me.icall.klonidesk.Slash>): List<me.icall.klonidesk.Slash> {
+    if (all.isEmpty() || !Regex("^/[\\w:-]*$").matches(text)) return emptyList()
+    val q = text.substring(1).lowercase()
+    fun rank(c: me.icall.klonidesk.Slash): Int { val l = c.n.lowercase(); return when {
+        l.startsWith(q) -> 0; l.split('-', ':', '_').any { it.startsWith(q) } -> 1; l.contains(q) -> 2
+        q.isNotEmpty() && c.d.lowercase().contains(q) -> 3; else -> 9 } }
+    return all.map { rank(it) to it }.filter { it.first < 9 }.sortedWith(compareBy({ it.first }, { it.second.n })).map { it.second }.take(40)
+}
+
+@Composable
+private fun UserBubble(it: Item.User, size: Int) {
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Column(Modifier.padding(start = 44.dp, top = 6.dp).clip(RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp)).background(Kc.user).clickable { copy(ctx, it.text) }.padding(horizontal = 13.dp, vertical = 9.dp)) {
+            if (it.imgs.isNotEmpty()) Thumbs(it.imgs, 110, Modifier.padding(bottom = 6.dp)) // images envoyees : vraies vignettes (24/11)
+            else if (it.nimg > 0) Text("🖼 " + it.nimg + " image(s)", fontSize = 11.sp, color = Kc.mute)
+            // long message : 3 lignes puis « Afficher tout » (comme sur PC) ; un appui sur la bulle copie toujours
+            var full by remember(it.text) { mutableStateOf(false) }
+            var over by remember(it.text) { mutableStateOf(false) }
+            if (it.text.isNotBlank()) Text(linkText(if (full) it.text else it.text.take(4000)), fontSize = size.sp, lineHeight = (size * 1.4).sp, color = Kc.userInk, style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(it.text)),
+                maxLines = if (full) Int.MAX_VALUE else 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                onTextLayout = { r -> if (!full && r.hasVisualOverflow) over = true })
+            if (over) Text(if (full) "Réduire ▴" else "Afficher tout ▾", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.clay,
+                modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(999.dp)).clickable { full = !full }.padding(horizontal = 6.dp, vertical = 3.dp))
+        }
+    }
+    // heure d'envoi sous la bulle (23/11, comme la page) : « 19:42 », « hier 19:42 », « 21/11 19:42 »
+    val tm = remember(it.ts) { msgTime(it.ts) }
+    if (tm.isNotEmpty()) Text(tm, fontSize = 10.5.sp, color = Kc.mute.copy(alpha = 0.8f), modifier = Modifier.fillMaxWidth().padding(top = 2.dp, end = 4.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    }
+}
+
+/** « 19:42 », « hier 19:42 » ou « 21/11 19:42 » (meme regle que msgTime de la page) */
+fun msgTime(ts: Long): String {
+    if (ts <= 0) return ""
+    val c = java.util.Calendar.getInstance(); val now = java.util.Calendar.getInstance(); c.timeInMillis = ts
+    fun day(x: java.util.Calendar) = x.get(java.util.Calendar.YEAR) * 400 + x.get(java.util.Calendar.DAY_OF_YEAR)
+    val hm = java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRENCH).format(java.util.Date(ts))
+    val y = (now.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_YEAR, -1) }
+    return when (day(c)) { day(now) -> hm; day(y) -> "hier $hm"; else -> java.text.SimpleDateFormat("dd/MM", java.util.Locale.FRENCH).format(java.util.Date(ts)) + " " + hm }
+}
+
+/** Message d'une autre session Claude (23/11) : enveloppe, « Message de la session X », etat en attente / lu, texte replie au-dela de 6 lignes */
+@Composable
+private fun PeerCard(p: Item.Peer, size: Int) {
+    var open by remember(p.key) { mutableStateOf(false) }
+    val c = if (p.lu) Kc.mute else Kc.sonnet
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(12.dp)).background(c.copy(alpha = 0.07f)).border(1.dp, c.copy(alpha = 0.3f), RoundedCornerShape(12.dp)).clickable { open = !open }.padding(horizontal = 12.dp, vertical = 9.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("📨", fontSize = 13.sp); Spacer(Modifier.width(6.dp))
+            Text("Message de la session " + p.from.ifBlank { "?" }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(if (p.lu) "lu" else "en attente", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = if (p.lu) Kc.ok else Kc.warn,
+                modifier = Modifier.padding(start = 6.dp).clip(RoundedCornerShape(999.dp)).background((if (p.lu) Kc.ok else Kc.warn).copy(alpha = 0.12f)).padding(horizontal = 7.dp, vertical = 1.dp))
+            val t = remember(p.ts) { msgTime(p.ts) }
+            if (t.isNotEmpty()) Text(t, fontSize = 10.5.sp, color = Kc.mute, modifier = Modifier.padding(start = 6.dp))
+        }
+        Text(p.text, fontSize = (size - 1).sp, lineHeight = ((size - 1) * 1.4).sp, color = Kc.ink, maxLines = if (open) Int.MAX_VALUE else 6, overflow = TextOverflow.Ellipsis,
+            style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(p.text)), modifier = Modifier.padding(top = 5.dp))
+    }
+}
+
+@Composable
+private fun AiBlock(it: Item.Ai, size: Int, sid: String, onFile: ((String) -> Unit)? = null) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    if (editing) AlertDialog(
+        onDismissRequest = { editing = false },
+        title = { Text("Modifier ce texte") },
+        text = { OutlinedTextField(draft, { v -> draft = v }, modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) },
+        confirmButton = { TextButton(onClick = {
+            val t = draft.trim(); editing = false
+            if (t.isNotEmpty()) scope.launch { runCatching { Net.post("/api/send", org.json.JSONObject().put("id", sid).put("text", "✏️ Voici ma version MODIFIÉE du texte, utilise celle-ci :\n\n" + t)) } }
+        }) { Text("Renvoyer") } },
+        dismissButton = { TextButton(onClick = { editing = false }) { Text("Annuler l'édition") } })
+    Column(Modifier.fillMaxWidth().padding(start = 2.dp, top = 2.dp)) { // comme .msg-ai : pas de carte, le texte sur le fond
+        Markdown(it.text, size, onFile = onFile)
+        // fichiers cites (24/11, comme sur PC) : images = vignettes (appui = plein ecran), autres = cartes qui ouvrent le lecteur
+        val files = remember(it.text) { me.icall.klonidesk.Files.find(it.text) }
+        if (files.isNotEmpty()) MediaBlock(files.filter { f -> isImg(f) }, files.filter { f -> !isImg(f) })
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            IconButton(onClick = {
+                val q = it.text.lines().filter { l -> l.trimStart().startsWith(">") }.joinToString("\n") { l -> l.trimStart().removePrefix(">").trim() }
+                draft = q.ifBlank { it.text }; editing = true }, modifier = Modifier.size(26.dp)) { Icon(Icons.Default.Edit, "Modifier", tint = Kc.mute.copy(alpha = 0.7f), modifier = Modifier.size(14.dp)) }
+            IconButton(onClick = { copy(ctx, it.text) }, modifier = Modifier.size(26.dp)) { Icon(Icons.Default.ContentCopy, "Copier", tint = Kc.mute.copy(alpha = 0.7f), modifier = Modifier.size(14.dp)) }
+        }
+    }
+}
+
+private fun toolMark(t: Item.Tool) = if (!t.done) "…" else if (t.err) "✗" else "✓"
+@Composable private fun toolColor(t: Item.Tool) = if (t.err) Kc.err else if (t.done) Kc.ok else Kc.warn
+
+@Composable
+private fun ToolLine(it: Item.Tool) {
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Kc.tool).border(1.dp, Kc.line, RoundedCornerShape(8.dp)).clickable { open = !open }.padding(horizontal = 9.dp, vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) { // comme .tool de la page
+            Box(Modifier.width(16.dp)) { if (!it.done) Spinner(10) else Text(toolMark(it), fontSize = 11.sp, color = toolColor(it)) }
+            Text(it.name, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+            Spacer(Modifier.width(6.dp))
+            Text(it.sum, fontSize = 11.sp, color = Kc.mute, maxLines = if (open) 6 else 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (open) {
+            for (s in it.subs) Text("  ↳ $s", fontSize = 10.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (it.out.isNotEmpty()) Text(it.out, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Kc.ink,
+                modifier = Modifier.fillMaxWidth().padding(top = 5.dp).clip(RoundedCornerShape(6.dp)).background(Kc.code).padding(7.dp))
+        }
+    }
+}
+
+/** Suite d'outils : une ligne « 6 actions · Bash ×3 · Read ×2 », la derniere visible ; un appui deplie. */
+@Composable
+private fun ToolGroup(list: List<Item.Tool>) {
+    var open by remember { mutableStateOf(false) }
+    val running = list.any { !it.done }
+    val errs = list.count { it.err }
+    val counts = list.groupingBy { it.name }.eachCount().entries.joinToString(" · ") { it.key + if (it.value > 1) " ×" + it.value else "" }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Kc.tool).border(1.dp, Kc.line, RoundedCornerShape(8.dp)).padding(vertical = 2.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (running) Spinner(10) else Text(if (errs > 0) "✗" else "✓", fontSize = 11.sp, color = if (errs > 0) Kc.err else Kc.ok)
+            Spacer(Modifier.width(6.dp))
+            Text(list.size.toString() + " actions", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+            Spacer(Modifier.width(6.dp))
+            Text(if (open) counts else counts + "  —  " + list.last().sum, fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(if (open) "▴" else "▾", fontSize = 11.sp, color = Kc.mute)
+        }
+        if (open) Column(Modifier.padding(horizontal = 6.dp, vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { for (t in list) ToolLine(t) }
+    }
+}
+
+@Composable
+private fun PermCard(p: Item.Perm, chat: Chat, size: Int) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    fun go(f: suspend () -> Unit) = scope.launch { try { f() } catch (e: Exception) { Toast.makeText(ctx, "Demande expiree", Toast.LENGTH_SHORT).show() } }
+    if (p.done != null) { Text("✓ " + p.done, fontSize = 11.sp, color = Kc.mute, modifier = Modifier.padding(horizontal = 6.dp)); return }
+    Column(Modifier.fillMaxWidth().border(1.5.dp, Kc.err, RoundedCornerShape(12.dp)).background(Kc.errBg, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(if (p.questions.isNotEmpty()) "${chat.ai} te pose une question" else "${chat.ai} demande ton accord", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.err)
+        if (p.questions.isNotEmpty()) {
+            val picks = remember { p.questions.map { mutableStateListOf<Int>() } }
+            val others = remember { p.questions.map { mutableStateOf("") } }
+            for ((qi, q) in p.questions.withIndex()) {
+                Text(q.question, fontWeight = FontWeight.Bold, fontSize = size.sp, color = Kc.ink, style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(q.question)))
+                for ((oi, o) in q.options.withIndex()) {
+                    val on = oi in picks[qi]
+                    Column(Modifier.fillMaxWidth().background(if (on) Kc.user else Kc.card, RoundedCornerShape(10.dp)).border(1.dp, if (on) Kc.blue else Kc.line, RoundedCornerShape(10.dp)).clickable {
+                        if (!q.multi) picks[qi].clear()
+                        if (on && q.multi) picks[qi].remove(oi) else if (!on) picks[qi].add(oi)
+                        if (p.questions.size == 1 && !q.multi) go { chat.answer(p.reqId, "allow", answers = mapOf(q.question to o.first)) }
+                    }.padding(10.dp)) {
+                        Text(o.first, fontSize = size.sp, color = Kc.ink, fontWeight = FontWeight.Medium)
+                        if (o.second.isNotBlank()) Text(o.second, fontSize = 11.sp, color = Kc.mute)
+                    }
+                }
+                OutlinedTextField(others[qi].value, { others[qi].value = it }, Modifier.fillMaxWidth(), placeholder = { Text("Autre réponse (facultatif)", fontSize = 12.sp) }, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = Kc.ink))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    val ans = p.questions.mapIndexed { qi, q -> q.question to (picks[qi].map { q.options[it].first } + listOfNotNull(others[qi].value.trim().ifBlank { null })).joinToString(", ") }.toMap()
+                    if (ans.values.any { it.isBlank() }) Toast.makeText(ctx, "Choisis une réponse pour chaque question", Toast.LENGTH_SHORT).show()
+                    else go { chat.answer(p.reqId, "allow", answers = ans) }
+                }) { Text("Envoyer") }
+                TextButton(onClick = { go { chat.answer(p.reqId, "deny", "L'utilisateur prefere ne pas repondre.") } }) { Text("Refuser") }
+            }
+        } else {
+            Text(p.title + if (p.desc.isNotBlank()) " — " + p.desc else "", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Kc.ink)
+            if (p.tool == "ExitPlanMode") Markdown(p.body, size)
+            else Text(p.body.take(3000), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Kc.ink, modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).background(Kc.code, RoundedCornerShape(6.dp)).padding(6.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(onClick = { go { chat.answer(p.reqId, "allow") } }, colors = ButtonDefaults.buttonColors(containerColor = Kc.ok)) { Text("Oui") }
+                if (p.always) OutlinedButton(onClick = { go { chat.answer(p.reqId, "always") } }) { Text("Oui, toujours", color = Kc.ink) }
+                OutlinedButton(onClick = { go { chat.answer(p.reqId, "deny") } }) { Text("Non", color = Kc.err) }
+            }
+        }
+    }
+}
+
+/** Nom lisible d'un bouton rapide, sans « / » (memes noms que la page, 18/11) */
+private val QNAMES = mapOf("continue" to "Continue", "alors" to "Alors ?", "goafond" to "Go à fond", "oucaenest" to "Où ça en est", "reexplique" to "Réexplique",
+    "jepeuxfermer" to "Je peux fermer ?", "ilarepondu" to "Il a répondu ?", "chepa" to "Chepa", "brain" to "Brainstorm", "rereflechi" to "Re-réfléchir", "design" to "Design", "doc" to "Documenter", "tonew" to "Nouvelle session", "notifyme" to "Notifie-moi")
+private fun quickName(label: String, text: String): String {
+    val t = text.trim().lowercase()
+    val k = if (t == "continue") "continue" else if (Regex("^alors ?\\??$").matches(t)) "alors" else Regex("^/([\\w-]+)").find(text.trim())?.groupValues?.get(1)?.lowercase() ?: ""
+    return QNAMES[k] ?: label.removePrefix("/")
+}
+
+/** Theme d'un bouton rapide (groupes de la page) : Avancer vert, Suivre bleu, Comprendre violet, Clore orange */
+private fun quickTheme(text: String): Pair<Int, androidx.compose.ui.graphics.Color> {
+    val t = text.trim().lowercase()
+    val k = if (t == "continue") "continue" else if (t.startsWith("alors")) "alors" else Regex("^/([\\w-]+)").find(t)?.groupValues?.get(1) ?: ""
+    return when (k) {
+        "continue", "alors", "goafond", "vazy" -> 0 to androidx.compose.ui.graphics.Color(0xFF16A34A)
+        "oucaenest", "ilarepondu", "jepeuxfermer", "notifyme", "recap" -> 1 to androidx.compose.ui.graphics.Color(0xFF2563EB)
+        "reexplique", "chepa", "brain", "rereflechi", "design" -> 2 to androidx.compose.ui.graphics.Color(0xFF9333EA)
+        "doc", "tonew", "tachlis", "jedoispartir" -> 3 to androidx.compose.ui.graphics.Color(0xFFC2603F)
+        else -> 4 to Kc.mute
+    }
+}

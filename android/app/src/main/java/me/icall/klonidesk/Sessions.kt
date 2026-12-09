@@ -1,0 +1,207 @@
+package me.icall.klonidesk
+
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class SessionInfo(
+    val id: String, val title: String, val status: String, val cwd: String, val model: String,
+    val unread: Boolean, val later: Boolean, val canClose: Boolean, val queue: List<String>, val cost: Double, val created: Long, val idleSince: Long,
+    /** demande en cours (accord ou question a choix unique) : on y repond depuis la notification */
+    val ask: JSONObject? = null,
+    /** quota atteint : heure de la reprise automatique (ms), 0 sinon */
+    val quotaAt: Long = 0,
+    /** moteur : "claude" ou "codex" (textes d'etat : « Codex travaille… ») */
+    val engine: String = "claude",
+    /** « Attend ton GO » : libelle du bouton (vide = rien ne t'est demande) */
+    val goLabel: String = "",
+    /** agents / taches de fond qui travaillent apres la fin du tour (anneau bleu) */
+    val bgN: Int = 0, val bgAgents: Int = 0, val bgDesc: String = "",
+    /** contexte utilise / fenetre (jetons), RAM du processus de la session (Mo) */
+    val ctxUsed: Long = 0, val ctxWin: Long = 0, val ramMB: Int = 0,
+    /** session vide (rien echange) : on peut la fermer sans rien perdre */
+    val empty: Boolean = false, val rc: Boolean = false,
+    /** cle de l'ordre manuel et des epinglees (= pinKey de la page) */
+    val claudeSession: String = "",
+    /** mise au repos (pause auto apres 60 min de silence, ou « Mettre au repos ») : reprend au prochain message (23/11) */
+    val napped: Boolean = false,
+    /** compte Claude de la session (03/12) */
+    val account: String = "",
+    /** session Google (agy acp), mode de permission et niveau de reflexion (08/12) */
+    val agy: Boolean = false,
+    val mode: String = "",
+    val effort: String = "",
+) {
+    val busy get() = status == "working" || status == "starting"
+    val folder get() = cwd.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+    val aiName get() = if (agy) "Google" else if (engine == "codex") "Codex" else "Claude"
+    companion object {
+        fun of(o: JSONObject): SessionInfo {
+            val q = o.optJSONArray("queue") ?: JSONArray()
+            val bg = o.optJSONObject("bg"); val cx = o.optJSONObject("ctx")
+            return SessionInfo(
+                o.optString("id"), o.optString("title").ifBlank { "Nouvelle session" }, o.optString("status"), o.optString("cwd"),
+                o.optString("model"), o.optBoolean("unread"), o.optBoolean("later"), o.optBoolean("canClose"),
+                List(q.length()) { q.optString(it) }, o.optDouble("cost", 0.0), o.optLong("created"), o.optLong("idleSince"), o.optJSONObject("ask"), o.optLong("quotaAt"), o.optString("engine", "claude"),
+                goLabel = if (o.optString("askGo").isBlank()) "" else (o.optJSONObject("fin")?.optJSONObject("go")?.optString("label").orEmpty().ifBlank { "GO" }),
+                bgN = bg?.optInt("n") ?: 0, bgAgents = bg?.optInt("agents") ?: 0, bgDesc = bg?.optString("desc").orEmpty(),
+                ctxUsed = cx?.optLong("used") ?: 0L, ctxWin = cx?.optLong("win") ?: 0L, ramMB = o.optInt("ramMB"),
+                account = o.optString("account"), empty = o.optBoolean("empty"), rc = o.optJSONObject("rc") != null, claudeSession = if (o.isNull("claudeSession")) "" else o.optString("claudeSession") /* 26/11 : JSON null -> optString rendait "null" : 3 sessions avec la meme cle => crash a l appui long */, napped = o.optBoolean("napped"),
+                agy = o.optBoolean("agy"), mode = o.optString("mode"), effort = o.optString("effort"),
+            )
+        }
+    }
+}
+
+/**
+ * Liste des sessions en direct (/api/list, flux SSE) partagee par l'ecran et la veille.
+ * Un seul flux ouvert tant qu'au moins un « porteur » (ecran visible, veille) le demande.
+ * C'est aussi ici que naissent les notifications : session qui passe en attente, ou qui finit un long tour.
+ */
+object Sessions {
+    val list = MutableStateFlow<List<SessionInfo>>(emptyList())
+    private val _online = MutableStateFlow(false)
+    val online: StateFlow<Boolean> = _online
+    val relogin = MutableStateFlow(false)
+    /** Session affichee a l'ecran en ce moment : pas de notification pour elle */
+    @Volatile var shown: String? = null
+    /** 05/12 : l'appli est visible (MainActivity onStart/onStop) : une discussion « ouverte » mais appli en arriere-plan doit quand meme notifier */
+    @Volatile var fg = false
+    /** 05/12 (« quand je rentre dans la discussion, la notification « fini » doit s'effacer ») */
+    fun clearNotif(id: String) { if (id.isNotEmpty()) try { app.getSystemService(NotificationManager::class.java).cancel(id.hashCode()) } catch (e: Exception) { } }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+    private var holders = 0
+    private lateinit var app: Context
+    private val workSince = HashMap<String, Long>()
+    /** Debut du travail en cours de cette session (ms), 0 si inconnu : chrono « travaille depuis… » de l'ecran de conversation (03/12) */
+    fun workStart(id: String): Long = workSince[id] ?: 0L
+    private var first = true
+
+    @Synchronized fun hold(c: Context) {
+        app = c.applicationContext; holders++
+        if (job?.isActive != true) job = scope.launch { loop() }
+    }
+    /** Changement de serveur : on oublie la liste de l'ancien et on rouvre le flux sur le nouveau */
+    @Synchronized fun reset() {
+        job?.cancel(); job = null; quotaJob?.cancel(); quotaJob = null
+        list.value = emptyList(); _online.value = false; first = true; workSince.clear()
+        if (holders > 0) job = scope.launch { loop() }
+    }
+    @Synchronized fun release() { holders = maxOf(0, holders - 1); if (holders == 0) { job?.cancel(); job = null; quotaJob?.cancel(); quotaJob = null; _online.value = false } }
+
+    // quota pour le widget : toutes les 5 min tant que le flux est ouvert
+    private var quotaJob: Job? = null
+    private fun quotaLoop() {
+        if (quotaJob?.isActive == true) return
+        quotaJob = scope.launch {
+            while (true) {
+                try {
+                    val a = Net.getJson("/api/accounts")
+                    fun line(o: org.json.JSONObject?, name: String): String {
+                        val l = o?.optJSONArray("list") ?: return ""
+                        val act = (0 until l.length()).map { l.getJSONObject(it) }.firstOrNull { it.optString("alias") == o.optString("active") } ?: return ""
+                        val h5 = act.optJSONObject("h5"); val d7 = act.optJSONObject("d7")
+                        return name + (if (h5 != null && name != "Claude") " 5 h " + h5.optInt("pct") + " %" else "") + (if (d7 != null) " sem. " + d7.optInt("pct") + " %" else "")
+                    }
+                    KloniWidget.render(app, list.value, listOf(line(a, "Claude"), line(a.optJSONObject("codex"), "Codex")).filter { it.isNotBlank() }.joinToString("   |   "))
+                } catch (e: Exception) { }
+                delay(300_000)
+            }
+        }
+    }
+
+    private suspend fun loop() {
+        quotaLoop()
+        var wait = 1000L
+        while (true) {
+            if (Store.token == null) { delay(2000); continue }
+            try {
+                Net.sse("/api/list") { d ->
+                    _online.value = true; wait = 1000L
+                    val a = JSONArray(d)
+                    val next = List(a.length()) { SessionInfo.of(a.getJSONObject(it)) }
+                    notifyChanges(list.value, next)
+                    list.value = next
+                    try { KloniWidget.render(app, next) } catch (e: Exception) { /* pas de widget pose */ }
+                }
+            } catch (e: ReloginException) { relogin.value = true; Store.logout() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* coupure reseau */ }
+            _online.value = false
+            delay(wait); wait = minOf(wait * 2, 30000L)
+        }
+    }
+
+    private fun notifyChanges(prev: List<SessionInfo>, next: List<SessionInfo>) {
+        val now = System.currentTimeMillis()
+        val old = prev.associateBy { it.id }
+        for (s in next) {
+            val o = old[s.id]
+            if (s.busy && (o == null || !o.busy)) workSince[s.id] = now
+            // notifications par Firebase (serveur) des qu'il a fait ses preuves : pas de doublon depuis le flux
+            if (first || o == null || (s.id == shown && fg) || Store.fcmLive) continue
+            if (s.status == "waiting" && (o.status != "waiting" || s.ask?.optString("reqId") != o.ask?.optString("reqId"))) notify(s, s.ask?.optString("text")?.ifBlank { null } ?: "${s.aiName} attend ton accord", s.ask)
+            else if (o.busy && s.status == "idle") {
+                val long = now - (workSince[s.id] ?: now) > 120_000
+                if (s.canClose) notify(s, "Fini : tu peux fermer", done = true) else if (long) notify(s, s.aiName + " a fini", done = true)
+            }
+        }
+        first = false
+    }
+
+    private fun notify(s: SessionInfo, body: String, ask: JSONObject? = null, done: Boolean = false) {
+        val i = Intent(app, MainActivity::class.java).putExtra("open", s.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pi = PendingIntent.getActivity(app, s.id.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val b = NotificationCompat.Builder(app, KloniApp.CH_ALERT)
+            .setSmallIcon(R.drawable.ic_notif).setContentTitle(s.title.take(60)).setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(pi).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH)
+        // Repondre sans ouvrir l'appli : Oui / Non (accord), les choix d'une question, ou « continue » quand c'est fini
+        var k = 0
+        fun act(label: String, extras: android.os.Bundle) {
+            val it = Intent(app, ActionReceiver::class.java).putExtras(extras).putExtra("id", s.id)
+            b.addAction(0, label, PendingIntent.getBroadcast(app, s.id.hashCode() * 8 + (k++), it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+        }
+        val reqId = ask?.optString("reqId").orEmpty()
+        val opts = ask?.optJSONArray("options")
+        if (reqId.isNotEmpty() && opts != null && opts.length() > 0) {
+            for (j in 0 until minOf(3, opts.length())) act(opts.getString(j), android.os.Bundle().apply { putString("kind", "answer"); putString("reqId", reqId); putString("question", ask?.optString("question")); putString("label", opts.getString(j)) })
+        } else if (reqId.isNotEmpty() && ask?.optString("tool") != "AskUserQuestion") {
+            act("Oui", android.os.Bundle().apply { putString("kind", "allow"); putString("reqId", reqId) })
+            act("Non", android.os.Bundle().apply { putString("kind", "deny"); putString("reqId", reqId) })
+        } else if (done) act("continue", android.os.Bundle().apply { putString("kind", "send"); putString("text", "continue") })
+        val n = b.build()
+        try { app.getSystemService(NotificationManager::class.java).notify(s.id.hashCode(), n) } catch (e: SecurityException) { /* notifications refusees */ }
+    }
+
+    /** Message Firebase (serveur) : meme notification et memes boutons que la veille */
+    fun pushed(c: Context, d: Map<String, String>) {
+        app = c.applicationContext
+        val id = d["id"].orEmpty()
+        if (id.isNotEmpty() && id == shown && fg) return
+        val s = SessionInfo.of(JSONObject().put("id", id).put("title", d["title"].orEmpty()))
+        val ask = d["ask"]?.let { try { JSONObject(it) } catch (e: Exception) { null } }
+        notify(s, d["body"].orEmpty().ifBlank { "Claude attend ton accord" }, ask, done = d["kind"] == "done")
+    }
+
+    // ---- gestes sur une session (meme API que la page) ----
+    /** Nouvelle session Codex (OpenAI) : compte Codex actif, tout autorise */
+    suspend fun createCodex(): String = Net.post("/api/new", JSONObject().put("engine", "codex")).optString("id")
+    suspend fun create(preset: String?, model: String?): String {
+        val b = JSONObject(); if (preset != null) b.put("preset", preset); if (model != null) b.put("model", model)
+        return Net.post("/api/new", b).optString("id")
+    }
+    suspend fun op(path: String, id: String, extra: JSONObject = JSONObject()) = Net.post(path, extra.put("id", id))
+}

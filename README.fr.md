@@ -1,60 +1,77 @@
 # KloniDesk
 
-**Une fenêtre légère pour Claude Code.** Le même outil en ligne de commande que vous utilisez déjà — votre `CLAUDE.md`, vos skills, hooks, mémoire et serveurs MCP — affiché proprement dans une fenêtre au lieu d'un terminal. Node seul, **aucun paquet npm**, environ 60 Mo de mémoire.
+**Un espace de travail léger et rapide pour Claude Code, Codex et Gemini.** Pilotez vos agents IA locaux et auto-hébergés depuis une seule interface — bureau web, extension Chrome et application Android — réunis dans un dépôt unique. Node.js pur (**zéro package npm**), assets pré-compressés Brotli/Gzip, panneaux chargés à la demande (~176 Ko au démarrage).
 
 [English](README.md) · [עברית](README.he.md)
 
-> KloniDesk est un projet indépendant et non officiel. Il n'est ni conçu, ni approuvé, ni soutenu par Anthropic. « Claude » et « Claude Code » sont des marques d'Anthropic. KloniDesk pilote la commande officielle `claude` installée sur votre machine ; il ne la remplace pas et n'embarque aucun modèle.
+> KloniDesk est un projet open source indépendant (licence MIT). Il n'est ni produit ni affilié à Anthropic, OpenAI ou Google. KloniDesk pilote les CLI officiels installés sur votre machine (`claude`, `codex`, `agy`) ; vos identifiants et conversations restent exclusivement chez vous.
 
-## Ce que vous obtenez
+## Un seul dépôt, 3 briques cohérentes
 
-- **Plusieurs sessions côte à côte**, chacune avec son modèle, son mode d'accord et son dossier. La barre latérale montre qui travaille, qui vous attend, qui a fini.
-- **Des conversations lisibles** : les actions regroupées en une ligne repliable, les sous-agents en pastilles, les images et fichiers en aperçu, le sens du texte (droite à gauche) décidé paragraphe par paragraphe.
-- **Des cartes d'accord** (Oui / Oui et ne plus demander / Non) et les questions en boutons.
-- **Une file d'attente** : écrivez pendant que Claude travaille, le message part à la fin du tour.
-- **Les sessions de votre terminal** apparaissent aussi : à suivre en direct, à copier ou à déplacer dans la fenêtre.
-- **Des tâches planifiées** : « demain à 10 h, vérifie X » ouvre une vraie session toute seule.
-- **Coûts**, jauge de contexte, fichiers modifiés, retour en arrière des fichiers.
-- **Clair et sombre**, taille du texte, raccourcis clavier, palette de commandes (Ctrl+K).
+1. **Serveur & interface Web (`kloni.js`, `src/`, `web/`)**
+   - Sessions **Claude**, **Codex** et **Gemini (Antigravity)** côte à côte, chacune avec son modèle, son niveau de réflexion, son mode de permissions et son dossier.
+   - **Assistant de 1er lancement** multilingue (FR / EN / HE) avec détection et **installation en 1 clic des CLI**.
+   - **Gestion unifiée des comptes et quotas** pour Claude, Codex et Google.
+   - Explorateur de fichiers intégré, diffs et retour en arrière, tâches planifiées, dictée vocale, palette `Ctrl+K`, thèmes clair et sombre.
+2. **Extension Chrome (`extension/`)**
+   - Permet à **toutes** les sessions KloniDesk (Claude, Codex, Gemini, quel que soit le compte) de piloter votre vrai navigateur Chrome (`mcp__chrome__*`).
+   - **Zéro domaine en dur** : liaison automatique avec tout serveur KloniDesk local (`127.0.0.1`) ou distant HTTPS via `kd-bridge.js`.
+3. **Application Android (`android/`)**
+   - Appli native Jetpack Compose (flavor `oss` `io.klonidesk.app`) **sans compte Google ni serveur central chez nous**.
+   - **Multi-machines** : appairez votre KloniDesk Cloud et/ou vos PC locaux (LAN, Tailscale) par code à usage unique, et reliez vos PC locaux à votre propre KloniDesk Cloud via un pont WebSocket sortant (aucun port à ouvrir sur votre box).
 
-## Ce qu'il faut
+## Installation rapide (local)
 
+### Prérequis
 - [Node.js](https://nodejs.org) 22 ou plus récent
-- [Claude Code](https://docs.claude.com/en/docs/claude-code) installé (`claude` marche dans votre terminal) ; la connexion peut se faire depuis la fenêtre
 - Chrome, Chromium ou Edge
+- Au moins un CLI (`claude`, `codex` ou `agy`) — ou installez-les en 1 clic depuis l'écran d'accueil
 
-## Installer et lancer
-
+### Lancer
 ```bash
-git clone https://github.com/OWNER/klonidesk.git
+git clone https://github.com/showf68/klonidesk.git
 cd klonidesk
 node kloni.js
 ```
 
-Une fenêtre s'ouvre. C'est tout : rien à compiler, rien à installer avec npm. Si aucun compte Claude ou Codex n'est encore connecté, la fenêtre montre d'abord un seul écran de connexion : rien d'autre ne marche tant qu'un compte n'est pas connecté.
+- **Windows** (raccourcis Bureau + Menu Démarrer) : `powershell -ExecutionPolicy Bypass -File Setup-KloniDesk.ps1`
+- **Linux / macOS** : `bash install.sh` (ou directement `node kloni.js`)
+- **Serveur sans écran** : `node kloni.js --no-open --port=47999`
 
-- **Windows** — raccourci sur le Bureau et dans le menu Démarrer : `powershell -ExecutionPolicy Bypass -File Setup-KloniDesk.ps1`
-- **macOS / Linux** — `node kloni.js` ouvre Chrome en mode application s'il le trouve, sinon votre navigateur par défaut. Sur une machine sans écran, ajoutez `--no-open` et ouvrez vous-même l'adresse affichée.
+## Accès distant & pont multi-machines
 
-## Réglages
+Le même code tourne en local et sur votre serveur Linux/VPS (exemples systemd dans `server/`) :
+- **Appairage direct par code** : dans **Paramètres → Appairer un téléphone ou un PC**, générez un code à usage unique (10 min). Saisissez l'adresse + le code dans l'appli Android.
+- **Pont WebSocket sortant (PC locaux → votre Cloud)** : dans **Paramètres → Relier ce PC à mon KloniDesk Cloud**, collez le code PC généré sur votre Cloud. Le PC ouvre un WebSocket sortant (`/api/bridge/ws`) et apparaît aussitôt dans le sélecteur de machines de l'appli Android (`/api/machines`).
+- **Cloudflare Access (optionnel)** : si `publicHost`, `accessTeam`, `accessAud` et `allowedEmails` sont définis dans `config.json`, la vérification JWT RS256 Cloudflare Access s'active automatiquement.
 
-Tout est facultatif. Copiez `config.example.json` dans le dossier de données sous le nom `config.json` (Windows : `%LOCALAPPDATA%\KloniDesk` ; macOS et Linux : `~/.local/share/klonidesk`).
+## Compiler l'application Android
 
-`devRoot` = le dossier de vos projets (une session ne démarre que dedans), `defaultProject` = celui des nouvelles sessions, `quick` = vos boutons au-dessus de la saisie, `lockBypassDefault` = démarrer en « tout autoriser » (**non par défaut** : Claude demande avant d'agir). Les boutons de lancement en haut à gauche viennent de `actions.json`.
+```bash
+cd android
+./gradlew :app:assembleOssDebug
+```
 
-## Langues
+La flavor open source `oss` (`io.klonidesk.app`) compile sans aucune clé externe ni configuration Firebase.
 
-L'interface parle **français, anglais et hébreu** ; elle suit la langue du navigateur et se change dans les Paramètres. Les traductions sont dans `web/i18n/*.json` : ajouter une langue, c'est ajouter un fichier.
+## Configuration
 
-## Sécurité, en deux lignes
+Copiez `config.example.json` en `config.json` dans votre dossier de données (tout est facultatif) :
 
-KloniDesk n'écoute que sur `127.0.0.1`, contrôle l'hôte et l'origine de chaque requête et exige un jeton aléatoire renouvelé à chaque démarrage. La page tourne sous une politique de sécurité de contenu stricte. Détail et signalement : [SECURITY.md](SECURITY.md).
+| Système | Dossier de données |
+|---|---|
+| Windows | `%LOCALAPPDATA%\KloniDesk` |
+| macOS / Linux | `~/.local/share/klonidesk` |
 
-## À savoir
+## Tests
 
-- KloniDesk ne peut faire que ce que votre Claude Code peut faire, avec votre compte et vos limites.
-- **Expérimental, peut cesser de marcher à tout moment** : la dictée vocale et les jauges d'utilisation du forfait parlent à des adresses de Claude Code qu'Anthropic ne documente pas pour les tiers, avec la connexion de votre Claude Code local. Elles sont actives par défaut parce qu'elles sont très pratiques ; si elles cassent, le reste continue de marcher. La remise à zéro des limites (geste irréversible sur votre compte) est coupée, sauf `allowLimitReset: true`.
-- L'accès à distance (téléphone, autre ordinateur) ne fait **pas** partie de cette version : usage local seulement.
+```bash
+node tools/check-page.js src && node tools/check-page.js   # syntaxe, ordre, doublons
+node test/compression-et-lazy.js                           # Brotli/Gzip + 12 modules lazy + garde 404
+node test/pont-et-appairage.js                             # appairage QR/code + pont WS 2 serveurs
+node test/version-publique.js                              # gardes version publique
+node test/page-erreurs.js                                  # ouverture Chromium sans erreur
+```
 
 ## Licence
 

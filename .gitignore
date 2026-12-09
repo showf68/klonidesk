@@ -3,3 +3,11 @@ node_modules/
 config.json
 personal.json
 .DS_Store
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
+keystore.properties
+app.properties

@@ -1,0 +1,120 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+// Cle de signature et reglages prives (flavor perso uniquement) : JAMAIS dans le depot public.
+// En flavor `oss` (defaut open source) : aucune cle ni identifiant externe requis, appairage natif QR/code.
+def props = { String env, String def0 ->
+    def p = new Properties()
+    def f = new File(System.getenv(env) ?: def0)
+    if (f.exists()) f.withInputStream { p.load(it) }
+    return p
+}
+def keystoreProperties = props('KLONI_KEYSTORE_PROPERTIES', 'C:/var/conf/klonidesk-android/keystore.properties')
+def appProperties = props('KLONI_APP_PROPERTIES', 'C:/var/conf/klonidesk-android/app.properties')
+def hasReleaseKey = keystoreProperties.getProperty('storeFile') != null
+
+android {
+    namespace 'me.icall.klonidesk'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'io.klonidesk.app'
+        minSdk 26
+        targetSdk 36
+        versionCode 81
+        versionName '1.19.0'
+        buildConfigField 'String', 'SERVER_URL', '"' + (project.findProperty('serverUrl') ?: '') + '"'
+        buildConfigField 'String', 'GOOGLE_WEB_CLIENT_ID', '""'
+        buildConfigField 'String', 'CF_CLIENT_ID', '""'
+        buildConfigField 'String', 'CF_CLIENT_SECRET', '""'
+        buildConfigField 'String', 'FB_APP_ID', '""'
+        buildConfigField 'String', 'FB_PROJECT_ID', '""'
+        buildConfigField 'String', 'FB_SENDER_ID', '""'
+        buildConfigField 'String', 'FB_API_KEY', '""'
+        buildConfigField 'String', 'ATELIER_PKG', '""'
+        buildConfigField 'String', 'ATELIER_ROUTE', '""'
+    }
+
+    flavorDimensions += 'edition'
+    productFlavors {
+        oss {
+            dimension 'edition'
+            applicationId 'io.klonidesk.app'
+        }
+        perso {
+            dimension 'edition'
+            applicationId 'me.icall.klonidesk'
+            buildConfigField 'String', 'SERVER_URL', '"' + (project.findProperty('serverUrl') ?: appProperties.getProperty('serverUrl') ?: '') + '"'
+            buildConfigField 'String', 'GOOGLE_WEB_CLIENT_ID', '"' + (appProperties.getProperty('googleWebClientId') ?: '') + '"'
+            buildConfigField 'String', 'CF_CLIENT_ID', '"' + (appProperties.getProperty('cfClientId') ?: '') + '"'
+            buildConfigField 'String', 'CF_CLIENT_SECRET', '"' + (appProperties.getProperty('cfClientSecret') ?: '') + '"'
+            buildConfigField 'String', 'FB_APP_ID', '"' + (appProperties.getProperty('fbAppId') ?: '') + '"'
+            buildConfigField 'String', 'FB_PROJECT_ID', '"' + (appProperties.getProperty('fbProjectId') ?: '') + '"'
+            buildConfigField 'String', 'FB_SENDER_ID', '"' + (appProperties.getProperty('fbSenderId') ?: '') + '"'
+            buildConfigField 'String', 'FB_API_KEY', '"' + (appProperties.getProperty('fbApiKey') ?: '') + '"'
+            buildConfigField 'String', 'ATELIER_PKG', '"' + (appProperties.getProperty('atelierPkg') ?: '') + '"'
+            buildConfigField 'String', 'ATELIER_ROUTE', '"' + (appProperties.getProperty('atelierRoute') ?: '') + '"'
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (hasReleaseKey) signingConfig signingConfigs.release
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseKey) signingConfig signingConfigs.release
+        }
+    }
+
+    buildFeatures {
+        compose true
+        buildConfig true
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packaging {
+        resources {
+            excludes += '/META-INF/{AL2.0,LGPL2.1}'
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2026.06.01')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-extended'
+    implementation 'androidx.activity:activity-compose:1.12.4'
+    implementation 'androidx.core:core-ktx:1.18.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.10.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
+    implementation 'androidx.credentials:credentials:1.6.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.2.1'
+    implementation 'com.google.firebase:firebase-messaging:26.0.2'
+}

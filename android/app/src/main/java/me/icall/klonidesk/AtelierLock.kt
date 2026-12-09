@@ -1,0 +1,67 @@
+package me.icall.klonidesk
+
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONObject
+import kotlin.coroutines.resume
+
+/**
+ * Integrateur optionnel de gestionnaire d'appareil (Device Owner avec no_install_apps).
+ * Inactif par defaut en edition open source (`BuildConfig.ATELIER_PKG` vide).
+ */
+object AtelierLock {
+    private const val PREFS = "kd_self"
+    private val pkg: String get() = BuildConfig.ATELIER_PKG
+    private val route: String get() = BuildConfig.ATELIER_ROUTE
+
+    fun present(ctx: Context): Boolean = pkg.isNotBlank() && try { ctx.packageManager.getPackageInfo(pkg, 0); true } catch (e: Exception) { false }
+
+    suspend fun send(app: Context, action: String, extras: Map<String, String> = emptyMap()): Pair<Int, String> = suspendCancellableCoroutine { cont ->
+        if (pkg.isBlank()) { if (cont.isActive) cont.resume(Pair(0, "")); return@suspendCancellableCoroutine }
+        val i = Intent("$pkg.action.$action").setComponent(ComponentName(pkg, "$pkg.policy.AtelierReceiver")).addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+        for ((k, v) in extras) i.putExtra(k, v)
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) { if (cont.isActive) cont.resume(Pair(resultCode, resultData ?: "")) }
+        }
+        try { app.sendOrderedBroadcast(i, null, r, null, 0, null, null) } catch (e: Exception) { if (cont.isActive) cont.resume(Pair(-1, e.message ?: "")) }
+    }
+
+    suspend fun open(app: Context, apkCode: Int): String? {
+        if (pkg.isBlank() || route.isBlank()) return null
+        var key = ""
+        for (n in 1..6) {
+            val (_, d) = send(app, "DEVICE_KEY_ID")
+            key = d.substringBefore('|').trim()
+            if (key.isNotEmpty()) break
+            delay(1200)
+        }
+        if (key.isEmpty()) return "identifiant d'appareil indisponible"
+        val t = Net.post("/api/app/$route-token", JSONObject().put("k", key).put("code", apkCode))
+        val (code, data) = send(app, "MAJ_OUVRIR", mapOf("g" to t.getString("g"), "k" to key, "sig" to t.getString("sig")))
+        return if (code == 74) null else "ouverture refusee ($code) $data"
+    }
+
+    fun markRelock(app: Context) { if (pkg.isNotBlank()) app.getSharedPreferences(PREFS, 0).edit().putBoolean("relock", true).apply() }
+
+    fun relockIfNeeded(app: Context) {
+        if (pkg.isBlank()) return
+        val sp = app.getSharedPreferences(PREFS, 0)
+        if (!sp.getBoolean("relock", false)) return
+        Thread {
+            try {
+                runBlocking {
+                    for (n in 1..6) {
+                        val (c, _) = send(app, "MAJ_FERMER")
+                        if (c == 75) { sp.edit().putBoolean("relock", false).apply(); break }
+                        delay(2500)
+                    }
+                }
+            } catch (e: Exception) { /* la fenetre se referme seule */ }
+        }.start()
+    }
+}

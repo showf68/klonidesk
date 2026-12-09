@@ -1,0 +1,640 @@
+package me.icall.klonidesk.ui
+
+import android.widget.Toast
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Paid
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import me.icall.klonidesk.Store
+import me.icall.klonidesk.SelfUpdate
+import me.icall.klonidesk.Authz
+import me.icall.klonidesk.AuthzReq
+import me.icall.klonidesk.Net
+import me.icall.klonidesk.SessionInfo
+import me.icall.klonidesk.Sessions
+import org.json.JSONObject
+
+/** Couleur d'etat comme la barre laterale de la page : vert fini, orange en cours, rouge attend. */
+fun statusColor(s: SessionInfo): Color = when {
+    s.status == "waiting" -> Kc.err
+    s.busy -> Kc.work
+    s.bgN > 0 -> BgBlue
+    s.goLabel.isNotEmpty() -> Kc.ok
+    s.later -> Kc.mute
+    s.canClose -> Kc.ok
+    else -> Kc.mute
+}
+/** Bleu des agents et taches de fond (anneau pointille de la page) */
+val BgBlue = Color(0xFF2563EB)
+fun bgText(s: SessionInfo): String = if (s.bgAgents > 0) (if (s.bgAgents > 1) s.bgAgents.toString() + " agents en fond" else "Agent en fond") else (if (s.bgN > 1) s.bgN.toString() + " tâches de fond" else "Tâche de fond")
+fun statusLabel(s: SessionInfo): String = if (s.quotaAt > System.currentTimeMillis()) "quota plein : reprend " + java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.FRENCH).format(java.util.Date(s.quotaAt)) else when (s.status) {
+    "waiting" -> "attend ta réponse"; "working" -> "travaille"; "starting" -> "demarre"; "stopped" -> if (s.napped) "au repos" else "en pause"
+    else -> if (s.bgN > 0) bgText(s).lowercase() else if (s.goLabel.isNotEmpty()) "attend ton " + s.goLabel else if (s.canClose) "fini : tu peux fermer" else "au repos"
+}
+fun ago(t: Long): String {
+    if (t <= 0) return ""
+    val m = (System.currentTimeMillis() - t) / 60000
+    return when { m < 1 -> "a l'instant"; m < 60 -> "$m min"; m < 1440 -> (m / 60).toString() + " h"; else -> (m / 1440).toString() + " j" }
+}
+/** Ordre d'urgence : t'attend, travaille, fini (tu peux fermer), puis le reste du plus recent au plus ancien. */
+private fun rank(s: SessionInfo) = when { s.status == "waiting" || s.goLabel.isNotEmpty() -> 0; s.busy || s.bgN > 0 -> 1; s.canClose -> 2; else -> 3 }
+
+/** Roue orange de la barre laterale (session qui travaille) */
+@Composable
+fun Spinner(size: Int = 12, color: Color = Kc.work) {
+    val t = rememberInfiniteTransition(label = "rot")
+    val a by t.animateFloat(0f, 360f, infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Restart), label = "a")
+    Canvas(Modifier.size(size.dp)) { drawArc(color, a, 270f, false, style = Stroke(this.size.minDimension * 0.18f, cap = StrokeCap.Round)) }
+}
+
+/** Anneau BLEU pointille qui tourne : un agent ou une tache de fond travaille encore apres la fin du tour */
+@Composable
+fun BgRing(size: Int = 13) {
+    val t = rememberInfiniteTransition(label = "bg")
+    val a by t.animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart), label = "bga")
+    Canvas(Modifier.size(size.dp)) {
+        val sw = this.size.minDimension * 0.17f
+        val r = (this.size.minDimension - sw) / 2f
+        rotate(a) { drawCircle(BgBlue, r, style = Stroke(sw, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(sw * 1.2f, sw * 1.9f)))) }
+    }
+}
+
+/** Petite etiquette du modele (comme .mb de la page : opus terre cuite, sonnet bleu, gemini/codex par famille) */
+@Composable
+fun ModelBadge(m: String, agy: Boolean = false) {
+    if (m.isBlank()) return
+    val name = when {
+        m.contains("neon", true) -> "Neon"
+        m.contains("carbon", true) -> "Carbon"
+        m.contains("orchestrator", true) -> "Orch"
+        m.contains("hydrogen", true) -> "Hydrogen"
+        agy && m.contains("opus", true) -> "Opus G"
+        agy && m.contains("sonnet", true) -> "Sonnet G"
+        m.contains("astra", true) -> "Astra"
+        m.contains("terra", true) -> "Terra"
+        m.contains("luna", true) -> "Luna"
+        m.contains("sol", true) -> "Sol"
+        m.contains("codex", true) || m.contains("gpt", true) -> "Codex"
+        m.contains("sonnet", true) -> "Sonnet"
+        m.contains("haiku", true) -> "Haiku"
+        m.contains("fable", true) -> "Fable"
+        m.contains("opus", true) -> "Opus"
+        else -> m.take(10)
+    }
+    Text(name, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(modelColor(m)).padding(horizontal = 5.dp, vertical = 0.5.dp))
+}
+
+/** Panneau de gauche (barre laterale de la page) : sessions par urgence, « Plus tard » repliable, lancer, SUPERCHROME. */
+@Composable
+fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}) {
+    val list by Sessions.list.collectAsState()
+    val online by Sessions.online.collectAsState()
+    var searchDlg by remember { mutableStateOf(false) }
+    var showLater by remember { mutableStateOf(false) }
+    // 22/11 : MEME ORDRE QUE LA PAGE (l’utilisateur) : epinglees d'abord, puis les nouvelles (absentes de l'ordre) en haut, puis l'ordre
+    // manuel range sur le PC ou ici (serveur /api/order, 31-ordre-sessions.js). Plus d'ordre « par urgence » qui bougeait tout seul.
+    var order by remember { mutableStateOf(listOf<String>()) }
+    var pins by remember { mutableStateOf(setOf<String>()) }
+    LaunchedEffect(Unit) { while (true) { try { val o = Net.getJson("/api/order"); val a = o.optJSONArray("order"); val p = o.optJSONArray("pins")
+        order = if (a == null) emptyList() else List(a.length()) { a.optString(it) }; pins = if (p == null) emptySet() else List(p.length()) { p.optString(it) }.toSet() } catch (e: Exception) { }
+        kotlinx.coroutines.delay(20_000) } }
+    fun keyOf(s: SessionInfo) = s.claudeSession.ifBlank { s.id }
+    val idx = order.withIndex().associate { it.value to it.index }
+    val active = list.filter { !it.later }.distinctBy { it.id }.sortedWith(compareByDescending<SessionInfo> { pins.contains(keyOf(it)) }.thenBy { idx[keyOf(it)] ?: -1 }.thenByDescending { it.created })
+    val later = list.filter { it.later }.distinctBy { it.id }
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    fun saveOrder(keys: List<String>, p: Set<String>) {
+        order = keys; pins = p
+        scope.launch { try { Net.post("/api/order", JSONObject().put("order", org.json.JSONArray(keys)).put("pins", org.json.JSONArray(p.toList()))) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+    }
+    // 25/11 (l’utilisateur : « appuyer fort sur une session et la glisser plus haut ou plus bas ; enleve le bouton du haut ») :
+    // appui long sur une ligne = on la tient ; on glisse, les voisines s'ecartent ; on lache = l'ordre est enregistre (le meme que la page).
+    val lazy = androidx.compose.foundation.lazy.rememberLazyListState()
+    var dragId by remember { mutableStateOf<String?>(null) }
+    var dragDy by remember { mutableStateOf(0f) }
+    var dragKeys by remember { mutableStateOf<List<String>?>(null) }
+    var rowH by remember { mutableStateOf(0f) }
+    // ⛔ 26/11 (crash a l'appui long, « Key ... was already used ») : dragKeys portait keyOf() = claudeSession ; deux sessions ouvertes
+    // sur la MEME conversation Claude avaient la meme cle => associateBy en gardait une, rendue DEUX fois dans la LazyColumn => plantage.
+    // On range par id de session (unique) ; keyOf() ne sert qu'a l'enregistrement de l'ordre (distinct).
+    val shown = dragKeys?.let { ks -> val by = active.associateBy { it.id }; ks.mapNotNull { by[it] }.distinctBy { it.id } } ?: active
+    fun dragStart(s: SessionInfo) { dragKeys = active.map { it.id }; dragId = s.id; dragDy = 0f }
+    fun dragMove(dy: Float) {
+        val ks = dragKeys?.toMutableList() ?: return; val me = active.firstOrNull { it.id == dragId } ?: return
+        dragDy += dy
+        val i = ks.indexOf(me.id); if (i < 0 || rowH <= 0f) return
+        if (dragDy > rowH * 0.55f && i < ks.size - 1) { ks.add(i + 1, ks.removeAt(i)); dragKeys = ks; dragDy -= rowH }
+        else if (dragDy < -rowH * 0.55f && i > 0) { ks.add(i - 1, ks.removeAt(i)); dragKeys = ks; dragDy += rowH }
+        // pres d'un bord : la liste defile sous le doigt
+        val info = lazy.layoutInfo.visibleItemsInfo.firstOrNull { it.key == dragId } ?: return
+        val top = info.offset + dragDy
+        if (dy > 0 && top + info.size > lazy.layoutInfo.viewportEndOffset - 24) scope.launch { dragDy += lazy.scrollBy(rowH * 0.6f) }
+        else if (dy < 0 && top < 24) scope.launch { dragDy += lazy.scrollBy(-rowH * 0.6f) }
+    }
+    fun dragEnd() {
+        val ids = dragKeys; val me = active.firstOrNull { it.id == dragId }
+        dragId = null; dragDy = 0f; dragKeys = null
+        if (ids == null || me == null || ids == active.map { it.id }) return
+        val byId = active.associateBy { it.id }; val ks = ids.mapNotNull { byId[it] }.map { keyOf(it) }.distinct()
+        // epinglee ou non : comme ses nouvelles voisines (au-dessus d'une epinglee = epinglee ; entre deux non epinglees = non epinglee)
+        val k = keyOf(me); val i = ks.indexOf(k); val p = pins.toMutableSet()
+        val next = ks.getOrNull(i + 1); val prev = ks.getOrNull(i - 1)
+        if (next != null && pins.contains(next)) p.add(k) else if (prev == null || !pins.contains(prev)) p.remove(k)
+        saveOrder(ks, p)
+    }
+    fun togglePin(s: SessionInfo) { val p = pins.toMutableSet(); val k = keyOf(s); if (!p.remove(k)) p.add(k); saveOrder(active.map { keyOf(it) }.distinct(), p) }
+    // Codex / Google installes sur le serveur ? (menu « ⋯ » a cote de Fable / Opus / Sonnet)
+    var codexOn by remember { mutableStateOf(false) }
+    var googleOn by remember { mutableStateOf(false) }
+    var meta by remember { mutableStateOf<JSONObject?>(null) }
+    val adbState by me.icall.klonidesk.AdbBridge.state.collectAsState()
+    LaunchedEffect(Unit) { try { val m = Net.getJson("/api/meta"); meta = m; codexOn = m.optBoolean("codex"); googleOn = m.optBoolean("google") } catch (e: Exception) { } }
+    // Multi-machines (Option A) : ce serveur + PC locaux relies par pont WebSocket (/api/machines) + autres serveurs directs
+    var srvMenu by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
+    var peers by remember { mutableStateOf(me.icall.klonidesk.Servers.list()) }
+    var bridged by remember { mutableStateOf(emptyList<me.icall.klonidesk.BridgedMachine>()) }
+    LaunchedEffect(Unit) {
+        try {
+            val mi = Net.getJsonDirect("/api/app/me")
+            if (mi.optString("host").isNotBlank()) { Store.serverName = mi.optString("host"); Store.addSavedServer(Store.serverName, Store.server) }
+            Store.peers = (mi.optJSONArray("peers") ?: org.json.JSONArray()).toString()
+            peers = me.icall.klonidesk.Servers.list()
+        } catch (e: Exception) { }
+        bridged = me.icall.klonidesk.Servers.fetchBridged()
+    }
+
+    Column(Modifier.fillMaxSize().background(Kc.side)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 2.dp, top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("KloniDesk", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, letterSpacing = (-0.3).sp)
+            Spacer(Modifier.width(6.dp))
+            Box {
+                Text(Store.activeLabel() + " ▾", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.blue,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.code).clickable { srvMenu = true }.padding(horizontal = 8.dp, vertical = 3.dp))
+                DropdownMenu(expanded = srvMenu, onDismissRequest = { srvMenu = false }) {
+                    if (Store.machineId.isNotBlank()) {
+                        DropdownMenuItem(text = { Text("☁  " + Store.serverName + " (principal)", fontWeight = FontWeight.SemiBold) }, onClick = { srvMenu = false; me.icall.klonidesk.Servers.switchToMachine(ctx, "", "") })
+                    }
+                    for (m in bridged) {
+                        val on = Store.machineId == m.id
+                        DropdownMenuItem(
+                            text = { Text((if (on) "● " else "💻 ") + m.name + if (m.sessions > 0) " (${m.sessions})" else "", fontWeight = if (on) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { srvMenu = false; me.icall.klonidesk.Servers.switchToMachine(ctx, m.id, m.name) }
+                        )
+                    }
+                    for ((name, url) in peers) DropdownMenuItem(text = { Text("⇄  " + name) }, onClick = { srvMenu = false; me.icall.klonidesk.Servers.switchTo(ctx, url, name) })
+                    DropdownMenuItem(text = { Text("＋  Ajouter une machine", color = Kc.blue, fontWeight = FontWeight.SemiBold) }, onClick = { srvMenu = false; me.icall.klonidesk.Servers.addMachine(ctx) })
+                }
+            }
+            Spacer(Modifier.width(7.dp))
+            Box(Modifier.size(7.dp).background(if (online) Kc.ok else Kc.err, CircleShape))
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { searchDlg = true }) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(20.dp)) }
+            // 25/11 : sur le F21 (480 px) la 5e icone, la roue des parametres, sortait de l'ecran : tout est range dans UN menu
+            Box {
+                IconButton(onClick = { moreMenu = true }) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(22.dp)) }
+                DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                    val dbgOn = Store.debugUntil > System.currentTimeMillis() || adbState.port > 0
+                    DropdownMenuItem(
+                        text = { Text(if (dbgOn) "🔧  Débogage : ON (couper)" else "🔧  Débogage : OFF (allumer)", fontWeight = FontWeight.SemiBold, color = if (dbgOn) Kc.ok else Kc.ink) },
+                        onClick = {
+                            moreMenu = false
+                            me.icall.klonidesk.AdbBridge.debug(ctx, !dbgOn, 60)
+                            Toast.makeText(ctx, if (dbgOn) "Débogage coupé" else "Débogage allumé (60 min)", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                    DropdownMenuItem(text = { Text("⏰  Tâches planifiées") }, onClick = { moreMenu = false; tasks() })
+                    DropdownMenuItem(text = { Text("＄  Coûts") }, onClick = { moreMenu = false; costs() })
+                    DropdownMenuItem(text = { Text("🌐  SUPERCHROME") }, onClick = { moreMenu = false; superchrome() })
+                    DropdownMenuItem(text = { Text("⚙  Paramètres") }, onClick = { moreMenu = false; settings() })
+                }
+            }
+        }
+        // 03/12 : part du quota Claude prise aujourd'hui (mesuree par le serveur : /api/quota-share)
+        val qsToday by androidx.compose.runtime.produceState<Double?>(null) {
+            while (true) {
+                value = try { val t = Net.getJson("/api/quota-share").optJSONObject("today"); if (t == null || t.isNull("pct")) null else t.optDouble("pct") } catch (e: Exception) { null }
+                kotlinx.coroutines.delay(60_000)
+            }
+        }
+        qsToday?.let { p -> Text("Aujourd'hui ≈ " + (if (p < 0.1) "< 0,1" else if (p < 10) String.format("%.1f", p).replace('.', ',') else p.toInt().toString()) + " % du quota Claude", fontSize = 11.sp, color = Kc.mute, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp)) }
+        // 25/11 (l’utilisateur : « un bouton en haut pour mettre a jour, comme sur l'ordinateur ») : une version plus recente existe => un appui
+        // et le serveur fait tout (debogage, verrous leves, installation, verrous reposes) ; l'appli se ferme puis se rouvre a jour.
+        var upd by remember { mutableStateOf<JSONObject?>(null) }
+        var updTick by remember { mutableStateOf(0) }
+        var askedUpd by remember { mutableStateOf(0) }
+        // fenetre d'autorisation (debogage demande par le serveur, mise a jour) : « Autoriser » lance, « Refuser » ne fait rien
+        val authz by Authz.pending.collectAsState()
+        authz?.let { r ->
+            AlertDialog(onDismissRequest = { Authz.answer(ctx, false) }, title = { Text(r.title) }, text = { Text(r.text) },
+                confirmButton = { Row { if (r.kind == "update") TextButton(onClick = { Authz.setAutoUpdate(ctx, true); Authz.answer(ctx, true) }) { Text("Toujours") }; TextButton(onClick = { Authz.answer(ctx, true) }) { Text("Autoriser") } } },
+                dismissButton = { TextButton(onClick = { Authz.answer(ctx, false) }) { Text("Refuser") } })
+        }
+        LaunchedEffect(updTick) { while (true) { try { upd = Net.getJson("/api/app/update?code=" + me.icall.klonidesk.BuildConfig.VERSION_CODE) } catch (e: Exception) { }
+            kotlinx.coroutines.delay(if (upd?.optBoolean("running") == true) 2500 else 300_000) } }
+        upd?.let { u ->
+            // 03/12 : nouvelle version trouvee a l'ouverture => la meme petite demande que la notification (une fois par version et par lancement)
+            run {
+                val c0 = u.optJSONObject("latest")?.optInt("code") ?: 0
+                LaunchedEffect(c0, u.optBoolean("available")) { if (u.optBoolean("available") && !u.optBoolean("running") && c0 > 0 && askedUpd != c0) { askedUpd = c0; Authz.ask(ctx, AuthzReq("update", 0, c0, "Nouvelle version de KloniDesk " + u.optJSONObject("latest")?.optString("name").orEmpty(), "Autoriser la mise à jour maintenant ? Elle se télécharge et s'installe toute seule (environ une minute).")) } }
+            }
+            val running = u.optBoolean("running"); val step = u.optString("step"); val name = u.optJSONObject("latest")?.optString("name").orEmpty()
+            if (running || u.optBoolean("available")) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(Kc.clay)
+                .clickable(enabled = !running) { scope.launch {
+                    // 03/12 : d'abord par l'appli elle-meme (marche meme apres un redemarrage du telephone, sans adb) ; refus (telephone arme, ROM) => voie du serveur (adb)
+                    try { Toast.makeText(ctx, SelfUpdate.run(ctx, u.optJSONObject("latest")?.optInt("code") ?: 0), Toast.LENGTH_LONG).show() }
+                    catch (e0: Exception) {
+                        try { Net.post("/api/app/update", JSONObject()); Toast.makeText(ctx, "Mise à jour lancée par le serveur : l'appli va se fermer puis se rouvrir", Toast.LENGTH_LONG).show() }
+                        catch (e: Exception) { Toast.makeText(ctx, e.message ?: e0.message ?: "erreur", Toast.LENGTH_LONG).show() }
+                    }
+                    updTick++ } }
+                .padding(horizontal = 14.dp, vertical = if (running) 10.dp else 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (running) { Spinner(14, Color.White); Spacer(Modifier.width(9.dp)) }
+                Column(Modifier.weight(1f)) {
+                    Text(if (running) "Mise à jour en cours…" else "Nouvelle version $name", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                    if (running) Text(step.ifBlank { "démarrage" }, color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) // 05/12 : bandeau sur une ligne quand il n'y a rien a expliquer
+                }
+                if (!running) Text("Mettre à jour", color = Kc.clay, fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp, modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(999.dp)).background(Color.White).padding(horizontal = 12.dp, vertical = 6.dp))
+            } else if (u.optBoolean("ok") == false && step.isNotBlank()) Text("⚠ Mise à jour : $step", color = Kc.err, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp))
+        }
+        // Lancer : boutons en degrade comme .lbtn de la page
+        // 22/11 : les SIX modeles comme sur la page : Fable, Opus, Sonnet (Claude) puis Astra, Sol, Terra (Codex, le plus recent de chaque famille)
+        fun claude(want: String) = scope.launch {
+            try {
+                val m = meta ?: Net.getJson("/api/meta")
+                val a = m.optJSONArray("presets") ?: org.json.JSONArray()
+                val ps = List(a.length()) { a.getJSONObject(it) }
+                val fam = if (want == "fable") "opus" else want // Fable = profil d'Opus + modele Fable (comme le bouton de la page)
+                val p = ps.firstOrNull { (it.optString("name") + " " + it.optString("model")).contains(fam, true) } ?: ps.firstOrNull()
+                val ms = m.optJSONArray("models")
+                val model = if (want == "fable" && ms != null) (0 until ms.length()).map { ms.getJSONObject(it) }.firstOrNull { it.optString("key") == "fable" }?.optString("id") else null
+                open(Sessions.create(p?.optString("id"), model))
+            } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+        }
+        fun codex(fam: String) = scope.launch {
+            try {
+                val m = meta ?: Net.getJson("/api/meta")
+                val cm = m.optJSONArray("codexModels")
+                val slugs = if (cm == null) emptyList() else (0 until cm.length()).map { cm.getJSONObject(it).optString("slug") }.filter { Regex("-$fam$", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+                val slug = slugs.maxByOrNull { Regex("(\\d+(?:\\.\\d+)?)").find(it)?.value?.toDoubleOrNull() ?: 0.0 }
+                val b = JSONObject().put("engine", "codex"); if (slug != null) b.put("model", slug)
+                open(Net.post("/api/new", b).optString("id"))
+            } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+        }
+        fun google(model: String) = scope.launch {
+            try {
+                open(Net.post("/api/new", JSONObject().put("engine", "agy").put("model", model)).optString("id"))
+            } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+        }
+        // 08/12 : modeles d'acces rapide personnalisables (partages avec Mails) + menu « ⋯ » (tous les autres modeles + « ✎ Modifier »)
+        var moreOpen by remember { mutableStateOf(false) }
+        var editQuick by remember { mutableStateOf(false) }
+        val quickKeys = Store.quickModelsState.value
+        val catalog = remember { quickModelCatalog() }
+        val avail = catalog.filter { m ->
+            when (m.group) {
+                "CODEX" -> codexOn
+                "GEMINI", "CLAUDE · GOOGLE" -> googleOn
+                else -> true
+            }
+        }
+        val pinned = quickKeys.mapNotNull { k -> avail.firstOrNull { it.key == k } }
+        fun launchItem(m: QuickModel) {
+            when (m.kind) {
+                "claude" -> claude(m.arg)
+                "google" -> google(m.arg)
+                "codex" -> codex(m.arg)
+            }
+        }
+        val rows = if (pinned.isEmpty()) listOf(emptyList()) else if (pinned.size <= 3) listOf(pinned) else pinned.chunked(4)
+        for ((ri, row) in rows.withIndex()) {
+            val isFirst = ri == 0
+            Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = if (isFirst) 4.dp else 2.dp, bottom = if (ri == rows.lastIndex) 4.dp else 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (row.isEmpty()) {
+                    Text("Choisis tes modèles d'accès rapide", fontSize = 12.5.sp, color = Kc.mute, modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable { editQuick = true }.padding(horizontal = 12.dp, vertical = 9.dp))
+                } else {
+                    val compact = row.size >= 4 || !isFirst
+                    for (m in row) LaunchBtn(m.short, m.color, Modifier.weight(1f), compact = compact) { launchItem(m) }
+                }
+                if (isFirst) Box {
+                    Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable { moreOpen = true }, contentAlignment = Alignment.Center) {
+                        Text("⋯", color = Kc.mute, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    }
+                    androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("✎  Modifier l'accès rapide", fontWeight = FontWeight.Bold, color = Kc.clay) },
+                            onClick = { moreOpen = false; editQuick = true }
+                        )
+                        for ((grp, listG) in avail.groupBy { it.group }) {
+                            Text(grp, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+                            for (m in listG) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(m.name + if (m.key in quickKeys) " ★" else "", fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = { Box(Modifier.size(9.dp).background(m.color, CircleShape)) },
+                                onClick = { moreOpen = false; launchItem(m) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (editQuick) QuickModelsSheet(avail, onDismiss = { editQuick = false })
+        LazyColumn(Modifier.fillMaxSize(), state = lazy, contentPadding = PaddingValues(bottom = 16.dp)) {
+            item { Section("Sessions ouvertes", active.size) }
+            if (online && active.isEmpty()) item { Text("Aucune session. Lance-en une avec Opus ou Sonnet.", color = Kc.mute, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            if (!online && list.isEmpty()) item { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.mute); Spacer(Modifier.width(8.dp)); Text("Connexion au serveur…", color = Kc.mute, fontSize = 12.5.sp) } }
+            items(shown, key = { it.id }) { s ->
+                val held = dragId == s.id
+                Box((if (held) Modifier else Modifier.animateItem()).zIndex(if (held) 1f else 0f)
+                    .graphicsLayer { if (held) { translationY = dragDy; scaleX = 1.02f; scaleY = 1.02f; shadowElevation = 18f } }
+                    .onSizeChanged { if (it.height > 0) rowH = it.height.toFloat() }
+                    .pointerInput(s.id) { detectDragGesturesAfterLongPress(onDragStart = { dragStart(s) }, onDrag = { ch, d -> ch.consume(); dragMove(d.y) }, onDragEnd = { dragEnd() }, onDragCancel = { dragEnd() }) }) {
+                    SessionRow(s, s.id == selected, open, pinned = pins.contains(keyOf(s)), pin = { togglePin(s) })
+                }
+            }
+            if (later.isNotEmpty()) {
+                item { Section((if (showLater) "▾ " else "▸ ") + "Plus tard", later.size) { showLater = !showLater } }
+                if (showLater) items(later, key = { it.id }) { s -> SessionRow(s, s.id == selected, open) }
+            }
+        }
+    }
+    if (searchDlg) SearchDialog(onDone = { id -> searchDlg = false; if (id != null) open(id) })
+}
+
+/** Lancer une session : pastille legere teintee + point de couleur (comme la barre laterale de la page, 18/11) */
+@Composable
+private fun LaunchBtn(label: String, c: Color, m: Modifier, compact: Boolean = false, onClick: () -> Unit) {
+    Row(m.height(if (compact) 34.dp else 38.dp).clip(RoundedCornerShape(12.dp)).background(c.copy(alpha = 0.10f)).border(1.dp, c.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Box(Modifier.size(if (compact) 7.dp else 8.dp).background(c, CircleShape)); Spacer(Modifier.width(if (compact) 5.dp else 7.dp))
+        Text(label, color = androidx.compose.ui.graphics.lerp(c, Kc.ink, 0.2f), fontWeight = FontWeight.SemiBold, fontSize = if (compact) 12.5.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Catalogue partage des modeles d'acces rapide (Sessions + Mails, 08/12) */
+data class QuickModel(val key: String, val name: String, val short: String, val sub: String, val group: String, val kind: String, val arg: String, val color: Color)
+fun quickModelCatalog(): List<QuickModel> = listOf(
+    QuickModel("fable", "Fable", "Fable", "le + fort", "CLAUDE", "claude", "fable", Kc.fable),
+    QuickModel("opus", "Opus", "Opus", "puissant", "CLAUDE", "claude", "opus", Kc.opus),
+    QuickModel("sonnet", "Sonnet", "Sonnet", "rapide", "CLAUDE", "claude", "sonnet", Kc.sonnet),
+    QuickModel("neon", "Neon", "Neon", "le + fort", "GEMINI", "google", "gemini-4-neon-high", Kc.gNeon),
+    QuickModel("carbon", "Carbon", "Carbon", "équilibré", "GEMINI", "google", "gemini-3-carbon-high", Kc.gCarbon),
+    QuickModel("orchestrator", "Orchestrator", "Orch", "routeur", "GEMINI", "google", "gemini-orchestrator", Kc.gOrch),
+    QuickModel("hydrogen", "Hydrogen", "Hydro", "rapide", "GEMINI", "google", "gemini-4-hydrogen-medium", Kc.gHydrogen),
+    QuickModel("opus-g", "Opus G", "Opus G", "via Google", "CLAUDE · GOOGLE", "google", "claude-opus-5-5-medium", Kc.opus),
+    QuickModel("sonnet-g", "Sonnet G", "Sonnet G", "via Google", "CLAUDE · GOOGLE", "google", "claude-sonnet-5-5-medium", Kc.sonnet),
+    QuickModel("astra", "Astra", "Astra", "le + fort", "CODEX", "codex", "astra", Kc.cxAstra),
+    QuickModel("sol", "Sol", "Sol", "équilibré", "CODEX", "codex", "sol", Kc.codex),
+    QuickModel("terra", "Terra", "Terra", "rapide", "CODEX", "codex", "terra", Kc.cxTerra),
+)
+
+/** Feuille de choix et d'ordre des modeles d'acces rapide (partagee entre Sessions et Mails) */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun QuickModelsSheet(available: List<QuickModel> = quickModelCatalog(), onDismiss: () -> Unit) {
+    val st = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val keys = Store.quickModelsState.value
+    val pinned = keys.mapNotNull { k -> available.firstOrNull { it.key == k } }
+    fun setKeys(next: List<String>) { Store.quickModels = next }
+    fun move(k: String, delta: Int) {
+        val list = pinned.map { it.key }.toMutableList()
+        val i = list.indexOf(k); val j = i + delta
+        if (i >= 0 && j in list.indices) { list.add(j, list.removeAt(i)); setKeys(list) }
+    }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = st, containerColor = Kc.card) {
+        Column(Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Modèles en accès rapide", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, modifier = Modifier.weight(1f))
+                Text("Terminé", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.clay).clickable { onDismiss() }.padding(horizontal = 14.dp, vertical = 6.dp))
+            }
+            Text("Utilisés sur la page Sessions ET dans « Lancer l'IA » des Mails. Touche un modèle ci-dessous pour l'ajouter ou le retirer.", fontSize = 12.sp, color = Kc.mute)
+            // Selection actuelle avec ordre ← / → et retrait ✕
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.bg).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("EN ACCÈS RAPIDE (${pinned.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.mute, letterSpacing = 0.8.sp)
+                if (pinned.isEmpty()) Text("Aucun modèle sélectionné.", fontSize = 12.sp, color = Kc.mute)
+                else androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pinned.forEachIndexed { idx, m ->
+                        Row(Modifier.clip(RoundedCornerShape(999.dp)).background(m.color.copy(alpha = 0.14f)).border(1.dp, m.color.copy(alpha = 0.45f), RoundedCornerShape(999.dp)).padding(start = 9.dp, end = 5.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (idx > 0) Text("‹", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.clickable { move(m.key, -1) }.padding(horizontal = 2.dp))
+                            Box(Modifier.size(7.dp).background(m.color, CircleShape))
+                            Text(m.short, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+                            if (idx < pinned.lastIndex) Text("›", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.clickable { move(m.key, 1) }.padding(horizontal = 2.dp))
+                            Text("✕", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                                modifier = Modifier.size(18.dp).clip(CircleShape).background(Kc.err.copy(alpha = 0.85f)).clickable { setKeys(keys.filter { it != m.key }) }.padding(top = 1.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                    }
+                }
+            }
+            // Tous les modeles par famille : un appui ajoute ou retire
+            for ((grp, listG) in available.groupBy { it.group }) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.bg).padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(grp, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.mute, letterSpacing = 0.8.sp)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        for (m in listG) {
+                            val on = m.key in keys
+                            Row(Modifier.clip(RoundedCornerShape(999.dp)).background(if (on) m.color else Kc.card).border(1.dp, if (on) m.color else Kc.line, RoundedCornerShape(999.dp))
+                                .clickable { if (on) setKeys(keys.filter { it != m.key }) else setKeys(keys + m.key) }
+                                .padding(horizontal = 11.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(if (on) "✓" else "+", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (on) Color.White else m.color)
+                                Text(m.name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (on) Color.White else Kc.ink)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, n: Int, onClick: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title.uppercase(), fontSize = 10.5.sp, letterSpacing = 0.8.sp, color = Kc.mute, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(n.toString(), fontSize = 10.5.sp, color = Kc.ink, modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(Kc.line).padding(horizontal = 7.dp))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pinned: Boolean = false, pin: (() -> Unit)? = null) {
+    var menu by remember { mutableStateOf(false) }
+    var rename by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    fun act(path: String, b: JSONObject = JSONObject()) = scope.launch { try { Sessions.op(path, s.id, b) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+    val waiting = s.status == "waiting"
+    val stc = statusColor(s)
+    Box {
+        // carte (18/11) : fond blanc arrondi, la session ouverte entouree de sa couleur d'etat, « attend » teinte
+        val selC = if (stc == Kc.mute) Kc.clay else stc
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (waiting) Kc.errBg else Kc.card)
+            .border(if (sel) 1.5.dp else 1.dp, if (sel) selC else Kc.line.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+            .clickable { open(s.id) } // appui long = tenir la ligne pour la ranger (SessionsPane) ; le menu reste sur ⋮
+            .padding(start = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+                if (s.busy) Spinner(12) else if (s.bgN > 0) BgRing(13) else if (s.later) Box(Modifier.size(9.dp).border(1.5.dp, Kc.mute, CircleShape)) else Box(Modifier.size(9.dp).background(stc, CircleShape))
+            }
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                Text(s.title, fontSize = 14.5.sp, fontWeight = if (sel || s.unread || waiting) FontWeight.Bold else FontWeight.Normal, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    ModelBadge(s.model, s.agy)
+                    val ctxPct = if (s.ctxWin > 0 && s.ctxUsed > 0) (100 * s.ctxUsed / s.ctxWin).toInt() else -1
+                    Text(listOf(statusLabel(s), if (s.queue.isNotEmpty()) s.queue.size.toString() + " en attente" else "", s.folder, if (ctxPct >= 0) "ctx $ctxPct %" else "", if (!s.busy && !waiting) ago(s.idleSince) else "").filter { it.isNotBlank() }.joinToString(" · "),
+                        fontSize = 11.sp, color = if (waiting) Kc.err else if (s.goLabel.isNotEmpty() && !s.busy) Kc.ok else if (s.bgN > 0 && !s.busy) BgBlue else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (s.unread) Box(Modifier.size(7.dp).background(Kc.clay, CircleShape))
+            if (pinned) Text("★", fontSize = 12.sp, color = Kc.warn, modifier = Modifier.padding(start = 4.dp))
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.MoreVert, "Actions", tint = Kc.mute, modifier = Modifier.size(17.dp)) }
+        }
+        // 04/12 : le menu s ouvrait en haut a gauche de la ligne ; il est maintenant accroche au bouton ⋮ (a droite)
+        Box(Modifier.align(Alignment.CenterEnd).padding(end = 14.dp)) { DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (pin != null) DropdownMenuItem(text = { Text(if (pinned) "Désépingler" else "Épingler en haut") }, onClick = { menu = false; pin() })
+            DropdownMenuItem(text = { Text(if (s.later) "Reactiver" else "Plus tard") }, onClick = { menu = false; act("/api/later", JSONObject().put("on", !s.later)) })
+            DropdownMenuItem(text = { Text("Renommer") }, onClick = { menu = false; rename = true })
+            // passer le relais a un autre moteur : nouvelle session, meme dossier, contexte transmis
+            val isCx = s.engine == "codex" && !s.agy
+            for ((to, name) in listOf("codex" to "Codex", "opus" to "Opus", "sonnet" to "Sonnet").filter { (to, _) -> if (to == "codex") !isCx else isCx || s.agy || !s.model.contains(to, true) })
+                DropdownMenuItem(text = { Text("Continuer avec $name") }, onClick = { menu = false
+                    scope.launch { try { val r = Sessions.op("/api/handoff", s.id, JSONObject().put("to", to)); open(r.optString("id")) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } })
+            if (!s.agy) DropdownMenuItem(text = { Text("Continuer avec Gemini Neon") }, onClick = { menu = false
+                scope.launch {
+                    try {
+                        val txt = try { Net.getJson("/api/session-text?id=" + s.id).optString("text") } catch (e: Exception) { "" }
+                        val r = Net.post("/api/new", JSONObject().put("engine", "agy").put("model", "gemini-4-neon-high").put("cwd", s.cwd))
+                        val nid = r.optString("id")
+                        if (nid.isNotBlank()) {
+                            if (txt.isNotBlank()) Net.post("/api/send", JSONObject().put("id", nid).put("text", "Je reprends avec toi une discussion commencée avec un autre modèle (« " + s.title + " »). Voici la conversation jusqu'ici. Lis-la, résume en deux lignes où on en est et attends ma demande, sans rien modifier.\n\n" + txt.takeLast(60000)))
+                            open(nid)
+                        }
+                    } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                }
+            })
+            if (s.busy || waiting) DropdownMenuItem(text = { Text("Interrompre") }, onClick = { menu = false; act("/api/interrupt") })
+            DropdownMenuItem(text = { Text("Fermer la session", color = Kc.err) }, onClick = { menu = false; act("/api/close") })
+        } }
+    }
+    if (rename) {
+        var t by remember { mutableStateOf(s.title) }
+        AlertDialog(onDismissRequest = { rename = false }, title = { Text("Renommer") },
+            text = { OutlinedTextField(t, { t = it }, singleLine = true) },
+            confirmButton = { TextButton(onClick = { rename = false; act("/api/rename", JSONObject().put("title", t)) }) { Text("OK") } },
+            dismissButton = { TextButton(onClick = { rename = false }) { Text("Annuler") } })
+    }
+}
+
+/** Chercher un mot dans TOUTES les conversations (90 jours) puis la rouvrir (reprise, comme l'historique de la page). */
+@Composable
+private fun SearchDialog(onDone: (String?) -> Unit) {
+    var q by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var res by remember { mutableStateOf<org.json.JSONArray?>(null) }
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    fun go() { if (q.trim().length < 2) return; busy = true; scope.launch { try { res = Net.getArray("/api/search?q=" + java.net.URLEncoder.encode(q.trim(), "UTF-8")) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }; busy = false } }
+    // 04/12 : plein ecran (avant : une petite fenetre que le clavier ecrasait : un seul resultat visible), recherche des 2 lettres tapees (0,5 s)
+    androidx.compose.runtime.LaunchedEffect(q) { if (q.trim().length >= 2) { kotlinx.coroutines.delay(500); go() } else res = null }
+    androidx.compose.ui.window.Dialog(onDismissRequest = { onDone(null) }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(Kc.bg).statusBarsPadding().imePadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { onDone(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Fermer", tint = Kc.ink) }
+                val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+                OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Chercher dans les conversations") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { go() }), modifier = Modifier.weight(1f).padding(end = 10.dp).focusRequester(fr))
+                androidx.compose.runtime.LaunchedEffect(Unit) { fr.requestFocus() }
+            }
+            if (busy) Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.clay); Spacer(Modifier.width(8.dp)); Text("Recherche…", color = Kc.mute, fontSize = 12.sp) }
+            val r = res
+            if (r != null && r.length() == 0 && !busy) Text("Rien trouvé.", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+            if (r != null) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(r.length()) { i -> val x = r.getJSONObject(i)
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable {
+                        scope.launch { try { val n = Net.post("/api/new", JSONObject().put("cwd", x.optString("cwd")).put("resume", x.optString("id")).put("title", x.optString("title"))); onDone(n.optString("id")) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+                    }.padding(12.dp)) {
+                        Text(x.optString("title"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(x.optString("who") + " : " + x.optString("snippet"), fontSize = 12.sp, color = Kc.mute, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+                    }
+                }
+            }
+        }
+    }
+}

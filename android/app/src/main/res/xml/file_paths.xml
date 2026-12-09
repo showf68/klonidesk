@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fichiers telecharges du serveur pour les ouvrir (PDF, documents...) : cache de l'appli seulement -->
+<paths>
+    <cache-path name="fichiers" path="fichiers/" />
+</paths>
