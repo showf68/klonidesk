@@ -26,7 +26,7 @@ function shedLongIdle() {
   if (IS_WIN && !process.env.KLONIDESK_MEM_TEST) return;
   if (memLast.pct < memCfg('warn')) return;
   const now = Date.now();
-  const idle = [...sessions.values()].filter(s => s.proc && s.engine !== 'codex' && s.status === 'idle' && !s.pending && !(s.perms && s.perms.size) && !bgBusy(s)
+  const idle = [...sessions.values()].filter(s => (s.proc || s.acpProc) && (s.engine !== 'codex' || s.agy) && s.status === 'idle' && !s.pending && !s.acpBusy && !s.acpStarting && !(s.perms && s.perms.size) && !bgBusy(s)
     && !(s.clients && s.clients.size) && now - (s.updated || s.lastTurnAt || 0) > LONG_IDLE)
     .sort((a, b) => (a.updated || 0) - (b.updated || 0));
   if (idle[0]) { log('memoire', memLast.pct + '% : session au repos depuis ' + Math.round((now - (idle[0].updated || 0)) / 60000) + ' min, processus rendu', idle[0].id, idle[0].title); stopIdle(idle[0]); broadcastList(); }

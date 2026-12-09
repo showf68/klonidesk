@@ -143,8 +143,8 @@ function procInfo(pid) {
 // 18/11 : plus de reveil quand la RAM depasse le seuil d'avertissement (c'est ce reveil de TOUTES les sessions qui a sature serveur)
 function wake(s) { if (s.engine !== 'codex' && keepAlive() && !s.later && !s.napped && !s.proc && sessions.get(s.id) === s && !s.closing && !(typeof memLast !== 'undefined' && !IS_WIN && memLast.pct >= memCfg('warn'))) startProcess(s); }
 function stopIdle(s) {
-  if (!s.proc || s.status === 'working' || s.status === 'waiting') return;
-  const p = s.proc;
+  const p = s.proc || s.acpProc;
+  if (!p || s.status === 'working' || s.status === 'waiting' || s.acpBusy || s.acpStarting) return;
   s.proc = null; s.acpProc = null; s.acpReady = false; s.status = 'stopped';
   try { p.stdin.end(); } catch (e) { /* ferme */ }
   setTimeout(() => killTree(p), 3000);

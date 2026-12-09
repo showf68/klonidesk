@@ -117,8 +117,33 @@ let lastRestoredSend = null;
 function queueHasMsg(sid, text) {
   if (!text) return false;
   const s = sessions.find(x => x.id === sid), q = (s && s.queue) || [];
-  const head = text.slice(0, 140).trim();
-  return !!head && q.some(item => String(item || '').trim().startsWith(head));
+  const head = text.slice(0, 120).trim();
+  return !!head && q.some(item => String(item || '').includes(head));
+}
+function convHasUserMsg(text) {
+  if (!text || typeof conv === 'undefined' || !conv) return false;
+  const head = text.slice(0, 120).trim();
+  if (!head) return false;
+  const nodes = conv.querySelectorAll('.msg-user:not(.localecho)');
+  for (let i = Math.max(0, nodes.length - 4); i < nodes.length; i++) {
+    if ((nodes[i].textContent || '').includes(head)) return true;
+  }
+  return false;
+}
+function clearRestoredIfDelivered() {
+  if (!lastRestoredSend || lastRestoredSend.sid !== cur || Date.now() - lastRestoredSend.at >= 120000) return;
+  if (input.value.trim() !== lastRestoredSend.raw) return;
+  if (queueHasMsg(cur, lastRestoredSend.text) || convHasUserMsg(lastRestoredSend.text)) {
+    input.value = ''; drafts[cur] = ''; draftDirty = true; saveDraft(); autosize();
+    lastRestoredSend = null;
+  }
+}
+if (typeof onEv === 'function') {
+  const _prevOnEvDedup = onEv;
+  onEv = function (o) { // eslint-disable-line no-func-assign
+    _prevOnEvDedup(o);
+    if (o && o.type === 'kloni' && o.subtype === 'user' && !o.localEcho) clearRestoredIfDelivered();
+  };
 }
 async function sendMsg() {
   if (atts.some(a => a.kind === 'file' && a.state === 'up')) { toast('Un fichier est encore en cours d\u2019envoi, une seconde…'); return; }
@@ -142,7 +167,7 @@ async function sendMsg() {
   if (!r || !r.ok) {
     // 09/12 : pendant un gel serveur, le POST peut expirer cote navigateur/Cloudflare APRES que le serveur l'a mis en file.
     // Ne pas remettre le message dans la saisie s'il est deja visible dans la file d'attente de la session !
-    if (queueHasMsg(sid, text)) { toast('Message bien reçu en file d’attente'); return; }
+    if (queueHasMsg(sid, text) || (cur === sid && convHasUserMsg(text))) { toast('Message bien reçu par le serveur'); return; }
     conv.querySelectorAll('.msg-user.localecho').forEach(x => x.remove()); // l'envoi a echoue : la bulle locale part, le texte revient dans la saisie
     if (cur === sid) { atts = sentAtts.concat(atts); renderAtts(); } // l'echec rend aussi les pieces jointes
     if (cur === sid && raw) {
@@ -159,12 +184,7 @@ async function sendMsg() {
 // File d'attente affichee au-dessus de la saisie : chaque message en attente, « Maintenant », modifier, retirer
 function renderQueue() {
   const box = $('#queue'), s = sessions.find(x => x.id === cur), q = (s && s.queue) || [];
-  // 09/12 : si un message remis dans la saisie apres un gel vient finalement d'apparaitre en file, vider le doublon de la saisie
-  if (lastRestoredSend && lastRestoredSend.sid === cur && Date.now() - lastRestoredSend.at < 120000
-      && input.value.trim() === lastRestoredSend.raw && queueHasMsg(cur, lastRestoredSend.text)) {
-    input.value = ''; drafts[cur] = ''; draftDirty = true; saveDraft(); autosize();
-    lastRestoredSend = null;
-  }
+  clearRestoredIfDelivered();
   box.classList.toggle('on', q.length > 0);
   box.innerHTML = q.length ? '<div class="qh"><span class="qspin"></span>' + q.length + ' message' + (q.length > 1 ? 's' : '') + ' en attente de la fin du tour<button class="qnow" title="Envoyer tout de suite (ou Entrée sur une saisie vide)">Envoyer maintenant</button></div>'
     + q.map((t, i) => '<div class="qi" data-i="' + i + '"><span class="qt" dir="auto">' + esc(t) + '</span><button class="qe" title="Reprendre dans la saisie">&#9998;</button><button class="qx" title="Retirer">&#10005;</button></div>').join('') : '';

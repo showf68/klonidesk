@@ -57,9 +57,13 @@ function memTick() {
   if (lvl > memLevelSent) { memLevelSent = lvl; memNotify(lvl); }
   else if (lvl < memLevelSent && pct < ({ 1: memCfg('warn'), 2: memCfg('hold'), 3: 95 }[memLevelSent]) - 5) memLevelSent = lvl;
   // 2) liberer : sessions au repos (Claude ET Google agy acp), la plus anciennement utilisee d'abord (une par passage).
-  // Aussi declenche si le swap est presque plein (>= 85 %) avec RAM >= warn, pour eviter le gel disque (pi6 : 18 agy acp = 2 Go de swap).
-  if (pct >= memCfg('shed') || (memLast.swapPct >= 85 && pct >= memCfg('warn'))) {
-    const idle = [...sessions.values()].filter(s => (s.proc || s.acpProc) && (s.engine !== 'codex' || s.agy) && s.status !== 'working' && s.status !== 'waiting' && !s.pending && !s.acpBusy && !(s.perms && s.perms.size) && !bgBusy(s)) // agent de fond : ne pas le tuer
+  // Aussi declenche si le swap est sature (>= 85 % avec RAM >= warn, ou >= 90 % pour les sessions inactives > 5 min).
+  const swapHard = memLast.swapPct >= 90;
+  if (pct >= memCfg('shed') || (memLast.swapPct >= 85 && pct >= memCfg('warn')) || swapHard) {
+    const minAge = (pct >= memCfg('shed') || (memLast.swapPct >= 85 && pct >= memCfg('warn'))) ? 0 : 5 * 60000;
+    const now = Date.now();
+    const idle = [...sessions.values()].filter(s => (s.proc || s.acpProc) && (s.engine !== 'codex' || s.agy) && s.status !== 'working' && s.status !== 'waiting' && !s.pending && !s.acpBusy && !s.acpStarting && !(s.perms && s.perms.size) && !bgBusy(s)
+      && (!minAge || now - (s.updated || s.lastTurnAt || 0) > minAge)) // agent de fond : ne pas le tuer
       .sort((a, b) => (a.clients.size - b.clients.size) || ((a.updated || 0) - (b.updated || 0)));
     if (idle[0]) { log('memoire', pct + '% (swap ' + memLast.swapPct + '%) : processus rendu', idle[0].id, idle[0].title); stopIdle(idle[0]); }
   }
