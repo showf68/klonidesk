@@ -53,6 +53,15 @@
 #updmodal .unote.ok { color: var(--ok); }
 #updmodal .unote .ulink { border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); background: var(--panel); color: var(--accent); border-radius: 7px; padding: 2px 9px; font-size: 12px; font-weight: 600; cursor: pointer; }
 #updmodal .unote .ulink:hover { background: var(--accent); color: #fff; }
+#updmodal .usec.umodhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+#updmodal .umodbtn { padding: 5px 11px; font-size: 12px; }
+#updmodal .uitem.umod { padding: 11px 14px; }
+#updmodal .umchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+#updmodal .umchip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font-size: 11.5px; }
+#updmodal .umchip.upd { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+#updmodal .umchip b { font-weight: 650; color: var(--text); }
+#updmodal .umchip code { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+#updmodal .umchip em { font-style: normal; font-family: var(--mono); font-size: 10.5px; color: var(--accent); font-weight: 700; }
 @media (max-width: 540px) {
   #updmodal .uitem .utop { flex-wrap: wrap; }
   #updmodal .uact { width: 100%; text-align: center; }

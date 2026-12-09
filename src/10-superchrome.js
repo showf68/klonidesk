@@ -187,7 +187,7 @@ function findDir(name) {
 }
 function settingsView() {
   const models = (Array.isArray(SETTINGS.models) && SETTINGS.models.length ? SETTINGS.models : wtModels()).map(m => ({ key: m.key, name: m.name || m.key, id: m.id && m.id !== m.key ? m.id : '', effort: m.effort || '' }));
-  return { models, autoLatest: !!SETTINGS.autoLatest, taskChain: typeof taskChain === 'function' ? taskChain() : ['neon', 'sonnet-g', 'sonnet'], quick: Array.isArray(SETTINGS.quick) ? SETTINGS.quick : QUICK_DEFAULT, keepAlive: keepAlive(), lockBypass: lockBypass(), napMin: SETTINGS.napMin !== undefined ? SETTINGS.napMin : 60, lazyMcp: SETTINGS.lazyMcp !== false, recap: SETTINGS.recap !== false, idleStopMin: Number(SETTINGS.idleStopMin || CONFIG.idleStopMin) || 15, server: !IS_WIN, adbPhone: SETTINGS.adbPhone || '', adbPhones: adbAllowedIds(), relecteur: SETTINGS.relecteur === true };
+  return { models, cxEfforts: SETTINGS.cxEfforts || {}, ggEfforts: SETTINGS.ggEfforts || {}, autoLatest: !!SETTINGS.autoLatest, taskChain: typeof taskChain === 'function' ? taskChain() : ['neon', 'sonnet-g', 'sonnet'], quick: Array.isArray(SETTINGS.quick) ? SETTINGS.quick : QUICK_DEFAULT, keepAlive: keepAlive(), lockBypass: lockBypass(), napMin: SETTINGS.napMin !== undefined ? SETTINGS.napMin : 60, lazyMcp: SETTINGS.lazyMcp !== false, recap: SETTINGS.recap !== false, idleStopMin: Number(SETTINGS.idleStopMin || CONFIG.idleStopMin) || 15, server: !IS_WIN, adbPhone: SETTINGS.adbPhone || '', adbPhones: adbAllowedIds(), relecteur: SETTINGS.relecteur === true };
 }
 // Ecriture depuis l'ecran Parametres : chaque champ verifie, rien d'ecrit si un champ est faux
 function settingsApply(b) {
@@ -205,6 +205,28 @@ function settingsApply(b) {
       out.push({ key, name, id, effort });
     }
     next.models = out;
+  }
+  if (b.cxEfforts !== undefined) {
+    if (!b.cxEfforts || typeof b.cxEfforts !== 'object' || Array.isArray(b.cxEfforts)) return 'cxEfforts : objet invalide';
+    const out = {};
+    for (const k of ['astra', 'sol', 'terra', 'luna']) {
+      if (b.cxEfforts[k] === undefined) continue;
+      const v = String(b.cxEfforts[k] || '').trim().toLowerCase();
+      if (v && !CX_EFFORTS.includes(v)) return 'codex ' + k + ' : reflexion invalide';
+      if (v && (k !== 'luna' || v !== 'ultra')) out[k] = v;
+    }
+    next.cxEfforts = out;
+  }
+  if (b.ggEfforts !== undefined) {
+    if (!b.ggEfforts || typeof b.ggEfforts !== 'object' || Array.isArray(b.ggEfforts)) return 'ggEfforts : objet invalide';
+    const out = {};
+    for (const k of ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'claude-opus-5-5', 'claude-sonnet-5-5']) {
+      if (b.ggEfforts[k] === undefined) continue;
+      const v = String(b.ggEfforts[k] || '').trim().toLowerCase();
+      if (v && !GG_EFFORTS_VAL.includes(v)) return 'google ' + k + ' : reflexion invalide';
+      if (v) out[k] = v;
+    }
+    next.ggEfforts = out;
   }
   if (b.autoLatest !== undefined) next.autoLatest = !!b.autoLatest;
   if (b.taskChain !== undefined) {
@@ -267,8 +289,20 @@ function wtModelsDetect() {
 // Reflexion (thinking) par modele (18/11) : --effort de Claude Code (low ... max) ; vide = celui par defaut de Claude Code.
 // Pris au LANCEMENT du processus Claude (nouvelle session, reveil apres pause).
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const CX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const GG_EFFORTS_VAL = ['low', 'medium', 'high', 'xhigh'];
 function effortFor(model) {
   const k = /fable/i.test(model || '') ? 'fable' : /opus/i.test(model || '') ? 'opus' : /sonnet/i.test(model || '') ? 'sonnet' : /haiku/i.test(model || '') ? 'haiku' : '';
   const m = k && Array.isArray(SETTINGS.models) && SETTINGS.models.find(x => x.key === k);
   return m && EFFORTS.includes(m.effort) ? m.effort : '';
+}
+function cxEffortFor(model) {
+  const k = /astra/i.test(model || '') ? 'astra' : /sol/i.test(model || '') ? 'sol' : /terra/i.test(model || '') ? 'terra' : /luna/i.test(model || '') ? 'luna' : '';
+  const v = k && SETTINGS.cxEfforts && SETTINGS.cxEfforts[k];
+  return v && CX_EFFORTS.includes(v) ? v : '';
+}
+function ggEffortFor(base) {
+  const b = String(base || '').replace(/-(low|medium|high|xhigh)$/, '');
+  const v = b && SETTINGS.ggEfforts && SETTINGS.ggEfforts[b];
+  return v && GG_EFFORTS_VAL.includes(v) ? v : '';
 }

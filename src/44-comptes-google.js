@@ -384,7 +384,8 @@ function agyModelParts(model, effortOverride) {
   const m = raw.match(/^(gemini-4-(?:neon|carbon|hydrogen|argon)|claude-(?:opus|sonnet)-5-5)-(low|medium|high|xhigh)$/);
   const base = m ? m[1] : raw;
   const allowed = AGY_EFFORTS[base] || null;
-  let eff = effortOverride && effortOverride !== 'auto' ? effortOverride : (m ? m[2] : (base === 'gemini-4-hydrogen' ? 'medium' : 'high'));
+  const savedDef = typeof ggEffortFor === 'function' ? ggEffortFor(base) : '';
+  let eff = effortOverride && effortOverride !== 'auto' ? effortOverride : (savedDef || (m ? m[2] : (base === 'gemini-4-hydrogen' ? 'medium' : 'high')));
   if (allowed) {
     if (eff === 'max') eff = allowed[allowed.length - 1];
     if (!allowed.includes(eff)) eff = allowed.includes('high') ? 'high' : allowed[allowed.length - 1];

@@ -157,8 +157,8 @@ function cxSend(s, text, images) {
   s.cxTurn = (s.cxTurn || 0) + 1; s.cxTools = new Set(); s.cxLast = ''; s.cxEnded = false; s.cxAborted = false;
   const args = ['exec'].concat(s.codexThread ? ['resume', s.codexThread] : [], ['--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox']);
   if (s.model && !/^codex$/i.test(s.model) && !/^(claude|gemini|gpt-oss)/i.test(s.model)) args.push('-m', s.model); // jamais un modele Google/Claude dans Codex (« not supported when using Codex »)
-  // reflexion choisie dans le menu Modele (19/11) : low..max, ultra (Codex seulement) ; auto/vide = defaut du modele
-  if (s.effort && s.effort !== 'auto') args.push('-c', 'model_reasoning_effort="' + s.effort + '"');
+  // reflexion choisie dans le menu Modele (19/11) : low..max, ultra (Codex seulement) ; sinon defaut regle par famille ; auto/vide = defaut du modele
+  { const eff = s.effort === 'auto' ? '' : (s.effort || (typeof cxEffortFor === 'function' ? cxEffortFor(s.model) : '')); if (eff) args.push('-c', 'model_reasoning_effort="' + eff + '"'); }
   const tmp = [];
   for (const im of images || []) {
     try { const f = path.join(os.tmpdir(), 'kloni-cx-' + crypto.randomBytes(5).toString('hex') + '.' + (im.type.split('/')[1] || 'png')); fs.writeFileSync(f, Buffer.from(im.data, 'base64')); tmp.push(f); args.push('-i', f); } catch (e) { /* image illisible */ }
@@ -237,6 +237,7 @@ const CX_MODELS_FALLBACK = [
   { slug: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' },
   { slug: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' },
   { slug: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
+  { slug: 'gpt-6-luna', name: 'GPT-6-Luna' },
 ];
 function cxModels() {
   const dirs = [cxHome(cxActive()), CX_MAIN].concat(CX.list.map(a => cxHome(a)));

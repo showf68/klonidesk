@@ -398,20 +398,26 @@ function updateTop(info) {
       $('#effname').textContent = '';
     } else if (cur && !es.classList.contains('drag')) {
       const ggNoX = isGg && /carbon|claude/i.test(s.model || '');
+      const cxNoUltra = isCx && !isGg && /luna/i.test(s.model || '');
       const LV = isGg
         ? [['low', 'Basse', 'répond vite, réfléchit peu', '#4f8fd6'], ['medium', 'Moyenne', 'équilibre vitesse / réflexion', '#2a9d8f'], ['high', 'Haute', 'réfléchit bien avant d’agir', '#d9a21b']].concat(ggNoX ? [] : [['xhigh', 'Très haute', 'réflexion maximale (Extra)', '#e07a2e']])
-        : [['auto', 'Auto', 'Décide seul quand réfléchir', '#7a8794'], ['low', 'Basse', 'répond vite, réfléchit peu', '#4f8fd6'], ['medium', 'Moyenne', 'équilibre vitesse / réflexion', '#2a9d8f'], ['high', 'Haute', 'réfléchit bien avant d’agir', '#d9a21b'], ['xhigh', 'Très haute', 'réfléchit longtemps', '#e07a2e'], ['max', 'Max', 'réflexion maximale, plus lent', '#d64545']].concat(isCx ? [['ultra', 'Ultra', 'Codex : réflexion la plus poussée, très lent', '#9b2c8f']] : []);
+        : [['auto', 'Auto', 'Décide seul quand réfléchir', '#7a8794'], ['low', 'Basse', 'répond vite, réfléchit peu', '#4f8fd6'], ['medium', 'Moyenne', 'équilibre vitesse / réflexion', '#2a9d8f'], ['high', 'Haute', 'réfléchit bien avant d’agir', '#d9a21b'], ['xhigh', 'Très haute', 'réfléchit longtemps', '#e07a2e'], ['max', 'Max', 'réflexion maximale, plus lent', '#d64545']].concat(isCx && !cxNoUltra ? [['ultra', 'Ultra', 'Codex : réflexion la plus poussée, très lent', '#9b2c8f']] : []);
+      const ggBase = isGg ? String(s.model || 'gemini-4-neon-high').replace(/-(low|medium|high|xhigh)$/, '') : '';
+      const cxFam = (isCx && !isGg) ? (/astra/i.test(s.model || '') ? 'astra' : /sol/i.test(s.model || '') ? 'sol' : /terra/i.test(s.model || '') ? 'terra' : /luna/i.test(s.model || '') ? 'luna' : 'sol') : '';
       const ggEffNow = isGg ? ((s.effort && s.effort !== 'auto' ? s.effort : ((s.model || '').match(/-(low|medium|high|xhigh)$/) || [])[1]) || (/hydrogen/i.test(s.model || '') ? 'medium' : 'high')) : (s.effort || 'auto');
       const ix = v => { const k = LV.findIndex(x => x[0] === v); return k >= 0 ? k : (isGg ? LV.length - 1 : 0); };
       const fam = famOf(s.model || (initInfo && initInfo.model) || '') || '';
-      const famName = ({ fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' })[fam] || 'ce modèle';
-      let dflt = isCx ? 'none' : s.effortDefault || 'auto';
-      es.innerHTML = '<div class="effhd"><div class="effnow"><b></b><small></small></div><button class="effdef" title="Les nouvelles sessions ' + famName + ' demarreront avec ce niveau"></button></div>'
+      const famName = isGg
+        ? ({ 'gemini-4-neon': 'Neon', 'gemini-4-carbon': 'Carbon', 'gemini-4-hydrogen': 'Hydrogen', 'claude-opus-5-5': 'Opus G', 'claude-sonnet-5-5': 'Sonnet G' }[ggBase] || 'ce modèle')
+        : (isCx ? ({ astra: 'Astra', sol: 'Sol', terra: 'Terra', luna: 'Luna' }[cxFam] || 'Codex')
+          : ({ fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }[fam] || 'ce modèle'));
+      let dflt = s.effortDefault || (isGg ? (/hydrogen/i.test(s.model || '') ? 'medium' : 'high') : 'auto');
+      es.innerHTML = '<div class="effhd"><div class="effnow"><b></b><small></small></div><button class="effdef" title="Les nouvelles sessions ' + esc(famName) + ' démarreront avec ce niveau"></button></div>'
         + '<input type="range" class="effr" min="0" max="' + (LV.length - 1) + '" step="1">'
         + '<div class="efflab">' + LV.map((x, i) => '<span data-i="' + i + '">' + x[1] + '</span>').join('') + '</div>'
         + '<div class="effwarn">' + (isGg ? 'Appliqué immédiatement à cette session.' : isCx ? 'Pris en compte au prochain message.' : 'Changer en cours de session recalcule le cache (un peu plus cher sur le message suivant).') + '</div>';
       const r = es.querySelector('.effr'), now = es.querySelector('.effnow'), db = es.querySelector('.effdef');
-      es.classList.toggle('cx-hide-def', isCx);
+      es.classList.remove('cx-hide-def');
       const paint = i => {
         const x = LV[i];
         es.style.setProperty('--ec', x[3]); es.style.setProperty('--ep', (100 * i / Math.max(1, LV.length - 1)) + '%');
@@ -433,14 +439,26 @@ function updateTop(info) {
       r.addEventListener('change', () => { es.classList.remove('drag'); commit(LV[+r.value][0]); });
       r.addEventListener('pointerup', () => setTimeout(() => es.classList.remove('drag'), 50));
       es.querySelectorAll('.efflab span').forEach(sp => sp.onclick = ev => { ev.stopPropagation(); r.value = sp.dataset.i; paint(+r.value); commit(LV[+r.value][0]); });
-      // ★ Par defaut : reglage du modele dans Parametres (le meme que la colonne Reflexion)
+      // ★ Par defaut : reglage par modele pour Claude, Codex ET Google
       db.onclick = async ev => {
-        ev.stopPropagation(); if (!fam) return;
+        ev.stopPropagation();
         const v = LV[+r.value][0];
         try {
           const st = await api('/api/settings');
-          const models = (st.models || []).map(m => m.key === fam ? Object.assign({}, m, { effort: v === 'auto' ? '' : v }) : m);
-          const w = await api('/api/settings', { models });
+          let w;
+          if (isGg) {
+            if (!ggBase) return;
+            const ggEfforts = Object.assign({}, st.ggEfforts || {}, { [ggBase]: v });
+            w = await api('/api/settings', { ggEfforts });
+          } else if (isCx) {
+            if (!cxFam) return;
+            const cxEfforts = Object.assign({}, st.cxEfforts || {}, { [cxFam]: v === 'auto' ? '' : v });
+            w = await api('/api/settings', { cxEfforts });
+          } else {
+            if (!fam) return;
+            const models = (st.models || []).map(m => m.key === fam ? Object.assign({}, m, { effort: v === 'auto' ? '' : v }) : m);
+            w = await api('/api/settings', { models });
+          }
           if (w && w.error) return toast(w.error);
           dflt = v; const so = sessions.find(x => x.id === cur); if (so) so.effortDefault = v;
           paint(+r.value); toast('Réflexion par défaut ' + famName + ' : ' + LV[+r.value][1]);

@@ -45,15 +45,17 @@ function launchHtml(big) {
     return h;
   }
   const fable = (meta.models || []).find(m => m.key === 'fable');
+  const haiku = (meta.models || []).find(m => m.key === 'haiku');
   const tip = ' \u2014 Clic : nouvelle session · Clic molette : nouvelle session + coller · Ctrl+clic : reprendre la session en cours ici (sans la fermer)';
   // Tous les modeles lancables, a plat : { key, cls, label, attrs, title, group, desc } (sert aux pastilles ET au panneau « ... »)
   const items = [];
   const add = (key, cls, label, attrs, title, group, desc) => items.push({ key, cls, label, attrs: attrs + ' data-key="' + esc(key) + '"', title, group, desc });
   if (fable && pOpus) add('fable', 'fable', 'Fable', 'data-p="' + esc(pOpus.id) + '" data-model="' + esc(fable.id) + '"', 'Nouvelle session ' + fable.name + tip, 'Claude', fable.name + ' : le plus puissant');
   if (pOpus) add('opus', 'opus', 'Opus', 'data-p="' + esc(pOpus.id) + '"', 'Nouvelle session ' + pOpus.name + ' (Alt+O)' + tip, 'Claude', pOpus.name + ' : raisonnement poussé');
-  if (pSon) add('sonnet', 'sonnet', 'Sonnet', 'data-p="' + esc(pSon.id) + '"', 'Nouvelle session ' + pSon.name + ' (Alt+S)' + tip, 'Claude', pSon.name + ' : rapide');
-  // Codex : le plus recent de chaque famille (la liste de Codex est rangee du plus recent au plus ancien)
-  if (meta.codex) for (const fam of ['astra', 'sol', 'terra']) {
+  if (pSon) add('sonnet', 'sonnet', 'Sonnet', 'data-p="' + esc(pSon.id) + '"', 'Nouvelle session ' + pSon.name + ' (Alt+S)' + tip, 'Claude', pSon.name + ' : équilibré');
+  if (haiku && (pSon || pOpus)) add('haiku', 'haiku', 'Haiku', 'data-p="' + esc((pSon || pOpus).id) + '" data-model="' + esc(haiku.id) + '"', 'Nouvelle session ' + haiku.name + tip, 'Claude', haiku.name + ' : rapide & léger');
+  // Codex : le plus recent de chaque famille (Astra, Sol, Terra, Luna)
+  if (meta.codex) for (const fam of ['astra', 'sol', 'terra', 'luna']) {
     // 19/11 : la version la PLUS HAUTE de la famille (gpt-6.2-sol > gpt-6.1-sol > gpt-6-sol), pas l'ordre de la liste
     const ver = x => Number((x.slug.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1]);
     const m = (meta.codexModels || []).filter(x => new RegExp('-' + fam + '$', 'i').test(x.slug)).sort((a, b) => ver(b) - ver(a))[0];
@@ -119,7 +121,7 @@ function launchHtml(big) {
 // REGLE DE COULEUR PAR PALIER DE PUISSANCE (05/12, l’auteur) : meme couleur pour le meme palier dans toutes les familles.
 // Palier 1 (le plus puissant, violet) : Fable, Astra, Neon. Palier 2 (terracotta) : Opus, Sol, Hydrogen. Palier 3 (bleu) : Sonnet, Terra.
 // Un nouveau modele = une entree ici (jamais une couleur propre). Couleurs : --t1 / --t2 / --t3 (02-barre-laterale.css).
-const TIER = { fable: 1, 'cx:astra': 1, 'gg:neon': 1, 'gg:carbon': 1, 'gg:orch': 2, opus: 2, 'cx:sol': 2, 'gg:hydrogen': 3, sonnet: 3, 'cx:terra': 3 };
+const TIER = { fable: 1, 'cx:astra': 1, 'gg:neon': 1, 'gg:carbon': 1, 'gg:orch': 2, opus: 2, 'cx:sol': 2, 'gg:hydrogen': 3, sonnet: 3, 'cx:terra': 3, haiku: 3, 'cx:luna': 3 };
 const TIER_TXT = { 1: 'palier 1 sur 3 : le plus puissant', 2: 'palier 2 sur 3', 3: 'palier 3 sur 3 : le plus léger' };
 function tierOf(i) { const k = i.key.startsWith('gg:') ? (/orchestrator/.test(i.key) ? 'gg:orch' : /neon/.test(i.key) ? 'gg:neon' : /carbon/.test(i.key) ? 'gg:carbon' : /hydrogen/.test(i.key) ? 'gg:hydrogen' : /opus/.test(i.key) ? 'opus' : 'sonnet') : i.key; return TIER[k] || 3; }
 let launchItems = [];

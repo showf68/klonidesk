@@ -12,6 +12,7 @@ function updCountIssues(d) {
     if (!t.installed) missing++;
     else if (t.outdated) updates++;
   }
+  if (d.models && d.models.outdated > 0) updates += d.models.outdated;
   return { total: missing + updates, missing, updates };
 }
 
@@ -153,6 +154,31 @@ function updRenderModal() {
       + (tMsg ? '<div class="unote ' + (tMsg.ok ? 'ok' : 'err') + '"><span>' + esc(tMsg.text) + '</span>' + openAccBtn + '</div>' : '')
       + '</div>');
   }
+  // 3. Modèles IA (dernières versions par fournisseur)
+  const mod = updData.models;
+  const mBusy = updRunning.has('models');
+  const mMsg = updMsgs.models;
+  parts.push('<div class="usec umodhead"><span>Modèles IA (dernières versions)</span>'
+    + '<button type="button" class="uact umodbtn' + (mod && mod.outdated > 0 ? ' prim' : '') + '" data-t="models" data-a="update"' + (mBusy || anyBusy ? ' disabled' : '') + '>'
+    + (mBusy ? 'Vérification…' : (mod && mod.outdated > 0 ? 'Mettre à jour les modèles' : 'Vérifier & mettre à jour')) + '</button></div>');
+  if (mod && Array.isArray(mod.providers)) {
+    for (const p of mod.providers) {
+      const pOut = (p.items || []).filter(x => x.outdated).length;
+      const pill = pOut > 0 ? '<span class="upill upd">' + pOut + ' MAJ</span>' : '<span class="upill ok">À jour</span>';
+      const rows = (p.items || []).map(x => '<span class="umchip' + (x.outdated ? ' upd' : '') + '" title="' + esc(x.current + (x.outdated && x.latest ? ' → ' + x.latest : '')) + '">'
+        + '<b>' + esc(x.label) + '</b>'
+        + '<code>' + esc(x.current) + '</code>'
+        + (x.outdated && x.latest ? '<em>→ ' + esc(x.latest) + '</em>' : '')
+        + '</span>').join('');
+      parts.push('<div class="uitem umod' + (mBusy ? ' busy' : '') + '"><div class="utop">'
+        + updIconHtml(p.id)
+        + '<div class="uinfo"><div class="uname"><b>' + esc(p.name) + '</b>' + pill + '</div>'
+        + (p.note ? '<div class="udesc">' + esc(p.note) + '</div>' : '')
+        + '<div class="umchips">' + rows + '</div>'
+        + '</div></div></div>');
+    }
+  }
+  if (mMsg) parts.push('<div class="unote ' + (mMsg.ok ? 'ok' : 'err') + '">' + esc(mMsg.text) + '</div>');
   if (updMsgs.all) parts.push('<div class="unote ' + (updMsgs.all.ok ? 'ok' : 'err') + '">' + esc(updMsgs.all.text) + '</div>');
 
   body.innerHTML = parts.join('');
@@ -215,6 +241,16 @@ async function updRunAction(target, action) {
     if (r && r.ok) {
       if (typeof toast === 'function') toast(r.message || 'Mise à jour effectuée');
       if (target !== 'klonidesk' && typeof loadAcc === 'function') loadAcc();
+      if (target === 'models') {
+        api('/api/meta').then(mm => {
+          if (mm && !mm.error) {
+            meta = mm;
+            if (typeof refreshLaunchBar === 'function') refreshLaunchBar();
+            if (typeof showWelcome === 'function' && !cur) showWelcome();
+            if (typeof updateTop === 'function') updateTop();
+          }
+        }).catch(() => {});
+      }
       if (r.restart && typeof reloadServer === 'function') {
         const m = document.getElementById('updmodal');
         if (m) m.classList.remove('on');

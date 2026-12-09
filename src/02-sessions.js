@@ -100,8 +100,12 @@ function ctxOf(s) {
   return used ? { used, win } : null;
 }
 function sessionInfo(s) {
-  const ggEff = s.agy && typeof agyModelParts === 'function' ? agyModelParts(s.model, s.effort).effort : '';
-  return { id: s.id, cwd: s.cwd, title: s.title, status: s.status, model: s.model || (s.engine === 'codex' ? 'codex' : ''), modelId: s.lastModelId || (s.init && s.init.model) || '', ctx: ctxOf(s), mode: s.permissionMode || s.mode, effort: s.agy ? (ggEff || 'auto') : (s.effort || effortFor(s.model || (s.init && s.init.model) || '') || 'auto'), effortOwn: !!s.effort, effortDefault: effortFor(s.model || (s.init && s.init.model) || '') || 'auto',
+  const ggParts = s.agy && typeof agyModelParts === 'function' ? agyModelParts(s.model, s.effort) : null;
+  const ggEff = ggParts ? ggParts.effort : '';
+  const ggDef = ggParts && ggParts.canEffort ? ((typeof ggEffortFor === 'function' && ggEffortFor(ggParts.base)) || (ggParts.base === 'gemini-4-hydrogen' ? 'medium' : 'high')) : '';
+  const cxDef = s.engine === 'codex' && !s.agy && typeof cxEffortFor === 'function' ? cxEffortFor(s.model) : '';
+  const clDef = !s.agy && s.engine !== 'codex' ? effortFor(s.model || (s.init && s.init.model) || '') : '';
+  return { id: s.id, cwd: s.cwd, title: s.title, status: s.status, model: s.model || (s.engine === 'codex' ? 'codex' : ''), modelId: s.lastModelId || (s.init && s.init.model) || '', ctx: ctxOf(s), mode: s.permissionMode || s.mode, effort: s.agy ? (ggEff || 'auto') : (s.effort || cxDef || clDef || 'auto'), effortOwn: !!s.effort, effortDefault: s.agy ? (ggDef || 'auto') : (cxDef || clDef || 'auto'),
     claudeSession: s.claudeSession, account: s.switchPending || s.account || (s.engine === 'codex' ? undefined : (s.forceAccount && accGet(s.forceAccount) ? s.forceAccount : (accActive() || {}).alias) || undefined), empty: !s.claudeSession && !s.codexThread && !s.pending && !s.lastUserText && !s.hist, engine: s.engine || 'claude', agy: s.agy || undefined, cost: s.cost, ask: askOf(s), unread: s.unread, rc: s.rc || null, created: s.created, done: !!s.done, canClose: !!s.canClose, askGo: s.askGo || '', askGoStore: !!s.askGoStore, bg: bgInfo(s), fin: finView(s), napped: !!s.napped || undefined, ext: typeof extInfo === 'function' ? extInfo(s) : undefined, later: !!s.later, laterAt: s.laterAt || 0, memWait: !!s.memWait, ramMB: s.proc ? s.ramMB || 0 : 0, quotaAt: s.quotaAt || 0, queue: (s.queue || []).map(m => m.text.slice(0, 160) + (m.images && m.images.length ? ' [+' + m.images.length + ' image(s)]' : '')), idleSince: s.status === 'idle' || s.status === 'stopped' ? s.lastTurnAt || s.created || 0 : 0 };
 }
 const listClients = new Set();

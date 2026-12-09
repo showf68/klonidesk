@@ -236,20 +236,21 @@ async function updView(fresh) {
     // Mettre a jour les drapeaux busy / serverPending en direct sans refaire le reseau
     const kl = Object.assign({}, updCache.klonidesk, { busy: updBusy.has('klonidesk'), serverPending: SERVER_VER !== serverVer() });
     const tools = updCache.tools.map(t => Object.assign({}, t, { busy: updBusy.has(t.id) || (t.id === 'claude' && typeof ccuBusy !== 'undefined' && ccuBusy) }));
-    return { at: updCacheAt, busy: updBusy.size > 0, klonidesk: kl, tools };
+    return { at: updCacheAt, busy: updBusy.size > 0, klonidesk: kl, tools, models: updCache.models || null };
   }
   if (updInflight) return updInflight;
   updInflight = (async () => {
     try {
-      const [klonidesk, claude, codex, agy] = await Promise.all([
+      const [klonidesk, claude, codex, agy, models] = await Promise.all([
         updKloniStatus(!!fresh || !updCache),
         updDetectClaude(true),
         updDetectCodex(true),
-        updDetectAgy(true)
+        updDetectAgy(true),
+        typeof modelsStatusAndUpdate === 'function' ? modelsStatusAndUpdate(false).catch(() => null) : Promise.resolve(null)
       ]);
-      updCache = { klonidesk, tools: [claude, codex, agy] };
+      updCache = { klonidesk, tools: [claude, codex, agy], models };
       updCacheAt = Date.now();
-      return { at: updCacheAt, busy: updBusy.size > 0, klonidesk, tools: updCache.tools };
+      return { at: updCacheAt, busy: updBusy.size > 0, klonidesk, tools: updCache.tools, models };
     } finally { updInflight = null; }
   })();
   return updInflight;
@@ -421,6 +422,11 @@ async function updAll() {
         results.push(Object.assign({ target: t.id, name: t.name }, r));
       }
     }
+    if (st.models && st.models.outdated > 0 && typeof modelsStatusAndUpdate === 'function') {
+      const m = await modelsStatusAndUpdate(true);
+      const up = (m && m.updated) || [];
+      results.push({ target: 'models', name: 'Modèles IA', ok: true, message: up.length ? up.join(', ') : 'À jour' });
+    }
     if (st.klonidesk.canUpdate && (st.klonidesk.behind > 0 || st.klonidesk.serverPending)) {
       const r = await updKloniRun();
       results.push(Object.assign({ target: 'klonidesk', name: 'KloniDesk' }, r));
@@ -438,7 +444,7 @@ async function updAll() {
 
 // ---- 4. Execution asynchrone par tache (evite les delais WS 15 s / wsReq 30 s / Cloudflare 100 s sur npm install) ----
 function updStartJob(target, action) {
-  if (!['klonidesk', 'claude', 'codex', 'agy', 'all'].includes(target)) return { ok: false, status: 400, error: 'cible inconnue' };
+  if (!['klonidesk', 'claude', 'codex', 'agy', 'models', 'all'].includes(target)) return { ok: false, status: 400, error: 'cible inconnue' };
   if (updBusy.has('all') || updBusy.has(target) || (target === 'all' && updBusy.size > 0)) {
     return { ok: false, status: 200, error: 'Une mise à jour est déjà en cours.' };
   }
@@ -449,9 +455,19 @@ function updStartJob(target, action) {
   if (updJobs.size > 20) { const first = updJobs.keys().next().value; if (first && first !== id) updJobs.delete(first); }
   (async () => {
     try {
-      job.result = target === 'klonidesk' ? await updKloniRun()
-        : target === 'all' ? await updAll()
-        : await updToolRun(target, act);
+      if (target === 'models') {
+        updBusy.add('models');
+        try {
+          const m = typeof modelsStatusAndUpdate === 'function' ? await modelsStatusAndUpdate(true) : null;
+          updCacheAt = 0;
+          const up = (m && m.updated) || [];
+          job.result = { ok: true, models: m, message: up.length ? 'Modèles vérifiés et mis à jour : ' + up.join(', ') + '.' : 'Tous les modèles sont déjà sur leur dernière version.' };
+        } finally { updBusy.delete('models'); }
+      } else {
+        job.result = target === 'klonidesk' ? await updKloniRun()
+          : target === 'all' ? await updAll()
+          : await updToolRun(target, act);
+      }
     } catch (e) {
       job.result = { ok: false, error: e.message };
     } finally {
