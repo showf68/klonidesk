@@ -120,7 +120,7 @@ function setStatus(html, spin) {
 function note(text, cls) { stick(() => conv.appendChild(el('div', 'note ' + (cls || ''), esc(text)))); }
 
 function onEv(o) {
-  if (st.pendingClear && !(o && o.type === 'kloni' && o.subtype === 'reset')) { conv.innerHTML = ''; st = newState(); st.gotReset = true; } // vidage differe (cf. « reset »)
+  if (st.pendingClear && !(o && o.type === 'kloni' && o.subtype === 'reset')) { if (typeof unmountInlineSettings === 'function') unmountInlineSettings(); conv.innerHTML = ''; st = newState(); st.gotReset = true; } // vidage differe (cf. « reset »)
   if (o.type === 'kloni') {
     switch (o.subtype) {
       case 'reset':

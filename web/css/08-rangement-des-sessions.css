@@ -165,12 +165,14 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 #welcome .wchip.wback { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); max-width: 220px; }
 #welcome .wtbtn { display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font: 600 12px var(--sans); cursor: pointer; transition: border-color .14s, color .14s; }
 #welcome .wtbtn:hover { border-color: var(--accent); color: var(--accent); }
-/* Barre d'onglets horizontaux soignee */
+/* Barre d'onglets horizontaux soignee (sans contour noir de focus) */
 #welcome .wtabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; padding: 4px; border-radius: 13px; background: color-mix(in srgb, var(--code-bg) 82%, var(--bg)); border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); }
-#welcome .wtab { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 12px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: 650 13px var(--sans); cursor: pointer; transition: background .15s, color .15s, box-shadow .15s; white-space: nowrap; }
+#welcome .wtab { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--muted); font: 650 13px var(--sans); cursor: pointer; transition: background .15s, color .15s, box-shadow .15s, border-color .15s; white-space: nowrap; outline: none; }
+#welcome .wtab:focus { outline: none; }
+#welcome .wtab:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
 #welcome .wtab svg { flex: none; opacity: .78; }
 #welcome .wtab:hover { color: var(--text); background: color-mix(in srgb, var(--panel) 55%, transparent); }
-#welcome .wtab.on { background: var(--panel); color: var(--text); box-shadow: 0 2px 8px rgba(0,0,0,.08), 0 0 0 1px color-mix(in srgb, var(--line) 90%, transparent); }
+#welcome .wtab.on { background: var(--panel); color: var(--text); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); box-shadow: 0 2px 10px rgba(0,0,0,.07); }
 #welcome .wtab.on svg { color: var(--accent); opacity: 1; }
 #welcome .wtab-cnt { font-style: normal; font: 700 10.5px var(--sans); padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
 #welcome .wpane { display: none; flex-direction: column; gap: 12px; }
@@ -267,48 +269,46 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 #welcome .wqrow.hi .wqbar i { background: var(--err); }
 #welcome .wqrow.hi b { color: var(--err); }
 #welcome .wstats-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px; }
-#welcome .wpanel { padding: 12px 14px; border-radius: 13px; background: var(--bg); border: 1px solid var(--line); min-width: 0; }
-#welcome .wpanel h4 { margin: 0 0 9px; font-size: 12px; font-weight: 700; color: var(--muted); }
-#welcome .wbars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; height: 120px; align-items: end; padding-top: 6px; }
-#welcome .wbcol { display: flex; flex-direction: column; align-items: center; gap: 5px; height: 100%; }
-#welcome .wbstack { flex: 1; width: 100%; max-width: 28px; display: flex; flex-direction: column-reverse; justify-content: flex-start; gap: 1px; background: color-mix(in srgb, var(--line) 42%, transparent); border-radius: 7px; overflow: hidden; padding: 2px; }
-#welcome .wbstack i { display: block; width: 100%; border-radius: 4px; min-height: 3px; }
-#welcome .wc-c { background: #c96442; }
-#welcome .wc-x { background: #10a37f; }
-#welcome .wc-g { background: #4f6ef7; }
+#welcome .wpanel { padding: 13px 14px; border-radius: 14px; background: var(--bg); border: 1px solid var(--line); min-width: 0; display: flex; flex-direction: column; }
+#welcome .wpanel-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+#welcome .wpanel h4 { margin: 0; font-size: 12.5px; font-weight: 720; color: var(--text); }
+#welcome .wcnt { font: 700 11px var(--sans); padding: 1px 7px; border-radius: 999px; background: var(--code-bg); color: var(--muted); }
+#welcome .wbars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; height: 142px; align-items: end; padding-top: 4px; background-image: linear-gradient(to bottom, color-mix(in srgb, var(--line) 55%, transparent) 1px, transparent 1px); background-size: 100% 34px; }
+#welcome .wbcol { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; border: 0; background: transparent; padding: 0; cursor: pointer; outline: none; }
+#welcome .wbcol .wbval { font-style: normal; font: 650 10px/1 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 11px; white-space: nowrap; }
+#welcome .wbcol.pick .wbval, #welcome .wbcol:hover .wbval { color: var(--text); }
+#welcome .wbstack { flex: 1; width: 100%; max-width: 30px; display: flex; flex-direction: column-reverse; justify-content: flex-start; gap: 1.5px; background: color-mix(in srgb, var(--line) 38%, transparent); border-radius: 8px; overflow: hidden; padding: 2px; border: 1.5px solid transparent; transition: border-color .14s, background .14s; }
+#welcome .wbcol:hover .wbstack { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+#welcome .wbcol.pick .wbstack { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+#welcome .wbstack i { display: block; width: 100%; border-radius: 5px; min-height: 3px; transition: height .25s ease; }
+#welcome .wc-c { background: linear-gradient(180deg, #e0835e, #c96442); }
+#welcome .wc-x { background: linear-gradient(180deg, #1cc69c, #10a37f); }
+#welcome .wc-g { background: linear-gradient(180deg, #6d89fb, #4f6ef7); }
 #welcome .wbcol span { font-size: 10.5px; color: var(--muted); text-transform: capitalize; }
-#welcome .wbcol.today span { color: var(--text); font-weight: 700; }
-#welcome .wbleg { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); font-size: 11.5px; color: var(--muted); }
+#welcome .wbcol.today span, #welcome .wbcol.pick span { color: var(--text); font-weight: 700; }
+#welcome .wbdetail { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 9px; padding: 7px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); font-size: 11.5px; color: var(--muted); }
+#welcome .wbdetail > b { color: var(--text); font-weight: 700; }
+#welcome .wdp { display: inline-flex; align-items: center; gap: 4px; }
+#welcome .wdp i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; }
+#welcome .wdp b { color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
+#welcome .wbleg { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); font-size: 11.5px; color: var(--muted); }
 #welcome .wbleg i { display: inline-block; width: 8px; height: 8px; border-radius: 3px; margin-inline-end: 4px; vertical-align: -0.5px; }
-#welcome .wstat-more { margin-inline-start: auto; border: 0; background: transparent; color: var(--accent); font: 600 11.5px var(--sans); cursor: pointer; }
+#welcome .wstat-more { margin-inline-start: auto; border: 0; background: transparent; color: var(--accent); font: 650 11.5px var(--sans); cursor: pointer; }
 #welcome .wstat-more:hover { text-decoration: underline; }
 #welcome .wchart-empty { color: var(--muted); font-size: 12.5px; padding: 14px 4px; }
-#welcome .drec { display: flex; flex-direction: column; gap: 4px; }
-#welcome .drec .dr { display: flex; align-items: center; gap: 8px; width: 100%; border: 1px solid transparent; background: var(--panel); color: var(--text); border-radius: 9px; padding: 6px 9px; font: 550 12.5px var(--sans); text-align: start; cursor: pointer; transition: border-color .13s, background .13s; }
-#welcome .drec .dr:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
-#welcome .drec .dr .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#welcome .drec { display: flex; flex-direction: column; gap: 5px; }
+#welcome .drec .dr { display: flex; align-items: center; gap: 8px; width: 100%; border: 1px solid color-mix(in srgb, var(--line) 65%, transparent); background: var(--panel); color: var(--text); border-radius: 10px; padding: 7px 10px; font: 550 12.5px var(--sans); text-align: left; cursor: pointer; transition: border-color .13s, background .13s, transform .08s; outline: none; }
+#welcome .drec .dr:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); transform: translateX(1px); }
+#welcome .drec .dr .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; unicode-bidi: plaintext; }
+#welcome .drec .dr .dmdl { font: 650 10px var(--sans); padding: 1.5px 6px; border-radius: 6px; background: var(--code-bg); color: var(--muted); flex: none; }
+#welcome .drec .dr .dst { font-style: normal; font: 700 10px var(--sans); padding: 2px 7px; border-radius: 999px; flex: none; }
+#welcome .drec .dr .dst.work { background: color-mix(in srgb, #f59e0b 16%, transparent); color: #b45309; }
+#welcome .drec .dr .dst.wait { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); }
+#welcome .drec .dr .dst.done { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
 #welcome .drec .dr small { color: var(--muted); font-size: 11px; flex: none; }
-/* Onglet Reglages : 2 colonnes propres */
-#welcome .wpref-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-#welcome .wplist { display: flex; flex-direction: column; }
-#welcome .wprow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
-#welcome .wprow:first-child { border-top: 0; padding-top: 2px; }
-#welcome .wprow > span { font: 600 13px var(--sans); min-width: 0; }
-#welcome .wprow > span small { display: block; font-weight: 400; font-size: 11px; color: var(--muted); margin-top: 1px; }
-#welcome .wseg { display: inline-flex; background: var(--code-bg); border-radius: 9px; padding: 2.5px; gap: 2px; flex: none; }
-#welcome .wseg button { border: 0; background: transparent; color: var(--muted); font: 600 11.5px var(--sans); padding: 4px 9px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+#welcome .wseg { display: inline-flex; background: var(--code-bg); border-radius: 8px; padding: 2px; gap: 2px; flex: none; }
+#welcome .wseg button { border: 0; background: transparent; color: var(--muted); font: 600 11px var(--sans); padding: 3px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; outline: none; }
 #welcome .wseg button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
-#welcome .wlangsel { padding: 5px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--text); font: 600 12px var(--sans); cursor: pointer; max-width: 155px; }
-#welcome .wextpill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font: 600 11.5px var(--sans); cursor: pointer; text-align: start; max-width: 210px; }
-#welcome .wextpill i { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
-#welcome .wextpill.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
-#welcome .wextpill.ok i { background: var(--ok); }
-#welcome .wextpill:hover { border-color: var(--accent); }
-#welcome .wpfoot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 11px; border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent); }
-#welcome .wpchip { border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 9px; padding: 6px 10px; font: 600 12px var(--sans); cursor: pointer; transition: border-color .13s, color .13s; }
-#welcome .wpchip:hover { border-color: var(--accent); color: var(--accent); }
-#welcome .wpchip.prim { margin-inline-start: auto; border-color: transparent; background: linear-gradient(135deg, #c96442, #e0835e); color: #fff; }
-#welcome .wpchip.prim:hover { color: #fff; filter: brightness(1.06); }
 #welcome .actions:empty { display: none; }
 @media (max-width: 860px) {
   #welcome .wlgrid, #welcome .wpref-cols, #welcome .wstats-grid { grid-template-columns: 1fr; }

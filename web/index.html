@@ -112,7 +112,7 @@
 <div id="agentview"><header><b></b><button type="button" id="agx" title="Fermer (Échap)">Fermer</button></header><div class="body"></div></div>
 <div id="lb"><button class="lbx" title="Fermer (Échap)">&#x2715;</button><button class="lbp" title="Précédente (flèche gauche)">&#x2039;</button><figure><img alt=""><figcaption></figcaption></figure><button class="lbn" title="Suivante (flèche droite)">&#x203a;</button></div>
 <div class="modal" id="palette"><div class="card"><input placeholder="Session, action, modèle, réglage...  (Échap pour fermer)" autocomplete="off"><div class="list"></div></div></div>
-<div id="settings"><div class="card">
+<div id="settings"><div class="card" id="setcard">
   <aside class="set-nav">
     <div class="set-brand">
       <img src="/icon-512.png" alt="" class="set-ico">
@@ -142,6 +142,8 @@
           <div id="set-lang-slot"></div>
           <div class="row"><span>Apparence<small>Thème clair, sombre ou suivi automatique du système</small></span><span class="opts" data-k="theme"><button data-v="auto">Auto</button><button data-v="light">Clair</button><button data-v="dark">Sombre</button></span></div>
           <div class="row"><span>Panneau d’informations à droite<small>État de la session, quotas, étapes, tâches, fichiers (écran large)</small></span><span class="opts" data-k="info"><button data-v="on">Oui</button><button data-v="off">Non</button></span></div>
+          <div class="row"><span>Taille du texte<small>Zoom de la zone de conversation (Ctrl + / −)</small></span><span class="opts" id="set-zoom-row"><button type="button" id="set-fs-minus">−</button><button type="button" id="set-fs-val">100 %</button><button type="button" id="set-fs-plus">+</button></span></div>
+          <div class="row"><span>Dossier de départ par défaut<small id="set-cwd-path">Dossier utilisé au lancement des nouvelles sessions</small></span><span class="opts"><button type="button" id="set-cwd-btn">Choisir…</button></span></div>
         </div>
         <div class="set-group">
           <div class="set-gtitle">Voix &amp; Notifications</div>

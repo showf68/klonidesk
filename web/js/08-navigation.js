@@ -44,6 +44,7 @@ function openSession(id, full) {
   saveDraft();
   if (cur && typeof atts !== 'undefined') attsBy[cur] = atts.slice(); // 23/11 : les images preparees restent a LEUR session (avant : elles suivaient dans la suivante)
   cur = id; if (typeof lastHomeCur !== 'undefined') lastHomeCur = id; liveSid = null; st = newState(); initInfo = null;
+  if (typeof unmountInlineSettings === 'function') unmountInlineSettings();
   conv.innerHTML = ''; conv.classList.remove('center'); setStatus('');
   document.body.classList.remove('working');
   $('#composer').style.display = ''; $('#livebar').style.display = 'none'; setTimeout(updateSendBtn, 0); showReplies('');

@@ -46,64 +46,120 @@ function syncWelcomeQuotas() {
   document.querySelectorAll('#welcome .wqlist').forEach(ql => { ql.innerHTML = welcomeQuotasHtml(); });
 }
 function syncWelcomeExt() {
-  const pill = document.querySelector('#welcome #wprefs .wextpill');
-  if (!pill) return;
-  const extOk = typeof kext !== 'undefined' && kext && kext.installed;
-  const extConnected = !!(typeof kext !== 'undefined' && kext && kext.status && (kext.status.browsers || []).some(b => b.connected));
-  pill.classList.toggle('ok', extConnected);
-  pill.innerHTML = '<i></i>' + esc(extConnected ? 'Chrome relié' : extOk ? 'Extension installée' : 'Extension Chrome non reliée');
+  if (typeof kextPaint === 'function' && document.querySelector('#wprefs #setcard')) kextPaint();
 }
-function syncWelcomePrefs() {
-  const wp = $('#wprefs'); if (!wp) return;
-  const th = prefGet('theme', 'auto'), inf = prefGet('info', 'on'), ntf = prefGet('notif', 'off');
-  wp.querySelectorAll('[data-wk="theme"] button').forEach(b => b.classList.toggle('on', b.dataset.v === th));
-  wp.querySelectorAll('[data-wk="info"] button').forEach(b => b.classList.toggle('on', b.dataset.v === inf));
-  wp.querySelectorAll('[data-wk="notif"] button').forEach(b => b.classList.toggle('on', b.dataset.v === ntf));
-  const ss = typeof serverSettings !== 'undefined' && serverSettings;
-  if (ss) {
-    wp.querySelectorAll('[data-ws="bypass"] button').forEach(b => b.classList.toggle('on', b.dataset.v === (ss.bypass ? '1' : '0')));
-    wp.querySelectorAll('[data-ws="recap"] button').forEach(b => b.classList.toggle('on', b.dataset.v === (ss.recap !== false ? '1' : '0')));
+function syncWelcomePrefs() { /* conserve pour compatibilite : #setcard gere tous les reglages */ }
+let wStatsMode = 'usd', wStatsCache = null, wStatsSelDay = -1;
+function paintWelcomeChart(w) {
+  const host = w && w.querySelector('#wstats-chart');
+  if (!host || !wStatsCache) return;
+  const rows = wStatsCache;
+  const isPct = wStatsMode === 'pct';
+  const todayYmd = (() => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); })();
+  const fmtMoney = v => v >= 100 ? Math.round(v) + ' $' : v >= 10 ? v.toFixed(1).replace('.', ',') + ' $' : v.toFixed(2).replace('.', ',') + ' $';
+  const fmtBar = v => isPct ? (v >= 1 ? Math.round(v) + '%' : v > 0 ? '<1%' : '') : (v >= 100 ? Math.round(v) + '$' : v >= 10 ? Math.round(v) + '$' : v >= 0.05 ? v.toFixed(1).replace('.', ',') + '$' : '');
+  const shortDay = ymd => { const d = new Date(ymd + 'T12:00:00'); return isNaN(d) ? ymd.slice(-2) : d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', ''); };
+  const longDay = ymd => { const d = new Date(ymd + 'T12:00:00'); return isNaN(d) ? ymd : d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'short' }); };
+
+  const vals = rows.map(r => ({
+    date: r.date,
+    c: isPct ? r.cPct : r.cUsd,
+    x: isPct ? r.xPct : r.xUsd,
+    g: isPct ? r.gPct : r.gUsd,
+  }));
+  const totUsd = rows.reduce((s, r) => s + r.cUsd + r.xUsd + r.gUsd, 0);
+  const avgUsd = rows.length ? totUsd / rows.length : 0;
+  w.querySelectorAll('.wstats-7d').forEach(el2 => { el2.textContent = fmtMoney(totUsd); });
+  w.querySelectorAll('.wstats-7d-sub').forEach(el2 => { el2.textContent = totUsd > 0 ? 'moy. ' + fmtMoney(avgUsd) + ' / jour' : 'Claude, Codex & Gemini'; });
+  const todayRow = rows.find(r => r.date === todayYmd);
+  if (todayRow) {
+    const tSum = todayRow.cUsd + todayRow.xUsd + todayRow.gUsd;
+    const d0 = typeof lastStatus !== 'undefined' && lastStatus && lastStatus.day && typeof lastStatus.day.usd === 'number' ? lastStatus.day.usd : 0;
+    const bestToday = Math.max(tSum, d0);
+    if (bestToday > 0) w.querySelectorAll('.wstats-today').forEach(el2 => { el2.textContent = fmtMoney(bestToday); });
   }
-  syncWelcomeExt();
+
+  const maxV = Math.max(isPct ? 1 : 0.05, ...vals.map(t => t.c + t.x + t.g));
+  const hasAny = vals.some(t => t.c + t.x + t.g > 0);
+  if (!hasAny) {
+    host.innerHTML = '<div class="wchart-empty">Aucune consommation mesurée sur les 7 derniers jours.</div>';
+    return;
+  }
+  const detailOf = idx => {
+    const t = vals[idx]; if (!t) return '';
+    const sum = t.c + t.x + t.g;
+    const f = v => isPct ? Math.round(v) + ' %' : fmtMoney(v);
+    const parts = [];
+    if (t.c > 0) parts.push('<span class="wdp"><i class="wc-c"></i>Claude <b>' + esc(f(t.c)) + '</b></span>');
+    if (t.x > 0) parts.push('<span class="wdp"><i class="wc-x"></i>Codex <b>' + esc(f(t.x)) + '</b></span>');
+    if (t.g > 0) parts.push('<span class="wdp"><i class="wc-g"></i>Gemini <b>' + esc(f(t.g)) + '</b></span>');
+    return '<b>' + esc(t.date === todayYmd ? 'Aujourd’hui' : longDay(t.date)) + ' : ' + esc(f(sum)) + '</b>' + (parts.length ? parts.join('') : '<span>0</span>');
+  };
+  const activeIdx = wStatsSelDay >= 0 && wStatsSelDay < vals.length ? wStatsSelDay : vals.length - 1;
+  host.innerHTML = '<div class="wbars">' + vals.map((t, idx) => {
+    const sum = t.c + t.x + t.g;
+    const f = v => isPct ? Math.round(v) + ' %' : fmtMoney(v);
+    const tip = t.date + ' : ' + f(sum) + (t.c ? ' · Claude ' + f(t.c) : '') + (t.x ? ' · Codex ' + f(t.x) : '') + (t.g ? ' · Gemini ' + f(t.g) : '');
+    const hC = (t.c / maxV * 100).toFixed(1), hX = (t.x / maxV * 100).toFixed(1), hG = (t.g / maxV * 100).toFixed(1);
+    return '<button type="button" class="wbcol' + (t.date === todayYmd ? ' today' : '') + (idx === activeIdx ? ' pick' : '') + '" data-didx="' + idx + '" title="' + esc(tip) + '">'
+      + '<em class="wbval">' + esc(fmtBar(sum)) + '</em>'
+      + '<div class="wbstack">'
+      + (t.c > 0 ? '<i class="wc-c" style="height:' + hC + '%"></i>' : '')
+      + (t.x > 0 ? '<i class="wc-x" style="height:' + hX + '%"></i>' : '')
+      + (t.g > 0 ? '<i class="wc-g" style="height:' + hG + '%"></i>' : '')
+      + '</div><span>' + esc(t.date === todayYmd ? 'Auj.' : shortDay(t.date)) + '</span></button>';
+  }).join('') + '</div>'
+    + '<div class="wbdetail" id="wbdetail">' + detailOf(activeIdx) + '</div>'
+    + '<div class="wbleg"><span><i class="wc-c"></i>Claude</span><span><i class="wc-x"></i>Codex</span><span><i class="wc-g"></i>Gemini</span><button type="button" class="wstat-more" data-wcosts="1">Coûts détaillés →</button></div>';
+  host.querySelectorAll('.wbcol').forEach(btn => {
+    btn.onclick = () => {
+      wStatsSelDay = Number(btn.dataset.didx);
+      host.querySelectorAll('.wbcol').forEach(x => x.classList.toggle('pick', x === btn));
+      const det = host.querySelector('#wbdetail');
+      if (det) det.innerHTML = detailOf(wStatsSelDay);
+    };
+  });
+  const more = host.querySelector('[data-wcosts]');
+  if (more) more.onclick = () => { if (typeof openCosts === 'function') openCosts(false); };
 }
 async function loadWelcomeStats(w) {
   const host = w && w.querySelector('#wstats-chart');
-  const sumEls = w ? w.querySelectorAll('.wstats-7d') : [];
   if (!host) return;
+  const pickW = c => c ? (Number(c.w) || 0) + (c.clok && Number(c.clok.w) || 0) : 0;
+  const pickP = c => c ? (Number(c.pct) || 0) + (c.clok && Number(c.clok.pct) || 0) + (Number(c.other) || 0) : 0;
   try {
     const days = await api('/api/conso-days?n=7');
     if (!host.isConnected) return;
-    if (!Array.isArray(days) || !days.length) {
-      host.innerHTML = '<div class="wchart-empty">Lancez une première session pour voir votre courbe d’activité sur 7 jours.</div>';
-      sumEls.forEach(s => { s.textContent = '0,00 $'; });
-      return;
+    if (Array.isArray(days) && days.length) {
+      const todayYmd = (() => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); })();
+      const d0 = typeof lastStatus !== 'undefined' && lastStatus && lastStatus.day && typeof lastStatus.day.usd === 'number' ? lastStatus.day.usd : 0;
+      wStatsCache = days.map(d => {
+        const row = {
+          date: d.date,
+          cUsd: pickW(d.claude), xUsd: pickW(d.codex), gUsd: pickW(d.google),
+          cPct: pickP(d.claude), xPct: pickP(d.codex), gPct: pickP(d.google),
+        };
+        if (d.date === todayYmd && row.cUsd + row.xUsd + row.gUsd === 0 && d0 > 0) row.cUsd = d0;
+        return row;
+      });
+      paintWelcomeChart(w);
     }
-    const tot = days.reduce((s, d) => s + ((d.claude && d.claude.usd) || 0) + ((d.codex && d.codex.usd) || 0) + ((d.google && d.google.usd) || 0), 0);
-    const totTxt = tot >= 100 ? Math.round(tot) + ' $' : tot.toFixed(2).replace('.', ',') + ' $';
-    sumEls.forEach(s => { s.textContent = totTxt; });
-    const totals = days.map(d => ({
-      date: d.date,
-      c: (d.claude && d.claude.usd) || 0,
-      x: (d.codex && d.codex.usd) || 0,
-      g: (d.google && d.google.usd) || 0,
-    }));
-    const maxV = Math.max(0.01, ...totals.map(t => t.c + t.x + t.g));
-    const todayYmd = (() => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); })();
-    const shortDay = ymd => { const d = new Date(ymd + 'T12:00:00'); return isNaN(d) ? ymd.slice(-2) : d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', ''); };
-    host.innerHTML = '<div class="wbars">' + totals.map(t => {
-      const sum = t.c + t.x + t.g;
-      const tip = t.date + ' : ' + sum.toFixed(2).replace('.', ',') + ' $' + (t.c ? ' · Claude ' + t.c.toFixed(2) + '$' : '') + (t.x ? ' · Codex ' + t.x.toFixed(2) + '$' : '') + (t.g ? ' · Google ' + t.g.toFixed(2) + '$' : '');
-      const hC = (t.c / maxV * 100).toFixed(1), hX = (t.x / maxV * 100).toFixed(1), hG = (t.g / maxV * 100).toFixed(1);
-      return '<div class="wbcol' + (t.date === todayYmd ? ' today' : '') + '" title="' + esc(tip) + '">'
-        + '<div class="wbstack">'
-        + (t.c > 0 ? '<i class="wc-c" style="height:' + hC + '%"></i>' : '')
-        + (t.x > 0 ? '<i class="wc-x" style="height:' + hX + '%"></i>' : '')
-        + (t.g > 0 ? '<i class="wc-g" style="height:' + hG + '%"></i>' : '')
-        + '</div><span>' + esc(t.date === todayYmd ? 'Auj.' : shortDay(t.date)) + '</span></div>';
-    }).join('') + '</div>'
-      + '<div class="wbleg"><span><i class="wc-c"></i>Claude</span><span><i class="wc-x"></i>Codex</span><span><i class="wc-g"></i>Gemini</span><button type="button" class="wstat-more" data-wcosts="1">Coûts détaillés →</button></div>';
-    const more = host.querySelector('[data-wcosts]');
-    if (more) more.onclick = () => { if (typeof openCosts === 'function') openCosts(false); };
+    // Enrichissement silencieux via /api/costs (si ccusage a un historique $ plus complet sur 7 j, sans ouvrir le modal)
+    api('/api/costs').then(r => {
+      if (!host.isConnected || !r || !r.ok || !Array.isArray(r.daily)) return;
+      const byDate = new Map(r.daily.map(d => [d.date, d]));
+      let changed = false;
+      if (!wStatsCache) {
+        wStatsCache = r.daily.slice(-7).map(d => ({ date: d.date, cUsd: Number(d.cost) || 0, xUsd: 0, gUsd: 0, cPct: 0, xPct: 0, gPct: 0 }));
+        changed = true;
+      } else {
+        for (const row of wStatsCache) {
+          const cd = byDate.get(row.date);
+          if (cd && (Number(cd.cost) || 0) > row.cUsd) { row.cUsd = Number(cd.cost) || 0; changed = true; }
+        }
+      }
+      if (changed) paintWelcomeChart(w);
+    }).catch(() => {});
   } catch (e) {
     if (host.isConnected) host.innerHTML = '<div class="wchart-empty">Statistiques indisponibles.</div>';
   }
@@ -112,107 +168,66 @@ function renderDash() {
   const w = $('#welcome'); if (!w || w.dataset.dashBuilt === '1') return;
   w.dataset.dashBuilt = '1';
   const open = sessions.filter(s => !s.later), waiting = open.filter(s => s.status === 'waiting'), working = open.filter(s => s.status === 'working' || s.status === 'starting');
-  const fin = open.filter(s => s.canClose), d = typeof lastStatus !== 'undefined' && lastStatus || {};
+  const d = typeof lastStatus !== 'undefined' && lastStatus || {};
   const money = v => typeof v === 'number' ? (v >= 100 ? Math.round(v) + ' $' : v.toFixed(2).replace('.', ',') + ' $') : '0,00 $';
   const recentOpen = open.slice().sort((a, b) => (b.idleSince || b.created || 0) - (a.idleSince || a.created || 0)).slice(0, 6);
   const recentHist = (!recentOpen.length && typeof histList !== 'undefined' && Array.isArray(histList)) ? histList.slice(0, 6) : [];
-
-  const curLang = (() => { try { return localStorage.getItem('kloni.uilang') || 'auto'; } catch (e) { return 'auto'; } })();
-  const langsMap = (typeof kloniI18n !== 'undefined' && kloniI18n.langs) || { fr: 'Français', en: 'English', he: 'עברית' };
-  const flagsMap = (typeof kloniI18n !== 'undefined' && kloniI18n.flags) || {};
-  const langOpts = '<option value="auto"' + (curLang === 'auto' ? ' selected' : '') + '>🌐 Auto</option>'
-    + Object.entries(langsMap).map(([k, n]) => '<option value="' + k + '"' + (curLang === k ? ' selected' : '') + '>' + (flagsMap[k] ? flagsMap[k] + ' ' : '') + esc(n) + '</option>').join('');
+  const mdlTag = m => {
+    const hit = String(m || '').match(/fable|opus|sonnet|haiku|astra|sol|terra|neon|carbon|orchestrator|hydrogen|codex/i);
+    return hit ? hit[0][0].toUpperCase() + hit[0].slice(1).toLowerCase() : '';
+  };
+  const stPill = s => {
+    if (s.status === 'working' || s.status === 'starting') return '<em class="dst work">travaille</em>';
+    if (s.status === 'waiting') return '<em class="dst wait">t’attend</em>';
+    if (s.canClose) return '<em class="dst done">finie</em>';
+    return '';
+  };
 
   const kpisHtml = (compact) => '<div class="wkpis' + (compact ? ' compact' : '') + '">'
-    + '<div class="wkpi' + (waiting.length ? ' warn click' : compact ? ' click' : '') + '"' + (waiting.length ? ' data-act="wait"' : compact ? ' data-wtabgo="stats"' : '') + '><span>Sessions actives</span><b>' + open.length + '</b><small>' + working.length + ' au travail · ' + waiting.length + ' en attente</small></div>'
-    + '<div class="wkpi click" ' + (compact ? 'data-wtabgo="stats"' : 'data-wcosts="1"') + '><span>Aujourd’hui</span><b>' + money(d.day && d.day.usd) + '</b><small>Équivalent tarif API</small></div>'
-    + '<div class="wkpi click" ' + (compact ? 'data-wtabgo="stats"' : 'data-wcosts="1"') + '><span>7 derniers jours</span><b class="wstats-7d">…</b><small>Claude, Codex &amp; Gemini</small></div>'
-    + '<div class="wkpi wqcard click" data-wtabgo="accounts"><span>Quotas hebdo</span><div class="wqlist">' + welcomeQuotasHtml() + '</div></div>'
+    + '<div class="wkpi k-sess' + (waiting.length ? ' warn click' : compact ? ' click' : '') + '"' + (waiting.length ? ' data-act="wait"' : compact ? ' data-wtabgo="stats"' : '') + '><span>Sessions actives</span><b>' + open.length + '</b><small>' + working.length + ' au travail · ' + waiting.length + ' en attente</small></div>'
+    + '<div class="wkpi k-day click" ' + (compact ? 'data-wtabgo="stats"' : 'data-wcosts="1"') + '><span>Aujourd’hui</span><b class="wstats-today">' + money(d.day && d.day.usd) + '</b><small>Équivalent tarif API</small></div>'
+    + '<div class="wkpi k-week click" ' + (compact ? 'data-wtabgo="stats"' : 'data-wcosts="1"') + '><span>7 derniers jours</span><b class="wstats-7d">…</b><small class="wstats-7d-sub">Claude, Codex &amp; Gemini</small></div>'
+    + '<div class="wkpi k-quo wqcard click" data-wtabgo="accounts"><span>Quotas hebdo</span><div class="wqlist">' + welcomeQuotasHtml() + '</div></div>'
     + '</div>';
 
   // 1) Bandeau KPI compact sous les moteurs dans l'onglet Lancer
   const lk = w.querySelector('#wlaunch-kpis');
   if (lk) lk.innerHTML = kpisHtml(true);
 
-  // 2) Onglet Statistiques (tient sur 1 ecran sans scroller)
+  // 2) Onglet Statistiques (vraies donnees conso-days .w/.pct + /api/costs, $ / %, clic jour, titres RTL propres)
   const stHost = w.querySelector('#wstats');
   if (stHost) {
     stHost.innerHTML = '<section class="wsec">'
       + '<div class="wsec-h"><h3>Statistiques d’utilisation</h3><button type="button" class="wsec-link" data-wcosts="1">Ouvrir les coûts détaillés →</button></div>'
       + kpisHtml(false)
       + '<div class="wstats-grid">'
-      + '<div class="wpanel"><h4>Activité des 7 derniers jours</h4><div id="wstats-chart"><div class="wchart-empty">Chargement…</div></div></div>'
-      + '<div class="wpanel"><h4>' + (recentOpen.length ? 'Sessions en cours' : 'Conversations récentes') + '</h4>'
+      + '<div class="wpanel"><div class="wpanel-h"><h4>Activité des 7 derniers jours</h4>'
+      + '<div class="wseg" id="wstats-mode"><button type="button" data-m="usd"' + (wStatsMode === 'usd' ? ' class="on"' : '') + '>Équiv. $</button><button type="button" data-m="pct"' + (wStatsMode === 'pct' ? ' class="on"' : '') + '>Quotas %</button></div>'
+      + '</div><div id="wstats-chart"><div class="wchart-empty">Chargement…</div></div></div>'
+      + '<div class="wpanel"><div class="wpanel-h"><h4>' + (recentOpen.length ? 'Sessions en cours' : 'Conversations récentes') + '</h4><span class="wcnt">' + (recentOpen.length || recentHist.length) + '</span></div>'
       + (recentOpen.length
-        ? '<div class="drec">' + recentOpen.map(s => '<button type="button" class="dr" data-id="' + esc(s.id) + '"><span class="dot ' + esc(s.status || '') + '"></span><span class="t" dir="auto">' + esc(s.title || 'Session') + '</span><small>' + esc(s.status === 'waiting' ? 't’attend' : s.status === 'working' ? 'travaille' : s.canClose ? 'finie' : '') + '</small></button>').join('') + '</div>'
+        ? '<div class="drec">' + recentOpen.map(s => { const mt = mdlTag(s.model); return '<button type="button" class="dr" data-id="' + esc(s.id) + '"><span class="dot ' + esc(s.status || '') + '"></span><span class="t" dir="auto">' + esc(s.title || 'Session') + '</span>' + (mt ? '<span class="dmdl">' + esc(mt) + '</span>' : '') + stPill(s) + '</button>'; }).join('') + '</div>'
         : recentHist.length
           ? '<div class="drec">' + recentHist.map((h, idx) => '<button type="button" class="dr" data-hidx="' + idx + '"><span class="dot hist"></span><span class="t" dir="auto">' + esc(h.title || 'Conversation') + '</span><small>' + esc(typeof ago === 'function' ? ago(h.mtime) : '') + '</small></button>').join('') + '</div>'
           : '<div class="wchart-empty">Aucune session ouverte pour le moment.</div>')
       + '</div></div></section>';
+    stHost.querySelectorAll('#wstats-mode button').forEach(b => {
+      b.onclick = () => {
+        wStatsMode = b.dataset.m;
+        stHost.querySelectorAll('#wstats-mode button').forEach(x => x.classList.toggle('on', x === b));
+        paintWelcomeChart(w);
+      };
+    });
   }
 
-  // 3) Onglet Reglages (2 colonnes propres + acces directs aux onglets avances)
-  const prHost = w.querySelector('#wprefs');
-  if (prHost) {
-    prHost.innerHTML = '<div class="wpref-cols">'
-      + '<section class="wsec"><div class="wsec-h"><h3>Interface &amp; Affichage</h3></div><div class="wplist">'
-      + '<div class="wprow"><span>Apparence<small>Thème clair, sombre ou système</small></span><div class="wseg" data-wk="theme"><button type="button" data-v="auto">Auto</button><button type="button" data-v="light">Clair</button><button type="button" data-v="dark">Sombre</button></div></div>'
-      + '<div class="wprow"><span>Langue<small>Interface de KloniDesk</small></span><select id="wlangsel" class="wlangsel" data-noi18n aria-label="Langue">' + langOpts + '</select></div>'
-      + '<div class="wprow"><span>Panneau droit<small>Quotas, étapes et fichiers</small></span><div class="wseg" data-wk="info"><button type="button" data-v="on">Affiché</button><button type="button" data-v="off">Masqué</button></div></div>'
-      + '<div class="wprow"><span>Notifications<small>Quand une session t’attend</small></span><div class="wseg" data-wk="notif"><button type="button" data-v="on">Oui</button><button type="button" data-v="off">Non</button></div></div>'
-      + '</div></section>'
-      + '<section class="wsec"><div class="wsec-h"><h3>Sessions &amp; Chrome</h3></div><div class="wplist">'
-      + '<div class="wprow"><span>Tout autoriser (bypass)<small>Sans demande d’accord</small></span><div class="wseg" data-ws="bypass"><button type="button" data-v="1">Oui</button><button type="button" data-v="0">Non</button></div></div>'
-      + '<div class="wprow"><span>Fil de la session<small>Résumé automatique à droite</small></span><div class="wseg" data-ws="recap"><button type="button" data-v="1">Oui</button><button type="button" data-v="0">Non</button></div></div>'
-      + '<div class="wprow"><span>Extension Chrome<small>Pilotage du navigateur</small></span><button type="button" class="wextpill" data-wset="sessions"><i></i>Extension Chrome non reliée</button></div>'
-      + '</div>'
-      + '<div class="wpfoot">'
-      + '<button type="button" class="wpchip" data-wset="models">Modèles</button>'
-      + '<button type="button" class="wpchip" data-wset="quick">Boutons rapides</button>'
-      + '<button type="button" class="wpchip" data-wset="remote">Cloud &amp; Mobile</button>'
-      + '<button type="button" class="wpchip prim" data-wset="general">Tous les paramètres →</button>'
-      + '</div></section>'
-      + '</div>';
-  }
-
-  syncWelcomePrefs();
   loadWelcomeStats(w);
-  if (typeof api === 'function' && (!serverSettings || typeof serverSettings.bypass === 'undefined')) {
-    api('/api/settings').then(s => { if (s && !s.error) { serverSettings = s; syncWelcomePrefs(); } }).catch(() => {});
-  }
-
-  w.querySelectorAll('#wprefs [data-wk] button').forEach(b => {
-    b.onclick = () => {
-      const k = b.parentNode.dataset.wk, v = b.dataset.v;
-      prefSet(k, v);
-      syncWelcomePrefs();
-      if (k === 'theme') applyTheme();
-      if (k === 'info') applyInfo();
-      if (k === 'notif' && v === 'on' && 'Notification' in window && Notification.permission !== 'granted') Notification.requestPermission();
-    };
-  });
-  w.querySelectorAll('#wprefs [data-ws] button').forEach(b => {
-    b.onclick = async () => {
-      const k = b.parentNode.dataset.ws, val = b.dataset.v === '1';
-      const r = await api('/api/settings', { [k]: val }).catch(() => null);
-      if (r && !r.error) {
-        serverSettings = r;
-        syncWelcomePrefs();
-        toast('Réglage enregistré');
-      }
-    };
-  });
-  const lsel = w.querySelector('#wlangsel');
-  if (lsel) lsel.onchange = () => { if (typeof kloniI18n !== 'undefined') kloniI18n.set(lsel.value); };
 
   w.addEventListener('click', e => {
     const r = e.target.closest('.dr[data-id]'); if (r) return openSession(r.dataset.id);
     const rh = e.target.closest('.dr[data-hidx]'); if (rh && recentHist[+rh.dataset.hidx] && typeof resume === 'function') return resume(recentHist[+rh.dataset.hidx], meta.defaultCwd);
     if (e.target.closest('[data-act=wait]') && waiting[0]) return openSession(waiting[0].id);
-    const tg = e.target.closest('[data-wtabgo]'); if (tg && typeof switchHomeTab === 'function') return switchHomeTab(tg.dataset.wtabgo);
-    const sc = e.target.closest('[data-wcosts]'); if (sc) return typeof openCosts === 'function' && openCosts(false);
-    const sa = e.target.closest('[data-wadd]'); if (sa) return typeof openAccountsHub === 'function' && openAccountsHub();
-    const ss = e.target.closest('[data-wset]'); if (ss) return typeof openSettings === 'function' && openSettings(ss.dataset.wset || 'general');
+    const tg = e.target.closest('#wlaunch-kpis [data-wtabgo], #wstats [data-wtabgo]'); if (tg && typeof switchHomeTab === 'function') return switchHomeTab(tg.dataset.wtabgo);
+    const sc = e.target.closest('#wlaunch-kpis [data-wcosts], #wstats [data-wcosts]'); if (sc) return typeof openCosts === 'function' && openCosts(false);
   });
 }
 { const prev = showWelcome; showWelcome = function () { prev.apply(this, arguments); setTimeout(renderDash, 40); }; } // eslint-disable-line no-func-assign

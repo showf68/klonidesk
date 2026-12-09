@@ -220,7 +220,43 @@ async function rewindMenu(b, btn) { await kloniLazy('rewind'); return window._re
 async function openChanges() { await kloniLazy('changes'); return window._openChanges(); }
 async function openCosts(force) { await kloniLazy('costs'); return window._openCosts(force); }
 async function openPalette() { await kloniLazy('palette'); return window._openPalette(); }
-async function openSettings(tab) { await kloniLazy('settings'); return window._openSettings(tab); }
+let _setMountSeq = 0, _pendingSetTab = null;
+function unmountInlineSettings() {
+  _setMountSeq++;
+  const host = document.getElementById('settings'), card = document.getElementById('setcard');
+  if (host && card && card.parentNode !== host) { card.classList.remove('inline'); host.appendChild(card); }
+}
+async function mountInlineSettings(tab) {
+  const wp = document.getElementById('wprefs'), host = document.getElementById('settings'), card = document.getElementById('setcard');
+  if (!wp || !host || !card) return;
+  const targetTab = tab || _pendingSetTab || undefined;
+  _pendingSetTab = null;
+  const seq = ++_setMountSeq;
+  await kloniLazy('settings');
+  if (seq !== _setMountSeq || !wp.isConnected || (typeof homeTab !== 'undefined' && homeTab !== 'prefs')) return;
+  if (card.parentNode !== wp) {
+    card.classList.add('inline');
+    wp.innerHTML = '';
+    wp.appendChild(card);
+  }
+  host.classList.remove('on');
+  if (typeof window._initSettings === 'function') window._initSettings(targetTab);
+  if (typeof kextPaint === 'function') kextPaint();
+  if (typeof kextBlockedPaint === 'function') kextBlockedPaint();
+}
+async function openSettings(tab) {
+  if (typeof EMBED === 'undefined' || !EMBED) {
+    if (typeof goHome === 'function') {
+      _pendingSetTab = tab || 'general';
+      if (!document.getElementById('welcome')) { goHome(false, 'prefs'); return; }
+      if (typeof switchHomeTab === 'function') { switchHomeTab('prefs'); return; }
+      await mountInlineSettings(_pendingSetTab);
+      return;
+    }
+  }
+  await kloniLazy('settings');
+  return window._openSettings(tab);
+}
 async function openTasks() { await kloniLazy('tasks', true); return window._openTasks(); }
 async function openKanban() { await kloniLazy('kanban'); return window._openKanban(); }
 async function openUpdatesPanel(id) { await kloniLazy('updates', true); return window._openUpdatesPanel(id); }

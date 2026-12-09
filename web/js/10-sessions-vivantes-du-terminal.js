@@ -33,6 +33,7 @@ function openLive(l) {
   if (es) es.close();
   saveDraft();
   cur = null; liveSid = l.sessionId; st = newState(); initInfo = null;
+  if (typeof unmountInlineSettings === 'function') unmountInlineSettings();
   conv.innerHTML = ''; conv.classList.remove('center'); setStatus('');
   document.body.classList.remove('working');
   $('#composer').style.display = 'none';

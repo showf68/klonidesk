@@ -136,8 +136,8 @@
 #accform .acc-clip-on { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ok, #16a34a); background: color-mix(in srgb, var(--ok, #16a34a) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--ok, #16a34a) 30%, var(--line)); border-radius: 9px; padding: 5px 10px; }
 .acc-spin { display: inline-block; width: 17px; height: 17px; flex: none; border-radius: 50%; border: 2.5px solid color-mix(in srgb, var(--ap, var(--accent)) 22%, var(--line)); border-top-color: var(--ap, var(--accent)); animation: accspin .75s linear infinite; }
 @keyframes accspin { to { transform: rotate(360deg); } }
-#settings .lang-select { padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: 600 13px var(--sans); cursor: pointer; min-width: 170px; }
-#settings .lang-select:focus { outline: none; border-color: var(--accent); }
+#setcard .lang-select { padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: 600 13px var(--sans); cursor: pointer; min-width: 170px; }
+#setcard .lang-select:focus { outline: none; border-color: var(--accent); }
 .tbtn.on { background: color-mix(in srgb, var(--ok) 18%, var(--panel)); color: var(--ok); }
 .tbtn.on::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-inline-end: 6px; vertical-align: 1px; }
 .chip { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 20px; padding: 2px 9px; white-space: nowrap; }

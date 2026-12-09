@@ -345,6 +345,7 @@ function bindLaunch(root) {
 let launchPending = false;
 function launching(label) {
   showWelcome(); $('#ttl').textContent = 'Nouvelle session';
+  if (typeof unmountInlineSettings === 'function') unmountInlineSettings();
   conv.innerHTML = '<div id="welcome" class="launching"><div class="lspin"></div><h2>Ouverture de ' + esc(label || 'la session') + '…</h2><p>La session s’ouvre dans un instant.</p></div>';
 }
 async function launchRun(label, f) {
@@ -392,6 +393,7 @@ function switchHomeTab(name) {
     b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
   w.querySelectorAll('.wpane').forEach(p => p.classList.toggle('on', p.dataset.wpane === homeTab));
+  if (homeTab === 'prefs' && typeof mountInlineSettings === 'function') mountInlineSettings();
 }
 function welcomeAccountsHtml() {
   const d = typeof accData !== 'undefined' ? accData : null;
@@ -512,6 +514,7 @@ function bindWelcomeEngines(root) {
   });
 }
 function showWelcome() {
+  if (typeof unmountInlineSettings === 'function') unmountInlineSettings();
   if (es) es.close(); es = null; saveDraft(); cur = null; liveSid = null; st = newState();
   $('#livebar').style.display = 'none';
   $('#ttl').textContent = 'Accueil'; setStatus('');
@@ -568,6 +571,7 @@ function showWelcome() {
     + '</div>';
   bindLaunch($('#welcome'));
   bindWelcomeEngines($('#welcome'));
+  if (homeTab === 'prefs' && typeof mountInlineSettings === 'function') mountInlineSettings();
   updateTop({ title: 'Accueil' }); refreshStatus();
   renderLive();
 }

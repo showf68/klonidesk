@@ -7,8 +7,9 @@ const SET_META = {
   quick: ['Boutons rapides', 'Raccourcis de texte affichés au-dessus de la zone de saisie'],
   remote: ['Cloud & Mobile', 'Notifications push, appairage, pont Cloud et appli Android'],
 };
+const setRoot = () => document.getElementById('setcard') || $('#settings');
 function setSwitchTab(name) {
-  const box = $('#settings'); if (!box) return;
+  const box = setRoot(); if (!box) return;
   const k = SET_META[name] ? name : 'general';
   box.querySelectorAll('.set-tab').forEach(b => {
     const on = b.dataset.tab === k;
@@ -22,27 +23,55 @@ function setSwitchTab(name) {
   if (hs) hs.textContent = s;
   const body = box.querySelector('.set-body'); if (body) body.scrollTop = 0;
 }
-window._openSettings = function (tab) {
-  const box = $('#settings');
+function syncSetExtras() {
+  const fv = $('#set-fs-val'), topPct = $('#fspct');
+  if (fv && topPct) fv.textContent = topPct.textContent || '100 %';
+  const cp = $('#set-cwd-path'), cb = $('#set-cwd-btn');
+  if (typeof startCwd === 'function') {
+    const curDir = startCwd();
+    if (cp && curDir) cp.textContent = curDir;
+    if (cb && curDir) cb.textContent = String(curDir).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'Choisir…';
+  }
+}
+window._initSettings = function (tab) {
+  const box = setRoot(); if (!box) return;
   const vals = { lang: prefGet('lang', 'fr'), theme: prefGet('theme', 'auto'), notif: prefGet('notif', 'off'), info: prefGet('info', 'on') };
   if (tab) setSwitchTab(tab);
   fillServerSettings();
+  syncSetExtras();
   box.querySelectorAll('.opts[data-k]').forEach(o => o.querySelectorAll('button').forEach(b => {
     b.classList.toggle('on', b.dataset.v === vals[o.dataset.k]);
     b.onclick = () => {
       prefSet(o.dataset.k, b.dataset.v);
       o.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
       if (o.dataset.k === 'lang') voiceLang = b.dataset.v;
-      if (o.dataset.k === 'theme') { applyTheme(); if (typeof syncWelcomePrefs === 'function') syncWelcomePrefs(); }
-      if (o.dataset.k === 'info') { applyInfo(); if (typeof syncWelcomePrefs === 'function') syncWelcomePrefs(); }
+      if (o.dataset.k === 'theme') applyTheme();
+      if (o.dataset.k === 'info') applyInfo();
       if (o.dataset.k === 'notif' && b.dataset.v === 'on' && 'Notification' in window && Notification.permission !== 'granted') Notification.requestPermission();
     };
   }));
-  box.classList.add('on');
+  const fm = $('#set-fs-minus'), fv = $('#set-fs-val'), fp = $('#set-fs-plus');
+  if (fm) fm.onclick = () => { const b = $('#fsminus'); if (b) b.click(); setTimeout(syncSetExtras, 30); };
+  if (fv) fv.onclick = () => { const b = $('#fsval'); if (b) b.click(); setTimeout(syncSetExtras, 30); };
+  if (fp) fp.onclick = () => { const b = $('#fsplus'); if (b) b.click(); setTimeout(syncSetExtras, 30); };
+  const cb = $('#set-cwd-btn');
+  if (cb) cb.onclick = () => { if (typeof cwdOpen === 'function') cwdOpen(cb); };
+};
+window._openSettings = function (tab) {
+  window._initSettings(tab);
+  const box = $('#settings');
+  if (box) box.classList.add('on');
 };
 $('#settings').onclick = e => { if (e.target.id === 'settings' || e.target.closest('.close')) $('#settings').classList.remove('on'); };
-$('#settings').querySelectorAll('.set-tab').forEach(b => { b.onclick = () => setSwitchTab(b.dataset.tab); });
-{ const ab = $('#setaccbtn'); if (ab) ab.onclick = () => { $('#settings').classList.remove('on'); if (typeof openAccountsHub === 'function') openAccountsHub(); }; }
+setRoot().querySelectorAll('.set-tab').forEach(b => { b.onclick = () => setSwitchTab(b.dataset.tab); });
+{
+  const ab = $('#setaccbtn');
+  if (ab) ab.onclick = () => {
+    const st = $('#settings'); if (st) st.classList.remove('on');
+    if (document.getElementById('welcome') && typeof switchHomeTab === 'function') return switchHomeTab('accounts');
+    if (typeof openAccountsHub === 'function') openAccountsHub();
+  };
+}
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#settings.on')) { e.stopPropagation(); $('#settings').classList.remove('on'); } });
 // Reglages du SERVEUR (communs a tous les appareils) : modeles, boutons rapides, sessions eveillees
 let setDraft = null;
@@ -126,15 +155,21 @@ function drawQuick() {
     box.appendChild(r);
   });
 }
-$('#qadd').onclick = () => { setDraft.quick.push({ label: '', text: '' }); drawQuick(); const ls = $('#setquick').querySelectorAll('.ql'); ls[ls.length - 1].focus(); };
-$('#qreset').onclick = () => { setDraft.quick = ['oucaenest', 'goafond', 'jepeuxfermer', 'doc', 'design', 'chepa', 'brain', 'reexplique', 'tonew', 'notifyme'].map(k => ({ label: '/' + k, text: '/' + k })); setDraft.quick.unshift({ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }); drawQuick(); };
+$('#qadd').onclick = () => { if (!setDraft) return; setDraft.quick.push({ label: '', text: '' }); drawQuick(); const ls = $('#setquick').querySelectorAll('.ql'); ls[ls.length - 1].focus(); };
+$('#qreset').onclick = () => { if (!setDraft) return; setDraft.quick = ['oucaenest', 'goafond', 'jepeuxfermer', 'doc', 'design', 'chepa', 'brain', 'reexplique', 'tonew', 'notifyme'].map(k => ({ label: '/' + k, text: '/' + k })); setDraft.quick.unshift({ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }); drawQuick(); };
 $('#setsave').onclick = async () => {
+  if (!setDraft) return;
   const m = $('#setmsg');
   const quick = setDraft.quick.map(q => ({ label: q.label.trim(), text: q.text.trim() })).filter(q => q.label || q.text);
   const r = await api('/api/settings', { models: setDraft.models, autoLatest: setDraft.autoLatest, taskChain: setDraft.taskChain, quick, keepAlive: setDraft.keepAlive, lockBypass: setDraft.lockBypass, recap: setDraft.recap, idleStopMin: setDraft.idleStopMin });
   if (r.error) { m.textContent = r.error; m.className = 'err'; return; }
   serverSettings = r; setDraft = JSON.parse(JSON.stringify(r)); drawQuick();
   renderQuick(r.quick);
-  try { meta = await api('/api/meta'); if (cur) updateTop(); } catch (e) { /* plus tard */ }
+  try {
+    meta = await api('/api/meta');
+    if (cur) updateTop();
+    const wp = document.querySelector('#welcome .wperm');
+    if (wp) { const byp = !!(((meta.presets || [])[0] || {}).mode === 'bypassPermissions'); wp.classList.toggle('on', byp); wp.textContent = byp ? 'Tout autorisé' : 'Validation manuelle'; }
+  } catch (e) { /* plus tard */ }
   m.textContent = 'Enregistré'; m.className = ''; toast('Paramètres enregistrés');
 };
