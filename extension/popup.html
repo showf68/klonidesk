@@ -6,22 +6,29 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
+  <div class="topbar"></div>
   <header class="hd">
     <div class="brand">
-      <img src="icons/icon-48.png" alt="" class="logo">
+      <div class="logowrap"><img src="icons/icon-48.png" alt="" class="logo"></div>
       <div class="btxt">
         <div class="btitle"><b>KloniDesk Chrome</b><span id="ver" class="ver"></span></div>
         <div class="bsub"><span id="gdot" class="gdot"></span><span id="gstatus">Vérification…</span></div>
       </div>
     </div>
-    <span id="pc" class="pc" title="Nom de ce PC"></span>
+    <button id="pc" type="button" class="pc" title="Cliquer pour renommer ce PC"></button>
   </header>
+
+  <div class="kpis">
+    <div class="kpi" id="kpi-srv"><b id="k-srv">—</b><span>Serveurs</span></div>
+    <div class="kpi" id="kpi-tabs"><b id="k-tabs">0</b><span>Onglets IA</span></div>
+    <button type="button" class="kpi kbtn" id="kpi-act" title="Ouvrir le journal des actions"><b id="k-act">0</b><span>Actions</span></button>
+  </div>
 
   <main>
     <div class="sechd">
       <span>Serveurs reliés</span>
       <button id="scan" type="button" class="scanbtn" title="Détecter et relier un onglet KloniDesk déjà ouvert (local ou Cloud)">
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         <span>Relier</span>
       </button>
     </div>
@@ -31,14 +38,17 @@
     <div id="empty" class="empty" hidden>
       <div class="eico">🔌</div>
       <b>Aucun serveur KloniDesk relié</b>
-      <p>Ouvre KloniDesk (local ou Cloud) dans ce Chrome : la liaison se fait automatiquement.</p>
+      <p>Ouvre KloniDesk (local ou Cloud) dans ce Chrome : la liaison se fait toute seule.</p>
       <div class="eacts">
         <button id="scan2" type="button" class="btn prim">Détecter un onglet ouvert</button>
         <button id="open" type="button" class="btn">Ouvrir</button>
       </div>
     </div>
 
-    <div id="sessions" class="sesspill" hidden></div>
+    <section id="groupsBox" class="groupsbox" hidden>
+      <div class="sechd"><span>Onglets pilotés maintenant</span></div>
+      <div id="groupsList" class="groupslist"></div>
+    </section>
 
     <div class="cardrow place">
       <div class="pltxt">
@@ -52,7 +62,7 @@
         </button>
         <button type="button" data-v="window" title="Ouvrir dans une fenêtre Chrome dédiée">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="13" height="11" rx="2"/><rect x="8" y="9" width="13" height="11" rx="2"/></svg>
-          <span>À part</span>
+          <span>Fenêtre à part</span>
         </button>
       </div>
     </div>
@@ -74,7 +84,7 @@
     <label class="sw">
       <input type="checkbox" id="pause">
       <span class="track"><span class="knob"></span></span>
-      <span id="pausel">Pilotage autorisé</span>
+      <span id="pausel">Pilotage actif</span>
     </label>
     <button id="retry" type="button" class="retrybtn" title="Relancer la connexion aux serveurs maintenant">
       <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>

@@ -114,15 +114,19 @@ async function loop(srv) {
     // 09/12 : premier contact (ou apres erreur) par /api/ext/hello (50 ms) au lieu d'attendre 25 s de long-poll en etat « connexion... »
     const ep = probed ? '/api/ext/poll' : '/api/ext/hello';
     const tmo = probed ? POLL_MS + 15000 : 10000;
+    const t0 = Date.now();
     let r = null;
     try { r = await call(srv, ep, await info(), tmo, me.ac.signal); }
     catch (e) { r = { net: e.name === 'AbortError' ? 'delai' : (e.message || 'reseau') }; }
+    const elapsed = Date.now() - t0;
     me.ac = null;
     if (me.stop) break;
     if (r.json && (ep === '/api/ext/poll' || r.json.ok)) {
       wait = 1000;
+      const patch = { ok: true, err: '', name: r.json.name || '', browserId: r.json.browserId || '' };
+      if (ep === '/api/ext/hello') patch.ms = elapsed;
       probed = true;
-      await setState(srv.url, { ok: true, err: '', name: r.json.name || '', browserId: r.json.browserId || '' });
+      await setState(srv.url, patch);
       if (Array.isArray(r.json.blocked)) { setBlocked(r.json.blocked); chrome.storage.local.set({ blocked: r.json.blocked }); }
       for (const c of r.json.cmds || []) execute(srv, c); // en parallele : chaque session a son onglet
       if (r.json.extVersion && newer(r.json.extVersion, VERSION) && !(r.json.cmds || []).length) await maybeReload(r.json.extVersion, /^http:\/\/(127\.0\.0\.1|localhost):/.test(srv.url));
@@ -301,10 +305,48 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.op === 'status') {
       const { servers = [] } = await chrome.storage.local.get('servers');
       const { state = {} } = await chrome.storage.session.get('state');
-      const { pc = '', paused = false, placement = 'same' } = await chrome.storage.local.get(['pc', 'paused', 'placement']);
+      const { pc = '', paused = false, placement = 'same', blocked = [] } = await chrome.storage.local.get(['pc', 'paused', 'placement', 'blocked']);
       const { groups = {} } = await chrome.storage.session.get('groups');
       const { journal: jr = [] } = await chrome.storage.local.get('journal');
-      return sendResponse({ journal: jr.slice(-40).reverse(), version: VERSION, pc, paused, placement, groups: Object.keys(groups).length, servers: servers.map(s => ({ url: s.url, name: s.name, state: state[s.url] || {} })) });
+      const activeGroups = [];
+      try {
+        const tg = await chrome.tabGroups.query({});
+        for (const g of tg) {
+          if (!/^Kloni\b/i.test(g.title || '')) continue;
+          const tabs = await chrome.tabs.query({ groupId: g.id }).catch(() => []);
+          if (!tabs.length) continue;
+          activeGroups.push({ groupId: g.id, title: (g.title || '').replace(/^Kloni\s*·\s*/i, ''), count: tabs.length, windowId: g.windowId, firstTabId: tabs[0].id });
+        }
+      } catch (e) { /* tabGroups indispo */ }
+      return sendResponse({
+        journal: jr.slice(-50).reverse(), version: VERSION, pc, paused, placement,
+        groups: activeGroups.length || Object.keys(groups).length, activeGroups,
+        blockedCount: Array.isArray(blocked) ? blocked.length : 0,
+        servers: servers.map(s => ({ url: s.url, name: s.name, state: state[s.url] || {} }))
+      });
+    }
+    if (msg.op === 'set_pc') {
+      const v = String(msg.pc || '').trim();
+      if (!/^[A-Za-z0-9 ._-]{1,30}$/.test(v)) return sendResponse({ ok: false, error: 'Nom invalide' });
+      await chrome.storage.local.set({ pc: v });
+      for (const [, l] of loops) stopLoop(l);
+      loops.clear();
+      await ensureLoops();
+      return sendResponse({ ok: true, pc: v });
+    }
+    if (msg.op === 'focus_group' && typeof msg.tabId === 'number') {
+      try {
+        const tb = await chrome.tabs.update(msg.tabId, { active: true });
+        if (tb && tb.windowId) await chrome.windows.update(tb.windowId, { focused: true }).catch(() => {});
+        return sendResponse({ ok: true });
+      } catch (e) { return sendResponse({ ok: false, error: e.message }); }
+    }
+    if (msg.op === 'close_group' && typeof msg.groupId === 'number') {
+      try {
+        const tabs = await chrome.tabs.query({ groupId: msg.groupId });
+        if (tabs.length) await chrome.tabs.remove(tabs.map(t => t.id));
+        return sendResponse({ ok: true });
+      } catch (e) { return sendResponse({ ok: false, error: e.message }); }
     }
     if (msg.op === 'pause') { await chrome.storage.local.set({ paused: !!msg.paused }); badge(); return sendResponse({ ok: true }); }
     if (msg.op === 'forget') {
