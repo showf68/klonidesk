@@ -187,7 +187,7 @@ function findDir(name) {
 }
 function settingsView() {
   const models = (Array.isArray(SETTINGS.models) && SETTINGS.models.length ? SETTINGS.models : wtModels()).map(m => ({ key: m.key, name: m.name || m.key, id: m.id && m.id !== m.key ? m.id : '', effort: m.effort || '' }));
-  return { models, autoLatest: !!SETTINGS.autoLatest, quick: Array.isArray(SETTINGS.quick) ? SETTINGS.quick : QUICK_DEFAULT, keepAlive: keepAlive(), lockBypass: lockBypass(), napMin: SETTINGS.napMin !== undefined ? SETTINGS.napMin : 60, lazyMcp: SETTINGS.lazyMcp !== false, recap: SETTINGS.recap !== false, idleStopMin: Number(SETTINGS.idleStopMin || CONFIG.idleStopMin) || 15, server: !IS_WIN, adbPhone: SETTINGS.adbPhone || '', adbPhones: adbAllowedIds(), relecteur: SETTINGS.relecteur === true };
+  return { models, autoLatest: !!SETTINGS.autoLatest, taskChain: typeof taskChain === 'function' ? taskChain() : ['neon', 'sonnet-g', 'sonnet'], quick: Array.isArray(SETTINGS.quick) ? SETTINGS.quick : QUICK_DEFAULT, keepAlive: keepAlive(), lockBypass: lockBypass(), napMin: SETTINGS.napMin !== undefined ? SETTINGS.napMin : 60, lazyMcp: SETTINGS.lazyMcp !== false, recap: SETTINGS.recap !== false, idleStopMin: Number(SETTINGS.idleStopMin || CONFIG.idleStopMin) || 15, server: !IS_WIN, adbPhone: SETTINGS.adbPhone || '', adbPhones: adbAllowedIds(), relecteur: SETTINGS.relecteur === true };
 }
 // Ecriture depuis l'ecran Parametres : chaque champ verifie, rien d'ecrit si un champ est faux
 function settingsApply(b) {
@@ -207,6 +207,18 @@ function settingsApply(b) {
     next.models = out;
   }
   if (b.autoLatest !== undefined) next.autoLatest = !!b.autoLatest;
+  if (b.taskChain !== undefined) {
+    const allowed = typeof TASK_MODEL_KEYS !== 'undefined' ? TASK_MODEL_KEYS : ['neon', 'sonnet-g', 'sonnet', 'hydrogen', 'carbon', 'opus-g', 'codex'];
+    if (!Array.isArray(b.taskChain) || !b.taskChain.length || b.taskChain.length > 6) return 'taches planifiees : chaine de modeles invalide';
+    const out = [];
+    for (const raw of b.taskChain) {
+      const k = String(raw || '').trim().toLowerCase();
+      if (!allowed.includes(k)) return 'taches planifiees : modele inconnu (' + k + ')';
+      if (!out.includes(k)) out.push(k);
+    }
+    if (!out.length) return 'taches planifiees : au moins un modele requis';
+    next.taskChain = out;
+  }
   if (b.quick !== undefined) {
     if (!Array.isArray(b.quick) || b.quick.length > 24) return 'boutons : liste invalide';
     const out = [];

@@ -135,7 +135,7 @@ const OPEN_FILE = path.join(DATA_DIR, 'sessions.json');
 let saveBusy = false, savePending = false;
 function saveOpen(now) {
   const list = [...sessions.values()].filter(s => s.claudeSession || s.codexThread)
-    .map(s => ({ queue: s.queue && s.queue.length ? s.queue : undefined, relay: s.proc && s.proc.sock || undefined, status: s.proc && s.proc.sock ? s.status : undefined, pending: s.proc && s.proc.sock ? !!s.pending : undefined, perms: s.proc && s.proc.sock && s.perms.size ? [...s.perms] : undefined, tasks: s.proc && s.proc.sock && s.tasks && s.tasks.size ? [...s.tasks] : undefined, rc: s.proc && s.proc.sock && s.rc && s.rc.url ? { url: s.rc.url } : undefined, engine: s.engine || undefined, agy: s.agy || undefined, codexThread: s.codexThread || undefined, cxAccount: s.cxAccount || undefined, quotaAt: s.quotaAt || undefined, forceAccount: s.forceAccount || undefined, id: s.id, cwd: s.cwd, model: s.model, mode: s.mode, env: s.env || null, resume: s.claudeSession, fork: !!s.fork, title: s.title, cost: s.cost, autoTitle: false, created: s.created, renamed: !!s.renamed, rcOff: !!s.rcOff, rcOn: s.rcOn === true || undefined, effort: s.effort || undefined, later: !!s.later, laterAt: s.laterAt || 0, napped: !!s.napped || undefined, reviewNote: s.reviewNote || undefined, reviewAt: s.reviewNote ? s.lastTurnAt : undefined })); // napped : au repos (pause auto / Liberer la memoire), reste dans En cours, pas reveillee a la relance
+    .map(s => ({ queue: s.queue && s.queue.length ? s.queue : undefined, relay: s.proc && s.proc.sock || undefined, status: s.proc && s.proc.sock ? s.status : undefined, pending: s.proc && s.proc.sock ? !!s.pending : undefined, perms: s.proc && s.proc.sock && s.perms.size ? [...s.perms] : undefined, tasks: s.proc && s.proc.sock && s.tasks && s.tasks.size ? [...s.tasks] : undefined, rc: s.proc && s.proc.sock && s.rc && s.rc.url ? { url: s.rc.url } : undefined, engine: s.engine || undefined, agy: s.agy || undefined, codexThread: s.codexThread || undefined, cxAccount: s.cxAccount || undefined, quotaAt: s.quotaAt || undefined, forceAccount: s.forceAccount || undefined, taskId: s.taskId || undefined, id: s.id, cwd: s.cwd, model: s.model, mode: s.mode, env: s.env || null, resume: s.claudeSession, fork: !!s.fork, title: s.title, cost: s.cost, autoTitle: false, created: s.created, renamed: !!s.renamed, rcOff: !!s.rcOff, rcOn: s.rcOn === true || undefined, effort: s.effort || undefined, later: !!s.later, laterAt: s.laterAt || 0, napped: !!s.napped || undefined, reviewNote: s.reviewNote || undefined, reviewAt: s.reviewNote ? s.lastTurnAt : undefined })); // napped : au repos (pause auto / Liberer la memoire), reste dans En cours, pas reveillee a la relance
   const data = JSON.stringify(list);
   if (now) { try { fs.writeFileSync(OPEN_FILE, data); } catch (e) { log('saveOpen', e.message); } return; }
   if (saveBusy) { savePending = true; return; }
@@ -170,6 +170,7 @@ function restoreOpen() {
       const s = createSession(Object.assign({}, x, { fork: !!x.fork }));
       s.renamed = !!x.renamed; s.rcOff = !!x.rcOff; s.rcOn = x.rcOn === true; s.effort = EFFORTS.includes(x.effort) || x.effort === 'auto' || x.effort === 'ultra' ? x.effort : ''; s.later = !!x.later; s.laterAt = x.laterAt || 0; s.napped = !!x.napped; if (x.reviewNote) { s.reviewNote = String(x.reviewNote).slice(0, 300); s.reviewAt = x.reviewAt || 0; } // 29/11 : avis du relecteur garde a travers une relance ; 06/12 : laterAt et napped etaient tombes DANS ce commentaire le 29/11 => sessions au repos reveillees a chaque relance (test/pause-auto.js)
       if (x.forceAccount) s.forceAccount = x.forceAccount;
+      if (x.taskId) s.taskId = x.taskId;
       if (Array.isArray(x.tasks) && x.tasks.length && x.relay) s.tasks = new Map(x.tasks); // agents de fond : le relais a garde Claude (et eux) vivant
       if (Array.isArray(x.queue) && x.queue.length) s.queue = x.queue; // messages en attente : gardes a travers une relance (18/11)
       if (x.relay && relayOn()) relayReattach(s, x); // Claude a continue pendant la relance : on se rebranche
@@ -368,6 +369,7 @@ function onEvent(s, o) {
     // (Codex : la file part a la fermeture du processus, 12-codex.js)
     if (s.queue && s.queue.length && !o.is_error && s.engine !== 'codex') { const m = s.queue.shift(); setTimeout(() => { if (sessions.get(s.id) === s) send(s, m.text, m.images); }, 400); }
     s.done = !o.is_error;
+    s.lastError = o.is_error ? String(o.result || 'erreur').slice(0, 300) : '';
     if (o.is_error) quotaGuard(s, o); // quota atteint : autre compte ou reprise a la remise a zero (12-codex.js)
     if (s.switchPending && !o.is_error) applyPendingAccount(s); // compte choisi PENDANT le tour : pris maintenant (12-codex.js)
     if (s.later) setTimeout(() => stopIdle(s), 800);

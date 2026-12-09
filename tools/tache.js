@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Taches planifiees de KloniDesk (src/35-taches-planifiees.js), depuis une session Claude ou un terminal de CETTE machine.
-//   node tools/tache.js add --quand "2026-11-25 10:00" --titre "Fournisseur : reponses Pi Zero 2 W" --prompt-file p.md [--modele ignore : toujours sonnet] [--chaque-jour | --chaque-semaine | --chaque-mois]
+//   node tools/tache.js add --quand "2026-11-25 10:00" --titre "Fournisseur : reponses Pi Zero 2 W" --prompt-file p.md [--modele auto|neon|sonnet-g|sonnet|codex] [--chaque-jour | --chaque-semaine | --chaque-mois]
 //   node tools/tache.js list            (etat de toutes les taches)
 //   node tools/tache.js cancel|run|delete <id>
 //   node tools/tache.js move <id> --quand "2026-11-25 14:00"
@@ -32,11 +32,11 @@ const fmt = t => new Date(t).toLocaleString('fr-FR', { timeZone: 'Europe/Paris',
     const when = parisTime(String(opt.quand || ''));
     if (!Number.isFinite(when)) { console.error('--quand illisible (ex. "2026-11-25 10:00")'); process.exit(1); }
     const prompt = opt['prompt-file'] ? fs.readFileSync(opt['prompt-file'], 'utf8') : String(opt.prompt || '');
-    const j = await api('POST', { op: 'add', title: opt.titre, when, prompt, model: 'sonnet', repeat: opt['chaque-jour'] ? 'jour' : opt['chaque-semaine'] ? 'semaine' : opt['chaque-mois'] ? 'mois' : '', cwd: opt.dossier || '', by: opt.par || 'Claude' });
-    console.log(`TACHE_POSEE id=${j.task.id} quand=${fmt(j.task.when)} (Paris) titre="${j.task.title}" modele=${j.task.model}${j.task.repeat ? (j.task.repeat === 'semaine' ? ' chaque semaine' : j.task.repeat === 'mois' ? ' chaque mois' : ' chaque jour') : ''}`);
+    const j = await api('POST', { op: 'add', title: opt.titre, when, prompt, model: opt.modele || 'auto', repeat: opt['chaque-jour'] ? 'jour' : opt['chaque-semaine'] ? 'semaine' : opt['chaque-mois'] ? 'mois' : '', cwd: opt.dossier || '', by: opt.par || 'Claude' });
+    console.log(`TACHE_POSEE id=${j.task.id} quand=${fmt(j.task.when)} (Paris) titre="${j.task.title}" modele=${j.task.usedLabel || j.task.model}${j.task.repeat ? (j.task.repeat === 'semaine' ? ' chaque semaine' : j.task.repeat === 'mois' ? ' chaque mois' : ' chaque jour') : ''}`);
   } else if (cmd === 'list' || !cmd) {
     const j = await api('GET');
-    for (const t of j.tasks) console.log(`${t.id}  ${t.state}${t.live ? '/' + t.live : ''}  ${fmt(t.when)}  ${t.title}${t.sessionId ? '  session=' + t.sessionId : ''}${t.error ? '  ERREUR: ' + t.error : ''}`);
+    for (const t of j.tasks) console.log(`${t.id}  ${t.state}${t.live ? '/' + t.live : ''}  ${fmt(t.when)}  [${t.usedLabel || t.model}]  ${t.title}${t.sessionId ? '  session=' + t.sessionId : ''}${t.error ? '  ERREUR: ' + t.error : ''}`);
     if (!j.tasks.length) console.log('(aucune tache)');
   } else if (['cancel', 'run', 'delete'].includes(cmd)) {
     const j = await api('POST', { op: cmd, id: pos[0] }); console.log(JSON.stringify(j.task));

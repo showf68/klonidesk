@@ -26,6 +26,11 @@ async function fillServerSettings() {
   try { serverSettings = await api('/api/settings'); } catch (e) { $('#setmsg').textContent = 'Serveur injoignable'; return; }
   setDraft = JSON.parse(JSON.stringify(serverSettings));
   optsSet($('#setlatest'), setDraft.autoLatest ? '1' : '0', v => { setDraft.autoLatest = v === '1'; drawModels(); });
+  if ($('#settaskchain')) {
+    const chain = Array.isArray(setDraft.taskChain) && setDraft.taskChain.length ? setDraft.taskChain : ['neon', 'sonnet-g', 'sonnet'];
+    setDraft.taskChain = chain;
+    optsSet($('#settaskchain'), chain.join(','), v => { setDraft.taskChain = v.split(',').filter(Boolean); });
+  }
   optsSet($('#setbypass'), setDraft.lockBypass ? '1' : '0', v => { setDraft.lockBypass = v === '1'; });
   optsSet($('#setrecap'), setDraft.recap ? '1' : '0', v => { setDraft.recap = v === '1'; });
   optsSet($('#setkeep'), setDraft.keepAlive ? '1' : '0', v => { setDraft.keepAlive = v === '1'; $('#setidlerow').style.opacity = setDraft.keepAlive ? .45 : 1; });
@@ -65,7 +70,7 @@ $('#qreset').onclick = () => { setDraft.quick = ['oucaenest', 'goafond', 'jepeux
 $('#setsave').onclick = async () => {
   const m = $('#setmsg');
   const quick = setDraft.quick.map(q => ({ label: q.label.trim(), text: q.text.trim() })).filter(q => q.label || q.text);
-  const r = await api('/api/settings', { models: setDraft.models, autoLatest: setDraft.autoLatest, quick, keepAlive: setDraft.keepAlive, lockBypass: setDraft.lockBypass, recap: setDraft.recap, idleStopMin: setDraft.idleStopMin });
+  const r = await api('/api/settings', { models: setDraft.models, autoLatest: setDraft.autoLatest, taskChain: setDraft.taskChain, quick, keepAlive: setDraft.keepAlive, lockBypass: setDraft.lockBypass, recap: setDraft.recap, idleStopMin: setDraft.idleStopMin });
   if (r.error) { m.textContent = r.error; m.className = 'err'; return; }
   serverSettings = r; setDraft = JSON.parse(JSON.stringify(r)); drawQuick();
   renderQuick(r.quick);
