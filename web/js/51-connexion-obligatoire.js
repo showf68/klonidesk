@@ -395,9 +395,10 @@ function loginGateShow(st, manage) {
     };
   }
 
-  // Bouton optionnel d'autorisation presse-papiers des l'accueil
+  // Bouton optionnel d'autorisation presse-papiers des l'accueil (uniquement en mode distant : en local Windows/macOS le serveur detecte automatiquement)
   const bclip = document.getElementById('lg-clip');
-  if (bclip && navigator.clipboard && navigator.clipboard.readText && navigator.permissions && navigator.permissions.query) {
+  const isLocalHost = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+  if (bclip && !isLocalHost && navigator.clipboard && navigator.clipboard.readText && navigator.permissions && navigator.permissions.query) {
     navigator.permissions.query({ name: 'clipboard-read' }).then(ps => {
       if (ps.state === 'prompt') bclip.style.display = '';
       ps.onchange = () => { if (ps.state !== 'prompt') bclip.style.display = 'none'; };

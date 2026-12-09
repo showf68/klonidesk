@@ -188,10 +188,27 @@ function ggView() {
 }
 if (!process.env.KLONIDESK_NO_ALERTS && AGY) { setTimeout(() => ggMeasureAll(false), 4 * 1000); setInterval(() => ggMeasureAll(false), 15 * 60 * 1000); }
 
+// Lecture ponctuelle du presse-papiers local (uniquement pendant les 60 s d'un ggLogin local sur Windows/macOS)
+function readLocalClipboard() {
+  if (IS_WIN) return execFileP('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw'], { timeout: 2500 }).then(s => String(s || '').trim());
+  if (process.platform === 'darwin') return execFileP('pbpaste', [], { timeout: 1500 }).then(s => String(s || '').trim());
+  return Promise.resolve('');
+}
+function extractGoogleCode(raw) {
+  const s = String(raw || '').trim();
+  if (!s || /\s/.test(s)) return '';
+  if (/^https?:\/\//i.test(s)) {
+    try { const c = new URL(s).searchParams.get('code'); if (c && /^[\w\-./~%+=:@]{12,1200}$/.test(c.trim())) return c.trim(); } catch (e) { /* non */ }
+    return '';
+  }
+  if (/^(4\/|4%2F)[\w\-./~%+=:@]{12,1200}$/i.test(s)) return s;
+  return '';
+}
+
 // ---- connexion d'un compte de plus : lien Google + code a coller ----
 const ggLogins = new Map();
-function ggLogin(a) {
-  const old = ggLogins.get(a.alias); if (old && !old.done) { try { killTree(old.p); } catch (e) { /* fini */ } }
+function ggLogin(a, watchClip) {
+  const old = ggLogins.get(a.alias); if (old && !old.done) { if (old.clipWatch) clearInterval(old.clipWatch); try { killTree(old.p); } catch (e) { /* fini */ } }
   const home = ggHome(a); fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', AGY_CLI_DISABLE_AUTO_UPDATE: '1', SSH_CONNECTION: '1', SSH_TTY: '1', NO_COLOR: '1' });
   // 08/12 : `agy -p ok` verifie term.isTerminal(stdin) et IGNORE completement un pipe simple (timeout 60 s).
@@ -206,8 +223,28 @@ function ggLogin(a) {
   } else {
     p = spawn(AGY, ['-p', 'ok'], { cwd: os.tmpdir(), env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] });
   }
-  const L = { p, out: '', url: '', done: false, ok: false, at: Date.now() };
+  const L = { p, out: '', url: '', done: false, ok: false, at: Date.now(), codeSent: false, clipWatch: null };
   ggLogins.set(a.alias, L);
+  if (watchClip && (IS_WIN || process.platform === 'darwin')) {
+    let before = null, busy = false;
+    readLocalClipboard().then(v => { before = v; });
+    L.clipWatch = setInterval(async () => {
+      if (L.done || L.codeSent || busy || before === null) return;
+      busy = true;
+      try {
+        const cur = await readLocalClipboard();
+        if (!L.done && !L.codeSent && cur && cur !== before) {
+          const code = extractGoogleCode(cur);
+          if (code) {
+            L.codeSent = true;
+            clearInterval(L.clipWatch); L.clipWatch = null;
+            try { L.p.stdin.write(code + '\r\n'); log('compte google code detecte auto', a.alias); } catch (e) { /* agy parti */ }
+          }
+        }
+      } catch (e) { /* ok */ }
+      busy = false;
+    }, 1200);
+  }
   const stripVt = s => String(s).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\x1b[@-Z\\-_]/g, '').replace(ANSI_RE, '');
   const onData = d => {
     L.out = (L.out + stripVt(d)).slice(-8000);
@@ -225,13 +262,13 @@ function ggLogin(a) {
   p.stdout.on('data', onData); p.stderr.on('data', onData);
   p.stdin.on('error', () => { /* agy deja parti */ });
   // des que le jeton est ecrit, on arrete agy : le message « ok » de sa premiere course n'est pas envoye
-  const watch = setInterval(() => { if (ggConnected(a)) { clearInterval(watch); setTimeout(() => killTree(p), 1500); } }, 500);
-  p.on('exit', () => { clearInterval(watch); L.done = true; L.ok = ggConnected(a); if (L.ok) { delete a.pending; ggSave(); log('compte google connecte', a.alias); ggUsage(a, true).catch(() => {}); } else if (a.pending && ggGet(a.alias) === a) { GG.list = GG.list.filter(x => x !== a); ggSave(); try { fs.rmSync(ggHome(a), { recursive: true, force: true }); } catch (e) { /* deja parti */ } } }); // connexion abandonnee : pas de compte fantome
-  p.on('error', e => { L.done = true; L.out += ' ' + e.message; clearInterval(watch); });
+  const watch = setInterval(() => { if (ggConnected(a)) { clearInterval(watch); if (L.clipWatch) { clearInterval(L.clipWatch); L.clipWatch = null; } setTimeout(() => killTree(p), 1500); } }, 500);
+  p.on('exit', () => { clearInterval(watch); if (L.clipWatch) { clearInterval(L.clipWatch); L.clipWatch = null; } L.done = true; L.ok = ggConnected(a); if (L.ok) { delete a.pending; ggSave(); log('compte google connecte', a.alias); ggUsage(a, true).catch(() => {}); } else if (a.pending && ggGet(a.alias) === a) { GG.list = GG.list.filter(x => x !== a); ggSave(); try { fs.rmSync(ggHome(a), { recursive: true, force: true }); } catch (e) { /* deja parti */ } } }); // connexion abandonnee : pas de compte fantome
+  p.on('error', e => { L.done = true; L.out += ' ' + e.message; clearInterval(watch); if (L.clipWatch) { clearInterval(L.clipWatch); L.clipWatch = null; } });
   return L;
 }
 // ---- operations de l'interface (POST /api/account, op « gg-... ») ----
-async function ggOp(b) {
+async function ggOp(b, here) {
   if (!AGY) return [400, { error: 'agy (Antigravity CLI) n’est pas installe sur cette machine' }];
   const a = ggGet(b.alias);
   if (b.op === 'gg-import') { const n = ggImport(String(b.alias || '')); if (!n) return [400, { error: 'compte introuvable ou nom invalide' }]; ggUsage(n, true).catch(() => {}); return [200, { ok: true }]; }
@@ -241,7 +278,7 @@ async function ggOp(b) {
   if (b.op === 'gg-remove') {
     if (!a) return [400, { error: 'compte inconnu' }];
     if (b.onlyPending && !a.pending) return [200, { ok: true, skipped: true }];
-    { const L = ggLogins.get(a.alias); if (L && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } } }
+    { const L = ggLogins.get(a.alias); if (L && !L.done) { if (L.clipWatch) { clearInterval(L.clipWatch); L.clipWatch = null; } try { killTree(L.p); } catch (e) { /* fini */ } } }
     GG.list = GG.list.filter(x => x !== a); if (GG.active === a.alias) GG.active = ''; ggSave(); ggRates.delete(a.alias); ggRatesSave();
     try { fs.rmSync(ggHome(a), { recursive: true, force: true }); } catch (e) { /* deja parti */ } // notre COPIE du jeton seulement : ~/.gemini n'est jamais touche
     return [200, { ok: true }];
@@ -252,9 +289,10 @@ async function ggOp(b) {
     if (!ALIAS_RE.test(alias)) return [400, { error: 'nom : 1 a 24 lettres, chiffres, espace . _ -' }];
     let acc = ggGet(alias); if (acc && !acc.pending) return [400, { error: 'nom deja pris' }];
     if (!acc) { acc = { alias, id: crypto.randomBytes(6).toString('hex'), pending: true, auto }; GG.list.push(acc); ggSave(); }
-    const L = ggLogin(acc);
+    const autoClip = !!(here && (IS_WIN || process.platform === 'darwin'));
+    const L = ggLogin(acc, autoClip);
     for (let i = 0; i < 80 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 250));
-    return L.url ? [200, { url: L.url, alias: acc.alias, expires: L.at + 58000 }] : [500, { error: 'pas de lien de connexion : ' + L.out.slice(-200) }];
+    return L.url ? [200, { url: L.url, alias: acc.alias, expires: L.at + 58000, autoClip }] : [500, { error: 'pas de lien de connexion : ' + L.out.slice(-200) }];
   }
   if (b.op === 'gg-code') {
     const L = a && ggLogins.get(a.alias);
@@ -264,6 +302,8 @@ async function ggOp(b) {
     }
     if (!L || L.done) return [400, { error: 'le lien a expire (60 s) : demander un nouveau lien' }];
     if (!/^[\w\-./~%+=:@]{8,1200}$/.test(code)) return [400, { error: 'code invalide' }];
+    L.codeSent = true;
+    if (L.clipWatch) { clearInterval(L.clipWatch); L.clipWatch = null; }
     try { L.p.stdin.write(code + '\r\n'); } catch (e) { return [400, { error: 'agy ne repond plus' }]; }
     return [200, { ok: true }];
   }

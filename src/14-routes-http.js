@@ -527,7 +527,7 @@ const server = http.createServer(async (req, res) => {
         const e = settingsApply(b);
         return e ? json(res, 400, { error: e }) : json(res, 200, settingsView());
       }
-      if (u.pathname === '/api/account' && /^gg-/.test(String(b.op || ''))) { const [code, out] = await ggOp(b); return json(res, code, out); } // comptes Google (44-comptes-google.js)
+      if (u.pathname === '/api/account' && /^gg-/.test(String(b.op || ''))) { const here = !req.appService && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(String(req.headers.host || '')); const [code, out] = await ggOp(b, here); return json(res, code, out); } // comptes Google (44-comptes-google.js)
       if (u.pathname === '/api/account' && /^cx-/.test(String(b.op || ''))) {
         // comptes Codex : utiliser, renommer, retirer, ajouter (connexion par lien + code)
         const a = cxGet(b.alias);

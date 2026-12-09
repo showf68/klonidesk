@@ -111,8 +111,8 @@ function ggForm() {
     ]);
     if (!alive()) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'gg-remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
-    const alias = r.alias, opened = goTo(w, r.url);
-    let clipPerm = clipInit.perm, clipBefore = clipInit.before;
+    const alias = r.alias, opened = goTo(w, r.url), serverAutoClip = !!r.autoClip;
+    let clipPerm = serverAutoClip ? 'server' : clipInit.perm, clipBefore = clipInit.before;
     // Detecte tout vrai code Google OAuth (token >= 16 car. sans espaces, ou URL contenant ?code= / &code=), different de clipBefore
     const isGoogleCode = s => {
       if (!s || s === clipBefore || /\s/.test(s)) return false;
@@ -123,7 +123,7 @@ function ggForm() {
       + '<div class="acc-head"><span class="acc-head-ico">' + gLogo + '</span><div class="acc-head-txt"><b class="acc-title">Connexion à Google (Gemini)</b><small id="ggleft">Valable 60 s</small></div></div>'
       + '<div class="acc-steps">'
       + '<div class="acc-step"><span class="acc-num">1</span><div>' + (opened ? 'Dans l’onglet Google ouvert, choisissez votre <b>compte d’abonnement</b> et copiez le code affiché.' : '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvrez la page Google</a>, choisissez votre <b>compte d’abonnement</b> et copiez le code affiché.') + '</div></div>'
-      + '<div class="acc-step"><span class="acc-num">2</span><div id="ggstep2">' + (clipPerm === 'granted' ? 'Revenez simplement ici : le code copié sera <b>détecté automatiquement</b>.' : 'Revenez ici et collez le code dans le champ ci-dessous (<b>Ctrl+V</b>).') + '</div></div>'
+      + '<div class="acc-step"><span class="acc-num">2</span><div id="ggstep2">' + (clipPerm === 'server' || clipPerm === 'granted' ? 'Dès que vous copiez le code sur Google, KloniDesk le <b>détecte automatiquement</b> (rien à coller).' : 'Revenez ici et collez le code dans le champ ci-dessous (<b>Ctrl+V</b>).') + '</div></div>'
       + '</div>'
       + '<div id="ggclipzone" class="acc-clip-row"></div>'
       + '<div id="ggfb"><input id="ggcode" autocomplete="off" spellcheck="false" placeholder="Collez le code Google ici (Ctrl+V)…"></div>'
@@ -175,7 +175,9 @@ function ggForm() {
     };
     const renderClipControls = () => {
       if (!clipZone || !alive()) return;
-      if (clipPerm === 'granted') {
+      if (clipPerm === 'server') {
+        clipZone.innerHTML = '<span class="acc-clip-on">✓ Détection automatique active : copiez le code sur Google, c’est tout !</span>';
+      } else if (clipPerm === 'granted') {
         if (step2) step2.innerHTML = 'Revenez simplement ici : le code copié sera <b>détecté automatiquement</b>.';
         clipZone.innerHTML = '<span class="acc-clip-on">✓ Détection automatique du presse-papiers active</span>'
           + '<button type="button" id="ggpaste" class="acc-clip-btn">Coller maintenant</button>';
