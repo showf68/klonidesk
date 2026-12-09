@@ -56,11 +56,12 @@ function memTick() {
   const lvl = pct >= 95 ? 3 : pct >= memCfg('hold') ? 2 : pct >= memCfg('warn') ? 1 : 0;
   if (lvl > memLevelSent) { memLevelSent = lvl; memNotify(lvl); }
   else if (lvl < memLevelSent && pct < ({ 1: memCfg('warn'), 2: memCfg('hold'), 3: 95 }[memLevelSent]) - 5) memLevelSent = lvl;
-  // 2) liberer : sessions au repos, la plus anciennement utilisee d'abord (une par passage)
-  if (pct >= memCfg('shed')) {
-    const idle = [...sessions.values()].filter(s => s.proc && s.engine !== 'codex' && s.status !== 'working' && s.status !== 'waiting' && !s.pending && !(s.perms && s.perms.size) && !bgBusy(s)) // agent de fond : ne pas le tuer
+  // 2) liberer : sessions au repos (Claude ET Google agy acp), la plus anciennement utilisee d'abord (une par passage).
+  // Aussi declenche si le swap est presque plein (>= 85 %) avec RAM >= warn, pour eviter le gel disque (pi6 : 18 agy acp = 2 Go de swap).
+  if (pct >= memCfg('shed') || (memLast.swapPct >= 85 && pct >= memCfg('warn'))) {
+    const idle = [...sessions.values()].filter(s => (s.proc || s.acpProc) && (s.engine !== 'codex' || s.agy) && s.status !== 'working' && s.status !== 'waiting' && !s.pending && !s.acpBusy && !(s.perms && s.perms.size) && !bgBusy(s)) // agent de fond : ne pas le tuer
       .sort((a, b) => (a.clients.size - b.clients.size) || ((a.updated || 0) - (b.updated || 0)));
-    if (idle[0]) { log('memoire', pct + '% : processus rendu', idle[0].id, idle[0].title); stopIdle(idle[0]); }
+    if (idle[0]) { log('memoire', pct + '% (swap ' + memLast.swapPct + '%) : processus rendu', idle[0].id, idle[0].title); stopIdle(idle[0]); }
   }
   // 3) reprendre : une session en attente a la fois, sous le seuil de reprise
   // messages restes en file sans processus (ex. apres une relance du serveur) : meme chemin que l'attente memoire

@@ -676,6 +676,13 @@ const server = http.createServer(async (req, res) => {
         if (loginState().need) return json(res, 403, { error: 'connexion requise : ajoutez un compte Claude ou Codex', needLogin: true });
         const text = String(b.text || '').trim();
         if (!text && !(b.images && b.images.length)) return json(res, 400, { error: 'vide' });
+        // Idempotence (09/12) : si un retry reseau renvoie un message deja accepte pendant un gel serveur, ne jamais le doubler
+        const mid = typeof b.mid === 'string' && /^[A-Za-z0-9_-]{6,48}$/.test(b.mid) ? b.mid : '';
+        if (mid) {
+          const seen = s._seenMids || (s._seenMids = new Map()), now = Date.now();
+          if (seen.has(mid)) return json(res, 200, Object.assign({ ok: true, dedup: true }, seen.get(mid).queued ? { queued: (s.queue || []).length } : {}));
+          if (seen.size > 64) for (const [k, v] of seen) if (now - v.at > 600000 || seen.size > 64) seen.delete(k);
+        }
         quickHit(text); // compteur des boutons rapides (01-config.js)
         // Chrome du PC ou se trouve l’auteur (choisi dans la page) : fixe au demarrage, annonce si on change en cours
         const br = typeof b.browser === 'string' && /^[A-Za-z0-9 ._-]{1,30}$/.test(b.browser) ? b.browser : '';
@@ -684,8 +691,10 @@ const server = http.createServer(async (req, res) => {
         // En attente : Claude travaille et la page demande d'attendre la fin de son tour
         if (b.queue && (s.status === 'working' || s.status === 'waiting' || s.status === 'starting')) {
           (s.queue || (s.queue = [])).push({ text: note + text, images: b.images || [], at: Date.now() });
+          if (mid) s._seenMids.set(mid, { at: Date.now(), queued: true });
           broadcastList(); return json(res, 200, { ok: true, queued: s.queue.length });
         }
+        if (mid) s._seenMids.set(mid, { at: Date.now(), queued: false });
         send(s, note + text, b.images); return json(res, 200, { ok: true });
       }
       if (u.pathname === '/api/queue') {

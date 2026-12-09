@@ -113,6 +113,13 @@ function localUserEcho(text, images) {
     if (typeof setStatus === 'function') setStatus('Envoi…');
   } catch (e) { /* tant pis */ }
 }
+let lastRestoredSend = null;
+function queueHasMsg(sid, text) {
+  if (!text) return false;
+  const s = sessions.find(x => x.id === sid), q = (s && s.queue) || [];
+  const head = text.slice(0, 140).trim();
+  return !!head && q.some(item => String(item || '').trim().startsWith(head));
+}
 async function sendMsg() {
   if (atts.some(a => a.kind === 'file' && a.state === 'up')) { toast('Un fichier est encore en cours d\u2019envoi, une seconde…'); return; }
   const raw = input.value.trim(), ftags = atts.filter(a => a.kind === 'file' && a.state === 'ok').map(a => '[Fichier joint : ' + a.path + ']').join(' '), text = (expandPastes(raw) + (ftags ? (raw ? '\n' : '') + ftags : '')).trim();
@@ -122,21 +129,26 @@ async function sendMsg() {
   const sentAtts = atts.slice(), images = atts.filter(a => !a.kind).map(a => ({ type: a.type, data: a.data }));
   if (text) { sent = sent.filter(x => x !== text); sent.push(text); if (sent.length > 100) sent.shift(); try { localStorage.setItem('kloni.sent', JSON.stringify(sent)); } catch (e) { /* rien */ } }
   if (rec) voiceOff(); // un envoi arrete la dictee (sinon sa transcription finale reremplissait la saisie)
-  histPos = -1; drafts[cur] = ''; sendSeq++;
+  histPos = -1; drafts[cur] = ''; sendSeq++; lastRestoredSend = null;
   input.value = ''; draftDirty = true; saveDraft(); autosize(); hideSlash(); atts = []; renderAtts(); showReplies('');
   // Claude travaille : le message attend la fin de son tour (Entree une 2e fois, saisie vide = tout de suite)
   const busy = st && (st.status === 'working' || document.body.classList.contains('working'));
   // ⛔ Envoi rate (serveur en train de redemarrer, reseau) : le texte REVIENT dans la saisie (18/11 : « des messages
   // importants ont disparu » — la saisie etait videe AVANT la reponse du serveur, et l'echec effacait tout).
-  const sid = cur;
+  const sid = cur, mid = 'm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
   // Echo LOCAL immediat (0 ms, y compris images seules) : la bulle s'affiche tout de suite, le vrai message du serveur la remplace
   if (!busy) localUserEcho(text, images);
-  let r = null; try { r = await api('/api/send', { id: sid, text, images, browser: myMachine(), queue: !!busy }); } catch (e) { r = { error: e.message || 'serveur injoignable' }; }
+  let r = null; try { r = await api('/api/send', { id: sid, text, images, browser: myMachine(), queue: !!busy, mid }); } catch (e) { r = { error: e.message || 'serveur injoignable' }; }
   if (!r || !r.ok) {
+    // 09/12 : pendant un gel serveur, le POST peut expirer cote navigateur/Cloudflare APRES que le serveur l'a mis en file.
+    // Ne pas remettre le message dans la saisie s'il est deja visible dans la file d'attente de la session !
+    if (queueHasMsg(sid, text)) { toast('Message bien reçu en file d’attente'); return; }
     conv.querySelectorAll('.msg-user.localecho').forEach(x => x.remove()); // l'envoi a echoue : la bulle locale part, le texte revient dans la saisie
     if (cur === sid) { atts = sentAtts.concat(atts); renderAtts(); } // l'echec rend aussi les pieces jointes
-    if (cur === sid && raw) { input.value = raw + (input.value.trim() ? '\n' + input.value : ''); draftDirty = true; saveDraft(); autosize(); }
-    else if (raw) { drafts[sid] = raw; storeDrafts(); }
+    if (cur === sid && raw) {
+      input.value = raw + (input.value.trim() ? '\n' + input.value : ''); draftDirty = true; saveDraft(); autosize();
+      lastRestoredSend = { sid, raw, text, at: Date.now() };
+    } else if (raw) { drafts[sid] = raw; storeDrafts(); }
     toast('Non envoyé (' + ((r && r.error) || '?') + ') : ton message est remis dans la saisie');
     return;
   }
@@ -147,6 +159,12 @@ async function sendMsg() {
 // File d'attente affichee au-dessus de la saisie : chaque message en attente, « Maintenant », modifier, retirer
 function renderQueue() {
   const box = $('#queue'), s = sessions.find(x => x.id === cur), q = (s && s.queue) || [];
+  // 09/12 : si un message remis dans la saisie apres un gel vient finalement d'apparaitre en file, vider le doublon de la saisie
+  if (lastRestoredSend && lastRestoredSend.sid === cur && Date.now() - lastRestoredSend.at < 120000
+      && input.value.trim() === lastRestoredSend.raw && queueHasMsg(cur, lastRestoredSend.text)) {
+    input.value = ''; drafts[cur] = ''; draftDirty = true; saveDraft(); autosize();
+    lastRestoredSend = null;
+  }
   box.classList.toggle('on', q.length > 0);
   box.innerHTML = q.length ? '<div class="qh"><span class="qspin"></span>' + q.length + ' message' + (q.length > 1 ? 's' : '') + ' en attente de la fin du tour<button class="qnow" title="Envoyer tout de suite (ou Entrée sur une saisie vide)">Envoyer maintenant</button></div>'
     + q.map((t, i) => '<div class="qi" data-i="' + i + '"><span class="qt" dir="auto">' + esc(t) + '</span><button class="qe" title="Reprendre dans la saisie">&#9998;</button><button class="qx" title="Retirer">&#10005;</button></div>').join('') : '';
