@@ -61,10 +61,13 @@ $chrome = @(
   "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
   "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-$shortcuts = @(
-  (Join-Path ([Environment]::GetFolderPath('Desktop')) 'KloniDesk.lnk'),
-  (Join-Path ([Environment]::GetFolderPath('Programs')) 'KloniDesk.lnk')
-)
+$desk = [Environment]::GetFolderPath('Desktop')
+if (-not $desk -and $env:USERPROFILE) { $desk = Join-Path $env:USERPROFILE 'Desktop' }
+$prog = [Environment]::GetFolderPath('Programs')
+if (-not $prog -and $env:APPDATA) { $prog = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs' }
+$shortcuts = @()
+if ($desk -and (Test-Path $desk)) { $shortcuts += (Join-Path $desk 'KloniDesk.lnk') }
+if ($prog -and (Test-Path $prog)) { $shortcuts += (Join-Path $prog 'KloniDesk.lnk') }
 foreach ($t in $shortcuts) {
   $l = $sh.CreateShortcut($t)
   $l.TargetPath = "$env:WINDIR\System32\wscript.exe"
