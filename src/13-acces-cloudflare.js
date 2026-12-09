@@ -16,19 +16,43 @@ function hostAllowed(host) {
   if (EXTRA_HOSTS.has(String(host).toLowerCase())) return true;
   return lanHostOk(host);
 }
-let accessKeys = { at: 0, keys: {} };
+let accessKeys = { at: 0, keys: {}, loaded: false };
+const cfCertsFile = () => (typeof DATA_DIR === 'string' && DATA_DIR) ? path.join(DATA_DIR, 'cf-certs.json') : '';
+function parseJwks(j) {
+  const k = {};
+  for (const jwk of (j && j.keys || [])) { try { k[jwk.kid] = crypto.createPublicKey({ key: jwk, format: 'jwk' }); } catch (e) { /* cle illisible */ } }
+  return k;
+}
+function loadAccessKeysCache() {
+  if (accessKeys.loaded) return;
+  accessKeys.loaded = true;
+  const f = cfCertsFile();
+  if (!f) return;
+  try {
+    const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    const k = parseJwks(j);
+    if (Object.keys(k).length) accessKeys.keys = k;
+  } catch (e) { /* pas encore en cache */ }
+}
 function fetchJson(url) {
   return new Promise((resolve, reject) => {
     require('https').get(url, { timeout: 8000 }, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => { try { resolve(JSON.parse(d)); } catch (e) { reject(e); } }); }).on('error', reject).on('timeout', function () { this.destroy(new Error('timeout')); });
   });
 }
 async function accessKey(kid) {
+  loadAccessKeysCache();
   if (!accessKeys.keys[kid] && Date.now() - accessKeys.at > 60000) { // cles tournantes : relues au plus 1 fois / min si inconnue
     try {
       const j = await fetchJson('https://' + ACCESS_TEAM + '.cloudflareaccess.com/cdn-cgi/access/certs');
-      const k = {}; for (const jwk of (j.keys || [])) { try { k[jwk.kid] = crypto.createPublicKey({ key: jwk, format: 'jwk' }); } catch (e) { /* cle illisible */ } }
-      accessKeys = { at: Date.now(), keys: k };
-    } catch (e) { log('access certs', e.message); accessKeys.at = Date.now(); }
+      const k = parseJwks(j);
+      if (Object.keys(k).length) {
+        accessKeys = { at: Date.now(), keys: k, loaded: true };
+        const f = cfCertsFile();
+        if (f) try { fs.writeFileSync(f, JSON.stringify(j)); } catch (e) { /* tant pis */ }
+      } else {
+        accessKeys.at = Date.now() - 55000; // reessayer dans 5 s si reponse vide
+      }
+    } catch (e) { log('access certs', e.message); accessKeys.at = Date.now() - 55000; } // erreur reseau : retry dans 5 s (pas 60 s)
   }
   return accessKeys.keys[kid] || null;
 }

@@ -38,6 +38,7 @@ const kHub = { ws: null, n: 0, subs: new Map(), up: false, everUp: false, fails:
 function kHubSend(o) { try { if (kHub.ws && kHub.ws.readyState === 1) { kHub.ws.send(JSON.stringify(o)); return true; } } catch (e) { /* ferme */ } return false; }
 function kHubOpen() {
   if (kHub.broken || (kHub.ws && kHub.ws.readyState <= 1)) return;
+  if (IS_CLOUD && typeof cfExpired !== 'undefined' && cfExpired) return;
   let ws;
   try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/ws?t=' + encodeURIComponent(TOKEN)); } catch (e) { kHub.broken = true; kHubFallback(); return; }
   kHub.ws = ws;
@@ -57,8 +58,9 @@ function kHubOpen() {
     if (kHub.ws !== ws) return;
     kHub.up = false; kHub.ws = null; kHub.fails++;
     for (const s of kHub.subs.values()) s.readyState = 0;
-    if (IS_CLOUD && kHub.fails >= 2 && typeof cfSoon === 'function') cfSoon();
+    if (IS_CLOUD && kHub.fails >= 1 && typeof cfSoon === 'function') cfSoon();
     if (!kHub.everUp) { kHub.broken = true; kHubFallback(); return; } // jamais ouvert (ancien serveur, WebSocket bloque) : retour immediat aux EventSource
+    if (IS_CLOUD && typeof cfExpired !== 'undefined' && cfExpired) return;
     setTimeout(kHubOpen, kHub.wait); kHub.wait = Math.min(8000, kHub.wait * 2);
   };
 }
@@ -152,16 +154,27 @@ async function apiNew(body) {
   return r;
 }
 async function apiHttp(p, body) {
-  const opt = { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: body ? JSON.stringify(body) : undefined };
+  const opt = { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: body ? JSON.stringify(body) : undefined, redirect: IS_CLOUD ? 'manual' : 'follow' };
   for (let k = 0; ; k++) {
     let r, txt;
-    try { r = await fetch(p, opt); txt = await r.text(); }
+    try { r = await fetch(p, opt); }
+    catch (e) {
+      if (IS_CLOUD && typeof cfProbe === 'function') cfProbe();
+      if (IS_CLOUD && typeof cfExpired !== 'undefined' && cfExpired) throw new Error('Connexion Google expirée — cliquez sur Se reconnecter');
+      if (k < 3) { await new Promise(x => setTimeout(x, 1000 << k)); continue; }
+      throw new Error('serveur injoignable (relance en cours ?)');
+    }
+    if (IS_CLOUD && (r.type === 'opaqueredirect' || (r.status === 0 && r.type !== 'error') || r.status === 302)) {
+      if (typeof cfMarkExpired === 'function') cfMarkExpired(); else if (typeof cfProbe === 'function') cfProbe();
+      throw new Error('Connexion Google expirée — cliquez sur Se reconnecter');
+    }
+    try { txt = await r.text(); }
     catch (e) { if (k < 3) { await new Promise(x => setTimeout(x, 1000 << k)); continue; } throw new Error('serveur injoignable (relance en cours ?)'); }
     try { return JSON.parse(txt); }
     catch (e) {
       const html = /^\s*</.test(txt); // page de Cloudflare (serveur en relance) ou de connexion
       if (html && k < 3) { await new Promise(x => setTimeout(x, 1000 << k)); continue; }
-      if (r.status === 403 && /Connexion Cloudflare Access/i.test(txt)) { if (typeof cfProbe === 'function') cfProbe(); throw new Error('Connexion Google expirée (403) — rechargez la page'); }
+      if (r.status === 403 && /Connexion Cloudflare Access/i.test(txt)) { if (typeof cfMarkExpired === 'function') cfMarkExpired(); else if (typeof cfProbe === 'function') cfProbe(); throw new Error('Connexion Google expirée (403) — rechargez la page'); }
       if (r.status === 403 && /jeton invalide/i.test(txt)) throw new Error('Jeton expiré (serveur relancé) — rechargez la page');
       throw new Error(html ? 'KloniDesk redemarre (' + r.status + '), reessaie dans quelques secondes' : 'réponse illisible (' + r.status + ')');
     }
