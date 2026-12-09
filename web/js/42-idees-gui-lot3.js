@@ -38,7 +38,7 @@ function renderAgentsDash() {
     return '<button class="agc ' + fam + '" data-i="' + i + '" title="' + esc((a.title || '') + '\n' + (a.prompt || '').slice(0, 300)) + '"><span class="agi">' + ic + '</span><b>' + esc(a.label) + '</b><small>' + esc(fam[0].toUpperCase() + fam.slice(1)) + '</small></button>';
   }).join('') + '</div>';
   box.onclick = e => { const b = e.target.closest('.agc'); if (!b) return; runAction(acts[Number(b.dataset.i)]); };
-  const dash = w.querySelector('#dash'); (dash || w).appendChild(box);
+  const host = w.querySelector('.wpane[data-wpane="launch"]') || w.querySelector('#dash') || w; host.appendChild(box);
 }
 { const prev = renderDash; renderDash = function () { prev(); renderAgentsDash(); }; } // eslint-disable-line no-func-assign
 

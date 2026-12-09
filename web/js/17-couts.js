@@ -7,20 +7,26 @@ const famCol = m => MODEL_COL[famOf(m) || 'other'];
 const famName = f => f === 'other' ? 'Autres' : f[0].toUpperCase() + f.slice(1);
 const ymdLocal = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const dayLabel = ymd => { const d = new Date(ymd + 'T12:00:00'); return isNaN(d) ? ymd : d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' }); };
+let costsRetryT = null, costsSeq = 0;
+function closeCosts() { clearTimeout(costsRetryT); costsRetryT = null; costsSeq++; const b = $('#costs'); if (b) b.classList.remove('on'); }
 window._openCosts = async function (force) {
   const box = $('#costs'), card = box.querySelector('.card');
+  clearTimeout(costsRetryT); costsRetryT = null;
+  const seq = ++costsSeq;
   box.classList.add('on');
   const head = '<div class="chead"><h3>Coûts</h3><a href="#" id="cref" title="Recalculer maintenant">Actualiser</a><button class="cx" id="cclose" title="Fermer (Échap)">✕</button></div>'
     + '<div class="cnote">Ce que Claude Code aurait coûté <b>au tarif de l’API</b> (calcul ccusage). Ce n’est <b>pas une facture</b> : l’abonnement couvre tout, ce chiffre sert à voir où part l’effort.</div>';
   const wire = () => {
     const rf = card.querySelector('#cref'); if (rf) rf.onclick = e => { e.preventDefault(); openCosts(true); };
-    const cl = card.querySelector('#cclose'); if (cl) cl.onclick = () => box.classList.remove('on');
+    const cl = card.querySelector('#cclose'); if (cl) cl.onclick = closeCosts;
   };
   let cdays = []; try { cdays = await api('/api/conso-days?n=14'); } catch (e) { cdays = []; }
+  if (seq !== costsSeq || !box.classList.contains('on')) return;
   const cq = typeof consoDaysHtml === 'function' ? consoDaysHtml(cdays) : '';
   card.innerHTML = head + cq + '<div class="sub2">Calcul des coûts API en cours…</div>'; wire(); // le quota (rapide) s'affiche tout de suite ; ccusage prend ~20 s
   let r = null; try { r = await api('/api/costs' + (force ? '?force=1' : '')); } catch (e) { r = null; }
-  if (r && r.pending) { card.innerHTML = head + cq + '<div class="sub2">Détail au tarif API : calcul en cours (le serveur est chargé)…</div>'; wire(); setTimeout(() => { if (card.isConnected) openCosts(false); }, 10000); return; }
+  if (seq !== costsSeq || !box.classList.contains('on')) return;
+  if (r && r.pending) { card.innerHTML = head + cq + '<div class="sub2">Détail au tarif API : calcul en cours (le serveur est chargé)…</div>'; wire(); costsRetryT = setTimeout(() => { if (seq === costsSeq && box.classList.contains('on')) openCosts(false); }, 10000); return; }
   if (!r || !r.ok) { card.innerHTML = head + cq + '<div class="sub2">Impossible de lire les coûts API (ccusage).</div>'; wire(); return; }
   const today = ymdLocal(Date.now());
   const all = (r.daily || []).filter(d => d.date).sort((a, b) => a.date < b.date ? -1 : 1);
@@ -83,5 +89,5 @@ window._openCosts = async function (force) {
     }
   }
 };
-$('#costs').onclick = e => { if (e.target.id === 'costs') $('#costs').classList.remove('on'); };
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#costs.on')) $('#costs').classList.remove('on'); });
+$('#costs').onclick = e => { if (e.target.id === 'costs') closeCosts(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#costs.on')) closeCosts(); });

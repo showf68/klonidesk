@@ -64,14 +64,15 @@ function launchHtml(big) {
   if (meta.google) for (const [cls, lbl, mid, tp] of ggShown())
     add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + tip, /neon|carbon|hydrogen|orchestrator/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, ''));
   launchItems = items;
-  if (big) { // accueil : 3 cartes moteurs modernes (Claude / Codex / Gemini) avec vrais logos, gestion directe des comptes (changer, renommer, supprimer, ajouter) et modeles
+  if (big) { // onglet Lancer : 3 cartes moteurs compactes et propres (tient 100% sans scroller)
     const d = typeof accData !== 'undefined' ? accData : null;
     const logos = typeof PROVIDER_LOGOS !== 'undefined' ? PROVIDER_LOGOS : { claude: 'A', codex: 'O', google: 'G' };
     const clList = (d && d.list || []).filter(a => !a.pending);
     const cxList = (d && d.codex && d.codex.list || []).filter(a => !a.pending);
     const ggList = (d && d.google && d.google.list || []).filter(a => !a.pending);
-    const clActive = d && d.active;
-    const cxActive = d && d.codex && d.codex.active;
+    const clAcc = clList.find(a => a.alias === (d && d.active)) || clList[0];
+    const cxAcc = cxList.find(a => a.alias === (d && d.codex && d.codex.active)) || cxList[0];
+    const ggAcc = ggList.find(a => a.on) || ggList[0];
     const qPill = (w, lbl) => {
       if (!w || typeof w.pct !== 'number') return '';
       const cls = w.pct >= 90 ? 'hi' : w.pct >= 70 ? 'md' : 'lo';
@@ -81,40 +82,26 @@ function launchHtml(big) {
       const t = tierOf(i), v = lpVer(i);
       return '<button type="button" class="lbtn wmbtn ' + i.cls + ' t' + t + '" ' + i.attrs + ' title="' + esc(i.title) + '">'
         + '<span class="wmn">' + esc(i.label) + '</span>'
-        + '<span class="wmm">' + (v ? '<span class="wmv">' + esc(v) + '</span>' : '<span></span>')
+        + '<span class="wmm">' + (v ? '<span class="wmv">' + esc(v) + '</span>' : '')
         + '<span class="wmdots" aria-hidden="true">' + [3, 2, 1].map(n => '<i' + (n >= t ? ' class="on"' : '') + '></i>').join('') + '</span></span>'
         + '</button>';
     };
-    const accChips = (prov, list) => {
-      if (!list.length) return '';
-      return '<div class="wcaccs">' + list.map(a => {
-        const on = prov === 'claude' ? a.alias === clActive : prov === 'codex' ? a.alias === cxActive : !!a.on;
-        const w = prov === 'google' ? ((a.gem && (a.gem.d7 || a.gem.h5)) || (a.cl && a.cl.d7)) : (a.d7 || a.h5);
-        const wLbl = prov === 'google' ? (a.gem && a.gem.d7 ? '7j' : '5h') : (a.d7 ? '7j' : '5h');
-        return '<div class="wcchip' + (on ? ' on' : '') + '" data-wcprov="' + prov + '" data-wcalias="' + esc(a.alias) + '">'
-          + '<button type="button" class="wcchip-sel" title="' + esc(on ? 'Compte actif' : 'Utiliser ce compte') + '"><i></i><span data-noi18n>' + esc(a.alias) + '</span>' + qPill(w, wLbl) + '</button>'
-          + '<button type="button" class="wcchip-ic wcchip-ren" title="Renommer">&#9998;</button>'
-          + '<button type="button" class="wcchip-ic wcchip-del" title="Supprimer (2 clics)">&#10005;</button>'
-          + '</div>';
-      }).join('') + '</div>';
-    };
-    const card = (prov, cls, title, list, groupKey, emptyTxt) => {
+    const card = (prov, cls, title, acc, total, qHtml, groupKey, emptyTxt) => {
       const its = items.filter(i => i.group === groupKey);
       const body = its.length
-        ? '<div class="wmgrid' + (its.length === 4 ? ' g2' : '') + '">' + its.map(modelBtn).join('') + '</div>'
+        ? '<div class="wmgrid">' + its.map(modelBtn).join('') + '</div>'
         : '<div class="wmempty"><button type="button" class="wmconn" data-wadd="1">' + esc(emptyTxt) + '</button></div>';
+      const subBtn = '<button type="button" class="wcsub-btn' + (acc ? ' on' : '') + '" data-wtabgo="accounts" title="Gérer les comptes"><i></i><span data-noi18n>' + esc(acc ? acc.alias : 'Connecter') + '</span>' + (total > 1 ? '<em>+' + (total - 1) + '</em>' : '') + qHtml + '</button>';
       return '<section class="wlcard ' + cls + '">'
         + '<header class="wchd"><span class="wclogo">' + (logos[prov] || prov[0].toUpperCase()) + '</span>'
-        + '<div class="wct"><b>' + esc(title) + '</b><small>' + (list.length ? list.length + ' compte' + (list.length > 1 ? 's' : '') : 'Non connecté') + '</small></div>'
-        + '<button type="button" class="wcadd" data-wadd="1" title="Ajouter ou gérer les comptes">+</button></header>'
-        + body
-        + accChips(prov, list)
-        + '</section>';
+        + '<div class="wct"><b>' + esc(title) + '</b>' + subBtn + '</div>'
+        + '<button type="button" class="wcadd" data-wadd="1" title="Ajouter un compte">+</button></header>'
+        + body + '</section>';
     };
     return '<div class="wlgrid">'
-      + card('claude', 'pc-claude', 'Claude', clList, 'Claude', 'Connecter Claude')
-      + card('codex', 'pc-codex', 'Codex', cxList, 'Codex', 'Connecter ChatGPT')
-      + card('google', 'pc-google', 'Gemini', ggList, 'Google', 'Connecter Google')
+      + card('claude', 'pc-claude', 'Claude', clAcc, clList.length, clAcc ? qPill(clAcc.d7 || clAcc.h5, clAcc.d7 ? '7j' : '5h') : '', 'Claude', 'Connecter Claude')
+      + card('codex', 'pc-codex', 'Codex', cxAcc, cxList.length, cxAcc ? qPill(cxAcc.d7 || cxAcc.h5, cxAcc.d7 ? '7j' : '5h') : '', 'Codex', 'Connecter ChatGPT')
+      + card('google', 'pc-google', 'Gemini', ggAcc, ggList.length, ggAcc ? qPill((ggAcc.gem && (ggAcc.gem.d7 || ggAcc.gem.h5)) || (ggAcc.cl && ggAcc.cl.d7), '7j') : '', 'Google', 'Connecter Google')
       + '</div>';
   }
   // 08/12 : acces rapide personnalise (plus de remplacement auto par les 3 derniers) : l'utilisateur choisit, glisse depuis « ... » ou retire avec × en mode edition
@@ -394,15 +381,67 @@ function welcomeEnginesHtml() {
     + pill('pc-g', 'Gemini', gg && gg.alias)
     + '<button type="button" class="wep-add" data-wadd="1">+ Comptes</button>' + miss;
 }
-let lastHomeCur = null;
-function goHome(toggleBack) {
+let lastHomeCur = null, homeTab = 'launch';
+function switchHomeTab(name) {
+  const valid = ['launch', 'accounts', 'stats', 'prefs'];
+  homeTab = valid.includes(name) ? name : 'launch';
+  const w = $('#welcome'); if (!w) return;
+  w.querySelectorAll('.wtab').forEach(b => {
+    const on = b.dataset.wtab === homeTab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  w.querySelectorAll('.wpane').forEach(p => p.classList.toggle('on', p.dataset.wpane === homeTab));
+}
+function welcomeAccountsHtml() {
+  const d = typeof accData !== 'undefined' ? accData : null;
+  const logos = typeof PROVIDER_LOGOS !== 'undefined' ? PROVIDER_LOGOS : { claude: 'A', codex: 'O', google: 'G' };
+  const clList = (d && d.list || []).filter(a => !a.pending);
+  const cxList = (d && d.codex && d.codex.list || []).filter(a => !a.pending);
+  const ggList = (d && d.google && d.google.list || []).filter(a => !a.pending);
+  const clActive = d && d.active, cxActive = d && d.codex && d.codex.active;
+  const totalCnt = clList.length + cxList.length + ggList.length;
+  const badge = document.getElementById('wtab-acc-cnt');
+  if (badge) { badge.textContent = String(totalCnt); badge.style.display = totalCnt ? '' : 'none'; }
+  const bar = (lbl, w) => {
+    const p = w && typeof w.pct === 'number' ? Math.max(0, Math.min(100, w.pct)) : null;
+    const lv = p === null ? 'na' : p >= 90 ? 'hi' : p >= 70 ? 'md' : 'lo';
+    return '<div class="wabar ' + lv + '"><span>' + lbl + '</span><div class="watrk"><i style="width:' + (p === null ? 0 : p) + '%"></i></div><b>' + (p === null ? '—' : p + '%') + '</b></div>';
+  };
+  const col = (prov, cls, title, sub, list, cta) => {
+    const rows = list.length ? list.map(a => {
+      const on = prov === 'claude' ? a.alias === clActive : prov === 'codex' ? a.alias === cxActive : !!a.on;
+      const bars = prov === 'google'
+        ? bar('G 5h', a.gem && a.gem.h5) + bar('G 7j', a.gem && a.gem.d7) + (a.cl ? bar('C 7j', a.cl.d7) : '')
+        : bar('5 h', a.h5) + bar('7 j', a.d7);
+      return '<div class="wacard wcchip' + (on ? ' on' : '') + '" data-wcprov="' + prov + '" data-wcalias="' + esc(a.alias) + '">'
+        + '<div class="wahd"><button type="button" class="wcchip-sel" title="' + esc(on ? 'Compte actif' : 'Activer ce compte') + '"><i></i><span data-noi18n>' + esc(a.alias) + '</span>' + (on ? '<em class="waact">actif</em>' : '') + '</button>'
+        + '<button type="button" class="wcchip-ic wcchip-ren" title="Renommer">&#9998;</button>'
+        + '<button type="button" class="wcchip-ic wcchip-del" title="Supprimer (2 clics)">&#10005;</button></div>'
+        + '<div class="wabars">' + bars + '</div></div>';
+    }).join('') : '<div class="waempty">Aucun compte connecté.</div>';
+    return '<section class="wlcard ' + cls + ' wacol">'
+      + '<header class="wchd"><span class="wclogo">' + (logos[prov] || prov[0].toUpperCase()) + '</span>'
+      + '<div class="wct"><b>' + esc(title) + '</b><small>' + esc(sub) + '</small></div></header>'
+      + '<div class="walist">' + rows + '</div>'
+      + '<button type="button" class="wmconn" data-wadd="1">' + esc(cta) + '</button>'
+      + '</section>';
+  };
+  return '<div class="wlgrid">'
+    + col('claude', 'pc-claude', 'Claude', 'Fable, Opus, Sonnet · claude.ai', clList, '+ Connecter Claude')
+    + col('codex', 'pc-codex', 'Codex', 'Astra, Sol, Terra · ChatGPT', cxList, '+ Connecter ChatGPT')
+    + col('google', 'pc-google', 'Gemini', 'Neon, Hydrogen + Claude · Google', ggList, '+ Connecter Google')
+    + '</div>';
+}
+function goHome(toggleBack, tab) {
+  if (tab) homeTab = tab;
   if (cur) {
     lastHomeCur = cur;
     showWelcome();
     if (typeof renderList === 'function') renderList();
     return;
   }
-  if (toggleBack && lastHomeCur && sessions.some(s => s.id === lastHomeCur)) {
+  if (toggleBack && !tab && lastHomeCur && sessions.some(s => s.id === lastHomeCur)) {
     openSession(lastHomeCur);
     return;
   }
@@ -419,6 +458,8 @@ function goHome(toggleBack) {
 function bindWelcomeEngines(root) {
   if (!root) return;
   root.querySelectorAll('[data-wacc]').forEach(b => { b.onclick = () => { const ab = $('#accbtn'); if (ab) ab.click(); }; });
+  root.querySelectorAll('[data-wtab]').forEach(b => { b.onclick = () => switchHomeTab(b.dataset.wtab); });
+  root.querySelectorAll('[data-wtabgo]').forEach(b => { b.onclick = e => { e.stopPropagation(); switchHomeTab(b.dataset.wtabgo); }; });
   root.querySelectorAll('[data-wback]').forEach(b => { b.onclick = () => { const id = b.dataset.wback; if (id && sessions.some(s => s.id === id)) openSession(id); }; });
   root.querySelectorAll('[data-wadd]').forEach(add => {
     add.onclick = e => {
@@ -431,7 +472,7 @@ function bindWelcomeEngines(root) {
   root.querySelectorAll('[data-wset]').forEach(b => { b.onclick = () => { if (typeof openSettings === 'function') openSettings(b.dataset.wset || ''); }; });
   root.querySelectorAll('[data-wcosts]').forEach(b => { b.onclick = () => { if (typeof openCosts === 'function') openCosts(false); }; });
   root.querySelectorAll('[data-wtasks]').forEach(b => { b.onclick = () => { if (typeof openTasks === 'function') openTasks(); }; });
-  // Gestion directe des comptes dans les cartes Home (changer actif, renommer, supprimer 2 clics)
+  // Gestion directe des comptes dans l'onglet Comptes (changer actif, renommer, supprimer 2 clics)
   root.querySelectorAll('.wcchip').forEach(chip => {
     const prov = chip.dataset.wcprov, alias = chip.dataset.wcalias;
     const sel = chip.querySelector('.wcchip-sel');
@@ -479,6 +520,11 @@ function showWelcome() {
   const backSess = lastHomeCur && sessions.find(s => s.id === lastHomeCur);
   const isBypass = (((meta.presets || [])[0] || {}).mode === 'bypassPermissions');
   const permTxt = isBypass ? 'Tout autorisé' : 'Validation manuelle';
+  const d = typeof accData !== 'undefined' ? accData : null;
+  const totalAccs = ((d && d.list || []).filter(a => !a.pending).length)
+    + ((d && d.codex && d.codex.list || []).filter(a => !a.pending).length)
+    + ((d && d.google && d.google.list || []).filter(a => !a.pending).length);
+  const icoBolt = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
   const icoAcc = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>';
   const icoGear = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
   const icoUpd = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-6.36-2.64L3 16"/><path d="M3 12a9 9 0 0 1 9-9 9 9 0 0 1 6.36 2.64L21 8"/><path d="M3 21v-5h5M21 3v5h-5"/></svg>';
@@ -486,26 +532,39 @@ function showWelcome() {
   const icoTask = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
   const icoDir = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>';
   const dirFull = startCwd(), dirShort = String(dirFull || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || shortCwd(dirFull);
+  const tabBtn = (id, ico, lbl, badge) => '<button type="button" class="wtab' + (homeTab === id ? ' on' : '') + '" data-wtab="' + id + '" role="tab" aria-selected="' + (homeTab === id ? 'true' : 'false') + '">' + ico + '<span>' + lbl + '</span>' + (badge || '') + '</button>';
   conv.innerHTML = '<div id="welcome">'
-    + '<header class="whero">'
+    + '<header class="whead">'
+    + '<div class="whead-top">'
     + '<div class="whero-l">'
     + '<img class="wlogo" src="/icon-512.png" alt="">'
-    + '<div><h2>Accueil</h2>'
-    + '<div class="wctx">'
+    + '<h2>Accueil</h2>'
     + '<button type="button" class="cwdlink wchip" data-noi18n title="' + esc('Dossier de départ : ' + (dirFull || '')) + '">' + icoDir + '<span>' + esc(dirShort) + '</span><b>▾</b></button>'
-    + '<button type="button" class="wchip wperm' + (isBypass ? ' on' : '') + '" data-wset="sessions" title="Changer le mode de permissions">' + esc(permTxt) + '</button>'
+    + '<button type="button" class="wchip wperm' + (isBypass ? ' on' : '') + '" data-wtabgo="prefs" title="Permissions par défaut">' + esc(permTxt) + '</button>'
     + (backSess ? '<button type="button" class="wchip wback" data-wback="' + esc(backSess.id) + '" title="Revenir à cette session">← <span data-noi18n>' + esc(backSess.title || 'Session') + '</span></button>' : '')
-    + '</div></div></div>'
-    + '<nav class="wtools" aria-label="Accès rapides">'
-    + '<button type="button" class="wtbtn" data-wadd="1">' + icoAcc + '<span>Comptes</span></button>'
-    + '<button type="button" class="wtbtn" data-wcosts="1">' + icoCost + '<span>Statistiques</span></button>'
+    + '</div>'
+    + '<div class="whead-r">'
     + '<button type="button" class="wtbtn" data-wtasks="1">' + icoTask + '<span>Tâches</span></button>'
     + '<button type="button" class="wtbtn" data-wupd="1">' + icoUpd + '<span>Outils</span></button>'
-    + '<button type="button" class="wtbtn prim" data-wset="general">' + icoGear + '<span>Paramètres</span></button>'
+    + '</div>'
+    + '</div>'
+    + '<nav class="wtabs" role="tablist" aria-label="Sections de l’accueil">'
+    + tabBtn('launch', icoBolt, 'Lancer', '')
+    + tabBtn('accounts', icoAcc, 'Comptes', '<em id="wtab-acc-cnt" class="wtab-cnt"' + (totalAccs ? '' : ' style="display:none"') + '>' + totalAccs + '</em>')
+    + tabBtn('stats', icoCost, 'Statistiques', '')
+    + tabBtn('prefs', icoGear, 'Réglages', '')
     + '</nav>'
     + '</header>'
+    + '<div class="wpane' + (homeTab === 'launch' ? ' on' : '') + '" data-wpane="launch">'
     + '<div class="launch" id="wlaunch">' + launchHtml(true) + '</div>'
+    + '<div id="wlaunch-kpis"></div>'
     + '<div class="actions">' + actionsHtml() + '</div>'
+    + '</div>'
+    + '<div class="wpane' + (homeTab === 'accounts' ? ' on' : '') + '" data-wpane="accounts">'
+    + '<div id="waccounts">' + welcomeAccountsHtml() + '</div>'
+    + '</div>'
+    + '<div class="wpane' + (homeTab === 'stats' ? ' on' : '') + '" data-wpane="stats"><div id="wstats"></div></div>'
+    + '<div class="wpane' + (homeTab === 'prefs' ? ' on' : '') + '" data-wpane="prefs"><div id="wprefs"></div></div>'
     + '</div>';
   bindLaunch($('#welcome'));
   bindWelcomeEngines($('#welcome'));
