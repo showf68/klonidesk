@@ -1,62 +1,72 @@
+<p align="center">
+  <img src="./assets/hero.png" width="100%" alt="KloniDesk local workspace for Claude Code, Codex and Gemini" />
+</p>
+
 # KloniDesk
 
-**A fast, lightweight workspace for Claude Code, Codex and Gemini.** Drive your local and self-hosted AI coding agents from one clean interface — web desktop, Chrome extension, and Android app — all in a single repository. Pure Node.js (**zero npm packages**), pre-compressed Brotli/Gzip bundles, lazy-loaded panels (~176 KB initial transfer).
+**One fast, local workspace for Claude Code, Codex and Gemini — plus your real Chrome browser.**  
+Pure Node.js (**zero npm packages**, ~60 MB RAM, ~176 KB Brotli boot). Everything runs locally on your machine with your own subscriptions.
 
 [Français](README.fr.md) · [עברית](README.he.md)
 
-> KloniDesk is an independent, open-source project (MIT). It is not made, endorsed or supported by Anthropic, OpenAI or Google. KloniDesk drives the official CLIs installed on your machine (`claude`, `codex`, `agy`); it ships no models and stores all credentials strictly on your own devices.
+> KloniDesk is an independent, open-source project (MIT). It is not made, endorsed or supported by Anthropic, OpenAI or Google. It drives the official CLIs installed on your computer (`claude`, `codex`, `agy`); no cloud account, no proxy, no telemetry.
 
-## One Repository, Three Cohesive Pieces
+---
 
-1. **Desktop & Cloud Server (`kloni.js`, `src/`, `web/`)**
-   - Multi-engine sessions (**Claude**, **Codex**, **Gemini / Antigravity**) side by side, each with its own model, thinking effort, permission mode, and working folder.
-   - Guided **first-launch onboarding** (FR / EN / HE) with automatic CLI detection and **1-click CLI installer**.
-   - Unified **multi-account & usage quota manager** across Claude, Codex and Google accounts.
-   - Readable conversations, foldable tool calls, live sub-agent chips, file explorer, diffs & rewind, scheduled tasks, voice dictation, command palette (`Ctrl+K`), light & dark themes.
-2. **Chrome Extension (`extension/`)**
-   - Lets **any** KloniDesk session (Claude, Codex or Gemini, regardless of account) drive your real Chrome browser (`mcp__chrome__*`: tabs, clicks, forms, screenshots, console, network, downloads).
-   - **Zero hardcoded domain**: pairs automatically with any local (`127.0.0.1`) or self-hosted HTTPS KloniDesk via `kd-bridge.js`.
-3. **Android App (`android/`)**
-   - Native Jetpack Compose app (`oss` flavor `io.klonidesk.app`) with **no Google account or central server required**.
-   - **Multi-machine control**: pair your self-hosted KloniDesk Cloud and/or LAN/Tailscale PCs via a one-time pairing code, and bridge local PCs to your own Cloud over an outbound WebSocket (no router ports to open).
+## Why KloniDesk?
 
-## Quick Start (Local)
+- **All your agents & accounts in one place** — Run **Claude Code**, **Codex**, and **Gemini (Antigravity)** side by side. Manage **multiple accounts per engine** with live 5h/7d usage gauges and automatic fallback.
+- **Drives your real Chrome (`extension/`)** — Unlike headless browsers that start logged out, the built-in Chrome extension lets **any** session (Claude, Codex, or Gemini) control your real signed-in Chrome tabs, forms, console, network, and downloads, with **site notes** and **replayable recipes** (plus a customizable blocked-sites safety list).
+- **Zero dependencies, instant startup** — Pure Node.js + vanilla JS/CSS (no Electron, no Vite, no `node_modules`). Pre-compressed Brotli/Gzip bundles and lazy-loaded panels (~176 KB initial transfer).
+- **100% local & private** — Binds strictly to `127.0.0.1` by default, per-launch random token + strict nonce CSP. No third-party cloud relay, no machine limit.
+- **Built for real daily work** — Guided first-launch onboarding with 1-click CLI install, readable foldable tool calls, file explorer, diffs & file rewind, scheduled tasks, voice dictation, command palette (`Ctrl+K`), light & dark themes, EN / FR / HE (RTL).
+
+---
+
+## Quick Start (100% Local)
 
 ### Requirements
 - [Node.js](https://nodejs.org) 22+
-- Chrome, Chromium or Edge
-- At least one CLI (`claude`, `codex`, or `agy`) — or install them in 1 click directly from KloniDesk's welcome wizard
+- Chrome, Chromium, or Edge
+- At least one CLI (`claude`, `codex`, or `agy`) — or install them in **1 click** from KloniDesk's welcome screen
 
-### Install & Run
+### 1. Install & Run in 1 Line
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/showf68/klonidesk/main/install.ps1 | iex
+```
+
+**macOS / Linux:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/showf68/klonidesk/main/install.sh | bash
+```
+
+**Or manually with Git:**
 ```bash
 git clone https://github.com/showf68/klonidesk.git
 cd klonidesk
 node kloni.js
 ```
 
-- **Windows** (desktop & Start menu shortcuts): `powershell -ExecutionPolicy Bypass -File Setup-KloniDesk.ps1`
-- **Linux / macOS**: `bash install.sh` (or simply `node kloni.js`)
-- **Headless server**: `node kloni.js --no-open --port=47999`
+KloniDesk opens automatically in a clean app window and guides you to sign in to Claude, Codex, and/or Gemini.
 
-## Remote Access & Multi-Machine Bridge
+---
 
-KloniDesk runs identically on your laptop and on a self-hosted Linux server/VPS (see `server/`):
-- **Direct pairing (LAN / Tailscale / reverse proxy)**: open **Settings → Pair a phone or PC** to generate a 10-minute one-time pairing code. Enter the server URL + code in the Android app (no Google account or Cloudflare Access required).
-- **Multi-machine WebSocket bridge**: connect one or more local PCs to your own KloniDesk Cloud (**Settings → Link this PC to my KloniDesk Cloud**). The PC opens an outbound WebSocket (`/api/bridge/ws`); your Cloud lists all connected PCs (`/api/machines`) so the Android app can switch between Cloud and local PCs in one tap.
-- **Optional Cloudflare Access**: if you set `publicHost`, `accessTeam`, `accessAud` and `allowedEmails` in `config.json`, KloniDesk automatically enforces RS256 Cloudflare Access JWT validation.
+### 2. Enable the Chrome Extension (2 steps)
 
-## Building the Android App
+Let your local Claude, Codex, and Gemini sessions interact with your real Chrome browser:
 
-```bash
-cd android
-./gradlew :app:assembleOssDebug
-```
+1. Open `chrome://extensions` in Chrome and enable **Developer mode** (top right).
+2. Click **Load unpacked** and select the `extension/` folder inside your KloniDesk directory (its exact path is printed by the installer).
 
-The open-source `oss` flavor (`io.klonidesk.app`) compiles out of the box with zero external keys or Firebase config.
+The extension pairs automatically with your local KloniDesk — no domain or API key to configure.
+
+---
 
 ## Configuration
 
-Copy `config.example.json` to your data folder as `config.json` (all keys are optional):
+Everything works out of the box with zero config. Optional overrides go into `config.json` (see `config.example.json`):
 
 | OS | Data folder |
 |---|---|
@@ -67,14 +77,18 @@ Copy `config.example.json` to your data folder as `config.json` (all keys are op
 
 ```bash
 node tools/check-page.js src && node tools/check-page.js   # syntax, ordering, duplicate globals
-node test/compression-et-lazy.js                           # Brotli/Gzip + 12 lazy modules + 404 guards
-node test/pont-et-appairage.js                             # 2-server QR/code pairing + outbound WS bridge
-node test/version-publique.js                              # public safety guards (no private token leak)
-node test/page-erreurs.js                                  # real headless Chromium boot + login gate
+node test/compression-et-lazy.js                           # Brotli/Gzip + 12 lazy modules
+node test/version-publique.js                              # public safety guards
+node test/page-erreurs.js                                  # headless Chromium boot & UI checks
 ```
+
+## Optional / Advanced
+
+KloniDesk is designed local-first. The repository also contains optional, self-hosted building blocks for later use:
+- **Headless Linux server / VPS**: `node kloni.js --no-open --port=47999` (systemd examples in `server/`).
+- **Remote access & experimental Android client**: hidden under *Settings → Remote access, Cloud & mobile app (optional)* and `android/`.
 
 ## Security & License
 
-By default, KloniDesk binds strictly to `127.0.0.1`, verifies `Host`/`Origin`, uses a per-start random token + strict nonce CSP, and stores paired device tokens as SHA-256 hashes. See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
-
+See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).  
 Licensed under **MIT** — see [LICENSE](LICENSE).
