@@ -107,7 +107,7 @@ function consoSnapSave(force) {
   consoMem.snapSaving = true;
   consoMem.snapAt = Date.now();
   const payload = JSON.stringify({ v: 1, ulOff: consoMem.ulOff, qhOff: consoMem.qhOff, led: consoMem.led, qh: consoMem.qh });
-  const tmp = CONSO_SNAP + '.tmp';
+  const tmp = CONSO_SNAP + '.tmp.' + process.pid;
   fs.writeFile(tmp, payload, err => {
     if (!err) fs.rename(tmp, CONSO_SNAP, () => { consoMem.snapSaving = false; });
     else consoMem.snapSaving = false;

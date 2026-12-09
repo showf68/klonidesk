@@ -4,8 +4,8 @@
 // ({"err":"app token is invalid"} ou {"err":"no app token set"}) et /api/* renvoie HTTP 302 vers *.cloudflareaccess.com
 // (que fetch suivait et bloquait en CORS -> 7 s de gel + faux « serveur injoignable »).
 // Desormais : apiHttp passe en redirect:'manual' (detection 0 ms sur opaqueredirect) ET cfProbe teste 400/401/403/302 + JSON.err.
-// pas dans l'appli Android (WebView « wv ») ni en cadre integre : l'appli passe par son jeton de service, pas par la session Google
-const cfActive = () => window.__cfForce || (IS_CLOUD && !/; wv\)/.test(navigator.userAgent) && !(typeof EMBED !== 'undefined' && EMBED));
+// actif UNIQUEMENT quand le serveur utilise Cloudflare Access (data-cf="1" pose par 14-routes-http.js) ; jamais en local, LAN, Android WebView ou embed
+const cfActive = () => window.__cfForce || (document.documentElement.dataset.cf === '1' && !/; wv\)/.test(navigator.userAgent) && !(typeof EMBED !== 'undefined' && EMBED));
 let cfExpired = false, cfT = 0, cfBusy = false;
 const cfChan = typeof BroadcastChannel === 'function' ? (() => { try { return new BroadcastChannel('kloni-cf'); } catch (e) { return null; } })() : null;
 if (cfChan) cfChan.onmessage = e => { if (e.data === 'ok' && cfExpired) cfProbe(); };

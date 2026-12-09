@@ -14,6 +14,7 @@ applyTheme();
 window._KLONI_NONCE = (document.currentScript && document.currentScript.nonce) || '';
 // Ouvert par le tunnel (desk.example.com) = « KloniDesk Cloud » (autre nom, autre icone, appli installable a part)
 const IS_CLOUD = !/^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+const CF_ON = document.documentElement.dataset.cf === '1';
 const APP_NAME = IS_CLOUD ? 'KloniDesk Cloud' : 'KloniDesk';
 document.title = APP_NAME;
 if (IS_CLOUD) document.documentElement.classList.add('cloud');
@@ -38,7 +39,7 @@ const kHub = { ws: null, n: 0, subs: new Map(), up: false, everUp: false, fails:
 function kHubSend(o) { try { if (kHub.ws && kHub.ws.readyState === 1) { kHub.ws.send(JSON.stringify(o)); return true; } } catch (e) { /* ferme */ } return false; }
 function kHubOpen() {
   if (kHub.broken || (kHub.ws && kHub.ws.readyState <= 1)) return;
-  if (IS_CLOUD && typeof cfExpired !== 'undefined' && cfExpired) return;
+  if (CF_ON && typeof cfExpired !== 'undefined' && cfExpired) return;
   let ws;
   try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/ws?t=' + encodeURIComponent(TOKEN)); } catch (e) { kHub.broken = true; kHubFallback(); return; }
   kHub.ws = ws;
@@ -58,9 +59,9 @@ function kHubOpen() {
     if (kHub.ws !== ws) return;
     kHub.up = false; kHub.ws = null; kHub.fails++;
     for (const s of kHub.subs.values()) s.readyState = 0;
-    if (IS_CLOUD && kHub.fails >= 1 && typeof cfSoon === 'function') cfSoon();
+    if (CF_ON && kHub.fails >= 1 && typeof cfSoon === 'function') cfSoon();
     if (!kHub.everUp) { kHub.broken = true; kHubFallback(); return; } // jamais ouvert (ancien serveur, WebSocket bloque) : retour immediat aux EventSource
-    if (IS_CLOUD && typeof cfExpired !== 'undefined' && cfExpired) return;
+    if (CF_ON && typeof cfExpired !== 'undefined' && cfExpired) return;
     setTimeout(kHubOpen, kHub.wait); kHub.wait = Math.min(8000, kHub.wait * 2);
   };
 }
@@ -154,17 +155,17 @@ async function apiNew(body) {
   return r;
 }
 async function apiHttp(p, body) {
-  const opt = { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: body ? JSON.stringify(body) : undefined, redirect: IS_CLOUD ? 'manual' : 'follow' };
+  const opt = { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: body ? JSON.stringify(body) : undefined, redirect: CF_ON ? 'manual' : 'follow' };
   for (let k = 0; ; k++) {
     let r, txt;
     try { r = await fetch(p, opt); }
     catch (e) {
-      if (IS_CLOUD && typeof cfProbe === 'function') cfProbe();
-      if (IS_CLOUD && typeof cfExpired !== 'undefined' && cfExpired) throw new Error('Connexion Google expirée — cliquez sur Se reconnecter');
+      if (CF_ON && typeof cfProbe === 'function') cfProbe();
+      if (CF_ON && typeof cfExpired !== 'undefined' && cfExpired) throw new Error('Connexion Google expirée — cliquez sur Se reconnecter');
       if (k < 3) { await new Promise(x => setTimeout(x, 1000 << k)); continue; }
       throw new Error('serveur injoignable (relance en cours ?)');
     }
-    if (IS_CLOUD && (r.type === 'opaqueredirect' || (r.status === 0 && r.type !== 'error') || r.status === 302)) {
+    if (CF_ON && (r.type === 'opaqueredirect' || (r.status === 0 && r.type !== 'error') || r.status === 302)) {
       if (typeof cfMarkExpired === 'function') cfMarkExpired(); else if (typeof cfProbe === 'function') cfProbe();
       throw new Error('Connexion Google expirée — cliquez sur Se reconnecter');
     }

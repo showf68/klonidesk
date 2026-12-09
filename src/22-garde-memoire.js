@@ -57,8 +57,9 @@ function memTick() {
   if (lvl > memLevelSent) { memLevelSent = lvl; memNotify(lvl); }
   else if (lvl < memLevelSent && pct < ({ 1: memCfg('warn'), 2: memCfg('hold'), 3: 95 }[memLevelSent]) - 5) memLevelSent = lvl;
   // 2) liberer : sessions au repos (Claude ET Google agy acp), la plus anciennement utilisee d'abord (une par passage).
-  // Aussi declenche si le swap est sature (>= 85 % avec RAM >= warn, ou >= 90 % pour les sessions inactives > 5 min).
-  const swapHard = memLast.swapPct >= 90;
+  // Aussi declenche si le swap est sature (>= 85 % avec RAM >= warn, ou >= 90 % avec RAM >= 60 % pour inactives > 5 min).
+  // Note : sous Linux, du swap froid peut rester > 90 % meme avec 9 Go de RAM libre -> toujours verifier pct >= 60.
+  const swapHard = memLast.swapPct >= 90 && pct >= 60;
   if (pct >= memCfg('shed') || (memLast.swapPct >= 85 && pct >= memCfg('warn')) || swapHard) {
     const minAge = (pct >= memCfg('shed') || (memLast.swapPct >= 85 && pct >= memCfg('warn'))) ? 0 : 5 * 60000;
     const now = Date.now();

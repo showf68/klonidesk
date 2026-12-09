@@ -91,7 +91,8 @@ const server = http.createServer(async (req, res) => {
       if (fs.existsSync(ps)) spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps, '-Apply', '-WaitSec', '8'], { stdio: 'ignore', windowsHide: true }).unref();
     }
     const nonce = crypto.randomBytes(16).toString('base64');
-    const html0 = fs.readFileSync(PAGE, 'utf8'), html = u.searchParams.get('bundle') === '0' ? stripLazyTags(html0) : bundleHtml(html0);
+    const html0 = fs.readFileSync(PAGE, 'utf8'), html1 = u.searchParams.get('bundle') === '0' ? stripLazyTags(html0) : bundleHtml(html0);
+    const html = (cloud && CF_ENABLED) ? html1.replace('<html', '<html data-cf="1"') : html1;
     const ver = pageVer();
     // langue de depart de l'interface : reglage uiLang ou « auto » = celle du navigateur (web/js/00-i18n.js)
     const uiLang = /^(fr|en|he|es|de|it|pt|nl|ru|ar|zh|ja|ko|tr|auto)$/.test(String(CONFIG.uiLang || '')) ? CONFIG.uiLang : 'auto';

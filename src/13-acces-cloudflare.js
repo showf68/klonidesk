@@ -16,7 +16,7 @@ function hostAllowed(host) {
   if (EXTRA_HOSTS.has(String(host).toLowerCase())) return true;
   return lanHostOk(host);
 }
-let accessKeys = { at: 0, keys: {}, loaded: false };
+let accessKeys = { at: 0, keys: {}, loaded: false }, accessKeysInflight = null;
 const cfCertsFile = () => (typeof DATA_DIR === 'string' && DATA_DIR) ? path.join(DATA_DIR, 'cf-certs.json') : '';
 function parseJwks(j) {
   const k = {};
@@ -42,17 +42,23 @@ function fetchJson(url) {
 async function accessKey(kid) {
   loadAccessKeysCache();
   if (!accessKeys.keys[kid] && Date.now() - accessKeys.at > 60000) { // cles tournantes : relues au plus 1 fois / min si inconnue
-    try {
-      const j = await fetchJson('https://' + ACCESS_TEAM + '.cloudflareaccess.com/cdn-cgi/access/certs');
-      const k = parseJwks(j);
-      if (Object.keys(k).length) {
-        accessKeys = { at: Date.now(), keys: k, loaded: true };
-        const f = cfCertsFile();
-        if (f) try { fs.writeFileSync(f, JSON.stringify(j)); } catch (e) { /* tant pis */ }
-      } else {
-        accessKeys.at = Date.now() - 55000; // reessayer dans 5 s si reponse vide
-      }
-    } catch (e) { log('access certs', e.message); accessKeys.at = Date.now() - 55000; } // erreur reseau : retry dans 5 s (pas 60 s)
+    if (!accessKeysInflight) {
+      accessKeysInflight = (async () => {
+        try {
+          const j = await fetchJson('https://' + ACCESS_TEAM + '.cloudflareaccess.com/cdn-cgi/access/certs');
+          const k = parseJwks(j);
+          if (Object.keys(k).length) {
+            accessKeys = { at: Date.now(), keys: k, loaded: true };
+            const f = cfCertsFile();
+            if (f) try { const tmp = f + '.tmp.' + process.pid; fs.writeFileSync(tmp, JSON.stringify(j), { mode: 0o600 }); fs.renameSync(tmp, f); } catch (e) { /* tant pis */ }
+          } else {
+            accessKeys.at = Date.now() - 55000; // reessayer dans 5 s si reponse vide
+          }
+        } catch (e) { log('access certs', e.message); accessKeys.at = Date.now() - 55000; } // erreur reseau : retry dans 5 s (pas 60 s)
+        finally { accessKeysInflight = null; }
+      })();
+    }
+    await accessKeysInflight;
   }
   return accessKeys.keys[kid] || null;
 }
