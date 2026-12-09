@@ -28,10 +28,20 @@ function hook() {
   }
 }
 
+const fs = require('fs');
+function findChromium() {
+  if (process.env.CHROMIUM) return process.env.CHROMIUM;
+  if (IS_WIN) {
+    for (const p of ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe']) {
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  return '/usr/bin/chromium';
+}
 // Meme appel que spawn(CHROMIUM, args, { stdio: 'ignore' }) ; ch.kill() arrete tout le groupe.
 function spawnChromium(args) {
   hook();
-  const ch = spawn(process.env.CHROMIUM || '/usr/bin/chromium', args, { stdio: 'ignore', detached: !IS_WIN });
+  const ch = spawn(findChromium(), args, { stdio: 'ignore', detached: !IS_WIN });
   live.add(ch);
   ch.kill = () => { killGroup(ch); return true; };
   return ch;

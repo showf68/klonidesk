@@ -9,15 +9,15 @@ const server = http.createServer(async (req, res) => {
   // 03/12 : requete LENTE = journal (« requetes qui bloquent » : on sait enfin laquelle). Le flux SSE / WebSocket dure par nature : exclus.
   { const t0 = Date.now(), u0 = String(req.url || '').split('?')[0]; if (!/^\/api\/(events|list|voice\/events|ping|ext\/poll)/.test(u0) && !/^\/(web|icon)/.test(u0)) res.on('finish', () => { const ms = Date.now() - t0; if (ms >= 800) log('requete lente', req.method, u0, ms + ' ms'); }); }
   const host = req.headers.host || '';
-  const okHost = host === '127.0.0.1:' + PORT || host === 'localhost:' + PORT || (PUBLIC_HOST && host === PUBLIC_HOST);
+  const okHost = hostAllowed(host);
   const origin = req.headers.origin;
-  const okOrigin = !origin || origin === 'http://127.0.0.1:' + PORT || origin === 'http://localhost:' + PORT || (PUBLIC_HOST && origin === 'https://' + PUBLIC_HOST)
+  const okOrigin = !origin || origin === 'http://127.0.0.1:' + PORT || origin === 'http://localhost:' + PORT || (PUBLIC_HOST && origin === 'https://' + PUBLIC_HOST) || (CONFIG.lanBind && lanHostOk(origin.replace(/^https?:\/\//, '')))
     || (/^chrome-extension:\/\/[a-p]{32}$/.test(origin) && /^\/api\/ext\/(poll|reply|hello|models|mail-launch)$/.test(String(req.url || '').split('?')[0])); // extension KloniDesk Chrome : sa propre cle (47-extension-chrome.js)
   if (!okHost || !okOrigin) { res.writeHead(403); res.end('refuse'); return; }
   const u = new URL(req.url, 'http://127.0.0.1');
-  // Par le tunnel : on ne croit PAS un simple en-tete. Chaque requete doit porter le jeton signe de Cloudflare Access
-  // (RS256, cles publiques de l'equipe, bonne audience, non expire, e-mail autorise). Sinon 403, meme avec le jeton KloniDesk.
-  if (PUBLIC_HOST && host === PUBLIC_HOST) {
+  // Par le tunnel : si Cloudflare Access est configure (ex. pi6), on exige le jeton signe Cloudflare Access.
+  // Sans Cloudflare Access (auto-hebergement open source), l'authentification repose sur X-Kloni-App (appairage QR/code) ou TOKEN.
+  if (PUBLIC_HOST && host === PUBLIC_HOST && CF_ENABLED) {
     const jwt = await accessJwt(req), who = accessEmailOf(jwt);
     if (who) req.accessEmail = who;
     else if (appServiceOk(jwt)) req.appService = true; // appli Android : jeton de service Cloudflare (verrou 1 sur 2)
@@ -104,8 +104,9 @@ const server = http.createServer(async (req, res) => {
     }, Buffer.from(outHtml), 1024);
     return;
   }
-  // Appli Android : connexion Google (verrou 2) puis jeton d'appareil a chaque requete, a la place du jeton de la page
+  // Appli Android : connexion Google (verrou 2) OU appairage QR/code a usage unique (open source sans Google/Cloudflare)
   if (u.pathname === '/api/app/login' && req.method === 'POST' && !req.accessEmail) { try { await appLogin(req, res); } catch (e) { json(res, 500, { error: e.message }); } return; }
+  if (u.pathname === '/api/app/pair-claim' && req.method === 'POST') { try { await appPairClaim(req, res); } catch (e) { json(res, 500, { error: e.message }); } return; }
   // Saisie d'un secret : le pinentry de gpg-agent (tools/pinentry-kloni) parle ici, avec son jeton LOCAL (30-saisie-secrete.js)
   if (u.pathname.startsWith('/api/pin/') && req.headers['x-kloni-pin']) { try { await pinHelper(req, res, u, readBody); } catch (e) { if (!res.headersSent) json(res, 500, { error: e.message }); } return; }
   // Commande a autoriser : tools/commande-kloni demande ici avec le jeton LOCAL ; rien ne tourne sans le clic de l’auteur (39-commande-autorisee.js)
@@ -175,6 +176,25 @@ const server = http.createServer(async (req, res) => {
       fs.createReadStream(a.file).pipe(res); return;
     }
     if (u.pathname === '/api/app/devices' && req.method === 'GET') return json(res, 200, appDevicesView());
+    if (u.pathname === '/api/app/pair-create' && req.method === 'POST') {
+      let b = {}; try { b = await readBody(req); } catch (e) { /* vide */ }
+      return json(res, 200, appPairCreate(req, b));
+    }
+    if (u.pathname === '/api/machines' && req.method === 'GET' && typeof bridgeMachinesView === 'function') return json(res, 200, bridgeMachinesView());
+    if (u.pathname.startsWith('/api/m/') && typeof bridgeProxyHttp === 'function') {
+      const mm = /^\/api\/m\/([0-9a-f]{8,24})(\/api\/.*)$/.exec(u.pathname);
+      if (!mm) return json(res, 404, { error: 'machine invalide' });
+      return await bridgeProxyHttp(req, res, mm[1], mm[2] + u.search);
+    }
+    if (u.pathname === '/api/bridge/connect' && req.method === 'POST' && typeof bridgeClientPair === 'function') {
+      let b = {}; try { b = await readBody(req); } catch (e) { return json(res, 400, { error: 'corps illisible' }); }
+      try { return json(res, 200, { ok: true, bridge: await bridgeClientPair(b.url, b.code, b.name, b.cfClientId, b.cfClientSecret) }); }
+      catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (u.pathname === '/api/bridge/disconnect' && req.method === 'POST' && typeof bridgeClientStop === 'function') {
+      bridgeCfg = null; bridgeSaveCfg(); bridgeClientStop();
+      return json(res, 200, { ok: true, bridge: bridgeClientView() });
+    }
     if (u.pathname === '/api/push/key') return json(res, 200, { key: vapid().pub, subs: pushSubs.length });
     if (u.pathname === '/api/recap') { const s = sessions.get(u.searchParams.get('id')); return s ? json(res, 200, recapGet(s)) : json(res, 404, { error: 'session inconnue' }); }
     if (u.pathname === '/api/findpath') return json(res, 200, { paths: findDir(String(u.searchParams.get('name') || '')) });

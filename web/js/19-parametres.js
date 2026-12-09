@@ -31,7 +31,43 @@ async function fillServerSettings() {
   $('#setidlerow').style.opacity = setDraft.keepAlive ? .45 : 1;
   $('#setidle').value = setDraft.idleStopMin; $('#setidle').oninput = () => { setDraft.idleStopMin = Number($('#setidle').value); };
   drawModels(); drawQuick();
+  fillMachinesBridge();
 }
+async function fillMachinesBridge() {
+  const stEl = $('#bridgest'), btn = $('#bridgebtn');
+  if (!stEl || !btn) return;
+  try {
+    const m = await api('/api/machines');
+    const b = m && m.bridgeClient, list = (m && m.machines) || [];
+    if (b && b.configured) {
+      stEl.textContent = (b.connected ? 'Connecté à ' : 'En attente de ') + b.url + (b.error ? ' · ' + b.error : '');
+      btn.textContent = 'Délier';
+      btn.onclick = async () => { await api('/api/bridge/disconnect', {}); toast('PC délié du Cloud'); fillMachinesBridge(); };
+    } else {
+      stEl.textContent = list.length ? list.length + ' PC local(aux) relié(s) : ' + list.map(x => x.name).join(', ') : 'Pont WebSocket sortant : piloter ce PC depuis le téléphone sans ouvrir de port';
+      btn.textContent = 'Relier à un Cloud';
+      btn.onclick = async () => {
+        const box = $('#bridgerow'); if (box.querySelector('.brform')) return;
+        const f = el('div', 'brform', '<input class="bru" placeholder="https://mon-klonidesk.example.com" style="width:100%;margin:6px 0 4px"><input class="brc" placeholder="Code PC généré sur le Cloud" style="width:100%;margin-bottom:6px"><button type="button" class="brgo">Relier</button>');
+        box.appendChild(f);
+        f.querySelector('.brgo').onclick = async () => {
+          const url = f.querySelector('.bru').value.trim(), code = f.querySelector('.brc').value.trim();
+          const r = await api('/api/bridge/connect', { url, code });
+          if (r && r.error) return toast('Échec : ' + r.error);
+          f.remove(); toast('PC relié au Cloud'); fillMachinesBridge();
+        };
+      };
+    }
+  } catch (e) { /* optionnel */ }
+}
+async function runPairCreate(kind) {
+  const info = $('#pairinfo');
+  const r = await api('/api/app/pair-create', { kind });
+  if (!r || !r.code) return toast('Impossible de générer un code');
+  if (info) info.innerHTML = 'Code (10 min, usage unique) : <b style="user-select:all;font-family:var(--mono)">' + esc(r.code) + '</b> · Adresse : <code style="user-select:all">' + esc(r.url) + '</code>';
+  try { await navigator.clipboard.writeText(r.code); toast('Code copié : ' + r.code); } catch (e) { toast('Code prêt : ' + r.code); }
+}
+{ const pa = $('#pairapp'); if (pa) pa.onclick = () => runPairCreate('app'); const pp = $('#pairpc'); if (pp) pp.onclick = () => runPairCreate('bridge'); }
 function drawModels() {
   const box = $('#setmodels');
   box.innerHTML = '<div class="mrow mhead"><span>Famille</span><span>Nom affiché</span><span>Identifiant exact' + (setDraft.autoLatest ? ' (ignoré : dernière version)' : '') + '</span><span>Réflexion</span></div>';

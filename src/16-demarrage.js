@@ -20,8 +20,9 @@ function tryExisting() {
     process.exit(0);
   }
   let wanted = Number((process.argv.find(a => a.startsWith('--port=')) || '').split('=')[1]) || Number(CONFIG.port) || (previous && previous.port) || 0;
+  const bindHost = CONFIG.lanBind ? '0.0.0.0' : '127.0.0.1';
   server.on('error', e => {
-    if (e.code === 'EADDRINUSE' && wanted) { log('port pris, port libre'); wanted = 0; server.listen(0, '127.0.0.1'); return; }
+    if (e.code === 'EADDRINUSE' && wanted) { log('port pris, port libre'); wanted = 0; server.listen(0, bindHost); return; }
     log('listen', e.message); console.error('KloniDesk : ' + e.message); process.exit(1);
   });
   // Arret par le systeme (systemctl stop, fermeture de session Windows) = arret COMPLET : Claude et ses relais aussi
@@ -44,5 +45,5 @@ function tryExisting() {
     setTimeout(() => { try { pageBundle(); } catch (e) { /* pre-chauffage best effort */ } }, 150).unref();
     if (!noOpen && !(previous && previous.port === PORT && process.argv.includes('--restart'))) openWindow(url);
   });
-  server.listen(wanted, '127.0.0.1');
+  server.listen(wanted, bindHost);
 })();

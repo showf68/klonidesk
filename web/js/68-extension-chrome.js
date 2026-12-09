@@ -3,13 +3,32 @@
 // La page parle a l'extension (externally_connectable) : si elle n'est pas encore reliee a ce KloniDesk, la page demande une cle au
 // serveur (/api/ext/pair) et la lui passe. 0 saisie. Ensuite l'extension se relie seule (src/47-extension-chrome.js, extension/sw.js).
 const KEXT_ID = 'dfllllblmaaialjfpidgemjfajjmihdo';
+let _kextSeq = 0;
+function kextBridgeMsg(m) {
+  return new Promise(res => {
+    const id = 'kd_' + (++_kextSeq) + '_' + Date.now();
+    const onMsg = e => {
+      if (e.source !== window || !e.data || e.data.__kdExtRes !== 1 || e.data.id !== id) return;
+      clearTimeout(t); window.removeEventListener('message', onMsg); res(e.data.res || null);
+    };
+    const t = setTimeout(() => { window.removeEventListener('message', onMsg); res(null); }, 2500);
+    window.addEventListener('message', onMsg);
+    try { window.postMessage({ __kdExt: 1, id, msg: m }, location.origin); } catch (e) { clearTimeout(t); window.removeEventListener('message', onMsg); res(null); }
+  });
+}
 function kextMsg(m) {
   return new Promise(res => {
+    const fallback = () => kextBridgeMsg(m).then(res);
     try {
-      if (!(window.chrome && chrome.runtime && chrome.runtime.sendMessage)) return res(null); // extension absente de ce navigateur
-      const t = setTimeout(() => res(null), 4000);
-      chrome.runtime.sendMessage(KEXT_ID, m, r => { clearTimeout(t); void chrome.runtime.lastError; res(r || null); });
-    } catch (e) { res(null); }
+      if (!(window.chrome && chrome.runtime && chrome.runtime.sendMessage)) return fallback();
+      const t = setTimeout(fallback, 1500);
+      chrome.runtime.sendMessage(KEXT_ID, m, r => {
+        clearTimeout(t);
+        const err = chrome.runtime.lastError;
+        if (!err && r) return res(r);
+        fallback();
+      });
+    } catch (e) { fallback(); }
   });
 }
 let kext = { installed: false, hello: null, status: null };

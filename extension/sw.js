@@ -1,13 +1,13 @@
-// KloniDesk Chrome : relie ce Chrome aux serveurs KloniDesk (serveur par desk.example.com, PC local par 127.0.0.1) et execute
+// KloniDesk Chrome : relie ce Chrome a n'importe quel serveur KloniDesk (local ou distant/Cloud) et execute
 // les outils navigateur demandes par leurs sessions (Claude de n'importe quel compte, Codex, Google).
 // Transport = requetes HTTP en attente (long-poll) : mesure 06/12, depuis une extension un WebSocket n'emporte PAS le cookie
-// Cloudflare Access (SameSite=Lax), un fetch si. Un seul chemin de code pour serveur et le PC.
+// Cloudflare Access (SameSite=Lax), un fetch si. Un seul chemin de code pour serveur distant et PC local.
 import { runTool, detachIdle, ToolError, setBlocked } from './tools.js';
 
 const VERSION = chrome.runtime.getManifest().version;
 const POLL_MS = 25000;
-// Pages autorisees a relier l'extension (la page KloniDesk elle-meme) : origine exacte de serveur, ou KloniDesk local (port libre)
-const PAIR_ORIGIN = /^(https:\/\/desk\.example\.com|http:\/\/(127\.0\.0\.1|localhost):\d{2,5})$/;
+// Pages autorisees a relier l'extension (la page KloniDesk elle-meme) : tout domaine HTTPS auto-heberge, localhost, LAN ou Tailscale
+const PAIR_ORIGIN = /^(https:\/\/[a-z0-9.-]+(?::\d{2,5})?|http:\/\/(127\.0\.0\.1|localhost|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)(?::\d{2,5})?)$/i;
 
 const loops = new Map();   // url -> { stop, running }
 let lastActive = Date.now();
@@ -155,37 +155,38 @@ chrome.notifications.onButtonClicked.addListener((id, i) => { const f = asks.get
 chrome.notifications.onClicked.addListener(id => { const f = asks.get(id); if (f) f(true); });
 chrome.notifications.onClosed.addListener((id, byUser) => { const f = asks.get(id); if (f && byUser) f(false); });
 
-// ---------- liaison par la page KloniDesk (0 saisie) ----------
+// ---------- liaison par la page KloniDesk (0 saisie, tout domaine HTTPS / local / LAN / Tailscale) ----------
+async function handlePageMsg(msg, origin) {
+  if (!PAIR_ORIGIN.test(origin)) return { error: 'origine refusee' };
+  const { servers = [] } = await chrome.storage.local.get('servers');
+  const { state = {} } = await chrome.storage.session.get('state');
+  if (msg && msg.op === 'hello') {
+    const s = servers.find(x => x.url === origin) || (msg.serverId && servers.find(x => x.serverId === msg.serverId));
+    const { pc = '' } = await chrome.storage.local.get('pc');
+    return { ok: true, version: VERSION, paired: !!s, sameUrl: !!(s && s.url === origin), browserId: s ? s.browserId : '', connected: !!(s && state[s.url] && state[s.url].ok), pc };
+  }
+  if (msg && msg.op === 'pair') {
+    if (!/^[0-9a-f]{64}$/.test(String(msg.key || ''))) return { error: 'cle invalide' };
+    // verifie la cle aupres du serveur AVANT de la garder : seule une vraie page KloniDesk a pu la creer
+    const probe = { url: origin, key: msg.key };
+    let r = null; try { r = await call(probe, '/api/ext/hello', await info(), 15000); } catch (e) { r = { net: e.message }; }
+    if (!r || !r.json || !r.json.ok) return { error: 'le serveur ne reconnait pas la cle' + (r && r.cf ? ' (Cloudflare)' : '') };
+    const keep = servers.filter(x => x.url !== origin && !(msg.serverId && x.serverId === msg.serverId));
+    keep.push({ url: origin, key: msg.key, serverId: String(msg.serverId || ''), browserId: String(r.json.browserId || ''), name: String(r.json.name || ''), at: Date.now() });
+    const upd = { servers: keep };
+    if (msg.pc && /^[A-Za-z0-9 ._-]{1,30}$/.test(msg.pc)) upd.pc = msg.pc;
+    await chrome.storage.local.set(upd);
+    for (const [url, l] of loops) if (url === origin || !keep.some(s => s.url === url)) { l.stop = true; loops.delete(url); }
+    await ensureLoops();
+    return { ok: true, browserId: r.json.browserId };
+  }
+  if (msg && msg.op === 'pc' && /^[A-Za-z0-9 ._-]{1,30}$/.test(String(msg.pc || ''))) { await chrome.storage.local.set({ pc: msg.pc }); return { ok: true }; }
+  if (msg && msg.op === 'kick') { await ensureLoops(); return { ok: true }; }
+  return { error: 'op inconnue' };
+}
 chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
-  (async () => {
-    const origin = sender.origin || (sender.url ? new URL(sender.url).origin : '');
-    if (!PAIR_ORIGIN.test(origin)) return sendResponse({ error: 'origine refusee' });
-    const { servers = [] } = await chrome.storage.local.get('servers');
-    const { state = {} } = await chrome.storage.session.get('state');
-    if (msg && msg.op === 'hello') {
-      const s = servers.find(x => x.url === origin) || (msg.serverId && servers.find(x => x.serverId === msg.serverId));
-      const { pc = '' } = await chrome.storage.local.get('pc');
-      return sendResponse({ ok: true, version: VERSION, paired: !!s, sameUrl: !!(s && s.url === origin), browserId: s ? s.browserId : '', connected: !!(s && state[s.url] && state[s.url].ok), pc });
-    }
-    if (msg && msg.op === 'pair') {
-      if (!/^[0-9a-f]{64}$/.test(String(msg.key || ''))) return sendResponse({ error: 'cle invalide' });
-      // verifie la cle aupres du serveur AVANT de la garder : seule une vraie page KloniDesk a pu la creer
-      const probe = { url: origin, key: msg.key };
-      let r = null; try { r = await call(probe, '/api/ext/hello', await info(), 15000); } catch (e) { r = { net: e.message }; }
-      if (!r || !r.json || !r.json.ok) return sendResponse({ error: 'le serveur ne reconnait pas la cle' + (r && r.cf ? ' (Cloudflare)' : '') });
-      const keep = servers.filter(x => x.url !== origin && !(msg.serverId && x.serverId === msg.serverId));
-      keep.push({ url: origin, key: msg.key, serverId: String(msg.serverId || ''), browserId: String(r.json.browserId || ''), name: String(r.json.name || ''), at: Date.now() });
-      const upd = { servers: keep };
-      if (msg.pc && /^[A-Za-z0-9 ._-]{1,30}$/.test(msg.pc)) upd.pc = msg.pc;
-      await chrome.storage.local.set(upd);
-      for (const [url, l] of loops) if (url === origin || !keep.some(s => s.url === url)) { l.stop = true; loops.delete(url); }
-      await ensureLoops();
-      return sendResponse({ ok: true, browserId: r.json.browserId });
-    }
-    if (msg && msg.op === 'pc' && /^[A-Za-z0-9 ._-]{1,30}$/.test(String(msg.pc || ''))) { await chrome.storage.local.set({ pc: msg.pc }); return sendResponse({ ok: true }); }
-    if (msg && msg.op === 'kick') { await ensureLoops(); return sendResponse({ ok: true }); } // la page est la : le cookie Cloudflare est frais
-    sendResponse({ error: 'op inconnue' });
-  })().catch(e => sendResponse({ error: e.message }));
+  const origin = sender.origin || (sender.url ? new URL(sender.url).origin : '');
+  handlePageMsg(msg, origin).then(sendResponse).catch(e => sendResponse({ error: e.message }));
   return true;
 });
 
@@ -221,6 +222,10 @@ async function fetchRemoteModels(srv) {
 // ---------- popup & bouton Gmail ----------
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
+    if (msg && msg.__kdBridge && sender && sender.tab && sender.tab.url) {
+      let origin = ''; try { origin = new URL(sender.tab.url).origin; } catch (e) { /* url invalide */ }
+      return sendResponse(await handlePageMsg(msg, origin));
+    }
     if (msg.op === 'gmail_init') {
       const { srv, connected } = await pickRemoteServer();
       const { gmailModel = null, gmailModelsCache = null } = await chrome.storage.local.get(['gmailModel', 'gmailModelsCache']);

@@ -2,7 +2,20 @@
 // ---------- Verification du jeton Cloudflare Access (Cf-Access-Jwt-Assertion) ----------
 const ACCESS_TEAM = CONFIG.accessTeam || '';   // ex. "projet" => https://projet.cloudflareaccess.com
 const ACCESS_AUD = CONFIG.accessAud || '';     // « Application Audience (AUD) Tag » de l'appli Access
+const CF_ENABLED = !!(ACCESS_TEAM && ACCESS_AUD); // Cloudflare Access optionnel : actif sur pi6, facultatif en open source (appairage QR/jeton)
 const ALLOWED = (CONFIG.allowedEmails || []).map(x => String(x).toLowerCase()); // aucune adresse par defaut : acces distant ferme tant que rien n'est regle
+const EXTRA_HOSTS = new Set([].concat(CONFIG.allowedHosts || []).map(x => String(x).toLowerCase()));
+function lanHostOk(host) {
+  if (!CONFIG.lanBind) return false;
+  return /^(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|[\w.-]+\.local)(?::\d{2,5})?$/i.test(String(host || ''));
+}
+function hostAllowed(host) {
+  if (!host) return false;
+  if (host === '127.0.0.1:' + PORT || host === 'localhost:' + PORT) return true;
+  if (PUBLIC_HOST && host === PUBLIC_HOST) return true;
+  if (EXTRA_HOSTS.has(String(host).toLowerCase())) return true;
+  return lanHostOk(host);
+}
 let accessKeys = { at: 0, keys: {} };
 function fetchJson(url) {
   return new Promise((resolve, reject) => {

@@ -23,12 +23,12 @@ function wsFrame(op, payload) {
 
 async function wsAuth(req) {
   const host = req.headers.host || '';
-  const okHost = host === '127.0.0.1:' + PORT || host === 'localhost:' + PORT || (PUBLIC_HOST && host === PUBLIC_HOST);
+  const okHost = hostAllowed(host);
   const origin = req.headers.origin;
-  const okOrigin = origin === 'http://127.0.0.1:' + PORT || origin === 'http://localhost:' + PORT || (PUBLIC_HOST && origin === 'https://' + PUBLIC_HOST);
+  const okOrigin = origin === 'http://127.0.0.1:' + PORT || origin === 'http://localhost:' + PORT || (PUBLIC_HOST && origin === 'https://' + PUBLIC_HOST) || (CONFIG.lanBind && lanHostOk(String(origin || '').replace(/^https?:\/\//, '')));
   if (!okHost || !okOrigin) return { ok: false, exp: 0 }; // un navigateur envoie TOUJOURS Origin sur un WebSocket : absent = refuse
   let exp = 0;
-  if (PUBLIC_HOST && host === PUBLIC_HOST) {
+  if (PUBLIC_HOST && host === PUBLIC_HOST && CF_ENABLED) {
     const jwt = await accessJwt(req);
     if (!accessEmailOf(jwt) && !appServiceOk(jwt)) return { ok: false, exp: 0 };
     if (jwt && jwt.exp) exp = Number(jwt.exp) * 1000;
@@ -39,7 +39,7 @@ async function wsAuth(req) {
 
 server.on('upgrade', async (req, socket) => {
   const u = new URL(req.url, 'http://127.0.0.1');
-  if (u.pathname === '/api/adb-tunnel') return; // tunnel ADB du telephone : 28-adb-relais.js
+  if (u.pathname === '/api/adb-tunnel' || u.pathname === '/api/bridge/ws') return; // 28-adb-relais.js / 49-pont-machines.js
   if (u.pathname !== '/api/ws' || String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !req.headers['sec-websocket-key']) { socket.destroy(); return; }
   let auth = { ok: false, exp: 0 }; try { auth = await wsAuth(req); } catch (e) { auth = { ok: false, exp: 0 }; }
   if (!auth.ok) { try { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); } catch (e) { /* parti */ } return; }

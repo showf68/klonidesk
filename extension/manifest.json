@@ -29,6 +29,11 @@
       "matches": ["https://mail.google.com/*"],
       "js": ["gmail-kd.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["kd-bridge.js"],
+      "run_at": "document_idle"
     }
   ],
   "permissions": [
@@ -47,7 +52,6 @@
   ],
   "externally_connectable": {
     "matches": [
-      "https://desk.example.com/*",
       "http://127.0.0.1/*",
       "http://localhost/*"
     ]
