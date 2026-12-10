@@ -51,6 +51,9 @@ const web = http.createServer((req, res) => {
   if (req.url === '/chatfocus') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Chat</title><style>body{margin:0}</style><textarea id=m style="width:390px;height:110px"></textarea>'); return; }
   if (req.url === '/framepw') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page avec SSO</title><style>body{margin:0}</style><iframe id=f src="http://interdit.test:' + WEBP + '/pwfocus" style="width:400px;height:120px;border:0"></iframe>'); return; }
   if (req.url === '/framechat2') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page avec chat</title><style>body{margin:0}</style><iframe id=f src="http://interdit.test:' + WEBP + '/chatfocus" style="width:400px;height:120px;border:0"></iframe>'); return; }
+  if (req.url === '/framesbx') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Sandbox</title><style>body{margin:0}</style><iframe id=f sandbox="allow-scripts" srcdoc="<style>body{margin:0}</style><input type=password style=&quot;width:390px;height:110px&quot;>" style="width:400px;height:120px;border:0"></iframe>'); return; }
+  if (req.url === '/frameobj') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Object</title><style>body{margin:0}</style><object id=f data="http://interdit.test:' + WEBP + '/pwfocus" type="text/html" style="width:400px;height:120px;border:0"></object>'); return; }
+  if (req.url === '/eyepw') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Oeil</title><input type=text id=p autocomplete="current-password"><script>document.getElementById("p").focus()</script>'); return; }
   if (req.url === '/closedshadow') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Shadow</title><div id=h></div><script>const r = document.getElementById("h").attachShadow({ mode: "closed" }); r.innerHTML = "<input type=password id=p>"; window.__pw = r.getElementById("p"); window.__pw.focus();</script>'); return; }
   if (req.url === '/liar') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Menteur</title><input id=t><input type=password id=p><script>const t = document.getElementById("t"); document.getElementById("p").focus(); Object.defineProperty(Document.prototype, "activeElement", { get() { return t; } });</script>'); return; }
   if (req.url === '/framechat') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page avec chat</title><iframe id=f src="http://interdit.test:' + WEBP + '/chat" style="width:400px;height:120px"></iframe>'); return; }
@@ -475,6 +478,17 @@ async function rpc(sid, key, method, params) {
     await call('computer', { action: 'left_click', coordinate: [150, 50], tabId: tab });
     r = await call('computer', { action: 'type', text: 'hunter2', tabId: tab });
     check(r.isError && /mot de passe/.test(text(r)), 'TEMOIN : curseur dans un MOT DE PASSE d un cadre d un autre site (connexion integree) = REFUSE', text(r));
+    for (const [pg, what] of [['framesbx', 'cadre sandbox (srcdoc, origine opaque)'], ['frameobj', 'balise <object> d un autre site']]) {
+      await call('navigate', { url: SITE + pg, tabId: tab }); await sleep(800);
+      await call('computer', { action: 'left_click', coordinate: [150, 50], tabId: tab });
+      r = await call('computer', { action: 'type', text: 'hunter2', tabId: tab });
+      check(r.isError, 'TEMOIN : mot de passe dans un ' + what + ' = REFUSE', text(r));
+      r = await call('computer', { action: 'key', text: 'ctrl+v', tabId: tab });
+      check(r.isError, 'TEMOIN : COLLER (ctrl+v) dans un mot de passe (' + what + ') = REFUSE', text(r));
+    }
+    await call('navigate', { url: SITE + 'eyepw', tabId: tab }); await sleep(300);
+    r = await call('computer', { action: 'type', text: 'hunter2', tabId: tab });
+    check(r.isError && (await js(tab, 'document.getElementById("p").value')) === '', 'TEMOIN : mot de passe devoile par l oeil (type=text, autocomplete=current-password) = REFUSE', text(r));
     await call('navigate', { url: SITE + 'closedshadow', tabId: tab }); await sleep(300);
     r = await call('computer', { action: 'type', text: 'hunter2', tabId: tab });
     check(r.isError && (await js(tab, 'window.__pw.value')) === '', 'TEMOIN : mot de passe dans un Shadow DOM FERME = REFUSE', text(r));

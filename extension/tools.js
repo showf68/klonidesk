@@ -261,14 +261,14 @@ function protFrameProbe() {
   while (e && n++ < 32) {
     const r = sr(e); if (r && r.activeElement) { e = r.activeElement; continue; }
     const t = (e.localName || '').toLowerCase();
-    if (t === 'iframe' || t === 'frame') { let cd = null; try { cd = e.contentDocument; } catch (x) { /* autre site */ } if (!cd) return 'iframe'; e = cd.activeElement; continue; }
+    if (t === 'iframe' || t === 'frame' || t === 'object' || t === 'embed') { let cd = null; try { cd = e.contentDocument; } catch (x) { /* autre site */ } if (!cd) return 'iframe'; e = cd.activeElement; continue; } // <object>/<embed> creent aussi un sous-cadre (Brain 2)
     break;
   }
   if (!e) return '';
-  return (e.localName || '').toLowerCase() === 'input' && (String(e.type || '').toLowerCase() === 'password' || /one-time-code/i.test(e.getAttribute('autocomplete') || '')) ? 'password' : '';
+  return (e.localName || '').toLowerCase() === 'input' && (String(e.type || '').toLowerCase() === 'password' || /one-time-code|current-password|new-password/i.test(e.getAttribute('autocomplete') || '')) ? 'password' : ''; // « oeil » : type=text mais autocomplete=current-password
 }
 async function activeProtectionCdp(tabId) {
-  const r = await cdp(tabId, 'Runtime.evaluate', { expression: `(() => { let e = document.activeElement, n = 0; while (e) { if (n++ >= 32) return 'unknown'; if (e.shadowRoot && e.shadowRoot.activeElement) { e = e.shadowRoot.activeElement; continue; } if (e.tagName === 'IFRAME' || e.tagName === 'FRAME') { let cd = null; try { cd = e.contentDocument; } catch (x) { /* autre site */ } if (!cd) return ''; e = cd.activeElement; continue; } break; } if (!e) return ''; return e.tagName === 'INPUT' && (e.type === 'password' || /one-time-code/i.test(e.getAttribute('autocomplete') || '')) ? 'password' : ''; })()`, returnByValue: true }, 8000).catch(() => null);
+  const r = await cdp(tabId, 'Runtime.evaluate', { expression: `(() => { let e = document.activeElement, n = 0; while (e) { if (n++ >= 32) return 'unknown'; if (e.shadowRoot && e.shadowRoot.activeElement) { e = e.shadowRoot.activeElement; continue; } if (e.tagName === 'IFRAME' || e.tagName === 'FRAME' || e.tagName === 'OBJECT' || e.tagName === 'EMBED') { let cd = null; try { cd = e.contentDocument; } catch (x) { /* autre site */ } if (!cd) return ''; e = cd.activeElement; continue; } break; } if (!e) return ''; return e.tagName === 'INPUT' && (e.type === 'password' || /one-time-code|current-password|new-password/i.test(e.getAttribute('autocomplete') || '')) ? 'password' : ''; })()`, returnByValue: true }, 8000).catch(() => null);
   return r && r.result && typeof r.result.value === 'string' ? r.result.value : 'unknown'; // echec de la verification = REFUS (jamais « tout va bien »)
 }
 async function activeProtection(tabId) {
@@ -365,7 +365,7 @@ async function computer(inp, ctx) {
       if (!inp.text) fail('key demande text (ex. "Enter", "ctrl+a", "Tab Tab")');
       const seq = String(inp.text).trim().split(/\s+/);
       const n = Math.max(1, Math.min(100, Number(inp.repeat) || 1));
-      const writes = k => { try { return !!parseCombo(k).text; } catch (e) { return false; } }; // touche qui ECRIT un caractere (pas Entree, Tab, ctrl+a...)
+      const writes = k => { if (/^(ctrl|control|cmd|meta|command)\+v$|^shift\+insert$/i.test(k)) return true; try { return !!parseCombo(k).text; } catch (e) { return false; } }; // touche qui ECRIT un caractere (pas Entree, Tab, ctrl+a...) ; COLLER ecrit aussi (Brain 2)
       // controle AVANT CHAQUE touche qui ecrit (Brain 2, 10/12) : « Tab 1 2 3 » deplacait le curseur dans un mot de passe apres un controle unique
       for (let r = 0; r < n; r++) for (const k of seq) { if (writes(k)) { const pr = await activeProtection(tabId); if (pr) fail(PROT_MSG[pr]); } try { await key(tabId, k); } catch (e) { fail(e.message); } }
       ctx.frame = { kind: 'key', label: inp.text };
