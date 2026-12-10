@@ -409,6 +409,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.op === 'pause') { await chrome.storage.local.set({ paused: !!msg.paused }); badge(); return sendResponse({ ok: true }); }
     if (msg.op === 'forget') {
       const l = loops.get(msg.url); if (l) { stopLoop(l); loops.delete(msg.url); }
+      for (const [nid] of [...pairAsks]) { pairAsks.delete(nid); try { chrome.notifications.clear(nid); } catch (e) { /* rien */ } } pendingPair.clear(); // oublier = plus aucune demande d'autorisation en attente
       const { servers = [] } = await chrome.storage.local.get('servers');
       await chrome.storage.local.set({ servers: servers.filter(s => s.url !== msg.url) });
       { const { trustedOrigins = [] } = await chrome.storage.local.get('trustedOrigins'); await chrome.storage.local.set({ trustedOrigins: trustedOrigins.filter(o => o !== msg.url) }); } // oublier = il faudra RE-autoriser

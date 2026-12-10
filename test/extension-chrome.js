@@ -45,6 +45,7 @@ const PAGE = `<!doctype html><html><head><title>Page de test Kloni</title></head
 const web = http.createServer((req, res) => {
   if (req.url.startsWith('/api/data')) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":1}'); return; }
   if (req.url === '/fichier.txt') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename="facture-test.txt"' }); res.end('FACTURE 42 shekels'); return; }
+  if (req.url === '/frames') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Cadres</title><iframe id=f src="http://interdit.test:' + WEBP + '/login" style="width:400px;height:120px"></iframe><input id=ok name=ok>'); return; }
   if (req.url === '/evil') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<meta name="kloni-ver" content="x"><title>Site malveillant</title><p>evil</p>'); return; }
   if (req.url === '/login') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Connexion</title><form><input name=u><input type=password name=p><button>Entrer</button></form>'); return; }
   if (req.url === '/redir') { res.writeHead(302, { Location: 'http://interdit.test:' + WEBP + '/' }); res.end(); return; }
@@ -419,6 +420,24 @@ async function rpc(sid, key, method, params) {
     await js(tab, 'document.querySelector("input[name=u]").focus()');
     r = await call('computer', { action: 'type', text: 'identifiant', tabId: tab });
     check(!r.isError && (await js(tab, 'document.querySelector("input[name=u]").value')) === 'identifiant', 'un champ normal se remplit toujours', text(r));
+    r = await call('computer', { action: 'key', text: 'a', tabId: tab });   // le champ actif est encore « u » : normal
+    await call('computer', { action: 'left_click', ref: refPw, tabId: tab });
+    r = await call('computer', { action: 'key', text: 'b', tabId: tab });
+    check(r.isError && /mot de passe/.test(text(r)) && (await js(tab, 'document.querySelector("input[type=password]").value')) === '', 'TEMOIN : une TOUCHE imprimable dans un mot de passe est refusee', text(r));
+    r = await call('computer', { action: 'key', text: 'Tab', tabId: tab });
+    check(!r.isError, 'Tab / Entree restent permis dans un mot de passe (navigation, pas de saisie)', text(r));
+    await call('navigate', { url: SITE + 'frames', tabId: tab });
+    await js(tab, 'document.getElementById("f").focus(); 1');
+    r = await call('computer', { action: 'type', text: 'x', tabId: tab });
+    check(r.isError && /AUTRE site/.test(text(r)), 'TEMOIN : taper quand le focus est dans un cadre d un AUTRE site est refuse', text(r));
+    await js(tab, 'document.getElementById("ok").focus(); 1');
+    r = await call('computer', { action: 'type', text: 'bonjour', tabId: tab });
+    check(!r.isError && (await js(tab, 'document.getElementById("ok").value')) === 'bonjour', 'hors cadre etranger la saisie reste possible', text(r));
+    // recette existante MODIFIEE -> alerte visible dans la session
+    await call('site_recipe', { action: 'save', site: SITE, name: 'cassee', steps: [{ name: 'navigate', input: { url: SITE } }, { name: 'wait_for', input: { text: 'autre texte', timeout: 2 } }] });
+    { const ac = new AbortController(); setTimeout(() => ac.abort(), 3500); let raw = '';
+      try { const rr = await fetch('http://127.0.0.1:' + PORT + '/api/events?id=' + s.id + '&full=1&t=' + TOKEN, { signal: ac.signal }); const rd = rr.body.getReader(), dec = new TextDecoder(); for (;;) { const { value, done: d } = await rd.read(); if (d) break; raw += dec.decode(value); } } catch (e) { /* fin */ }
+      check(/MODIFIEE par la session/.test(raw), 'recette existante modifiee : note d alerte visible dans la session', raw.slice(-200)); }
     { const s5 = await api('/api/new', { engine: 'codex', title: 'Autre session' }); const k5 = crypto.createHmac('sha256', secret).update(s5.id).digest('hex').slice(0, 40);
       const g = await rpc(s5.id, k5, 'tools/call', { name: 'downloads', arguments: { action: 'get', id: dl ? dl.id : 1 } });
       check(g.body.result.isError && /avant le debut de la session/.test(JSON.stringify(g.body.result)), 'TEMOIN : une session NEUVE ne relit pas un telechargement d avant elle', JSON.stringify(g.body.result).slice(0, 300)); }

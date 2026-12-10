@@ -250,6 +250,13 @@ async function capture(tabId, region, scale) {
 const MOUSE_ACK_MS = 600;
 // Evenement souris. Mode 'await' = attendre l'accuse de Chrome (ancien comportement) ; sinon on attend au plus MOUSE_ACK_MS :
 // l'evenement est deja parti, seul l'accuse traine quand la fenetre est recouverte (Windows). Duree reelle de l'accuse notee (diagnostic).
+// Brain 10/12 : element REELLEMENT actif (shadow DOM et iframes du meme site traverses) : mot de passe / code a usage unique => 'password' ;
+// iframe d'un AUTRE site (illisible : peut etre un champ de paiement ou de connexion) => 'frame'. Sert a refuser la saisie au clavier.
+async function activeProtection(tabId) {
+  const r = await cdp(tabId, 'Runtime.evaluate', { expression: `(() => { let e = document.activeElement, n = 0; while (e && n++ < 8) { if (e.shadowRoot && e.shadowRoot.activeElement) { e = e.shadowRoot.activeElement; continue; } if (e.tagName === 'IFRAME' || e.tagName === 'FRAME') { let cd = null; try { cd = e.contentDocument; } catch (x) { /* autre site */ } if (!cd) return 'frame'; e = cd.activeElement; continue; } break; } if (!e) return ''; return e.tagName === 'INPUT' && (e.type === 'password' || /one-time-code/i.test(e.getAttribute('autocomplete') || '')) ? 'password' : ''; })()`, returnByValue: true }, 8000).catch(() => null);
+  return r && r.result ? r.result.value : '';
+}
+const PROT_MSG = { password: 'Refuse : le champ actif est un mot de passe ou un code a usage unique. Seul l\'utilisateur les saisit (KloniDesk l\'a prevenu) : attends qu\'il ait fini.', frame: 'Refuse : le champ actif est dans un cadre d\'un AUTRE site (paiement, connexion...) : saisie a faire par l\'utilisateur.' };
 async function mouse(tabId, type, x, y, extra, mode) {
   await attach(tabId);
   const t0 = Date.now();
@@ -324,9 +331,7 @@ async function computer(inp, ctx) {
     }
     case 'type': {
       if (typeof inp.text !== 'string') fail('type demande text');
-      { // Brain 10/12 : jamais dans un champ mot de passe ni code a usage unique (geste de l'utilisateur)
-        const f = await cdp(tabId, 'Runtime.evaluate', { expression: '(() => { const e = document.activeElement; return !!e && (e.type === "password" || /one-time-code/i.test(e.getAttribute && e.getAttribute("autocomplete") || "")); })()', returnByValue: true }, 8000).catch(() => null);
-        if (f && f.result && f.result.value === true) fail('Refuse : le champ actif est un mot de passe ou un code a usage unique. Seul l\'utilisateur les saisit (KloniDesk l\'a prevenu) : attends qu\'il ait fini.'); }
+      { const pr = await activeProtection(tabId); if (pr) fail(PROT_MSG[pr]); } // jamais dans un mot de passe / code / cadre d'un autre site
       await cdp(tabId, 'Input.insertText', { text: inp.text }, 20000);
       ctx.frame = { kind: 'type', label: 'saisie' };
       return { content: [txt('Tape ' + inp.text.length + ' caractere(s)')] };
@@ -335,6 +340,8 @@ async function computer(inp, ctx) {
       if (!inp.text) fail('key demande text (ex. "Enter", "ctrl+a", "Tab Tab")');
       const seq = String(inp.text).trim().split(/\s+/);
       const n = Math.max(1, Math.min(100, Number(inp.repeat) || 1));
+      { let printable = false; for (const k of seq) { try { if (parseCombo(k).text) printable = true; } catch (e) { /* refuse plus bas */ } } // touches qui ECRIVENT un caractere (pas Entree, Tab, ctrl+a...)
+        if (printable) { const pr = await activeProtection(tabId); if (pr) fail(PROT_MSG[pr]); } }
       for (let r = 0; r < n; r++) for (const k of seq) { try { await key(tabId, k); } catch (e) { fail(e.message); } }
       ctx.frame = { kind: 'key', label: inp.text };
       return { content: [txt('Touche(s) ' + seq.join(' ') + (n > 1 ? ' x' + n : ''))] };
