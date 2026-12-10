@@ -119,7 +119,7 @@ function updRenderModal() {
     + '</div>');
 
   // 2. Outils CLI
-  parts.push('<div class="usec">Outils CLI sur cette machine</div>');
+  parts.push('<div class="ucol"><div class="usec">Outils CLI sur cette machine</div>');
   for (const t of tools) {
     const tBusy = updRunning.has(t.id) || t.busy;
     let pill = '<span class="upill ok">À jour</span>';
@@ -154,11 +154,12 @@ function updRenderModal() {
       + (tMsg ? '<div class="unote ' + (tMsg.ok ? 'ok' : 'err') + '"><span>' + esc(tMsg.text) + '</span>' + openAccBtn + '</div>' : '')
       + '</div>');
   }
+  parts.push('</div>'); // fin colonne Outils CLI (deux colonnes : Outils | Modèles)
   // 3. Modèles IA (dernières versions par fournisseur)
   const mod = updData.models;
   const mBusy = updRunning.has('models');
   const mMsg = updMsgs.models;
-  parts.push('<div class="usec umodhead"><span>Modèles IA (dernières versions)</span>'
+  parts.push('<div class="ucol"><div class="usec umodhead"><span>Modèles IA (dernières versions)</span>'
     + '<button type="button" class="uact umodbtn' + (mod && mod.outdated > 0 ? ' prim' : '') + '" data-t="models" data-a="update"' + (mBusy || anyBusy ? ' disabled' : '') + '>'
     + (mBusy ? 'Vérification…' : (mod && mod.outdated > 0 ? 'Mettre à jour les modèles' : 'Vérifier & mettre à jour')) + '</button></div>');
   if (mod && Array.isArray(mod.providers)) {
@@ -182,6 +183,7 @@ function updRenderModal() {
     }
   }
   if (mMsg) parts.push('<div class="unote ' + (mMsg.ok ? 'ok' : 'err') + '">' + esc(mMsg.text) + '</div>');
+  parts.push('</div>'); // fin colonne Modèles
   if (updMsgs.all) parts.push('<div class="unote ' + (updMsgs.all.ok ? 'ok' : 'err') + '">' + esc(updMsgs.all.text) + '</div>');
 
   body.innerHTML = parts.join('');
