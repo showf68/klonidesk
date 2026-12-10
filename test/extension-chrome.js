@@ -46,6 +46,8 @@ const web = http.createServer((req, res) => {
   if (req.url.startsWith('/api/data')) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":1}'); return; }
   if (req.url === '/fichier.txt') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename="facture-test.txt"' }); res.end('FACTURE 42 shekels'); return; }
   if (req.url === '/frames') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Cadres</title><iframe id=f src="http://interdit.test:' + WEBP + '/login" style="width:400px;height:120px"></iframe><input id=ok name=ok>'); return; }
+  if (req.url === '/chat') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Chat support</title><input id=m autofocus placeholder="Votre message">'); return; }
+  if (req.url === '/framechat') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page avec chat</title><iframe id=f src="http://interdit.test:' + WEBP + '/chat" style="width:400px;height:120px"></iframe>'); return; }
   if (req.url === '/evil') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<meta name="kloni-ver" content="x"><title>Site malveillant</title><p>evil</p>'); return; }
   if (req.url === '/login') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Connexion</title><form><input name=u><input type=password name=p><button>Entrer</button></form>'); return; }
   if (req.url === '/redir') { res.writeHead(302, { Location: 'http://interdit.test:' + WEBP + '/' }); res.end(); return; }
@@ -443,7 +445,14 @@ async function rpc(sid, key, method, params) {
     await call('navigate', { url: SITE + 'frames', tabId: tab });
     await js(tab, 'document.getElementById("f").focus(); 1');
     r = await call('computer', { action: 'type', text: 'x', tabId: tab });
-    check(r.isError && /AUTRE site/.test(text(r)), 'TEMOIN : taper quand le focus est dans un cadre d un AUTRE site est refuse', text(r));
+    check(!r.isError, 'cadre d un autre site (meme une page de connexion) : la saisie n est PLUS bloquee (decision de l utilisateur 10/12 : « ca me soule »)', text(r));
+    // regression 10/12 : un CHAT de support (cadre d'un autre site) doit recevoir du texte (la regle « tout cadre etranger » bloquait la conversation avec le support Google)
+    await call('navigate', { url: SITE + 'framechat', tabId: tab });
+    await js(tab, 'document.getElementById("f").focus(); 1');
+    r = await call('computer', { action: 'type', text: 'bonjour support', tabId: tab });
+    check(!r.isError, 'REGRESSION : taper dans le chat d un AUTRE site (cadre sans mot connexion/paiement) est PERMIS', text(r));
+    await call('navigate', { url: SITE + 'frames', tabId: tab });
+    await js(tab, 'document.getElementById("f").focus(); 1');
     await js(tab, 'document.getElementById("ok").focus(); 1');
     r = await call('computer', { action: 'type', text: 'bonjour', tabId: tab });
     check(!r.isError && (await js(tab, 'document.getElementById("ok").value')) === 'bonjour', 'hors cadre etranger la saisie reste possible', text(r));
