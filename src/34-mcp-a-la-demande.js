@@ -23,7 +23,7 @@ function lazyIdle(name) { return /navig|playwright|chrome/i.test(name) ? 1800 : 
 // ${VAR:-defaut} comme Claude Code (.mcp.json ICALL : MYSQL_PASS = ${ICALL_MCP_MYSQL_PASS:-..}, 11/12/2026) : tout env recopie
 // hors de Claude Code (agy, --mcp-config genere) doit etre developpe, sinon la formule part comme mot de passe.
 function mcpExpandEnv(value) {
-  return String(value).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (m, n, d) => process.env[n] !== undefined ? process.env[n] : (d !== undefined ? d : ''));
+  return String(value).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (m, n, d) => process.env[n] || d || ''); // comme ${VAR:-d} du shell : vide = defaut
 }
 function readMcp(file) { try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return (j && j.mcpServers) || {}; } catch (e) { return {}; } }
 
