@@ -356,12 +356,13 @@ async function conversationText(file) {
 // de session (sa conversation affichee est relue de codex-transcripts/<id>.jsonl par cxRestore).
 const CLOSED_ENG_FILE = path.join(DATA_DIR, 'closed-engines.json');
 let closedEng = []; try { closedEng = JSON.parse(fs.readFileSync(CLOSED_ENG_FILE, 'utf8')); if (!Array.isArray(closedEng)) closedEng = []; } catch (e) { /* aucun encore */ }
-function closedEngSave() { fs.writeFile(CLOSED_ENG_FILE + '.tmp', JSON.stringify(closedEng), e => { if (!e) fs.rename(CLOSED_ENG_FILE + '.tmp', CLOSED_ENG_FILE, () => {}); }); }
+function closedEngSave() { try { fs.writeFileSync(CLOSED_ENG_FILE + '.tmp', JSON.stringify(closedEng)); fs.renameSync(CLOSED_ENG_FILE + '.tmp', CLOSED_ENG_FILE); } catch (e) { console.error('[recentes] closed-engines.json non ecrit : ' + e.message); } } // synchrone : deux fermetures simultanees ne se croisent plus dans le meme .tmp (relecture /brain 10/12)
 function closedEngRemember(s) {
   if (s.engine !== 'codex' || !s.codexThread) return;
   closedEng = closedEng.filter(x => x.thread !== s.codexThread);
   closedEng.unshift({ sid: s.id, thread: s.codexThread, agy: !!s.agy, cwd: s.cwd, title: s.title || '', model: s.model || '', effort: s.effort || '', mode: s.permissionMode || s.mode || '', account: s.cxAccount || null, mtime: Date.now() });
   closedEng = closedEng.slice(0, 300); closedEngSave();
 }
-function closedEngTake(thread) { const i = closedEng.findIndex(x => x.thread === thread); if (i < 0) return null; const x = closedEng.splice(i, 1)[0]; closedEngSave(); return x; }
+function closedEngPeek(thread) { return closedEng.find(x => x.thread === thread) || null; }
+function closedEngTake(thread) { const i = closedEng.findIndex(x => x.thread === thread); if (i < 0) return null; const x = closedEng.splice(i, 1)[0]; closedEngSave(); return x; } // a appeler APRES la reouverture reussie
 function closedEngRows() { return closedEng.map(x => ({ id: x.thread, mtime: x.mtime, size: 0, title: x.title || '(sans titre)', engine: x.agy ? 'agy' : 'codex' })); }

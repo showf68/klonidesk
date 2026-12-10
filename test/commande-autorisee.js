@@ -61,6 +61,22 @@ async function pending() { for (let i = 0; i < 40; i++) { const x = JSON.parse((
       p = await pending(); await req('POST', '/api/cmdok/answer', { id: p.id, ok: false });
       r = await job; ok('admin refuse -> code 3 et rien lance', r.rc === 3 && !fs.existsSync(am), String(r.rc));
     }
+    // 7. admin durci (/brain 10/12) : erreur PowerShell = code 1 (pas de faux succes), dossier absent = ERREUR (jamais System32), alerte rouge PowerShell
+    if (process.platform === 'win32') {
+      job = ask('Get-Item C:/inexistant_test_xyz; Write-Output apres', 'Test : erreur cmdlet', false, true);
+      p = await pending(); await req('POST', '/api/cmdok/answer', { id: p.id, ok: true });
+      r = await job; ok('admin erreur cmdlet -> code 1, arret', r.rc === 1 && !/^apres\r?$/m.test(r.out), String(r.rc));
+      const f2 = path.join(WORK, 'c-cwd.txt'); fs.writeFileSync(f2, '(Get-Location).Path');
+      const p2 = spawn(process.execPath, [path.join(ROOT, 'tools', 'commande-kloni'), '--why', 'Test : dossier absent', '--cwd', path.join(WORK, 'absent'), '--file', f2, '--wait', '--admin'], { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA }) });
+      let o2 = ''; p2.stdout.on('data', d => o2 += d); const j2 = new Promise(res2 => p2.on('close', rc => res2({ rc, out: o2 })));
+      p = await pending(); await req('POST', '/api/cmdok/answer', { id: p.id, ok: true });
+      r = await j2; ok('admin dossier inconnu -> pas lance ailleurs (cwd par defaut = maison)', r.rc === 0 && !/System32/i.test(r.out), r.out.trim());
+      job = ask('Remove-Item -Recurse C:/rien_xyz', 'Test : danger PS', false, true);
+      p = await pending(); ok('admin Remove-Item -Recurse -> danger signale', p && p.danger === true);
+      await req('POST', '/api/cmdok/answer', { id: p.id, ok: false }); await job;
+      const left = fs.existsSync(path.join(DATA, 'admin')) ? fs.readdirSync(path.join(DATA, 'admin')) : [];
+      ok('admin -> aucun fichier laisse dans admin/', left.length === 0, left.join(','));
+    }
     // 5. sans jeton local : refuse
     const x = await req('POST', '/api/cmdok/ask', { why: 'x', cmd: 'id' }, { 'X-Kloni-Pin': 'faux' });
     ok('jeton local faux -> 403', x.code === 403, String(x.code));

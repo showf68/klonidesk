@@ -29,7 +29,7 @@ function sseFirst(p) {
 }
 (async () => {
   fs.writeFileSync(path.join(DATA, 'sessions.json'), JSON.stringify([
-    { id: 'aaaaaaaaaaaa', cwd: os.tmpdir(), title: 'Codex test', engine: 'codex', codexThread: 'th-test-1', model: 'gpt-x' },
+    { id: 'aaaaaaaaaaaa', cwd: os.tmpdir(), title: 'Codex test', engine: 'codex', codexThread: 'th-test-1', model: 'gpt-x', effort: 'high' },
     { id: 'bbbbbbbbbbbb', cwd: os.tmpdir(), title: 'Claude test', resume: '11111111-2222-3333-4444-555555555555' }
   ]));
   const srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--restart', '--port=' + PORT], { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1', ANTHROPIC_API_KEY: 'test' }) });
@@ -50,6 +50,9 @@ function sseFirst(p) {
     const list = await sseFirst('/api/list');
     const s = (list || []).find(x => x.id === 'aaaaaaaaaaaa');
     ok('rouverte -> meme fil Codex, moteur codex', s && s.codexThread === 'th-test-1' && s.engine === 'codex', JSON.stringify(s && { t: s.codexThread, e: s.engine }));
+    ok('rouverte -> effort Codex restaure', s && s.effort === 'high' && s.effortOwn === true, s && String(s.effort));
+    const saved = JSON.parse(fs.readFileSync(path.join(DATA, 'closed-engines.json'), 'utf8'));
+    ok('rouverte -> registre vide (retire apres succes)', saved.length === 0, String(saved.length));
     ok('rouverte -> sortie de Recentes', !(await hist()).some(x => x.id === 'th-test-1'));
   } finally { srv.kill(); await sleep(300); try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) { /* deja */ } }
   console.log(fail ? fail + ' ECHEC(S)' : 'TOUT OK'); process.exit(fail ? 1 : 0);
