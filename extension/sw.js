@@ -195,8 +195,11 @@ chrome.notifications.onClosed.addListener((id) => { const f = pairAsks.get(id); 
 async function requestPairApproval(origin, msg) {
   const last = pendingPair.get(origin) || 0;
   if (Date.now() - last < 120000) return { pending: true, error: 'Autorisation deja demandee : clique « Autoriser » dans la notification de Chrome.' };
+  { const { lastPairPrompt = 0 } = await chrome.storage.session.get('lastPairPrompt'); // une seule demande a la fois, 30 s d'ecart, meme apres un sommeil du worker
+    if (pairAsks.size > 0 || Date.now() - lastPairPrompt < 30000) return { pending: true, error: 'Une autre demande d\'autorisation est en cours : attends quelques secondes.' };
+    await chrome.storage.session.set({ lastPairPrompt: Date.now() }); }
   pendingPair.set(origin, Date.now());
-  const id = 'pair-' + Date.now();
+  const id = 'pair-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
   try { chrome.notifications.create(id, { type: 'basic', iconUrl: 'icons/icon-128.png', title: 'KloniDesk : autoriser ce serveur ?', message: origin + ' demande a piloter ce Chrome. N\'autorise que TON KloniDesk.', buttons: [{ title: 'Autoriser' }, { title: 'Refuser' }], requireInteraction: true, priority: 2 }, () => { void chrome.runtime.lastError; }); } catch (e) { pendingPair.delete(origin); return { error: 'notification impossible : ' + e.message }; } // pas d'await : la creation peut ne jamais rendre la main (Chrome sans bureau)
   pairAsks.set(id, async (ok) => {
     pairAsks.delete(id); pendingPair.delete(origin); try { chrome.notifications.clear(id); } catch (e) { /* rien */ }
@@ -212,7 +215,9 @@ async function handlePageMsg(msg, origin) {
   if (!PAIR_ORIGIN.test(origin)) return { error: 'origine refusee' };
   const { servers = [] } = await chrome.storage.local.get('servers');
   const { state = {} } = await chrome.storage.session.get('state');
+  const knownOrigin = servers.some(x => x.url === origin);
   if (msg && msg.op === 'hello') {
+    if (!knownOrigin && !(msg.serverId && servers.some(x => x.serverId === msg.serverId))) return { ok: true, version: VERSION, paired: false, sameUrl: false, browserId: '', connected: false, pc: '' }; // site inconnu : aucune info sur ce Chrome
     const s = servers.find(x => x.url === origin) || (msg.serverId && servers.find(x => x.serverId === msg.serverId));
     const { pc = '' } = await chrome.storage.local.get('pc');
     return { ok: true, version: VERSION, paired: !!s, sameUrl: !!(s && s.url === origin), browserId: s ? s.browserId : '', connected: !!(s && state[s.url] && state[s.url].ok), pc };
@@ -234,6 +239,7 @@ async function handlePageMsg(msg, origin) {
     await ensureLoops();
     return { ok: true, browserId: r.json.browserId };
   }
+  if (msg && (msg.op === 'pc' || msg.op === 'kick') && !knownOrigin) return { error: 'serveur non relie' }; // seuls les serveurs relies touchent au PC / relancent la liaison
   if (msg && msg.op === 'pc' && /^[A-Za-z0-9 ._-]{1,30}$/.test(String(msg.pc || ''))) { await chrome.storage.local.set({ pc: msg.pc }); return { ok: true }; }
   if (msg && msg.op === 'kick') { await ensureLoops(); return { ok: true }; }
   return { error: 'op inconnue' };
@@ -281,7 +287,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return sendResponse(await handlePageMsg(msg, origin));
     }
     { const fromExt = !!(sender && sender.url && sender.url.startsWith(chrome.runtime.getURL('')));
-      if (!fromExt && !/^gmail_/.test(String(msg && msg.op || ''))) return sendResponse({ ok: false, error: 'refuse (appel hors extension)' }); }
+      const fromGmail = !!(sender && sender.tab && /^https:\/\/mail\.google\.com\//.test(sender.tab.url || ''));
+      // Brain 10/12 : un message hors extension n'atteint JAMAIS les ordres de gestion ; gmail_* seulement depuis Gmail
+      if (!fromExt && !(fromGmail && /^gmail_/.test(String(msg && msg.op || '')))) return sendResponse({ ok: false, error: 'refuse (appel hors extension)' }); }
     if (msg.op === 'gmail_init') {
       const { srv, connected } = await pickRemoteServer();
       const { gmailModel = null, gmailModelsCache = null } = await chrome.storage.local.get(['gmailModel', 'gmailModelsCache']);

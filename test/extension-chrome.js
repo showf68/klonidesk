@@ -100,6 +100,12 @@ async function rpc(sid, key, method, params) {
     { const evil = await (await fetch('http://127.0.0.1:' + CDP + '/json/new?http://localhost:' + WEBP + '/evil', { method: 'PUT' })).json();
       const evs = new WebSocket(evil.webSocketDebuggerUrl); await new Promise(ok => { evs.onopen = ok; }); await sleep(2500);
       const res = await new Promise(ok => { evs.onmessage = m => { const o = JSON.parse(m.data); if (o.id === 1) ok(o.result && o.result.result && o.result.result.value); }; evs.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'new Promise(r => { window.addEventListener("message", e => { if (e.data && e.data.__kdExtRes === 1 && e.data.id === "evil1") r(JSON.stringify(e.data.res)); }); window.postMessage({ __kdExt: 1, id: "evil1", msg: { op: "pair", key: "ab".repeat(32), serverId: "evil" } }, location.origin); setTimeout(() => r("timeout"), 5000); })', awaitPromise: true, returnByValue: true } })); });
+      const sendEvil = (idx, msg) => new Promise(ok => { evs.onmessage = m => { const o = JSON.parse(m.data); if (o.id === idx) ok(o.result && o.result.result && o.result.result.value); }; evs.send(JSON.stringify({ id: idx, method: 'Runtime.evaluate', params: { expression: 'new Promise(r => { const k = "e" + Math.random(); window.addEventListener("message", e => { if (e.data && e.data.__kdExtRes === 1 && e.data.id === k) r(JSON.stringify(e.data.res)); }); window.postMessage({ __kdExt: 1, id: k, msg: ' + JSON.stringify(msg) + ' }, location.origin); setTimeout(() => r("timeout"), 4000); })', awaitPromise: true, returnByValue: true } })); });
+      const ev2 = await sendEvil(2, { __kdBridge: false, op: 'gmail_launch', payload: { text: 'Ticket evil', modelKey: 'opus' } });
+      const ev3 = await sendEvil(3, { __kdBridge: 0, op: 'forget', url: 'http://127.0.0.1:' + PORT });
+      const ev4 = await sendEvil(4, { op: 'hello', serverId: 'x' });
+      check(/refus/.test(String(ev2)) && /refus/.test(String(ev3)), 'TEMOIN (relecteur Google) : une page qui ecrase __kdBridge et vise gmail_launch / forget est REFUSEE (liste blanche hello|pair|pc|kick)', String(ev2) + ' | ' + String(ev3));
+      check(/"paired":false/.test(String(ev4)) && !/"pc":"[A-Za-z]/.test(String(ev4)), 'hello depuis un site inconnu : aucune info sur ce Chrome', String(ev4));
       evs.close(); await fetch('http://127.0.0.1:' + CDP + '/json/close/' + evil.id);
       const st0 = await popupEval0('chrome.storage.local.get("servers").then(x => (x.servers || []).length)');
       check(/"pending":true/.test(String(res)) && st0 === 0, 'TEMOIN : une page web avec <meta kloni-ver> ne peut PAS se faire passer pour un serveur (autorisation par notification demandee, 0 serveur relie)', String(res) + ' servers=' + st0); }
@@ -407,6 +413,14 @@ async function rpc(sid, key, method, params) {
     r = await call('site_recipe', { action: 'save', site: SITE, name: 'ailleurs', steps: [{ name: 'navigate', input: { url: SITE } }, { name: 'navigate', input: { url: 'http://interdit.test:' + WEBP + '/' } }] });
     r = await call('site_recipe', { action: 'run', site: SITE, name: 'ailleurs' });
     check(r.isError && /REFUSE : une recette n'agit que sur son site/.test(text(r)) && /#2 navigate/.test(text(r)), 'TEMOIN recette qui sort de son site : etape 2 refusee', text(r).slice(-300));
+    for (const [nm, url] of [['schema-data', 'data:text/html,<p>x</p>'], ['schema-file', 'file:///etc/hosts'], ['http-etranger', 'http://interdit.test:' + WEBP + '/']]) {
+      await call('site_recipe', { action: 'save', site: 'exemple.fr', name: 'fc-' + nm, steps: [{ name: 'navigate', input: { url } }] });
+      r = await call('site_recipe', { action: 'run', site: 'exemple.fr', name: 'fc-' + nm });
+      check(r.isError && /REFUSE/.test(text(r)), 'FAIL-CLOSED : une recette ne navigue pas vers ' + nm + ' (jamais « hote vide = tout va bien »)', text(r).slice(-200));
+    }
+    { const src = fs.readFileSync(path.join(ROOT, 'src', '47-extension-chrome.js'), 'utf8');
+      const bd = eval('(function(){' + src.slice(src.indexOf('const PRIVATE_SUFFIX'), src.indexOf('function pageOfSite')) + ' return baseDomain; })()');
+      check(bd('a.github.io') !== bd('b.github.io') && bd('x.y.co.il') === 'y.co.il' && bd('app.exemple.fr') === 'exemple.fr' && bd('www.leumi.co.il') === 'leumi.co.il', 'baseDomain : a.github.io != b.github.io, co.il traite', [bd('a.github.io'), bd('b.github.io'), bd('x.y.co.il')].join(' ')); }
     await call('navigate', { url: SITE + 'login', tabId: tab });
     const lrd = text(await call('read_page', { tabId: tab, filter: 'interactive' }));
     const refPw = (/textbox[^\n]*\[(ref_\d+)\][^\n]*type="password"/.exec(lrd) || /\[(ref_\d+)\][^\n]*type="password"/.exec(lrd) || [])[1];
