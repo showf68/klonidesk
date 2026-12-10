@@ -38,9 +38,12 @@ async function tmpFree() {
   const du = async d => { const o = await execFileP('du', ['-sm', d], { timeout: 20000 }); return o ? parseInt(o, 10) || 0 : 0; };
   const me = process.getuid(), dirs = []; let freed = 0;
   for (const n of fs.readdirSync('/tmp')) {
-    if (!/^(kacher_(agent|srv)_|kloni-chr-|vmp)/.test(n)) continue;
+    if (!/^(kacher_(agent|srv)_|kloni-chr-|vmp(?!-pdfjs-))/.test(n)) continue; // vmp-pdfjs-<version> = cache voulu des tests Vmail Plus
     const p = '/tmp/' + n; let st; try { st = fs.statSync(p); } catch (e) { continue; }
     if (!st.isDirectory() || st.uid !== me || Date.now() - st.mtimeMs < 20 * 60000 || ps.includes(p)) continue;
+    // la date du dossier ne bouge pas quand un test ecrit PLUS PROFOND (VMP-CI : 25 min) : aucun fichier touche depuis 20 min, sinon on garde
+    const recent = await execFileP('find', [p, '-newermt', '-20 min', '-print', '-quit'], { timeout: 20000 });
+    if (recent === null || recent.trim()) continue;
     const mb = await du(p);
     try { fs.rmSync(p, { recursive: true, force: true }); freed += mb; dirs.push(n); } catch (e) { /* suivant */ }
   }
