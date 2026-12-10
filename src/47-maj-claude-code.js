@@ -33,7 +33,8 @@ function ccuSmoke(bin, want) {
   return new Promise(done => {
     const t0 = Date.now(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-ccu-'));
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--replay-user-messages', '--model', 'haiku'];
-    const env = Object.assign({}, process.env, typeof accEnv === 'function' && ACC && ACC.active ? accEnv(ACC.active) : {}, { KLONIDESK: '1' });
+    // 10/12 : accEnv attend le COMPTE, pas son alias (avec la chaine « yossef68e » : jeton vide -> « Not logged in » -> chaque version refusee)
+    const env = Object.assign({}, process.env, typeof accEnv === 'function' && typeof accActive === 'function' ? accEnv(accActive()) : {}, { KLONIDESK: '1' });
     for (const k of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT']) delete env[k];
     for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
     let p; try { p = spawn(bin, args, { cwd: dir, windowsHide: true, env, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { return done({ ok: false, why: 'lancement : ' + e.message }); }
