@@ -1,0 +1,47 @@
+'use strict';
+// ---------- Gros processus du serveur (10/12/2026, pi6 sature : 7 Go de dossiers de test dans /tmp = en RAM, un ffmpeg a 5 Go) ----------
+// La garde memoire (22) ne savait que mettre au repos les sessions inactives. Ici : voir les processus qui mangent la RAM,
+// en tuer un a la demande (jamais automatiquement), et vider les dossiers de test de /tmp (tmpfs = RAM) que rien n'utilise.
+const HOG_MIN_MB = 100, HOG_NOKILL = /kloni\.js|sshd|cloudflared|systemd|php -S 127\.0\.0\.1:8082/;
+async function memHogs() {
+  if (IS_WIN) return [];
+  const out = await execFileP('ps', ['-eo', 'pid=,ppid=,uid=,rss=,pcpu=,etimes=,stat=,args=', '--sort=-rss'], { timeout: 5000 }); if (out === null) return [];
+  const me = process.getuid(), owner = new Map();
+  for (const s of sessions.values()) { if (s.proc && s.proc.pid) owner.set(s.proc.pid, s.title || s.id); if (s.acpProc && s.acpProc.pid) owner.set(s.acpProc.pid, s.title || s.id); }
+  const rows = [];
+  for (const l of out.split('\n')) {
+    const m = l.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.*)$/); if (!m) continue;
+    const r = { pid: +m[1], ppid: +m[2], uid: +m[3], mb: Math.round(+m[4] / 1024), cpu: +m[5], age: +m[6], stat: m[7], args: m[8].slice(0, 220) };
+    if (r.mb < HOG_MIN_MB) break; // trie par RSS decroissant
+    r.session = owner.get(r.pid) || '';
+    r.protect = r.uid !== me || r.pid === process.pid || r.pid === process.ppid || HOG_NOKILL.test(r.args);
+    rows.push(r); if (rows.length >= 8) break;
+  }
+  return rows;
+}
+// kill d'un PID de la liste courante seulement (re-lue ici) : SIGTERM puis SIGKILL 8 s apres (les processus en etat D ignorent SIGTERM)
+async function memKill(pid) {
+  const h = (await memHogs()).find(x => x.pid === Number(pid));
+  if (!h) return { ok: false, error: 'processus absent de la liste (deja parti ?)' };
+  if (h.protect) return { ok: false, error: 'processus protege' };
+  try { process.kill(h.pid, 'SIGTERM'); } catch (e) { return { ok: false, error: String(e.message || e) }; }
+  log('memoire', 'processus tue a la demande', h.pid, h.mb + ' Mo', h.args.slice(0, 80));
+  setTimeout(() => { try { process.kill(h.pid, 0); process.kill(h.pid, 'SIGKILL'); log('memoire', 'SIGKILL', h.pid); } catch (e) { /* parti */ } }, 8000);
+  return { ok: true, pid: h.pid, mb: h.mb };
+}
+// dossiers de test de /tmp (en RAM) : meme proprietaire, > 20 min, motif connu, et cite par AUCUN processus
+async function tmpFree() {
+  if (IS_WIN) return { ok: true, freedMB: 0, dirs: [] };
+  const ps = await execFileP('ps', ['-eo', 'args='], { timeout: 5000 }); if (ps === null) return { ok: false, error: 'ps indisponible' };
+  const du = async d => { const o = await execFileP('du', ['-sm', d], { timeout: 20000 }); return o ? parseInt(o, 10) || 0 : 0; };
+  const me = process.getuid(), dirs = []; let freed = 0;
+  for (const n of fs.readdirSync('/tmp')) {
+    if (!/^(kacher_(agent|srv)_|kloni-chr-|vmp)/.test(n)) continue;
+    const p = '/tmp/' + n; let st; try { st = fs.statSync(p); } catch (e) { continue; }
+    if (!st.isDirectory() || st.uid !== me || Date.now() - st.mtimeMs < 20 * 60000 || ps.includes(p)) continue;
+    const mb = await du(p);
+    try { fs.rmSync(p, { recursive: true, force: true }); freed += mb; dirs.push(n); } catch (e) { /* suivant */ }
+  }
+  log('memoire', '/tmp vide', dirs.length + ' dossiers', freed + ' Mo');
+  return { ok: true, freedMB: freed, dirs };
+}

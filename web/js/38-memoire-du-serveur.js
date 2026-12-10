@@ -5,15 +5,18 @@ async function memPoll() {
   let d; try { d = await api('/api/mem'); } catch (e) { return; }
   const was = memInfo && memInfo.pct; memInfo = d; window.kloniMem = d; if (was !== d.pct) renderInfo(); // tout de suite (19/11 : la jauge RAM arrivait en retard)
   const b = $('#membar'); if (!b || !d || !d.server) { if (b) b.style.display = 'none'; return; }
-  if (d.pct < d.warn) { b.style.display = 'none'; return; }
+  if (d.pct < d.warn && !(d.swapPct >= 85 && d.pct >= 60)) { b.style.display = 'none'; return; }
+  const hg = $('#memhogs'); if (hg && hg.dataset.open === '1') return; // liste des gros processus ouverte : ne pas la refermer
   const red = d.pct >= d.hold;
   b.className = red ? 'red' : 'warn';
   b.innerHTML = '<b>' + (red ? '⛔' : '⚠️') + ' Mémoire du serveur : ' + d.pct + ' %</b>'
     + '<span>' + (red ? 'Les sessions en cours continuent ; les nouvelles attendent que la RAM redescende' + (d.waiting ? ' (' + d.waiting + ' en attente)' : '') + '.'
       : d.running + ' sessions ont un processus ouvert. Les mettre au repos libère la mémoire ; elles restent dans « En cours » et repartent à ton prochain message.') + '</span>'
-    + '<button id="memlater" title="Arrête le processus des sessions inactives ; elles RESTENT dans « En cours » et repartent à ton prochain message">Mettre au repos les sessions inactives</button>';
+    + '<button id="memlater" title="Arrête le processus des sessions inactives ; elles RESTENT dans « En cours » et repartent à ton prochain message">Mettre au repos les sessions inactives</button>'
+    + '<button id="memhogsbtn" title="Liste les processus qui mangent le plus de RAM ; tu choisis lesquels tuer">Voir les gros processus</button>'
+    + '<button id="memtmpbtn" title="Supprime les dossiers de test de /tmp (en RAM) que plus rien n utilise">Vider /tmp</button><div id="memhogs" style="flex-basis:100%"></div>';
   b.style.display = '';
-  $('#memlater').onclick = memFree;
+  $('#memlater').onclick = memFree; $('#memhogsbtn').onclick = memHogsOpen; $('#memtmpbtn').onclick = memTmpFree;
 }
 async function memFree() {
   {

@@ -218,6 +218,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/conso-days') return json(res, 200, consoDays(Number(u.searchParams.get('n')) || 14));
     if (u.pathname === '/api/quick-usage') return json(res, 200, quickUsageLoad());
     if (u.pathname === '/api/mem') return json(res, 200, memView());
+    if (u.pathname === '/api/mem/hogs') return json(res, 200, { hogs: await memHogs() });
     if (u.pathname === '/api/adb/debug' && req.method === 'POST') { // allume/eteint le debogage du telephone a la demande (28-adb-relais.js)
       let b = {}; try { b = await readBody(req); } catch (e) { /* corps vide */ }
       const sent = adbDebug(b.on !== false && b.on !== 0 && b.on !== 'off', b.minutes, b.id);
@@ -640,6 +641,8 @@ const server = http.createServer(async (req, res) => {
       }
       const s = sessions.get(b.id);
       if (u.pathname === '/api/allow-retry') { if (!s) return json(res, 404, { error: 'session inconnue' }); const r = allowRetry(s, String(b.toolUseId || '')); return json(res, r.error ? 400 : 200, r); }
+      if (u.pathname === '/api/mem/kill') return json(res, 200, await memKill(b.pid));
+      if (u.pathname === '/api/mem/tmp') return json(res, 200, await tmpFree());
       if (u.pathname === '/api/mem-test' && process.env.KLONIDESK_MEM_TEST) { if (b.resume) SETTINGS.memResume = b.resume; if (b.hold) SETTINGS.memHold = b.hold; return json(res, 200, { ok: true }); } // test/memoire.js seulement
       if (u.pathname === '/api/quit') { json(res, 200, { ok: true }); shutdown(!!(b && b.keep)); return; }
       if (!s) return json(res, 404, { error: 'session inconnue' });
