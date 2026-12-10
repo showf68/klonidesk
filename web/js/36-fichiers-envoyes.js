@@ -52,7 +52,12 @@ function addFileCards(box, paths) {
       let m = c.querySelector('audio, video');
       if (!m) {
         m = el(kind, ''); m.controls = true; m.preload = 'metadata'; m.src = fileUrl(p); c.appendChild(m);
-        m.onerror = () => { const er = el('div', 'ferr', 'Fichier introuvable sur le serveur (efface ?)'); m.replaceWith(er); };
+        // 10/12 : dire la VRAIE raison (HEAD), au lieu de « introuvable » pour tout (fichier trop gros, format non lu par le navigateur...)
+        m.onerror = async () => {
+          let msg = 'Fichier introuvable sur le serveur (efface ?)';
+          try { const h = await fetch(fileUrl(p), { method: 'HEAD' }); if (h.status === 413) msg = 'Fichier trop gros pour être lu ici'; else if (h.ok) msg = 'Le navigateur ne sait pas lire ce format : utilise ⬇ pour le télécharger'; } catch (e) { /* hors ligne : message par defaut */ }
+          m.replaceWith(el('div', 'ferr', msg));
+        };
       }
       play.style.display = 'none'; m.play().catch(() => {});
     };

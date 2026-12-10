@@ -345,7 +345,11 @@ const server = http.createServer(async (req, res) => {
       if (!full || (sent && !fs.existsSync(full))) full = sent;
       const TYPES = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.csv': 'text/csv; charset=utf-8', '.html': 'text/plain; charset=utf-8', '.htm': 'text/plain; charset=utf-8', '.log': 'text/plain; charset=utf-8', '.json': 'application/json', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.zip': 'application/zip', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
       fs.stat(full, (e, st) => {
-        if (e || !st.isFile() || st.size > 50e6) { res.writeHead(404); res.end(); return; }
+        if (e || !st.isFile()) { res.writeHead(404); res.end(); return; }
+        // 10/12 : un clip de 237 Mo = « Fichier introuvable » (limite 50 Mo pour TOUT). Son/video/archives/telechargement/Range sont
+        // diffuses en flux (jamais charges en memoire) : plafond 20 Go ; le reste (PDF, page, texte...) garde 50 Mo, mais en 413 (pas un faux 404).
+        const streamed = u.searchParams.get('dl') || req.headers.range || /\.(mp4|webm|mov|mkv|m4v|mp3|wav|m4a|ogg|opus|flac|zip|apk)$/i.test(full);
+        if (st.size > (streamed ? 20e9 : 50e6)) { res.writeHead(413, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('fichier trop gros'); return; }
         // Range = avancer dans un son ou une video sans tout recharger ; dl=1 = telecharger au lieu d'afficher ; HEAD = verification avant iframe
         // raw=1 sur une page HTML : vraie page, mais dans un BAC A SABLE (origine opaque : ni jeton, ni cookies, ni KloniDesk)
         const asHtml = u.searchParams.get('raw') && /\.html?$/i.test(full);
