@@ -50,6 +50,7 @@ async function cmdHelper(req, res, u, readBody) {
   if (!local || !tokEq(tok, PIN_TOKEN)) { res.writeHead(403); res.end('refuse'); return; }
   if (u.pathname === '/api/cmdok/ask' && req.method === 'POST') {
     const b = await readBody(req), cap = (s, n) => String(s || '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, n);
+    if (String(b.cmd || '').length > 4000) return json(res, 400, { error: 'commande trop longue (4000 caracteres au plus) : la decouper' }); // 11/12 : avant, coupee en silence = script tronque lance
     const cmd = cap(b.cmd, 4000).trim(), why = cap(b.why, 600).trim();
     if (!cmd || !why) return json(res, 400, { error: 'commande et explication obligatoires' });
     let cwd = String(b.cwd || '') || os.homedir(); try { if (!fs.statSync(cwd).isDirectory()) cwd = os.homedir(); } catch (e) { cwd = os.homedir(); }
@@ -95,55 +96,62 @@ function cmdPage(u, b) {
 // le dossier des jobs est ecrivable par le compte, donc TOUT programme du compte (une session IA comprise) pouvait s'elever
 // sans carte ni UAC (mesure : job depose a la main -> IsInRole(Administrator)=True). Seule l'UAC (bureau securise) est une vraie garde.
 // conhost --headless : aucune fenetre console pour le PowerShell eleve.
-const ADMIN_DIR = path.join(DATA_DIR, 'admin');
-// Runner = -EncodedCommand (aucun .ps1 de lancement sur disque) : chemins + empreinte SHA-256 du job FIGES dans la commande
-// que Windows eleve. Le runner eleve relit le job, verifie l'empreinte, copie ces octets verifies sous un nom aleatoire dans
-// %SystemRoot%\Temp (non modifiable par un programme normal) et lance CETTE copie : un fichier remplace pendant l'invite UAC
-// n'est jamais execute (relecture Gemini Neon /brain 11/12). ⚠️ PowerShell ignore la casse : jamais $Rc et $rc ensemble.
-function adminRunner(job, out, rcf, sha) {
-  const q = v => "'" + String(v).replace(/'/g, "''") + "'";
+// Mode ADMIN = AUCUN fichier (relectures /brain 11/12, Gemini Neon puis Codex Astra) : le script approuve sur la carte voyage
+// ENTIER dans la commande que Windows eleve (-EncodedCommand, visible dans « Afficher les details » de l'invite UAC) ; le
+// processus eleve le lance dans un PowerShell enfant (chemins absolus de System32) et renvoie sortie + code par un TUBE nomme
+// aleatoire ouvert par KloniDesk. Rien n'est lu, ecrit ni efface en administrateur dans un dossier de l'utilisateur
+// (ni substitution du script pendant l'invite, ni ecriture redirigee par jonction / lien vers un fichier systeme).
+// ⚠️ PowerShell ignore la casse des variables : jamais $Rc et $rc ensemble (bug vecu le 10/12).
+const ADMIN_MAX_ENC = 30000; // ligne de commande Windows <= 32 767 caracteres
+function adminRunner(jobText, pipeName, mark) {
+  const jb = Buffer.from(jobText, 'utf8').toString('base64');
   return [
-    '$Job = ' + q(job) + '; $Out = ' + q(out) + '; $RcFile = ' + q(rcf) + '; $Sha = ' + q(sha),
-    '$rc = 0; $copy = $null',
-    'function Write-Rc($v) { Set-Content -Path ($RcFile + ".tmp") -Value $v; Move-Item -Force -LiteralPath ($RcFile + ".tmp") -Destination $RcFile }',
+    "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8",
+    '$code = 1; $o = ""',
     'try {',
-    '  $dir = Get-Item -LiteralPath (Split-Path -Parent $Job) -Force',
-    '  if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "dossier admin = lien (jonction) : refuse" }',
-    '  $b = [IO.File]::ReadAllBytes($Job)',
-    '  $h = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($b)).Replace("-", "")',
-    '  if ($h -ne $Sha) { "Script modifie apres le clic : rien n a ete lance." | Out-File -FilePath $Out -Encoding utf8; Write-Rc 125; exit 125 }',
-    '  $copy = Join-Path $env:SystemRoot ("Temp\\kd-admin-" + [guid]::NewGuid().ToString("N") + ".ps1")',
-    '  $fs = [IO.File]::Open($copy, [IO.FileMode]::CreateNew); $fs.Write($b, 0, $b.Length); $fs.Close()',
-    '  $ErrorActionPreference = "Stop"; $global:LASTEXITCODE = 0; & $copy *>&1 | Out-File -FilePath $Out -Encoding utf8; if ($LASTEXITCODE) { $rc = $LASTEXITCODE }',
-    '} catch { ($_ | Out-String) | Out-File -FilePath $Out -Append -Encoding utf8; $rc = 1 }',
-    'if ($copy) { Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue }',
-    'Remove-Item -LiteralPath $Job -Force -ErrorAction SilentlyContinue',
-    'Write-Rc $rc'
+    "  $j = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + jb + "'))",
+    '  $e = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($j))',
+    "  $ps = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\\v1.0\\powershell.exe'",
+    '  $o = & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $e 2>&1 | Out-String',
+    '  $code = $LASTEXITCODE',
+    '} catch { $o += ($_ | Out-String) }',
+    "$c = New-Object IO.Pipes.NamedPipeClientStream('.', '" + pipeName + "', [IO.Pipes.PipeDirection]::Out)",
+    '$c.Connect(15000)',
+    "$b = [Text.Encoding]::UTF8.GetBytes($o + \"`n\" + '" + mark + "' + $code)",
+    '$c.Write($b, 0, $b.Length); $c.Flush(); $c.Dispose()',
+    'exit $code'
   ].join('\r\n');
 }
 async function adminRun(r) {
   r.state = 'running'; r.out = '';
   const done = (rc, out) => { if (r.state !== 'running') return; r.rc = rc; r.out = out; r.state = 'done'; r.at = Date.now(); log('commande ADMIN terminee', r.id, 'rc', rc); cmdFinish(r); };
+  let server = null;
   try {
-    fs.mkdirSync(ADMIN_DIR, { recursive: true });
-    const job = path.join(ADMIN_DIR, 'job-' + r.id + '.ps1'), out = path.join(ADMIN_DIR, r.id + '.out'), rcf = path.join(ADMIN_DIR, r.id + '.rc');
-    const clean = () => { for (const f of [job, out, rcf]) try { fs.unlinkSync(f); } catch (e) { /* absent */ } };
+    const crypto = require('crypto'), net = require('net');
     // dossier absent = ERREUR (sinon le script continuait en administrateur dans System32)
-    const body = Buffer.from('\uFEFF' + '$ErrorActionPreference = "Stop"\r\n' + (r.cwd ? "Set-Location -LiteralPath '" + r.cwd.replace(/'/g, "''") + "'\r\n" : '') + r.cmd, 'utf8');
-    const sha = require('crypto').createHash('sha256').update(body).digest('hex').toUpperCase();
-    fs.writeFileSync(job, body);
+    const jobText = '$ProgressPreference = "SilentlyContinue"\r\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\r\n$ErrorActionPreference = "Stop"\r\n' + (r.cwd ? "Set-Location -LiteralPath '" + r.cwd.replace(/'/g, "''") + "'\r\n" : '') + r.cmd;
+    const pipeName = 'kloni-admin-' + crypto.randomBytes(16).toString('hex'), mark = '__KLONI_RC_' + crypto.randomBytes(8).toString('hex') + '__=';
+    const enc = Buffer.from(adminRunner(jobText, pipeName, mark), 'utf16le').toString('base64');
+    if (enc.length > ADMIN_MAX_ENC) return done(127, 'Commande trop longue pour le mode admin (script plus court requis) : la decouper.');
+    let got = null; const chunks = [];
+    const gotP = new Promise(resolve => {
+      server = net.createServer(sock => { // 1re connexion seulement
+        server.close(); sock.on('data', d => chunks.push(d)); sock.on('end', () => { got = Buffer.concat(chunks).toString('utf8'); resolve(); }); sock.on('error', () => resolve());
+      });
+      server.on('error', () => resolve());
+    });
+    await new Promise((ok, ko) => { server.once('listening', ok); server.once('error', ko); server.listen('\\\\.\\pipe\\' + pipeName); });
     const direct = process.env.KLONIDESK_ADMIN_TRIGGER === 'direct'; // test : meme runner, sans UAC (impossible a cliquer dans un test)
-    if (direct && r.cmd.includes('#KD_TAMPER_TEST')) fs.appendFileSync(job, '\r\nWrite-Output TAMPERED'); // test : fichier remplace pendant l'invite
-    const enc = Buffer.from(adminRunner(job, out, rcf, sha), 'utf16le').toString('base64');
     const ps = direct
       ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc]
-      : ['-NoProfile', '-Command', "try { $p = Start-Process conhost.exe -Verb RunAs -Wait -PassThru -ArgumentList '--headless','powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','" + enc + "'; exit $p.ExitCode } catch { exit 1223 }"];
+      : ['-NoProfile', '-Command', "try { $s = [Environment]::SystemDirectory; $p = Start-Process -FilePath (Join-Path $s 'conhost.exe') -Verb RunAs -Wait -PassThru -ArgumentList '--headless',(Join-Path $s 'WindowsPowerShell\\v1.0\\powershell.exe'),'-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','" + enc + "'; exit $p.ExitCode } catch { exit 1223 }"];
     log('commande ADMIN lancee (fenetre Windows « Autoriser ? »)', r.id);
     const code = await new Promise(resolve => { const p = spawn('powershell.exe', ps, { windowsHide: true, stdio: 'ignore' }); p.on('error', () => resolve(127)); p.on('close', c => resolve(c)); });
-    if (!fs.existsSync(rcf)) { clean(); return done(code === 1223 ? 126 : 124, code === 1223 ? 'La fenetre Windows « Autoriser ? » a ete refusee ou fermee : rien n\'a ete lance.' : 'Pas de resultat (code ' + code + ') : la commande n\'a pas tourne.'); }
-    let o = ''; try { o = fs.readFileSync(out, 'utf8').replace(/^\uFEFF/, ''); } catch (e) { /* sortie vide */ }
-    const rc = parseInt(fs.readFileSync(rcf, 'utf8'), 10);
-    clean();
+    await Promise.race([gotP, new Promise(res => setTimeout(res, 3000))]); // le tube se ferme juste avant la sortie du processus
+    try { server.close(); } catch (e) { /* deja */ }
+    if (got === null) return done(code === 1223 ? 126 : 124, code === 1223 ? 'La fenetre Windows « Autoriser ? » a ete refusee ou fermee : rien n\'a ete lance.' : 'Pas de resultat (code ' + code + ') : la commande n\'a pas tourne.');
+    const i = got.lastIndexOf(mark), rc = i >= 0 ? parseInt(got.slice(i + mark.length), 10) : NaN;
+    const o = (i >= 0 ? got.slice(0, i) : got).replace(/\r?\n$/, '');
     done(Number.isFinite(rc) ? rc : 1, o.slice(-64000));
-  } catch (e) { done(127, '[erreur] ' + e.message); }
+  } catch (e) { try { if (server) server.close(); } catch (e2) { /* deja */ } done(127, '[erreur] ' + e.message); }
 }
