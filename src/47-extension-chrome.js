@@ -565,11 +565,11 @@ function recipesSave(r) {
 // session influencee par une page aurait pu executer du code a chaque mois) ; et une recette n'agit QUE sur les pages de SON site (voir recipeRun).
 const RECIPE_TOOLS = new Set(['navigate', 'computer', 'read_page', 'find', 'form_input', 'get_page_text', 'read_console_messages', 'read_network_requests', 'downloads', 'click_text', 'type_into', 'wait_for', 'save_download']);
 // Domaine de base d'un hote : « public suffix » courant (co.il, com.au...) + hebergeurs ou chacun a SON sous-domaine (github.io, pages.dev...) : a.github.io != b.github.io
-const PRIVATE_SUFFIX = new Set(['github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'appspot.com', 'herokuapp.com', 'vercel.app', 'netlify.app', 'web.app', 'firebaseapp.com', 'blogspot.com', 'cloudfront.net', 'azurewebsites.net', 'onrender.com', 'fly.dev', 'glitch.me', 'repl.co', 'ngrok.io', 'trycloudflare.com']);
+const PRIVATE_SUFFIX = new Set(['github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'appspot.com', 'herokuapp.com', 'vercel.app', 'netlify.app', 'web.app', 'firebaseapp.com', 'blogspot.com', 'cloudfront.net', 'azurewebsites.net', 'onrender.com', 'fly.dev', 'glitch.me', 'repl.co', 'ngrok.io', 'trycloudflare.com', 'ts.net', 'ngrok-free.app', 'ngrok.app', 'myshopify.com', 'amazonaws.com', 'r2.dev', 'wixsite.com', 'squarespace.com']);
 function baseDomain(h) {
   h = String(h || '').toLowerCase().replace(/\.+$/, '').replace(/^www\./, ''); const p = h.split('.'); if (p.length <= 2 || /^\d+\.\d+\.\d+\.\d+$/.test(h)) return h; // adresse IP : telle quelle
   if (PRIVATE_SUFFIX.has(p.slice(-2).join('.'))) return p.slice(-3).join('.');
-  return (['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'].includes(p[p.length - 2]) && p[p.length - 1].length === 2) ? p.slice(-3).join('.') : p.slice(-2).join('.');
+  return (['co', 'com', 'org', 'net', 'gov', 'gouv', 'ac', 'edu', 'muni', 'nic'].includes(p[p.length - 2]) && (p[p.length - 1].length === 2 || p[p.length - 2] === 'gouv')) ? p.slice(-3).join('.') : p.slice(-2).join('.');
 }
 // Une page n'est « du site » que si elle est en https (http seulement pour localhost / une adresse IP) et de meme domaine de base
 function pageOfSite(u, base) {
@@ -601,15 +601,16 @@ async function recipeRun(s, rec, params, site) {
     if (!RECIPE_TOOLS.has(nm)) return { content: out.concat([{ type: 'text', text: 'Etape ' + (i + 1) + ' : outil non permis dans une recette : ' + nm }]), isError: true };
     inp.tabId = tab;
     // confinement : la page visee (navigate) ou la page courante doit etre du MEME site que la recette (domaine de base) ; about:blank = rien a toucher
-    { const base = baseDomain(site); let ok = false, shown = '';
+    const confine = async () => { const base = baseDomain(site); let ok = false, shown = '';
       if (nm === 'navigate') { const u = /^[a-z][a-z0-9+.-]*:/i.test(String(inp.url || '')) ? String(inp.url) : 'https://' + inp.url; shown = u.slice(0, 60); ok = pageOfSite(u, base); }
       else { // FAIL-CLOSED (Brain 10/12, relecteur Google) : page illisible, schema inconnu ou hote vide = refus ; seul about:blank (rien a toucher) passe
         const tl = await extCall(s, 'tabs_context_mcp', {}); let u = null; try { const tt = JSON.parse(tl.content[0].text).availableTabs.find(x => x.tabId === tab); u = tt ? (tt.url || '') : null; } catch (e) { u = null; }
-        shown = u === null ? 'page illisible' : u.slice(0, 60); ok = u === 'about:blank' || (u !== null && pageOfSite(u, base)); }
-      if (!ok) return { content: out.concat([{ type: 'text', text: '#' + (i + 1) + ' ' + nm + ' REFUSE : une recette n\'agit que sur son site (' + base + ', https) ; ici : ' + shown + '. Fais cette partie toi-meme avec les outils normaux.' }]), isError: true, failedStep: i + 1 }; }
+        shown = u === null ? 'page illisible' : u.slice(0, 60); ok = (u === 'about:blank' && nm === 'wait_for') || (u !== null && pageOfSite(u, base)); } // about:blank : rien a remplir ni cliquer (Brain 2 : une page about:blank peut porter un formulaire d'un autre site)
+      return ok ? null : { content: out.concat([{ type: 'text', text: '#' + (i + 1) + ' ' + nm + ' REFUSE : une recette n\'agit que sur son site (' + base + ', https) ; ici : ' + shown + '. Fais cette partie toi-meme avec les outils normaux.' }]), isError: true, failedStep: i + 1 }; };
+    { const no = await confine(); if (no) return no; }
     let r;
     for (let attempt = 0; attempt < 2; attempt++) { // 2e chance : la page charge parfois lentement (auto-reparation, 10/12)
-    if (attempt) { await new Promise(z => setTimeout(z, 3000)); if (r && !r.isError) break; }
+    if (attempt) { await new Promise(z => setTimeout(z, 3000)); if (r && !r.isError) break; if (nm !== 'navigate') { const no = await confine(); if (no) return no; } } // Brain 2 : la page a pu changer pendant l'attente
     if (nm === 'click_text' || nm === 'type_into') {
       let f = await extCall(s, 'find', { query: String(inp.query || ''), tabId: tab });
       let ref = !f.isError && (/\[(ref_\d+)\]/.exec((f.content[0] || {}).text || '') || [])[1];

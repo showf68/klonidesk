@@ -252,9 +252,34 @@ const MOUSE_ACK_MS = 600;
 // l'evenement est deja parti, seul l'accuse traine quand la fenetre est recouverte (Windows). Duree reelle de l'accuse notee (diagnostic).
 // Brain 10/12 : element REELLEMENT actif (shadow DOM et iframes du meme site traverses) : mot de passe / code a usage unique => 'password' ;
 // iframe d'un AUTRE site (illisible : peut etre un champ de paiement ou de connexion) => 'frame'. Sert a refuser la saisie au clavier.
+// Champ actif = mot de passe / code ? (Brain 2, 10/12, relecteur Google) : verification depuis le monde ISOLE de l'extension (la page ne
+// peut pas tromper activeElement), Shadow DOM FERME compris (chrome.dom.openOrClosedShadowRoot), et dans les cadres d'autres sites : un
+// chat de support (textarea) reste PERMIS, seul un vrai champ mot de passe / code est refuse. Repli : l'ancienne verification par CDP.
+function protFrameProbe() {
+  const sr = e => { if (e.shadowRoot) return e.shadowRoot; try { return chrome.dom && chrome.dom.openOrClosedShadowRoot ? chrome.dom.openOrClosedShadowRoot(e) : null; } catch (x) { return null; } };
+  let e = document.activeElement, n = 0;
+  while (e && n++ < 32) {
+    const r = sr(e); if (r && r.activeElement) { e = r.activeElement; continue; }
+    const t = (e.localName || '').toLowerCase();
+    if (t === 'iframe' || t === 'frame') { let cd = null; try { cd = e.contentDocument; } catch (x) { /* autre site */ } if (!cd) return 'iframe'; e = cd.activeElement; continue; }
+    break;
+  }
+  if (!e) return '';
+  return (e.localName || '').toLowerCase() === 'input' && (String(e.type || '').toLowerCase() === 'password' || /one-time-code/i.test(e.getAttribute('autocomplete') || '')) ? 'password' : '';
+}
+async function activeProtectionCdp(tabId) {
+  const r = await cdp(tabId, 'Runtime.evaluate', { expression: `(() => { let e = document.activeElement, n = 0; while (e) { if (n++ >= 32) return 'unknown'; if (e.shadowRoot && e.shadowRoot.activeElement) { e = e.shadowRoot.activeElement; continue; } if (e.tagName === 'IFRAME' || e.tagName === 'FRAME') { let cd = null; try { cd = e.contentDocument; } catch (x) { /* autre site */ } if (!cd) return ''; e = cd.activeElement; continue; } break; } if (!e) return ''; return e.tagName === 'INPUT' && (e.type === 'password' || /one-time-code/i.test(e.getAttribute('autocomplete') || '')) ? 'password' : ''; })()`, returnByValue: true }, 8000).catch(() => null);
+  return r && r.result && typeof r.result.value === 'string' ? r.result.value : 'unknown'; // echec de la verification = REFUS (jamais « tout va bien »)
+}
 async function activeProtection(tabId) {
-  const r = await cdp(tabId, 'Runtime.evaluate', { expression: `(() => { let e = document.activeElement, n = 0; while (e) { if (n++ >= 8) return 'frame'; if (e.shadowRoot && e.shadowRoot.activeElement) { e = e.shadowRoot.activeElement; continue; } if (e.tagName === 'IFRAME' || e.tagName === 'FRAME') { let cd = null; try { cd = e.contentDocument; } catch (x) { /* autre site */ } if (!cd) return ''; /* cadre d'un AUTRE site : illisible, la saisie est PERMISE (chat de support, widgets ; protection retiree le 10/12 sur demande de l'utilisateur) */ e = cd.activeElement; continue; } break; } if (!e) return ''; return e.tagName === 'INPUT' && (e.type === 'password' || /one-time-code/i.test(e.getAttribute('autocomplete') || '')) ? 'password' : ''; })()`, returnByValue: true }, 8000).catch(() => null);
-  return r && r.result && typeof r.result.value === 'string' ? r.result.value : 'unknown'; // Brain 10/12 : echec de la verification = REFUS (jamais « tout va bien »)
+  let res = null;
+  try { res = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'ISOLATED', func: protFrameProbe }); } catch (e) { res = null; }
+  if (!Array.isArray(res) || !res.length) return activeProtectionCdp(tabId); // page non injectable (data:, about:blank vide...) : ancienne verification
+  const top = res.find(x => x.frameId === 0);
+  if (!top || typeof top.result !== 'string') return activeProtectionCdp(tabId);
+  if (top.result !== 'iframe') return top.result;
+  // le curseur est dans un cadre d'un AUTRE site : refus seulement si un de ces cadres a un mot de passe / code actif (chat, widgets = permis)
+  return res.some(x => x.frameId !== 0 && x.result === 'password') ? 'password' : '';
 }
 const PROT_MSG = { password: 'Refuse : le champ actif est un mot de passe ou un code a usage unique. Seul l\'utilisateur les saisit (KloniDesk l\'a prevenu) : attends qu\'il ait fini.', frame: 'Refuse : le champ actif est dans un cadre qui ressemble a une connexion ou un paiement (autre site) : saisie a faire par l\'utilisateur.', unknown: 'Refuse : impossible de verifier que le champ actif n\'est pas un mot de passe (reessaie ; sinon saisie a faire par l\'utilisateur).' };
 async function mouse(tabId, type, x, y, extra, mode) {
@@ -331,7 +356,7 @@ async function computer(inp, ctx) {
     }
     case 'type': {
       if (typeof inp.text !== 'string') fail('type demande text');
-      { const pr = await activeProtection(tabId); if (pr) fail(PROT_MSG[pr]); } // jamais dans un mot de passe / code / cadre d'un autre site
+      { const pr = await activeProtection(tabId); if (pr) fail(PROT_MSG[pr]); } // jamais dans un mot de passe / code (cadres d'autres sites permis depuis 1.0.20)
       await cdp(tabId, 'Input.insertText', { text: inp.text }, 20000);
       ctx.frame = { kind: 'type', label: 'saisie' };
       return { content: [txt('Tape ' + inp.text.length + ' caractere(s)')] };
@@ -340,9 +365,9 @@ async function computer(inp, ctx) {
       if (!inp.text) fail('key demande text (ex. "Enter", "ctrl+a", "Tab Tab")');
       const seq = String(inp.text).trim().split(/\s+/);
       const n = Math.max(1, Math.min(100, Number(inp.repeat) || 1));
-      { let printable = false; for (const k of seq) { try { if (parseCombo(k).text) printable = true; } catch (e) { /* refuse plus bas */ } } // touches qui ECRIVENT un caractere (pas Entree, Tab, ctrl+a...)
-        if (printable) { const pr = await activeProtection(tabId); if (pr) fail(PROT_MSG[pr]); } }
-      for (let r = 0; r < n; r++) for (const k of seq) { try { await key(tabId, k); } catch (e) { fail(e.message); } }
+      const writes = k => { try { return !!parseCombo(k).text; } catch (e) { return false; } }; // touche qui ECRIT un caractere (pas Entree, Tab, ctrl+a...)
+      // controle AVANT CHAQUE touche qui ecrit (Brain 2, 10/12) : « Tab 1 2 3 » deplacait le curseur dans un mot de passe apres un controle unique
+      for (let r = 0; r < n; r++) for (const k of seq) { if (writes(k)) { const pr = await activeProtection(tabId); if (pr) fail(PROT_MSG[pr]); } try { await key(tabId, k); } catch (e) { fail(e.message); } }
       ctx.frame = { kind: 'key', label: inp.text };
       return { content: [txt('Touche(s) ' + seq.join(' ') + (n > 1 ? ' x' + n : ''))] };
     }

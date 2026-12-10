@@ -288,7 +288,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return sendResponse(await handlePageMsg(msg, origin));
     }
     { const fromExt = !!(sender && sender.url && sender.url.startsWith(chrome.runtime.getURL('')));
-      const fromGmail = !!(sender && sender.tab && /^https:\/\/mail\.google\.com\//.test(sender.tab.url || ''));
+      const fromGmail = !!(sender && !sender.frameId && sender.tab && /^https:\/\/mail\.google\.com\//.test(sender.tab.url || '') && (!sender.origin || sender.origin === 'https://mail.google.com')); // Brain 2 : document principal de Gmail seulement
       // Brain 10/12 : un message hors extension n'atteint JAMAIS les ordres de gestion ; gmail_* seulement depuis Gmail
       if (!fromExt && !(fromGmail && /^gmail_/.test(String(msg && msg.op || '')))) return sendResponse({ ok: false, error: 'refuse (appel hors extension)' }); }
     if (msg.op === 'gmail_init') {

@@ -47,6 +47,12 @@ const web = http.createServer((req, res) => {
   if (req.url === '/fichier.txt') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename="facture-test.txt"' }); res.end('FACTURE 42 shekels'); return; }
   if (req.url === '/frames') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Cadres</title><iframe id=f src="http://interdit.test:' + WEBP + '/login" style="width:400px;height:120px"></iframe><input id=ok name=ok>'); return; }
   if (req.url === '/chat') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Chat support</title><input id=m autofocus placeholder="Votre message">'); return; }
+  if (req.url === '/pwfocus') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>SSO</title><style>body{margin:0}</style><input type=password name=p style="width:390px;height:110px">'); return; }
+  if (req.url === '/chatfocus') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Chat</title><style>body{margin:0}</style><textarea id=m style="width:390px;height:110px"></textarea>'); return; }
+  if (req.url === '/framepw') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page avec SSO</title><style>body{margin:0}</style><iframe id=f src="http://interdit.test:' + WEBP + '/pwfocus" style="width:400px;height:120px;border:0"></iframe>'); return; }
+  if (req.url === '/framechat2') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page avec chat</title><style>body{margin:0}</style><iframe id=f src="http://interdit.test:' + WEBP + '/chatfocus" style="width:400px;height:120px;border:0"></iframe>'); return; }
+  if (req.url === '/closedshadow') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Shadow</title><div id=h></div><script>const r = document.getElementById("h").attachShadow({ mode: "closed" }); r.innerHTML = "<input type=password id=p>"; window.__pw = r.getElementById("p"); window.__pw.focus();</script>'); return; }
+  if (req.url === '/liar') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Menteur</title><input id=t><input type=password id=p><script>const t = document.getElementById("t"); document.getElementById("p").focus(); Object.defineProperty(Document.prototype, "activeElement", { get() { return t; } });</script>'); return; }
   if (req.url === '/framechat') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Page avec chat</title><iframe id=f src="http://interdit.test:' + WEBP + '/chat" style="width:400px;height:120px"></iframe>'); return; }
   if (req.url === '/evil') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<meta name="kloni-ver" content="x"><title>Site malveillant</title><p>evil</p>'); return; }
   if (req.url === '/login') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Connexion</title><form><input name=u><input type=password name=p><button>Entrer</button></form>'); return; }
@@ -415,6 +421,11 @@ async function rpc(sid, key, method, params) {
     r = await call('site_recipe', { action: 'save', site: SITE, name: 'ailleurs', steps: [{ name: 'navigate', input: { url: SITE } }, { name: 'navigate', input: { url: 'http://interdit.test:' + WEBP + '/' } }] });
     r = await call('site_recipe', { action: 'run', site: SITE, name: 'ailleurs' });
     check(r.isError && /REFUSE : une recette n'agit que sur son site/.test(text(r)) && /#2 navigate/.test(text(r)), 'TEMOIN recette qui sort de son site : etape 2 refusee', text(r).slice(-300));
+    // Brain 2 (Google) : about:blank peut porter un formulaire d'un autre site -> une recette n'y remplit ni n'y clique rien
+    await call('site_recipe', { action: 'save', site: SITE, name: 'sur-blank', steps: [{ name: 'type_into', input: { query: 'champ', text: 'x' } }] });
+    await call('navigate', { url: 'about:blank' });
+    r = await call('site_recipe', { action: 'run', site: SITE, name: 'sur-blank' });
+    check(r.isError && /REFUSE : une recette n'agit que sur son site/.test(text(r)) && /about:blank/.test(text(r)), 'TEMOIN recette : type_into sur about:blank REFUSE', text(r).slice(-300));
     for (const [nm, url] of [['schema-data', 'data:text/html,<p>x</p>'], ['schema-file', 'file:///etc/hosts'], ['http-etranger', 'http://interdit.test:' + WEBP + '/']]) {
       await call('site_recipe', { action: 'save', site: 'exemple.fr', name: 'fc-' + nm, steps: [{ name: 'navigate', input: { url } }] });
       r = await call('site_recipe', { action: 'run', site: 'exemple.fr', name: 'fc-' + nm });
@@ -442,6 +453,10 @@ async function rpc(sid, key, method, params) {
     check(r.isError && /mot de passe/.test(text(r)) && (await js(tab, 'document.querySelector("input[type=password]").value')) === '', 'TEMOIN : une TOUCHE imprimable dans un mot de passe est refusee', text(r));
     r = await call('computer', { action: 'key', text: 'Tab', tabId: tab });
     check(!r.isError, 'Tab / Entree restent permis dans un mot de passe (navigation, pas de saisie)', text(r));
+    // Brain 2 (10/12) : « Tab 7 7 7 » depuis le champ normal amenait le curseur dans le mot de passe APRES un controle unique
+    await js(tab, 'document.querySelector("input[name=u]").focus()');
+    r = await call('computer', { action: 'key', text: 'Tab 7 7 7', tabId: tab });
+    check(r.isError && (await js(tab, 'document.querySelector("input[type=password]").value')) === '', 'TEMOIN : Tab puis chiffres = rien n arrive dans le mot de passe (controle a chaque touche)', text(r));
     await call('navigate', { url: SITE + 'frames', tabId: tab });
     await js(tab, 'document.getElementById("f").focus(); 1');
     r = await call('computer', { action: 'type', text: 'x', tabId: tab });
@@ -451,6 +466,21 @@ async function rpc(sid, key, method, params) {
     await js(tab, 'document.getElementById("f").focus(); 1');
     r = await call('computer', { action: 'type', text: 'bonjour support', tabId: tab });
     check(!r.isError, 'REGRESSION : taper dans le chat d un AUTRE site (cadre sans mot connexion/paiement) est PERMIS', text(r));
+    // Brain 2 (10/12, relecteur Google) : verification depuis le monde ISOLE de l'extension
+    await call('navigate', { url: SITE + 'framechat2', tabId: tab }); await sleep(800);
+    await call('computer', { action: 'left_click', coordinate: [150, 50], tabId: tab }); // vrai clic : Chrome refuse le focus par script dans un cadre d'un autre site
+    r = await call('computer', { action: 'type', text: 'question support', tabId: tab });
+    check(!r.isError, 'curseur DANS le chat (textarea) d un autre site : saisie PERMISE', text(r));
+    await call('navigate', { url: SITE + 'framepw', tabId: tab }); await sleep(800);
+    await call('computer', { action: 'left_click', coordinate: [150, 50], tabId: tab });
+    r = await call('computer', { action: 'type', text: 'hunter2', tabId: tab });
+    check(r.isError && /mot de passe/.test(text(r)), 'TEMOIN : curseur dans un MOT DE PASSE d un cadre d un autre site (connexion integree) = REFUSE', text(r));
+    await call('navigate', { url: SITE + 'closedshadow', tabId: tab }); await sleep(300);
+    r = await call('computer', { action: 'type', text: 'hunter2', tabId: tab });
+    check(r.isError && (await js(tab, 'window.__pw.value')) === '', 'TEMOIN : mot de passe dans un Shadow DOM FERME = REFUSE', text(r));
+    await call('navigate', { url: SITE + 'liar', tabId: tab }); await sleep(300);
+    r = await call('computer', { action: 'type', text: 'hunter2', tabId: tab });
+    check(r.isError && (await js(tab, 'document.getElementById("p").value')) === '', 'TEMOIN : page qui TRUQUE activeElement = mot de passe quand meme REFUSE', text(r));
     await call('navigate', { url: SITE + 'frames', tabId: tab });
     await js(tab, 'document.getElementById("f").focus(); 1');
     await js(tab, 'document.getElementById("ok").focus(); 1');
