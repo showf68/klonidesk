@@ -150,6 +150,7 @@ async function lentMap() { const { lent = {} } = await chrome.storage.session.ge
 async function setLent(sid, tabId) { const l = await lentMap(); if (tabId == null) delete l[sid]; else l[sid] = tabId; await chrome.storage.session.set({ lent: l }); }
 async function lentTab(sid) { const id = (await lentMap())[sid]; if (id == null) return null; try { return await chrome.tabs.get(id); } catch (e) { await setLent(sid, null); return null; } }
 export async function lendTab(sid, tabId) { await tabOf(tabId); await setLent(sid, tabId); }
+export async function unlendTab(sid) { await setLent(sid, null); }
 
 async function openDataUrl(tabId, url) {
   const m = /^data:([^,;]*)((?:;[^,;]*)*?)(;base64)?,(.*)$/is.exec(url);
@@ -323,6 +324,9 @@ async function computer(inp, ctx) {
     }
     case 'type': {
       if (typeof inp.text !== 'string') fail('type demande text');
+      { // Brain 10/12 : jamais dans un champ mot de passe ni code a usage unique (geste de l'utilisateur)
+        const f = await cdp(tabId, 'Runtime.evaluate', { expression: '(() => { const e = document.activeElement; return !!e && (e.type === "password" || /one-time-code/i.test(e.getAttribute && e.getAttribute("autocomplete") || "")); })()', returnByValue: true }, 8000).catch(() => null);
+        if (f && f.result && f.result.value === true) fail('Refuse : le champ actif est un mot de passe ou un code a usage unique. Seul l\'utilisateur les saisit (KloniDesk l\'a prevenu) : attends qu\'il ait fini.'); }
       await cdp(tabId, 'Input.insertText', { text: inp.text }, 20000);
       ctx.frame = { kind: 'type', label: 'saisie' };
       return { content: [txt('Tape ' + inp.text.length + ' caractere(s)')] };
@@ -461,6 +465,9 @@ export async function runTool(cmd) {
       const [d] = await chrome.downloads.search({ id: Number(inp.id) });
       if (!d) fail('Telechargement ' + inp.id + ' introuvable : downloads action list');
       if (d.state !== 'complete') fail('Telechargement ' + inp.id + ' pas fini (' + d.state + ')');
+      // Brain 10/12 : une session ne relit QUE les fichiers telecharges depuis son debut (l'historique du profil n'est pas a elle)
+      if (Number.isFinite(Number(inp.since)) && Date.parse(d.startTime) < Number(inp.since) - 5000) fail('Ce telechargement date d\'avant le debut de la session : il n\'est pas accessible (downloads action list ne montre que ceux de la session).');
+      if ((d.fileSize || d.totalBytes || 0) > 25 * 1024 * 1024) fail('Fichier trop gros (' + Math.round((d.fileSize || d.totalBytes) / 1048576) + ' Mo, 25 Mo max) : refuse avant lecture');
       const name = (d.filename || 'fichier').split(/[\\/]/).pop();
       const tries = [];
       const src = d.finalUrl || d.url;
@@ -472,7 +479,10 @@ export async function runTool(cmd) {
         try {
           const r = await fetch(u, { credentials: 'include', cache: 'no-store' });
           if (!r.ok && !disk) { why.push('lien ' + r.status); continue; }
-          const b = await r.arrayBuffer();
+          // lecture par morceaux : arret des que 25 Mo sont depasses (un flux sans taille annoncee ne remplit pas la memoire)
+          const rd = r.body && r.body.getReader ? r.body.getReader() : null; let b;
+          if (rd) { const parts = []; let n = 0; for (;;) { const { value, done } = await rd.read(); if (done) break; n += value.byteLength; if (n > 25 * 1024 * 1024) { try { await rd.cancel(); } catch (e2) { /* rien */ } fail('Fichier trop gros (> 25 Mo) : lecture arretee'); } parts.push(value); } const all = new Uint8Array(n); let o = 0; for (const x of parts) { all.set(x, o); o += x.byteLength; } b = all.buffer; }
+          else b = await r.arrayBuffer();
           if (d.fileSize > 0 && b.byteLength !== d.fileSize && !disk) { why.push('lien : ' + b.byteLength + ' octets au lieu de ' + d.fileSize); continue; }
           buf = b; break;
         } catch (e) { why.push((disk ? 'disque' : 'lien') + ' : ' + e.message); }

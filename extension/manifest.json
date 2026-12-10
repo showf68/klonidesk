@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "KloniDesk Chrome",
   "short_name": "KloniDesk",
-  "version": "1.0.16",
+  "version": "1.0.17",
   "description": "Laisse les sessions KloniDesk (Claude, Codex, Google) piloter ce Chrome : onglets, clics, saisie, captures, console, reseau.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA70WEanu5OIl5L14eLMMeX281jSJ4U+lAYXghPKi8TkWNV6U8UciQE6broX0rTNNNIllYcjPEA+khNuISVr0GmY/o4cO9rNWYQ6HSPgtt607BxSUpaw0CWciHs2jfC8ndHP8f58VjO7sug9wRUdwhs/Goze0FBahvARBapHOA/DuM14EeUUA9OawCUU8Jm52DqjW3PiKDi0Zk1amNx7Oe3USIN5mA9rafGEaYag6AKyw9OdlmzZDNL7VUJZMeaeGH/4wtre7+TLHlB5V4RA1lI4oBCC3CsDYdcMJ7YavlYuIjwh2HHj/I2x9CEYozOtoYYSCG83A2KvqduzrYiAjCrQIDAQAB",
   "minimum_chrome_version": "120",

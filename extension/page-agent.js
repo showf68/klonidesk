@@ -201,6 +201,7 @@ export function pageAgent(op, a) {
   if (op === 'formInput') {
     const el = elOf(a.ref); if (!el) return { error: 'Repere ' + a.ref + ' introuvable : relis la page avec read_page ou find.' };
     const v = a.value;
+    if (el.tagName === 'INPUT' && (el.type === 'password' || /one-time-code/i.test(el.getAttribute('autocomplete') || ''))) return { error: 'Refuse : champ mot de passe ou code a usage unique. Seul l\'utilisateur le saisit (il est prevenu) : attends qu\'il ait fini.' };
     const fire = (t) => el.dispatchEvent(new Event(t, { bubbles: true }));
     el.scrollIntoView({ block: 'center', behavior: 'instant' });
     if (el.tagName === 'SELECT') {

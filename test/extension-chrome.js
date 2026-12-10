@@ -45,6 +45,7 @@ const PAGE = `<!doctype html><html><head><title>Page de test Kloni</title></head
 const web = http.createServer((req, res) => {
   if (req.url.startsWith('/api/data')) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":1}'); return; }
   if (req.url === '/fichier.txt') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename="facture-test.txt"' }); res.end('FACTURE 42 shekels'); return; }
+  if (req.url === '/evil') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<meta name="kloni-ver" content="x"><title>Site malveillant</title><p>evil</p>'); return; }
   if (req.url === '/login') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Connexion</title><form><input name=u><input type=password name=p><button>Entrer</button></form>'); return; }
   if (req.url === '/redir') { res.writeHead(302, { Location: 'http://interdit.test:' + WEBP + '/' }); res.end(); return; }
   if (req.url === '/img-lente') { setTimeout(() => { try { res.writeHead(200, { 'Content-Type': 'image/gif' }); res.end(Buffer.from('R0lGODlhAQABAAAAACw=', 'base64')); } catch (e) { /* parti */ } }, 20000); return; }
@@ -84,7 +85,26 @@ async function rpc(sid, key, method, params) {
     const DL = path.join(DATA, 'telechargements'); fs.mkdirSync(DL); fs.mkdirSync(path.join(prof, 'Default'));
     fs.writeFileSync(path.join(prof, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: DL, prompt_for_download: false, directory_upgrade: true } }));
     ch = spawnChromium(['--headless=new', '--no-sandbox', '--disable-gpu', '--window-size=1280,900', '--remote-debugging-port=' + CDP, '--user-data-dir=' + prof, '--host-resolver-rules=MAP interdit.test 127.0.0.1',
-      '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + EXT_DIR, 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN]);
+      '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + EXT_DIR, 'about:blank']);
+    // Brain 10/12 : un NOUVEAU serveur exige un clic sur une notification de Chrome (impossible en test) : on pose l'autorisation par la page de l'extension, comme le ferait « Autoriser »
+    const popupEval0 = async expr => {
+      let t = null; for (let i = 0; i < 40 && !t; i++) { await sleep(500); try { t = await (await fetch('http://127.0.0.1:' + CDP + '/json/new?chrome-extension://dfllllblmaaialjfpidgemjfajjmihdo/popup.html', { method: 'PUT' })).json(); if (!t || !t.webSocketDebuggerUrl) t = null; } catch (e) { t = null; } }
+      const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(ok => { ws.onopen = ok; }); await sleep(800);
+      const v = await new Promise(ok => { ws.onmessage = m => { const o = JSON.parse(m.data); if (o.id === 1) ok(o.result && o.result.result ? o.result.result.value : null); }; ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: expr, awaitPromise: true, returnByValue: true } })); });
+      ws.close(); await fetch('http://127.0.0.1:' + CDP + '/json/close/' + t.id); return v;
+    };
+    for (let i = 0; i < 60; i++) { try { await fetch('http://127.0.0.1:' + CDP + '/json/version'); break; } catch (e) { await sleep(500); } }
+    await sleep(1500); // extension chargee
+    // TEMOIN : sans autorisation, un serveur inconnu NE se relie PAS (notification en attente) ; la page malveillante porte la balise <meta kloni-ver>
+    { const evil = await (await fetch('http://127.0.0.1:' + CDP + '/json/new?http://localhost:' + WEBP + '/evil', { method: 'PUT' })).json();
+      const evs = new WebSocket(evil.webSocketDebuggerUrl); await new Promise(ok => { evs.onopen = ok; }); await sleep(2500);
+      const res = await new Promise(ok => { evs.onmessage = m => { const o = JSON.parse(m.data); if (o.id === 1) ok(o.result && o.result.result && o.result.result.value); }; evs.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'new Promise(r => { window.addEventListener("message", e => { if (e.data && e.data.__kdExtRes === 1 && e.data.id === "evil1") r(JSON.stringify(e.data.res)); }); window.postMessage({ __kdExt: 1, id: "evil1", msg: { op: "pair", key: "ab".repeat(32), serverId: "evil" } }, location.origin); setTimeout(() => r("timeout"), 5000); })', awaitPromise: true, returnByValue: true } })); });
+      evs.close(); await fetch('http://127.0.0.1:' + CDP + '/json/close/' + evil.id);
+      const st0 = await popupEval0('chrome.storage.local.get("servers").then(x => (x.servers || []).length)');
+      check(/"pending":true/.test(String(res)) && st0 === 0, 'TEMOIN : une page web avec <meta kloni-ver> ne peut PAS se faire passer pour un serveur (autorisation par notification demandee, 0 serveur relie)', String(res) + ' servers=' + st0); }
+    await popupEval0('chrome.storage.local.set({ trustedOrigins: [' + JSON.stringify('http://127.0.0.1:' + PORT) + '] })');
+    const pgT = await (await fetch('http://127.0.0.1:' + CDP + '/json/list')).json(); const first = pgT.find(t => t.type === 'page' && t.url === 'about:blank');
+    { const w0 = new WebSocket(first.webSocketDebuggerUrl); await new Promise(ok => { w0.onopen = ok; }); w0.send(JSON.stringify({ id: 1, method: 'Page.navigate', params: { url: 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN } })); await sleep(1500); w0.close(); }
     console.log('1. Liaison automatique par la page KloniDesk');
     let st = null;
     for (let i = 0; i < 60; i++) { await sleep(500); st = await api('/api/ext/status').catch(() => null); if (st && st.browsers.some(b => b.connected)) break; }
@@ -324,7 +344,7 @@ async function rpc(sid, key, method, params) {
     r = await call('site_recipe', { action: 'save', site: SITE, name: 'Commande test', description: 'valider, chercher, telecharger la facture', steps: [
       { name: 'navigate', input: { url: SITE } }, { name: 'wait_for', input: { text: 'Bonjour Kloni', timeout: 10 } },
       { name: 'click_text', input: { query: 'Valider la commande' } }, { name: 'type_into', input: { query: 'Chercher un produit', text: '{{produit}}' } },
-      { name: 'javascript_tool', input: { action: 'javascript_exec', text: 'setTimeout(() => { location.href = "/fichier.txt"; }, 300); 1' } }, { name: 'save_download' } ] });
+      { name: 'navigate', input: { url: SITE + 'fichier.txt' } }, { name: 'save_download' } ] });
     check(!r.isError && /enregistree/.test(text(r)), 'site_recipe save', text(r));
     const rf = path.join(DATA, 'sites', '127.0.0.1.recettes.json');
     check(fs.existsSync(rf) && JSON.parse(fs.readFileSync(rf, 'utf8')).recettes['commande-test'].steps.length === 6, 'recette stockee (nom normalise, sans tabId)');
@@ -380,6 +400,28 @@ async function rpc(sid, key, method, params) {
     const still = await popupEval('chrome.tabs.get(' + lentId + ').then(t => t.url, () => "ferme")');
     check(/rendu a l'utilisateur/.test(text(r)) && /\/b$/.test(String(still)), 'tabs_close_mcp : l onglet confie est RENDU, jamais ferme', text(r) + ' / ' + still);
     await popupEval('chrome.tabs.remove(' + lentId + ').then(() => 1, () => 0)');
+    console.log('16. Brain : recettes confinees, mot de passe, telechargements de la session');
+    r = await call('site_recipe', { action: 'save', site: SITE, name: 'avec-js', steps: [{ name: 'javascript_tool', input: { action: 'javascript_exec', text: '1' } }] });
+    check(r.isError && /non permis/.test(text(r)), 'TEMOIN recette avec javascript_tool refusee (jamais de code libre rejoue sans le modele)', text(r));
+    r = await call('site_recipe', { action: 'save', site: SITE, name: 'ailleurs', steps: [{ name: 'navigate', input: { url: SITE } }, { name: 'navigate', input: { url: 'http://interdit.test:' + WEBP + '/' } }] });
+    r = await call('site_recipe', { action: 'run', site: SITE, name: 'ailleurs' });
+    check(r.isError && /REFUSE : une recette n'agit que sur son site/.test(text(r)) && /#2 navigate/.test(text(r)), 'TEMOIN recette qui sort de son site : etape 2 refusee', text(r).slice(-300));
+    await call('navigate', { url: SITE + 'login', tabId: tab });
+    const lrd = text(await call('read_page', { tabId: tab, filter: 'interactive' }));
+    const refPw = (/textbox[^\n]*\[(ref_\d+)\][^\n]*type="password"/.exec(lrd) || /\[(ref_\d+)\][^\n]*type="password"/.exec(lrd) || [])[1];
+    check(!!refPw, 'champ mot de passe repere dans la page de connexion', lrd.slice(0, 300));
+    await call('computer', { action: 'left_click', ref: refPw, tabId: tab });
+    r = await call('computer', { action: 'type', text: 'hunter22', tabId: tab });
+    check(r.isError && /mot de passe ou un code/.test(text(r)) && (await js(tab, 'document.querySelector("input[type=password]").value')) === '', 'TEMOIN : taper dans un champ mot de passe est REFUSE (rien n est ecrit)', text(r));
+    r = await call('form_input', { ref: refPw, value: 'hunter22', tabId: tab });
+    check(r.isError && /mot de passe/.test(text(r)) && (await js(tab, 'document.querySelector("input[type=password]").value')) === '', 'TEMOIN : form_input sur un mot de passe REFUSE', text(r));
+    await call('computer', { action: 'left_click', coordinate: [20, 20], tabId: tab });
+    await js(tab, 'document.querySelector("input[name=u]").focus()');
+    r = await call('computer', { action: 'type', text: 'identifiant', tabId: tab });
+    check(!r.isError && (await js(tab, 'document.querySelector("input[name=u]").value')) === 'identifiant', 'un champ normal se remplit toujours', text(r));
+    { const s5 = await api('/api/new', { engine: 'codex', title: 'Autre session' }); const k5 = crypto.createHmac('sha256', secret).update(s5.id).digest('hex').slice(0, 40);
+      const g = await rpc(s5.id, k5, 'tools/call', { name: 'downloads', arguments: { action: 'get', id: dl ? dl.id : 1 } });
+      check(g.body.result.isError && /avant le debut de la session/.test(JSON.stringify(g.body.result)), 'TEMOIN : une session NEUVE ne relit pas un telechargement d avant elle', JSON.stringify(g.body.result).slice(0, 300)); }
     console.log('14. Canal de l\'extension');
     const pr = await fetch('http://127.0.0.1:' + PORT + '/api/ext/poll', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kloni-Ext': 'ab'.repeat(32), Origin: 'chrome-extension://' + 'a'.repeat(32) }, body: '{}' });
     check(pr.status === 401, 'TEMOIN mauvaise cle d\'extension refusee (401)', pr.status);

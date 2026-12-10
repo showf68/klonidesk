@@ -2,7 +2,7 @@
 // les outils navigateur demandes par leurs sessions (Claude de n'importe quel compte, Codex, Google).
 // Transport = requetes HTTP en attente (long-poll) : mesure 06/12, depuis une extension un WebSocket n'emporte PAS le cookie
 // Cloudflare Access (SameSite=Lax), un fetch si. Un seul chemin de code pour serveur distant et PC local.
-import { lendTab, runTool, detachIdle, ToolError, setBlocked } from './tools.js';
+import { lendTab, unlendTab, runTool, detachIdle, ToolError, setBlocked } from './tools.js';
 
 const VERSION = chrome.runtime.getManifest().version;
 const POLL_MS = 25000;
@@ -185,6 +185,29 @@ chrome.notifications.onClicked.addListener(id => { const f = asks.get(id); if (f
 chrome.notifications.onClosed.addListener((id, byUser) => { const f = asks.get(id); if (f && byUser) f(false); });
 
 // ---------- liaison par la page KloniDesk (0 saisie, tout domaine HTTPS / local / LAN / Tailscale) ----------
+// ---------- Brain 10/12 : un NOUVEAU serveur doit etre autorise par un clic sur une notification de Chrome ----------
+// Mesure : le pont universel (kd-bridge.js) s'active sur toute page portant <meta name="kloni-ver"> et PAIR_ORIGIN accepte tout domaine HTTPS :
+// n'importe quel site aurait pu s'inscrire comme « serveur KloniDesk » (sa propre /api/ext/hello dit oui) puis piloter ce Chrome. Un serveur deja
+// relie (meme origine) se re-relie sans rien demander ; un autre exige le bouton « Autoriser » (une page ne peut pas cliquer une notification).
+const pairAsks = new Map(), pendingPair = new Map();
+chrome.notifications.onButtonClicked.addListener((id, i) => { const f = pairAsks.get(id); if (f) f(i === 0); });
+chrome.notifications.onClosed.addListener((id) => { const f = pairAsks.get(id); if (f) f(false); });
+async function requestPairApproval(origin, msg) {
+  const last = pendingPair.get(origin) || 0;
+  if (Date.now() - last < 120000) return { pending: true, error: 'Autorisation deja demandee : clique « Autoriser » dans la notification de Chrome.' };
+  pendingPair.set(origin, Date.now());
+  const id = 'pair-' + Date.now();
+  try { chrome.notifications.create(id, { type: 'basic', iconUrl: 'icons/icon-128.png', title: 'KloniDesk : autoriser ce serveur ?', message: origin + ' demande a piloter ce Chrome. N\'autorise que TON KloniDesk.', buttons: [{ title: 'Autoriser' }, { title: 'Refuser' }], requireInteraction: true, priority: 2 }, () => { void chrome.runtime.lastError; }); } catch (e) { pendingPair.delete(origin); return { error: 'notification impossible : ' + e.message }; } // pas d'await : la creation peut ne jamais rendre la main (Chrome sans bureau)
+  pairAsks.set(id, async (ok) => {
+    pairAsks.delete(id); pendingPair.delete(origin); try { chrome.notifications.clear(id); } catch (e) { /* rien */ }
+    if (!ok) return;
+    const { trustedOrigins = [] } = await chrome.storage.local.get('trustedOrigins');
+    await chrome.storage.local.set({ trustedOrigins: [...new Set([...trustedOrigins, origin])].slice(-20) });
+    try { await handlePageMsg(msg, origin); } catch (e) { /* la page recommencera */ }
+  });
+  setTimeout(() => { if (pairAsks.delete(id)) { pendingPair.delete(origin); try { chrome.notifications.clear(id); } catch (e) { /* rien */ } } }, 120000);
+  return { pending: true, error: 'Autorise la liaison dans la notification de Chrome (bouton « Autoriser »).' };
+}
 async function handlePageMsg(msg, origin) {
   if (!PAIR_ORIGIN.test(origin)) return { error: 'origine refusee' };
   const { servers = [] } = await chrome.storage.local.get('servers');
@@ -196,6 +219,8 @@ async function handlePageMsg(msg, origin) {
   }
   if (msg && msg.op === 'pair') {
     if (!/^[0-9a-f]{64}$/.test(String(msg.key || ''))) return { error: 'cle invalide' };
+    { const { trustedOrigins = [] } = await chrome.storage.local.get('trustedOrigins');
+      if (!servers.some(x => x.url === origin) && !trustedOrigins.includes(origin)) return await requestPairApproval(origin, msg); }
     // verifie la cle aupres du serveur AVANT de la garder : seule une vraie page KloniDesk a pu la creer
     const probe = { url: origin, key: msg.key };
     let r = null; try { r = await call(probe, '/api/ext/hello', await info(), 15000); } catch (e) { r = { net: e.message }; }
@@ -255,6 +280,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       let origin = ''; try { origin = new URL(sender.tab.url).origin; } catch (e) { /* url invalide */ }
       return sendResponse(await handlePageMsg(msg, origin));
     }
+    { const fromExt = !!(sender && sender.url && sender.url.startsWith(chrome.runtime.getURL('')));
+      if (!fromExt && !/^gmail_/.test(String(msg && msg.op || ''))) return sendResponse({ ok: false, error: 'refuse (appel hors extension)' }); }
     if (msg.op === 'gmail_init') {
       const { srv, connected } = await pickRemoteServer();
       const { gmailModel = null, gmailModelsCache = null } = await chrome.storage.local.get(['gmailModel', 'gmailModelsCache']);
@@ -322,9 +349,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const s = servers.find(x => x.url === msg.srv); if (!s) return sendResponse({ ok: false, error: 'serveur inconnu' });
       let tb; try { tb = await chrome.tabs.get(msg.tabId); } catch (e) { return sendResponse({ ok: false, error: 'onglet introuvable' }); }
       if (!/^https?:/i.test(tb.url || '')) return sendResponse({ ok: false, error: 'seulement une page web (http/https)' });
-      let r; try { r = await call(s, '/api/ext/lend', { sid: String(msg.sid), tabId: tb.id, url: tb.url, title: tb.title || '', text: String(msg.text || '').slice(0, 600) }, 15000); } catch (e) { return sendResponse({ ok: false, error: 'serveur injoignable' }); }
-      if (!(r.json && r.json.ok)) return sendResponse({ ok: false, error: (r.errJson && r.errJson.error) || (r.json && r.json.error) || 'refuse' });
-      await lendTab(String(msg.sid), tb.id);
+      await lendTab(String(msg.sid), tb.id); // d'abord ici (le serveur annonce a la session SEULEMENT si le pret existe vraiment)
+      let r; try { r = await call(s, '/api/ext/lend', { sid: String(msg.sid), tabId: tb.id, url: tb.url, title: tb.title || '', text: String(msg.text || '').slice(0, 600) }, 15000); } catch (e) { await unlendTab(String(msg.sid)); return sendResponse({ ok: false, error: 'serveur injoignable' }); }
+      if (!(r.json && r.json.ok)) { await unlendTab(String(msg.sid)); return sendResponse({ ok: false, error: (r.errJson && r.errJson.error) || (r.json && r.json.error) || 'refuse' }); }
       return sendResponse({ ok: true, title: r.json.title || '' });
     }
     if (msg.op === 'status') {
@@ -384,6 +411,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const l = loops.get(msg.url); if (l) { stopLoop(l); loops.delete(msg.url); }
       const { servers = [] } = await chrome.storage.local.get('servers');
       await chrome.storage.local.set({ servers: servers.filter(s => s.url !== msg.url) });
+      { const { trustedOrigins = [] } = await chrome.storage.local.get('trustedOrigins'); await chrome.storage.local.set({ trustedOrigins: trustedOrigins.filter(o => o !== msg.url) }); } // oublier = il faudra RE-autoriser
       const { state = {} } = await chrome.storage.session.get('state');
       delete state[msg.url];
       await chrome.storage.session.set({ state });

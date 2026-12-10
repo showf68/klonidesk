@@ -51,6 +51,7 @@ async function kextLink0(force) {
     if (p && p.key) {
       const r = await kextMsg({ op: 'pair', key: p.key, serverId: p.serverId, pc });
       if (r && r.ok) toast('Chrome relié à KloniDesk : les sessions peuvent le piloter');
+      else if (r && r.pending) toast('Chrome demande ton accord : clique « Autoriser » dans la notification (une seule fois pour ce serveur)');
       else toast('Liaison de l’extension impossible : ' + ((r && r.error) || 'pas de réponse'));
     }
   } else {

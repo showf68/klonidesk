@@ -47,7 +47,17 @@ const api = async (p, b) => (await fetch('http://127.0.0.1:' + PORT + p, { metho
     srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--port=' + PORT], { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1', KLONIDESK_LOGIN_GATE: 'off' }), stdio: 'ignore' });
     for (let i = 0; i < 80 && !TOKEN; i++) { await sleep(250); try { const st = JSON.parse(fs.readFileSync(path.join(DATA, 'server.json'), 'utf8')); if (st.pid === srv.pid) TOKEN = st.token; } catch (e) { /* pas encore */ } }
     prof = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-chr-'));
-    ch = spawnChromium(['--headless=new', '--no-sandbox', '--disable-gpu', '--user-data-dir=' + prof, '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + EXT_DIR, 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN]);
+    const CDPM = 9400 + Math.floor(Math.random() * 400);
+    ch = spawnChromium(['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=' + CDPM, '--user-data-dir=' + prof, '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + EXT_DIR, 'about:blank']);
+    // Brain 10/12 : un NOUVEAU serveur exige l'accord (notification) : on pose l'autorisation par la page de l'extension, puis on ouvre KloniDesk
+    for (let i = 0; i < 60; i++) { try { await fetch('http://127.0.0.1:' + CDPM + '/json/version'); break; } catch (e) { await sleep(500); } }
+    await sleep(1500);
+    { let t = null; for (let i = 0; i < 40 && !t; i++) { await sleep(500); try { t = await (await fetch('http://127.0.0.1:' + CDPM + '/json/new?chrome-extension://dfllllblmaaialjfpidgemjfajjmihdo/popup.html', { method: 'PUT' })).json(); if (!t || !t.webSocketDebuggerUrl) t = null; } catch (e) { t = null; } }
+      const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(ok => { ws.onopen = ok; }); await sleep(800);
+      await new Promise(ok => { ws.onmessage = m => { if (JSON.parse(m.data).id === 1) ok(); }; ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'chrome.storage.local.set({ trustedOrigins: [' + JSON.stringify('http://127.0.0.1:' + PORT) + '] })', awaitPromise: true, returnByValue: true } })); });
+      ws.close(); await fetch('http://127.0.0.1:' + CDPM + '/json/close/' + t.id);
+      const pg = (await (await fetch('http://127.0.0.1:' + CDPM + '/json/list')).json()).find(x => x.type === 'page' && x.url === 'about:blank');
+      const w0 = new WebSocket(pg.webSocketDebuggerUrl); await new Promise(ok => { w0.onopen = ok; }); w0.send(JSON.stringify({ id: 1, method: 'Page.navigate', params: { url: 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN } })); await sleep(1500); w0.close(); }
     let ok = false; for (let i = 0; i < 90 && !ok; i++) { await sleep(1000); const st = await api('/api/ext/status').catch(() => null); ok = !!(st && st.browsers.some(b => b.connected)); }
     check(ok, 'extension reliee');
     const prompt = 'Test automatique. Avec les outils navigateur mcp__chrome__ (serveur MCP « chrome ») : tabs_context_mcp avec createIfEmpty true, puis navigate vers http://127.0.0.1:' + WEBP + '/ dans cet onglet, puis get_page_text, puis tabs_close_mcp. Reponds UNIQUEMENT le mot secret affiche sur la page.';
