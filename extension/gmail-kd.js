@@ -23,6 +23,11 @@
   ];
 
   let savedModel = Object.assign({}, DEFAULT_MODEL);
+  // Modeles epingles dans la barre (10/12) : plusieurs boutons de modele, choisis par le crayon du panneau. Vide = juste le modele memorise.
+  let pinned = [];
+  let pillsEl = null, lastPillsSig = '', panelEdit = false;
+  const pillList = () => (pinned.length ? pinned : [savedModel]);
+  const MAXPIN = 6;
   let serverInfo = null;
   let modelsData = null;
   let modelsFetchedAt = 0;
@@ -277,7 +282,12 @@
         letter-spacing: 0.01em; cursor: pointer; user-select: none; white-space: nowrap;
         transition: background .12s ease, transform .08s ease;
       }
-      button.kd-btn { gap: 5px; padding: 0 7px 0 8px; }
+      button.kd-btn { gap: 5px; padding: 0 8px; color: color-mix(in srgb, var(--bc, var(--c)) 88%, #1a1a1a); }
+      .kd-split.dark button.kd-btn { color: #f3f1ec; }
+      .pills { display: inline-flex; align-items: stretch; }
+      .pills button.kd-btn + button.kd-btn { border-left: 1px solid color-mix(in srgb, var(--c) 24%, transparent); }
+      .pills button.kd-btn.cur.multi { background: color-mix(in srgb, var(--bc, var(--c)) 16%, transparent); }
+      .kd-split.busy button.kd-btn:not(.cur) .spin { display: none; }
       button.kd-arrow {
         padding: 0 7px 0 5px;
         border-left: 1px solid color-mix(in srgb, var(--c) 28%, transparent);
@@ -310,21 +320,9 @@
     `;
     splitEl = document.createElement('div');
     splitEl.className = 'kd-split';
-    btnEl = document.createElement('button');
-    btnEl.type = 'button';
-    btnEl.className = 'kd-btn';
-    btnEl.innerHTML = '<span class="dot"></span><span class="spin"></span><span class="lbl"></span>';
-    btnEl.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.ctrlKey || e.metaKey || ctrlHeld) { openModelPanel(); return; }
-      launchMail(savedModel, '');
-    });
-    btnEl.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      openModelPanel();
-    });
+    pillsEl = document.createElement('span');
+    pillsEl.className = 'pills';
+    renderPills();
     arrowEl = document.createElement('button');
     arrowEl.type = 'button';
     arrowEl.className = 'kd-arrow';
@@ -341,7 +339,7 @@
       e.stopPropagation();
       openModelPanel();
     });
-    splitEl.append(btnEl, arrowEl);
+    splitEl.append(pillsEl, arrowEl);
     hostShadow.append(style, splitEl);
     paintButton();
   }
@@ -353,12 +351,60 @@
     if (splitEl) splitEl.classList.toggle('ctrl-held', ctrlHeld);
   }
 
+  // Une pastille par modele epingle (ordre stable, celle du modele memorise en relief). Clic = ce modele, envoie ; Ctrl+clic / clic droit = panneau.
+  function renderPills() {
+    if (!pillsEl) return;
+    const list = pillList();
+    lastPillsSig = list.map(m => m.key + ':' + m.label + ':' + m.tier).join(',') + '|' + savedModel.key;
+    pillsEl.textContent = '';
+    btnEl = null;
+    for (const m of list) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'kd-btn' + (m.key === savedModel.key ? ' cur' : '') + (list.length > 1 ? ' multi' : '');
+      b.dataset.key = m.key;
+      b.style.setProperty('--bc', tierColor(m.tier));
+      b.innerHTML = '<span class="spin"></span><span class="lbl"></span>';
+      b.querySelector('.lbl').textContent = m.label;
+      b.title = 'Envoyer ce fil avec ' + m.label + ' · Ctrl+clic, clic droit ou flèche : choisir le modèle';
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.ctrlKey || e.metaKey || ctrlHeld) { openModelPanel(); return; }
+        if (m.key !== savedModel.key) { savedModel = Object.assign({}, m); sendBg({ op: 'gmail_save_model', model: savedModel }); paintButton(); }
+        launchMail(savedModel, '');
+      });
+      b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); openModelPanel(); });
+      pillsEl.append(b);
+      if (m.key === savedModel.key) btnEl = b;
+    }
+    if (!btnEl) btnEl = pillsEl.firstElementChild;
+    if (btnEl && !btnEl.classList.contains('cur')) btnEl.classList.add('cur');
+  }
+  function togglePin(m) {
+    const arr = pillList().map(x => Object.assign({}, x));
+    const i = arr.findIndex(x => x.key === m.key);
+    if (i >= 0) {
+      if (arr.length <= 1) { showToast('Garde au moins un modèle dans la barre', 'err', null, null, 2500); return; }
+      arr.splice(i, 1);
+    } else {
+      if (arr.length >= MAXPIN) { showToast('Maximum ' + MAXPIN + ' modèles dans la barre', 'err', null, null, 2500); return; }
+      arr.push({ key: m.key, label: m.label, tier: m.tier || 2, engine: m.engine || 'claude', model: m.model || '', preset: m.preset || '', account: '' });
+    }
+    pinned = arr;
+    try { chrome.storage.local.set({ gmailPinned: arr }); } catch (e) { /* sans storage */ }
+    lastPaintSig = '';
+    paintButton();
+  }
+
   function paintButton(state, customText) {
-    if (!splitEl || !btnEl) return;
+    if (!splitEl || !pillsEl) return;
+    { const ps = pillList().map(m => m.key + ':' + m.label + ':' + m.tier).join(',') + '|' + savedModel.key; if (ps !== lastPillsSig) { renderPills(); lastPaintSig = ''; } }
+    if (!btnEl) return;
     const dark = isDark(false);
     const txt = customText || savedModel.label || 'Opus';
     const srvName = serverInfo && serverInfo.url ? serverInfo.url.replace(/^https?:\/\//, '') : 'KDC';
-    const sig = (state || '') + '|' + txt + '|' + savedModel.key + '|' + savedModel.tier + '|' + (dark ? 1 : 0) + '|' + (ctrlHeld ? 1 : 0) + '|' + srvName;
+    const sig = pillList().length + '|' + (state || '') + '|' + txt + '|' + savedModel.key + '|' + savedModel.tier + '|' + (dark ? 1 : 0) + '|' + (ctrlHeld ? 1 : 0) + '|' + srvName;
     if (sig === lastPaintSig) return;
     lastPaintSig = sig;
     splitEl.classList.toggle('dark', dark);
@@ -464,6 +510,12 @@
       }
       .panel.dark .note-in { background: #16171a; color: #f1efe9; border-color: #3a3d46; }
       .note-in:focus { border-color: #8a5cc2; }
+      .icbtn.on { opacity: 1; background: rgba(0,0,0,.09); }
+      .panel.dark .icbtn.on { background: rgba(255,255,255,.14); }
+      .panel.editing .mbtn { position: relative; opacity: .6; }
+      .panel.editing .mbtn.pin { opacity: 1; }
+      .panel.editing .mbtn::after { content: '+'; position: absolute; top: 3px; right: 6px; font-size: 13px; font-weight: 700; color: #8a867b; }
+      .panel.editing .mbtn.pin::after { content: '\\2713'; font-size: 11px; font-weight: 800; color: var(--c); }
       .hint { margin-top: 7px; font-size: 10.5px; color: #7b776c; display: flex; justify-content: space-between; gap: 6px; }
       .panel.dark .hint { color: #949188; }
       .errbox {
@@ -527,6 +579,7 @@
   // ---------- Panneau de choix de modele (Ctrl+clic / clic droit) ----------
   let closeOutside = null, closeEsc = null;
   function closePanel() {
+    panelEdit = false;
     if (panelEl) { panelEl.remove(); panelEl = null; }
     if (closeOutside) { document.removeEventListener('mousedown', closeOutside, true); closeOutside = null; }
     if (closeEsc) { document.removeEventListener('keydown', closeEsc, true); closeEsc = null; }
@@ -549,7 +602,7 @@
     const srvHost = serverInfo && serverInfo.url ? serverInfo.url.replace(/^https?:\/\//, '') : 'KDC';
     const srvOk = !!(serverInfo && serverInfo.connected);
     let h = '<div class="ph"><div class="ph-l"><b>Envoyer à KDC</b><span class="srv' + (srvOk ? '' : ' off') + '" title="' + escHtml(srvHost) + '"><i></i>' + escHtml(srvHost) + '</span></div>'
-      + '<div class="ph-r"><button type="button" class="icbtn p-ref" title="Actualiser les modèles">&#8635;</button><button type="button" class="icbtn p-x" aria-label="Fermer">&#10005;</button></div></div>';
+      + '<div class="ph-r"><button type="button" class="icbtn p-edit' + (panelEdit ? ' on' : '') + '" title="Choisir les modèles de la barre" aria-label="Choisir les modèles de la barre"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" class="icbtn p-ref" title="Actualiser les modèles">&#8635;</button><button type="button" class="icbtn p-x" aria-label="Fermer">&#10005;</button></div></div>';
     if (errMsg) {
       h += '<div class="errbox"><span>' + escHtml(errMsg) + '</span>'
         + (errCf || errUrl ? '<button type="button" class="errbtn">Ouvrir KDC</button>' : '')
@@ -566,7 +619,7 @@
           const isCur = m.key === savedModel.key;
           const t = Number(m.tier) || 2;
           const bars = [3, 2, 1].map(n => '<i' + (n >= t ? ' class="on"' : '') + '></i>').join('');
-          h += '<button type="button" class="mbtn' + (isCur ? ' cur' : '') + '" style="--c:' + tierColor(t) + '" data-key="' + escHtml(m.key) + '" title="' + escHtml((m.desc || m.label) + ' — Clic : mémoriser et envoyer · Shift+clic : mémoriser seul') + '">'
+          h += '<button type="button" class="mbtn' + (isCur ? ' cur' : '') + (pillList().some(x => x.key === m.key) ? ' pin' : '') + '" style="--c:' + tierColor(t) + '" data-key="' + escHtml(m.key) + '" title="' + escHtml((m.desc || m.label) + ' — Clic : mémoriser et envoyer · Shift+clic : mémoriser seul') + '">'
             + '<span class="mn">' + escHtml(m.label) + '</span>'
             + '<span class="mm"><span class="mv">' + escHtml(m.ver || '') + '</span><span class="bars" aria-hidden="true">' + bars + '</span></span>'
             + '</button>';
@@ -574,10 +627,14 @@
         h += '</div>';
       }
       h += '<div class="note-row"><input type="text" class="note-in" placeholder="Consigne facultative (Entrée = envoyer avec ' + escHtml(savedModel.label) + ')…"></div>';
-      h += '<div class="hint"><span>Clic : choisir + envoyer</span><span>Shift+clic : mémoriser seul</span></div>';
+      h += panelEdit
+        ? '<div class="hint"><span>Clique un modèle : ajouter (\u2713) ou retirer de la barre</span><span>Crayon : terminer</span></div>'
+        : '<div class="hint"><span>Clic : choisir + envoyer</span><span>Shift+clic : mémoriser seul</span></div>';
     }
     panelEl.innerHTML = h;
+    panelEl.classList.toggle('editing', panelEdit);
     panelEl.querySelector('.p-x').onclick = closePanel;
+    panelEl.querySelector('.p-edit').onclick = () => { panelEdit = !panelEdit; renderPanelBody(); positionPanel(); };
     panelEl.querySelector('.p-ref').onclick = async () => {
       modelsData = null;
       renderPanelBody();
@@ -604,6 +661,7 @@
         e.stopPropagation();
         const m = modelsData && modelsData.models.find(x => x.key === b.dataset.key);
         if (!m) return;
+        if (panelEdit) { togglePin(m); renderPanelBody(); positionPanel(); return; } // edition : on epingle / desepingle, rien n'est envoye
         const note = noteIn ? noteIn.value.trim() : '';
         const chosen = { key: m.key, label: m.label, tier: m.tier || 2, engine: m.engine || 'claude', model: m.model || '', preset: m.preset || '', account: '' };
         savedModel = chosen;
@@ -814,6 +872,10 @@
         savedModel = Object.assign({}, DEFAULT_MODEL, changes.gmailModel.newValue);
         if (!busy) paintButton();
       }
+      if (changes.gmailPinned) {
+        pinned = Array.isArray(changes.gmailPinned.newValue) ? changes.gmailPinned.newValue.filter(m => m && m.key).slice(0, MAXPIN) : [];
+        if (!busy) paintButton();
+      }
       if (changes.gmailModelsCache && changes.gmailModelsCache.newValue && changes.gmailModelsCache.newValue.data) {
         modelsData = changes.gmailModelsCache.newValue.data;
         modelsFetchedAt = changes.gmailModelsCache.newValue.at || Date.now();
@@ -822,6 +884,7 @@
   } catch (e) { /* sans storage */ }
 
   // ---------- Demarrage ----------
+  try { chrome.storage.local.get('gmailPinned').then(({ gmailPinned }) => { if (Array.isArray(gmailPinned)) { pinned = gmailPinned.filter(m => m && m.key).slice(0, MAXPIN); if (!busy) paintButton(); } }); } catch (e) { /* sans storage */ }
   sendBg({ op: 'gmail_init' }).then((r) => {
     if (r && r.ok) {
       serverInfo = r.server || null;

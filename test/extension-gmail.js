@@ -120,7 +120,7 @@ function makeGmailPage(modelsJson) {
   window.__modelsData = ${JSON.stringify(modelsJson)};
   const _listeners = [];
   window.chrome = {
-    storage: { onChanged: { addListener: (fn) => _listeners.push(fn) } },
+    storage: { onChanged: { addListener: (fn) => _listeners.push(fn) }, local: { _d: {}, get(k) { return Promise.resolve(typeof k === 'string' ? { [k]: this._d[k] } : Object.assign({}, this._d)); }, set(o) { Object.assign(this._d, JSON.parse(JSON.stringify(o))); window.__testLog.pinned = this._d.gmailPinned; return Promise.resolve(); } } },
     runtime: {
       id: 'dfllllblmaaialjfpidgemjfajjmihdo',
       lastError: null,
@@ -224,7 +224,7 @@ async function cdpClient(wsUrl) {
     check(emptyL.status === 400 && /Impossible de lire/.test(emptyL.body && emptyL.body.error || '') && emptyL.body.needText === true, 'temoin echec : mail-launch vide -> 400 + needText:true');
     {
       const vm = require('vm');
-      const mCall = SW_JS.match(/async function call\(srv, path, body, ms\) \{[\s\S]*?\n\}/);
+      const mCall = SW_JS.match(/async function call\(srv, path, body, ms[^)]*\) \{[\s\S]*?\n\}/);
       check(!!mCall, 'extraction fonction call() depuis sw.js');
       const swCall = vm.runInNewContext('(' + mCall[0] + ')', { fetch, AbortController, setTimeout, clearTimeout });
       const swRes = await swCall({ url: 'http://127.0.0.1:' + PORT, key: EXT_KEY }, '/api/ext/mail-launch', { modelKey: 'opus' }, 5000);
@@ -386,9 +386,60 @@ async function cdpClient(wsUrl) {
       const op = ov.querySelector('.panel .mbtn[data-key="opus"]');
       if (op) op.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
       await new Promise(r => setTimeout(r, 200));
-      return { withTextCount: window.__testLog.launches.filter(x => x.text).length, lastSaved: window.__testLog.saved.slice(-1)[0].key, lbl: btn.querySelector('.lbl').textContent };
+      // 10/12 : un changement de modele redessine les pastilles (l'ancien bouton est remplace) : on relit le bouton COURANT
+      return { withTextCount: window.__testLog.launches.filter(x => x.text).length, lastSaved: window.__testLog.saved.slice(-1)[0].key, lbl: document.getElementById('kd-mail-host').shadowRoot.querySelector('.kd-btn.cur .lbl').textContent };
     })()`);
     check(shiftRes.withTextCount === 2 && shiftRes.lastSaved === 'opus' && shiftRes.lbl === 'Opus', 'clic droit + Shift+clic memorise Opus sans envoyer', JSON.stringify(shiftRes));
+
+    // 10/12 : plus de point ; crayon du panneau = plusieurs modeles dans la barre
+    const pen = await cdp.evalJs(`(async () => {
+      const sr = document.getElementById('kd-mail-host').shadowRoot, ov = () => document.getElementById('kd-mail-overlay').shadowRoot;
+      const out = { dot: !!sr.querySelector('.dot'), pills0: sr.querySelectorAll('.kd-btn').length };
+      sr.querySelector('.kd-arrow').click(); await new Promise(r => setTimeout(r, 250));
+      out.hasPencil = !!ov().querySelector('.panel .p-edit');
+      ov().querySelector('.p-edit').click(); await new Promise(r => setTimeout(r, 150));
+      out.editing = ov().querySelector('.panel').classList.contains('editing');
+      const launches0 = window.__testLog.launches.length;
+      ov().querySelector('.mbtn[data-key="sonnet"]').click(); await new Promise(r => setTimeout(r, 150));   // ajoute Sonnet
+      ov().querySelector('.mbtn[data-key="fable"]').click(); await new Promise(r => setTimeout(r, 150));    // ajoute Fable
+      out.noLaunchInEdit = window.__testLog.launches.length === launches0;
+      out.panelStillOpen = !!ov().querySelector('.panel');
+      out.pinCount = ov().querySelectorAll('.mbtn.pin').length;
+      ov().querySelector('.p-edit').click(); await new Promise(r => setTimeout(r, 150));
+      sr.querySelector('.kd-arrow').click(); await new Promise(r => setTimeout(r, 100));   // ferme le panneau
+      out.pills = [...sr.querySelectorAll('.kd-btn .lbl')].map(x => x.textContent);
+      out.stored = (window.__testLog.pinned || []).map(m => m.key);
+      return out;
+    })()`);
+    check(!pen.dot && pen.hasPencil && pen.editing, 'plus de point devant le nom ; crayon present, edition activee', JSON.stringify(pen));
+    check(pen.noLaunchInEdit && pen.panelStillOpen && pen.pinCount === 3, 'en edition : un clic epingle (rien n est envoye, panneau reste ouvert) : 3 modeles coches', JSON.stringify(pen));
+    check(pen.pills.length === 3 && pen.stored.length === 3 && ['opus', 'sonnet', 'fable'].every(k => pen.stored.includes(k)), 'la barre montre 3 boutons de modele (' + pen.pills.join(' / ') + '), choix memorise', JSON.stringify(pen));
+    if (process.env.SHOT) { // capture facultative (revue visuelle) : barre a 3 boutons + panneau en edition
+      await cdp.evalJs(`(async () => { document.getElementById('kd-mail-host').shadowRoot.querySelector('.kd-arrow').click(); await new Promise(r => setTimeout(r, 250)); document.getElementById('kd-mail-overlay').shadowRoot.querySelector('.p-edit').click(); await new Promise(r => setTimeout(r, 200)); })()`);
+      const r = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(process.env.SHOT, Buffer.from(r.data, 'base64'));
+      await cdp.evalJs(`document.getElementById('kd-mail-overlay').shadowRoot.querySelector('.p-x').click()`);
+    }
+    const pillClick = await cdp.evalJs(`(async () => {
+      const sr = document.getElementById('kd-mail-host').shadowRoot, n0 = window.__testLog.launches.length;
+      const fb = [...sr.querySelectorAll('.kd-btn')].find(b => b.dataset.key === 'fable'); fb.click();
+      await new Promise(r => setTimeout(r, 300));
+      const l = window.__testLog.launches.slice(n0).filter(x => x.text); // l'envoi passe par un 1er appel sans texte puis un avec
+      return { n: l.length, key: l[0] && l[0].modelKey, cur: [...sr.querySelectorAll('.kd-btn.cur')].map(b => b.dataset.key) };
+    })()`);
+    check(pillClick.n === 1 && pillClick.key === 'fable' && pillClick.cur.join() === 'fable', 'un clic sur le bouton Fable envoie avec Fable, qui devient le modele courant', JSON.stringify(pillClick));
+    const unpin = await cdp.evalJs(`(async () => {
+      const sr = document.getElementById('kd-mail-host').shadowRoot, ov = () => document.getElementById('kd-mail-overlay').shadowRoot;
+      sr.querySelector('.kd-arrow').click(); await new Promise(r => setTimeout(r, 200));
+      ov().querySelector('.p-edit').click(); await new Promise(r => setTimeout(r, 120));
+      for (const k of ['sonnet', 'fable']) { ov().querySelector('.mbtn[data-key="' + k + '"]').click(); await new Promise(r => setTimeout(r, 120)); }
+      const last = ov().querySelectorAll('.mbtn.pin').length;
+      ov().querySelector('.mbtn[data-key="opus"]').click(); await new Promise(r => setTimeout(r, 120));   // dernier : refuse
+      const after = ov().querySelectorAll('.mbtn.pin').length;
+      ov().querySelector('.p-x').click(); await new Promise(r => setTimeout(r, 100));
+      return { last, after, pills: [...sr.querySelectorAll('.kd-btn .lbl')].map(x => x.textContent) };
+    })()`);
+    check(unpin.last === 1 && unpin.after === 1 && unpin.pills.length === 1, 'retirer les autres : il reste toujours au moins un modele dans la barre', JSON.stringify(unpin));
 
     // Retour a la liste (fil ferme) -> bouton retire proprement
     const hiddenRes = await cdp.evalJs(`(async () => {
