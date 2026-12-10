@@ -283,7 +283,8 @@ async function fetchRemoteModels(srv) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     if (msg && msg.__kdBridge && sender && sender.tab && sender.tab.url) {
-      let origin = ''; try { origin = new URL(sender.tab.url).origin; } catch (e) { /* url invalide */ }
+      if (sender.frameId) return sendResponse({ error: 'sous-cadre refuse' }); // Brain 2 (Codex) : seul le document principal parle au pont
+      let origin = ''; try { origin = new URL(sender.origin || sender.tab.url).origin; } catch (e) { /* url invalide */ }
       return sendResponse(await handlePageMsg(msg, origin));
     }
     { const fromExt = !!(sender && sender.url && sender.url.startsWith(chrome.runtime.getURL('')));

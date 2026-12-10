@@ -567,7 +567,7 @@ const RECIPE_TOOLS = new Set(['navigate', 'computer', 'read_page', 'find', 'form
 // Domaine de base d'un hote : « public suffix » courant (co.il, com.au...) + hebergeurs ou chacun a SON sous-domaine (github.io, pages.dev...) : a.github.io != b.github.io
 const PRIVATE_SUFFIX = new Set(['github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'appspot.com', 'herokuapp.com', 'vercel.app', 'netlify.app', 'web.app', 'firebaseapp.com', 'blogspot.com', 'cloudfront.net', 'azurewebsites.net', 'onrender.com', 'fly.dev', 'glitch.me', 'repl.co', 'ngrok.io', 'trycloudflare.com']);
 function baseDomain(h) {
-  h = String(h || '').toLowerCase().replace(/^www\./, ''); const p = h.split('.'); if (p.length <= 2 || /^\d+\.\d+\.\d+\.\d+$/.test(h)) return h; // adresse IP : telle quelle
+  h = String(h || '').toLowerCase().replace(/\.+$/, '').replace(/^www\./, ''); const p = h.split('.'); if (p.length <= 2 || /^\d+\.\d+\.\d+\.\d+$/.test(h)) return h; // adresse IP : telle quelle
   if (PRIVATE_SUFFIX.has(p.slice(-2).join('.'))) return p.slice(-3).join('.');
   return (['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'].includes(p[p.length - 2]) && p[p.length - 1].length === 2) ? p.slice(-3).join('.') : p.slice(-2).join('.');
 }
