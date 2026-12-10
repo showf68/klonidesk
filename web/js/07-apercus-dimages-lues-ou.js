@@ -166,7 +166,7 @@ function onEv(o) {
           const e = el('div', 'msg-user' + (o.localEcho ? ' localecho' : '')); e.dir = dirOf(o.text || '');
           for (const src of (o.images || [])) { if (!/^data:image\/(png|jpeg|gif|webp);base64,/.test(src)) continue; const im = document.createElement('img'); im.src = src; e.appendChild(im); }
           if (o.nimg > (o.images || []).length) e.appendChild(el('div', '', '[' + (o.nimg - (o.images || []).length) + ' image(s)]'));
-          if (o.text) e.appendChild(longText(o.text));
+          { const sf = typeof splitFileTags === 'function' ? splitFileTags(o.text) : { files: [], rest: o.text || '' }; if (sf.files.length) e.appendChild(userFileCards(sf.files)); if (sf.rest) e.appendChild(longText(sf.rest)); }
           e.dataset.prev = st.lastAsst || '';
           if (o.uuid) e.dataset.uuid = o.uuid;
           e.kText = o.text || '';

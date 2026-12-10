@@ -8,6 +8,21 @@ const FILE_KINDS = [[/pdf/, 'PDF', '#dc2626'], [/docx?|odt|rtf/, 'DOC', '#2563eb
   [/mp3|wav|m4a|ogg|flac|opus/, 'AUDIO', '#9333ea'], [/mp4|mov|mkv|webm|avi/, 'VIDEO', '#be185d'], [/txt|md|log/, 'TXT', '#64748b'], [/json|xml|ya?ml|php|js|ts|py|sh|sql|html?|css/, 'CODE', '#0d9488']];
 function attFileKind(name) { const e = (String(name).split('.').pop() || '').toLowerCase(); const k = FILE_KINDS.find(x => x[0].test(e) && new RegExp('^(?:' + x[0].source + ')$').test(e)); return k ? { t: k[1], c: k[2] } : { t: (e || 'FICHIER').slice(0, 5).toUpperCase(), c: '#64748b' }; }
 function attFileSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round(n / 1024)) + ' Ko'; }
+// Dans la bulle envoyee : « [Fichier joint : chemin] » devient une carte (meme visuel que dans la saisie), jamais le chemin en texte (10/12)
+const FJ_RE = /\s*\[Fichier joint : ([^\]\n]+)\]/g;
+function splitFileTags(text) { const files = []; const rest = String(text || '').replace(FJ_RE, (m, p) => { files.push(p.trim()); return ''; }).trim(); return { files, rest }; }
+function userFileCards(paths) {
+  const wrap = el('div', 'ufiles');
+  paths.forEach(p => {
+    const name = p.split('/').pop(), k = attFileKind(name), d = el('div', 'att file'); d.style.setProperty('--fc', k.c); d.setAttribute('role', 'button'); d.tabIndex = 0; d.title = name + ' : clic pour voir le fichier';
+    d.innerHTML = '<span class="fi"><b></b></span><span class="ft"><span class="fn"></span><small></small></span>';
+    d.querySelector('.fi b').textContent = k.t; d.querySelector('.fn').textContent = name; d.querySelector('.fn').dir = 'auto'; d.querySelector('small').textContent = 'fichier joint';
+    const open = ev => { ev.stopPropagation(); if (typeof openFilePane === 'function') openFilePane(p); };
+    d.onclick = open; d.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } };
+    wrap.appendChild(d);
+  });
+  return wrap;
+}
 function renderAtts() {
   const box = $('#atts'); box.innerHTML = '';
   box.classList.toggle('on', atts.length > 0); updateSendBtn();
