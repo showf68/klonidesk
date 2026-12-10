@@ -4,7 +4,7 @@
 // via tools/agy-ram-sync.py migrate. Les sessions reprennent ensuite sur le prochain message via session/resume.
 const fs = require('fs'), path = require('path'), http = require('http'), { execFileSync } = require('child_process');
 
-const LD = process.env.KLONIDESK_DATA || path.join(require('os').homedir(), '.local', 'share', 'klonidesk');
+const LD = process.env.KLONIDESK_DATA || (process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA || path.join(require('os').homedir(), 'AppData', 'Local'), 'KloniDesk') : path.join(require('os').homedir(), '.local', 'share', 'klonidesk')); // 11/12 : meme defaut que commande-kloni (d2fbf69)
 const HOMES = path.join(LD, 'google-homes');
 const RAM = process.argv[2] || '/dev/shm/kloni-ram/agy';
 const SYNC = path.join(__dirname, 'agy-ram-sync.py');

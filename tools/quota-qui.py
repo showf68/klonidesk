@@ -7,7 +7,8 @@
 # part de chaque discussion = son poids / poids total de la periode, multipliee par le % 7 j REEL du compte (rate.json).
 # ⚠ ORDRE DE GRANDEUR : le quota Anthropic n'est pas publie ; les tarifs ci-dessous sont des hypotheses (Opus ~1,7x Sonnet).
 import json, glob, os, re, sys, time, collections, datetime
-D = os.path.expanduser('~/.local/share/klonidesk/')
+D = os.environ.get('KLONIDESK_DATA') or (os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~/AppData/Local'), 'KloniDesk') if os.name == 'nt' else os.path.expanduser('~/.local/share/klonidesk'))  # 11/12 : Windows = %LOCALAPPDATA%/KloniDesk
+D = D.rstrip('/' + chr(92)) + os.sep
 def load(p, d):
     for _ in range(5):
         try: return json.load(open(p))

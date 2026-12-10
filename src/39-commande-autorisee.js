@@ -96,30 +96,48 @@ function cmdPage(u, b) {
 // sans carte ni UAC (mesure : job depose a la main -> IsInRole(Administrator)=True). Seule l'UAC (bureau securise) est une vraie garde.
 // conhost --headless : aucune fenetre console pour le PowerShell eleve.
 const ADMIN_DIR = path.join(DATA_DIR, 'admin');
-const ADMIN_RUNNER = [
-  'param([string]$Job, [string]$Out, [string]$RcFile)', // ⚠️ PowerShell ignore la casse : $Rc et $rc = la MEME variable
-  '$rc = 0',
-  'try { $ErrorActionPreference = "Stop"; $global:LASTEXITCODE = 0; & $Job *>&1 | Out-File -FilePath $Out -Encoding utf8; if ($LASTEXITCODE) { $rc = $LASTEXITCODE } }',
-  'catch { ($_ | Out-String) | Out-File -FilePath $Out -Append -Encoding utf8; $rc = 1 }',
-  'Remove-Item -LiteralPath $Job -Force -ErrorAction SilentlyContinue',
-  'Set-Content -Path ($RcFile + ".tmp") -Value $rc; Move-Item -Force -LiteralPath ($RcFile + ".tmp") -Destination $RcFile' // ecriture atomique du code retour
-].join('\r\n');
+// Runner = -EncodedCommand (aucun .ps1 de lancement sur disque) : chemins + empreinte SHA-256 du job FIGES dans la commande
+// que Windows eleve. Le runner eleve relit le job, verifie l'empreinte, copie ces octets verifies sous un nom aleatoire dans
+// %SystemRoot%\Temp (non modifiable par un programme normal) et lance CETTE copie : un fichier remplace pendant l'invite UAC
+// n'est jamais execute (relecture Gemini Neon /brain 11/12). ⚠️ PowerShell ignore la casse : jamais $Rc et $rc ensemble.
+function adminRunner(job, out, rcf, sha) {
+  const q = v => "'" + String(v).replace(/'/g, "''") + "'";
+  return [
+    '$Job = ' + q(job) + '; $Out = ' + q(out) + '; $RcFile = ' + q(rcf) + '; $Sha = ' + q(sha),
+    '$rc = 0; $copy = $null',
+    'function Write-Rc($v) { Set-Content -Path ($RcFile + ".tmp") -Value $v; Move-Item -Force -LiteralPath ($RcFile + ".tmp") -Destination $RcFile }',
+    'try {',
+    '  $dir = Get-Item -LiteralPath (Split-Path -Parent $Job) -Force',
+    '  if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "dossier admin = lien (jonction) : refuse" }',
+    '  $b = [IO.File]::ReadAllBytes($Job)',
+    '  $h = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($b)).Replace("-", "")',
+    '  if ($h -ne $Sha) { "Script modifie apres le clic : rien n a ete lance." | Out-File -FilePath $Out -Encoding utf8; Write-Rc 125; exit 125 }',
+    '  $copy = Join-Path $env:SystemRoot ("Temp\\kd-admin-" + [guid]::NewGuid().ToString("N") + ".ps1")',
+    '  $fs = [IO.File]::Open($copy, [IO.FileMode]::CreateNew); $fs.Write($b, 0, $b.Length); $fs.Close()',
+    '  $ErrorActionPreference = "Stop"; $global:LASTEXITCODE = 0; & $copy *>&1 | Out-File -FilePath $Out -Encoding utf8; if ($LASTEXITCODE) { $rc = $LASTEXITCODE }',
+    '} catch { ($_ | Out-String) | Out-File -FilePath $Out -Append -Encoding utf8; $rc = 1 }',
+    'if ($copy) { Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue }',
+    'Remove-Item -LiteralPath $Job -Force -ErrorAction SilentlyContinue',
+    'Write-Rc $rc'
+  ].join('\r\n');
+}
 async function adminRun(r) {
   r.state = 'running'; r.out = '';
   const done = (rc, out) => { if (r.state !== 'running') return; r.rc = rc; r.out = out; r.state = 'done'; r.at = Date.now(); log('commande ADMIN terminee', r.id, 'rc', rc); cmdFinish(r); };
   try {
     fs.mkdirSync(ADMIN_DIR, { recursive: true });
-    const runner = path.join(ADMIN_DIR, 'runner-' + r.id + '.ps1'), job = path.join(ADMIN_DIR, 'job-' + r.id + '.ps1'), out = path.join(ADMIN_DIR, r.id + '.out'), rcf = path.join(ADMIN_DIR, r.id + '.rc');
-    const clean = () => { for (const f of [runner, job, out, rcf]) try { fs.unlinkSync(f); } catch (e) { /* absent */ } };
-    fs.writeFileSync(runner, '\uFEFF' + ADMIN_RUNNER, 'utf8');
+    const job = path.join(ADMIN_DIR, 'job-' + r.id + '.ps1'), out = path.join(ADMIN_DIR, r.id + '.out'), rcf = path.join(ADMIN_DIR, r.id + '.rc');
+    const clean = () => { for (const f of [job, out, rcf]) try { fs.unlinkSync(f); } catch (e) { /* absent */ } };
     // dossier absent = ERREUR (sinon le script continuait en administrateur dans System32)
-    fs.writeFileSync(job, '\uFEFF' + '$ErrorActionPreference = "Stop"\r\n' + (r.cwd ? "Set-Location -LiteralPath '" + r.cwd.replace(/'/g, "''") + "'\r\n" : '') + r.cmd, 'utf8');
-    const q = s => "'" + s.replace(/'/g, "''") + "'";
-    const argList = "'-NoProfile','-ExecutionPolicy','Bypass','-File'," + ['"' + runner + '"', '"' + job + '"', '"' + out + '"', '"' + rcf + '"'].map(q).join(',');
+    const body = Buffer.from('\uFEFF' + '$ErrorActionPreference = "Stop"\r\n' + (r.cwd ? "Set-Location -LiteralPath '" + r.cwd.replace(/'/g, "''") + "'\r\n" : '') + r.cmd, 'utf8');
+    const sha = require('crypto').createHash('sha256').update(body).digest('hex').toUpperCase();
+    fs.writeFileSync(job, body);
     const direct = process.env.KLONIDESK_ADMIN_TRIGGER === 'direct'; // test : meme runner, sans UAC (impossible a cliquer dans un test)
+    if (direct && r.cmd.includes('#KD_TAMPER_TEST')) fs.appendFileSync(job, '\r\nWrite-Output TAMPERED'); // test : fichier remplace pendant l'invite
+    const enc = Buffer.from(adminRunner(job, out, rcf, sha), 'utf16le').toString('base64');
     const ps = direct
-      ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', runner, job, out, rcf]
-      : ['-NoProfile', '-Command', "try { $p = Start-Process conhost.exe -Verb RunAs -Wait -PassThru -ArgumentList (@('--headless','powershell.exe') + @(" + argList + ")); exit $p.ExitCode } catch { exit 1223 }"];
+      ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc]
+      : ['-NoProfile', '-Command', "try { $p = Start-Process conhost.exe -Verb RunAs -Wait -PassThru -ArgumentList '--headless','powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','" + enc + "'; exit $p.ExitCode } catch { exit 1223 }"];
     log('commande ADMIN lancee (fenetre Windows « Autoriser ? »)', r.id);
     const code = await new Promise(resolve => { const p = spawn('powershell.exe', ps, { windowsHide: true, stdio: 'ignore' }); p.on('error', () => resolve(127)); p.on('close', c => resolve(c)); });
     if (!fs.existsSync(rcf)) { clean(); return done(code === 1223 ? 126 : 124, code === 1223 ? 'La fenetre Windows « Autoriser ? » a ete refusee ou fermee : rien n\'a ete lance.' : 'Pas de resultat (code ' + code + ') : la commande n\'a pas tourne.'); }

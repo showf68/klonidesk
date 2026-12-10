@@ -74,6 +74,14 @@ async function pending() { for (let i = 0; i < 40; i++) { const x = JSON.parse((
       job = ask('Remove-Item -Recurse C:/rien_xyz', 'Test : danger PS', false, true);
       p = await pending(); ok('admin Remove-Item -Recurse -> danger signale', p && p.danger === true);
       await req('POST', '/api/cmdok/answer', { id: p.id, ok: false }); await job;
+      job = ask('Write-Output original #KD_TAMPER_TEST', 'Test : script remplace pendant l invite', false, true);
+      p = await pending(); await req('POST', '/api/cmdok/answer', { id: p.id, ok: true });
+      r = await job; ok('admin script modifie apres le clic -> code 125, rien lance', r.rc === 125 && !/^(original|TAMPERED)\r?$/m.test(r.out), r.rc + ' ' + r.out.trim().slice(0, 80));
+      job = ask('Write-Output $PSCommandPath', 'Test : copie verifiee lancee puis effacee', false, true);
+      p = await pending(); await req('POST', '/api/cmdok/answer', { id: p.id, ok: true });
+      r = await job; const ran = r.out.trim().split(/\r?\n/).pop();
+      ok('admin -> lance la COPIE verifiee (Windows\\Temp), pas le fichier du dossier admin', /\\Temp\\kd-admin-[0-9a-f]{32}\.ps1$/i.test(ran), ran);
+      ok('admin -> copie effacee apres usage', !!ran && !fs.existsSync(ran), ran);
       const left = fs.existsSync(path.join(DATA, 'admin')) ? fs.readdirSync(path.join(DATA, 'admin')) : [];
       ok('admin -> aucun fichier laisse dans admin/', left.length === 0, left.join(','));
     }
