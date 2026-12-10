@@ -135,13 +135,16 @@ function onEv(o) {
         // donc « Tu peux fermer » n'etait plus vu. On relit le dernier texte de Claude s'il est apres le dernier message.
         // 19/11 : le serveur donne son etat (meme regle, sur le texte markdown) ; sinon (terminal) on relit le texte affiche
         const last = [...conv.querySelectorAll('.msg-ai, .msg-user')].pop();
-        if (cur && o.status !== 'working' && o.status !== 'starting') {
+        const rr = st.replayResult; st.replayResult = null; // dernier resultat relu : barre de reponses une seule fois, seulement si le tour est fini et rien n'a suivi
+        const idle = o.status !== 'working' && o.status !== 'starting' && o.status !== 'waiting';
+        if (cur && idle) {
           if (o.fin) setFinOf(cur, { pick: o.fin.pick || '', close: o.fin.close, go: o.fin.go ? { send: o.fin.go, label: goLabel(o.fin.go), store: !!o.fin.store, ici: !!o.fin.ici, amp: !!o.fin.amp } : null });
           else if (last && last.classList.contains('msg-ai')) setFinOf(cur, finDeTour(last.innerText || last.textContent || ''));
           else setFinOf(cur, null); // 10/12 (revue Codex) : l'historique finit par TON message => l'ancien GO/Fermer garde en memoire est consomme
-        }
-        { const rr = st.replayResult; st.replayResult = null; // dernier resultat relu : barre de reponses une seule fois (si rien n'a ete ecrit apres)
-          updateSendBtn(); if (rr && !rr.is_error && last && last.classList.contains('msg-ai')) showReplies(rr.result || ''); }
+        } else if (cur) setFinOf(cur, null);
+        updateSendBtn();
+        if (idle && rr && !rr.is_error && last && last.classList.contains('msg-ai')) showReplies(rr.result || '');
+        else showReplies('');
         break;
       }
       case 'history_end': st.sepPending = true; break;
@@ -160,6 +163,7 @@ function onEv(o) {
           stick(() => conv.appendChild(el('div', 'note bgtask', (ok ? '⚙ ' : '⚠ ') + 'Tâche de fond terminée : ' + esc(sum.replace(/^Background command\s*/, '').slice(0, 300)))));
           break;
         }
+        st.replayResult = null; // nouveau message utilisateur : le resultat d'un ancien tour ne vaut plus
         stick(() => {
           st.sepPending = false; // 23/11 : plus de ligne « historique au-dessus · suite dans KloniDesk » (elle revenait dans TOUTES les sessions a chaque relance du serveur et ne disait rien d'utile)
           if (/^\/clear\b/.test(o.text || '')) conv.appendChild(el('div', 'sep', '\u2014 contexte vide (/clear) \u2014'));
@@ -190,12 +194,12 @@ function onEv(o) {
           }
           conv.appendChild(e);
         }); st.lastAi = null; if (!st.replaying) setWorking(true); break;
-      case 'perm': stick(() => renderPerm(o.reqId, o.req)); break;
+      case 'perm': st.replayResult = null; conv.querySelectorAll('.replybar').forEach(b => b.remove()); stick(() => renderPerm(o.reqId, o.req)); break;
       case 'user_uuid': { const us = [...conv.querySelectorAll('.msg-user')].reverse().find(x => !x.dataset.uuid); if (us) us.dataset.uuid = o.uuid; break; }
       case 'perm_done': permDone(o.reqId, o.decision, o.answers); break;
       case 'stderr': if (!/^\s*$/.test(o.text)) note(o.text, 'warn'); break;
-      case 'error': note(o.text, 'err'); setWorking(false); break;
-      case 'exit': note('Processus Claude terminé (code ' + o.code + '). Le prochain message le relance en reprenant la conversation.', o.code ? 'warn' : ''); setWorking(false); break;
+      case 'error': st.replayResult = null; conv.querySelectorAll('.replybar').forEach(b => b.remove()); note(o.text, 'err'); setWorking(false); break;
+      case 'exit': st.replayResult = null; conv.querySelectorAll('.replybar').forEach(b => b.remove()); note('Processus Claude terminé (code ' + o.code + '). Le prochain message le relance en reprenant la conversation.', o.code ? 'warn' : ''); setWorking(false); break;
       case 'notice': note(o.text); break;
       case 'review': note(o.text); if (cur && typeof canClose !== 'undefined') { canClose.delete(cur); if (!st.replaying) updateSendBtn(); } break; // 29/11 : relecteur (src/41-relecteur.js) retire « Fermer »
       case 'recap': loadRecap(); break; // fil de la session mis a jour (Haiku)
@@ -212,7 +216,7 @@ function onEv(o) {
     if (o.parent_tool_use_id) return;
     const e = o.event;
     if (e.type !== 'message_start' && !st.curMsg) return;
-    if (e.type === 'message_start') { st.curMsg = e.message.id; st.streamed[e.message.id] = true; setStatus(aiName() + ' écrit\u2026', true); }
+    if (e.type === 'message_start') { st.curMsg = e.message.id; st.streamed[e.message.id] = true; conv.querySelectorAll('.replybar').forEach(b => b.remove()); setStatus(aiName() + ' écrit\u2026', true); }
     else if (e.type === 'content_block_start') {
       const cb = e.content_block;
       if (cb.type === 'text') aiBlock(st.curMsg + ':' + e.index);
@@ -227,6 +231,7 @@ function onEv(o) {
   }
   if (o.type === 'assistant') {
     const m = o.message, live = st.streamed[m.id];
+    if (!o.parent_tool_use_id) { st.replayResult = null; if (!st.replaying) conv.querySelectorAll('.replybar').forEach(b => b.remove()); }
     if (o.uuid && !o.parent_tool_use_id) st.lastAsst = o.uuid;
     if (!o.parent_tool_use_id && m.usage && m.model !== '<synthetic>') { const u = m.usage; st.ctxUsed = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); if (!st.replaying) updateTop(); }
     for (const c of (m.content || [])) {
@@ -260,7 +265,7 @@ function onEv(o) {
   }
   if (o.type === 'system') {
     if (o.subtype === 'api_retry') setStatus('Nouvel essai API (' + o.attempt + '/' + o.max_retries + ')\u2026', true);
-    else if (o.subtype === 'status' && o.status === 'requesting') setStatus('Envoi a ' + aiName() + '\u2026', true);
+    else if (o.subtype === 'status' && o.status === 'requesting') { if (!st.replaying) conv.querySelectorAll('.replybar').forEach(b => b.remove()); setStatus('Envoi a ' + aiName() + '\u2026', true); }
     else if (o.subtype === 'hook_started' && !st.replaying) setStatus('Hook : ' + esc(o.hook_name || ''), true);
     else if (o.subtype === 'hook_response' && !st.replaying && st.status !== 'working') setStatus('');
     else if (o.subtype === 'compact_boundary') note('Conversation compactee.');

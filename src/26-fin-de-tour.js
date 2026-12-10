@@ -12,6 +12,7 @@ function setFin(s, text, isError) {
 }
 // Ce que l'appli Android affiche et envoie (meme regle que la page : bouton GO, Fermer, reponses proposees)
 function finView(s) {
+  if (s.status === 'working' || s.status === 'starting' || s.status === 'waiting') return { pick: '', close: false, go: null, choices: [] };
   const g = s.askGo ? { send: s.askGo, label: goLabel(s.askGo), store: !!s.askGoStore, ici: !!s.askGoIci, amp: !!s.askGoAmp } : null;
   const hasGoAFond = !!(s.init && (s.init.slash || []).includes('goafond'));
   return { pick: s.finPick || '', close: !!s.canClose, go: g ? { label: g.label, text: goText(g, hasGoAFond), store: g.store } : null, choices: (s.finChoices || []).filter(c => !g || c.toLowerCase() !== g.send.toLowerCase()) };

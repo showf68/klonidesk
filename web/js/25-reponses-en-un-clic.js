@@ -9,8 +9,9 @@
 let replyFor = null;
 function showReplies(text) {
   document.querySelectorAll('#quick .reply, #conv .replybar').forEach(b => b.remove());
+  if (!cur || (st && (st.status === 'working' || st.status === 'starting' || st.status === 'waiting')) || document.body.classList.contains('working')) { replyFor = null; return; }
   const ch = replyChoices(text || ''); replyFor = ch.length ? cur : null;
-  if (!ch.length || !cur) return;
+  if (!ch.length) return;
   const g = goAsk.get(cur), bar = el('div', 'replybar');
   bar.appendChild(el('span', 'rlbl', 'Répondre :'));
   for (const c of ch) {
