@@ -196,7 +196,7 @@ function onEv(o) {
       case 'error': note(o.text, 'err'); setWorking(false); break;
       case 'exit': note('Processus Claude terminé (code ' + o.code + '). Le prochain message le relance en reprenant la conversation.', o.code ? 'warn' : ''); setWorking(false); break;
       case 'notice': note(o.text); break;
-      case 'review': note(o.text); if (cur && typeof canClose !== 'undefined') { canClose.delete(cur); updateSendBtn(); } break; // 29/11 : relecteur (src/41-relecteur.js) retire « Fermer »
+      case 'review': note(o.text); if (cur && typeof canClose !== 'undefined') { canClose.delete(cur); if (!st.replaying) updateSendBtn(); } break; // 29/11 : relecteur (src/41-relecteur.js) retire « Fermer »
       case 'recap': loadRecap(); break; // fil de la session mis a jour (Haiku)
       case 'more': {
         const b = el('button', 'more', '\u2191 Afficher le debut de la conversation');
