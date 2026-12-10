@@ -8,7 +8,8 @@
 // comme un message (src/39-commande-autorisee.js). --wait : attend ici et affiche la sortie (code retour = celui de la commande,
 // 3 = refusee, 4 = pas de clic en 10 min).
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
-const DATA = process.env.KLONIDESK_DATA || path.join(os.homedir(), '.local', 'share', 'klonidesk');
+// 10/12 : Windows = %LOCALAPPDATA%\KloniDesk (comme src/01-config.js) ; avant, « KloniDesk ne tourne pas ici » sur tout PC Windows
+const DATA = process.env.KLONIDESK_DATA || (process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'KloniDesk') : path.join(os.homedir(), '.local', 'share', 'klonidesk'));
 const a = process.argv.slice(2), opt = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : ''; };
 const why = opt('--why'), file = opt('--file'), cwd = opt('--cwd') || process.cwd(), wait = a.includes('--wait'), admin = a.includes('--admin');
 if (!why || !file) { console.error('usage: commande-kloni --why "..." [--cwd dir] --file <commande.txt>'); process.exit(2); }
