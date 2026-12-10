@@ -139,9 +139,17 @@ async function createGroup(sid, stitle) {
   return g;
 }
 async function groupTabs(g) { return (await chrome.tabs.query({ groupId: g.groupId })).sort((a, b) => a.index - b.index); }
-function tabsJson(g, tabs) {
-  return JSON.stringify({ tabGroupId: g.groupId, availableTabs: tabs.map(t => ({ tabId: t.id, title: t.title || '', url: t.url || t.pendingUrl || '', active: t.active || undefined })) }, null, 1);
+function tabsJson(g, tabs, lent) {
+  const list = tabs.map(t => ({ tabId: t.id, title: t.title || '', url: t.url || t.pendingUrl || '', active: t.active || undefined }));
+  if (lent && !tabs.some(t => t.id === lent.id)) list.push({ tabId: lent.id, title: lent.title || '', url: lent.url || '', lent: true, note: 'onglet CONFIE par l\'utilisateur (deja connecte) : travaille dessus, ne le ferme pas (tabs_close_mcp le rend seulement)' });
+  return JSON.stringify({ tabGroupId: g ? g.groupId : null, availableTabs: list }, null, 1);
 }
+// ---------- Onglet confie par l'utilisateur (popup : « Donner cet onglet a une session ») ----------
+// La session travaille dans l'onglet DEJA ouvert et connecte de l'utilisateur, au lieu d'en ouvrir un neuf (plus de reconnexion, codes SMS...).
+async function lentMap() { const { lent = {} } = await chrome.storage.session.get('lent'); return lent; }
+async function setLent(sid, tabId) { const l = await lentMap(); if (tabId == null) delete l[sid]; else l[sid] = tabId; await chrome.storage.session.set({ lent: l }); }
+async function lentTab(sid) { const id = (await lentMap())[sid]; if (id == null) return null; try { return await chrome.tabs.get(id); } catch (e) { await setLent(sid, null); return null; } }
+export async function lendTab(sid, tabId) { await tabOf(tabId); await setLent(sid, tabId); }
 
 async function openDataUrl(tabId, url) {
   const m = /^data:([^,;]*)((?:;[^,;]*)*?)(;base64)?,(.*)$/is.exec(url);
@@ -383,13 +391,14 @@ export async function runTool(cmd) {
   if (typeof inp.tabId === 'number' && !/^(tabs_close_mcp|close_group|show_tab|navigate)$/.test(cmd.tool)) { const tb = await chrome.tabs.get(inp.tabId).catch(() => null); const h = tb && blockedHost(tb.url || tb.pendingUrl || ''); if (h) refuseBlocked(h); }
   switch (cmd.tool) {
     case 'tabs_context_mcp': {
-      let g = await groupOf(sid);
+      let g = await groupOf(sid); const lt = await lentTab(sid);
+      if (!g && lt) return { content: [txt(tabsJson(null, [], lt))] }; // onglet confie : pas besoin d'en ouvrir un
       if (!g) {
         if (!inp.createIfEmpty) return { content: [txt('Aucun groupe d\'onglets pour cette session. Appelle tabs_context_mcp avec createIfEmpty: true, ou tabs_create_mcp.')] };
         g = await createGroup(sid, cmd.stitle);
       }
       const tabs = await groupTabs(g);
-      return { content: [txt(tabsJson(g, tabs))] };
+      return { content: [txt(tabsJson(g, tabs, lt))] };
     }
     case 'tabs_create_mcp': {
       let g = await groupOf(sid);
@@ -401,6 +410,7 @@ export async function runTool(cmd) {
     }
     case 'tabs_close_mcp': {
       const t = await tabOf(inp.tabId);
+      if ((await lentMap())[sid] === t.id) { await setLent(sid, null); return { content: [txt('Onglet ' + t.id + ' rendu a l\'utilisateur (il reste ouvert chez lui).')] }; }
       await chrome.tabs.remove(t.id);
       dbg.delete(t.id);
       const g = await groupOf(sid);
@@ -512,6 +522,7 @@ export async function runTool(cmd) {
       return { content: [txt('Telechargement lance (id ' + id + ') : ' + inp.filename)] };
     }
     case 'close_group': { // session fermee dans KloniDesk : ses onglets (et sa fenetre, si elle n'a plus rien) partent
+      await setLent(sid, null); // l'onglet confie n'est JAMAIS ferme : seulement rendu
       const g = await groupOf(sid); if (!g) return { content: [txt('aucun groupe')] };
       const tabs = await groupTabs(g); for (const t of tabs) dbg.delete(t.id);
       if (tabs.length) await chrome.tabs.remove(tabs.map(t => t.id));

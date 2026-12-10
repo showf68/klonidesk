@@ -224,5 +224,35 @@ document.querySelectorAll('#place button').forEach(b => {
 });
 $('#jclear').onclick = async () => { await send({ op: 'clear_journal' }); paint(); };
 
+// ---------- Donner l'onglet courant a une session ----------
+let lendSel = null, lendTabId = null;
+const flashLend = (t, bad) => { const m = $('#lendMsg'); m.textContent = t; m.className = 'lendmsg' + (bad ? ' bad' : ''); };
+$('#lendBtn').onclick = async () => {
+  const p = $('#lendPanel'); if (!p.hidden) { p.hidden = true; return; }
+  const [tb] = await chrome.tabs.query({ active: true, currentWindow: true });
+  lendSel = null; $('#lendOk').disabled = true; $('#lendText').value = ''; flashLend('');
+  if (!tb || !/^https?:/i.test(tb.url || '')) { p.hidden = false; $('#lendTab').textContent = ''; $('#lendList').textContent = ''; flashLend('Ouvre d’abord la page web à confier (cet onglet n’est pas une page web).', true); return; }
+  lendTabId = tb.id; $('#lendTab').textContent = '📄 ' + (tb.title || tb.url).slice(0, 70); p.hidden = false;
+  const list = $('#lendList'); list.textContent = 'Recherche des sessions…';
+  const r = await send({ op: 'sessions_list' }).catch(() => null);
+  list.textContent = '';
+  const all = (r && r.servers || []).flatMap(s => s.sessions.map(x => Object.assign({ srv: s.srv }, x)));
+  if (!all.length) { list.textContent = 'Aucune session trouvée (KloniDesk relié ?).'; return; }
+  for (const x of all) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'lendses';
+    b.textContent = (x.status === 'working' ? '⚙ ' : '') + x.title; b.title = x.engine + ' · ' + x.status;
+    b.onclick = () => { lendSel = x; list.querySelectorAll('.lendses').forEach(y => y.classList.toggle('on', y === b)); $('#lendOk').disabled = false; };
+    list.append(b);
+  }
+};
+$('#lendNo').onclick = () => { $('#lendPanel').hidden = true; };
+$('#lendOk').onclick = async () => {
+  if (!lendSel || lendTabId == null) return;
+  $('#lendOk').disabled = true; flashLend('Envoi…');
+  const r = await send({ op: 'lend', srv: lendSel.srv, sid: lendSel.id, tabId: lendTabId, text: $('#lendText').value.trim() }).catch(() => null);
+  if (r && r.ok) { flashLend('✓ Confié à « ' + lendSel.title.slice(0, 40) + ' ». Tu peux continuer ailleurs.'); setTimeout(() => { $('#lendPanel').hidden = true; }, 2200); }
+  else { flashLend((r && r.error) || 'Échec', true); $('#lendOk').disabled = false; }
+};
+
 paint();
 setInterval(paint, 2500);

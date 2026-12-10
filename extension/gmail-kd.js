@@ -1,7 +1,7 @@
 // Bouton Gmail -> KloniDesk (KDC) dans la barre du fil Gmail (08/12/2026)
 // Pose une pastille avec le dernier modele choisi a gauche des boutons de la barre (juste a gauche de la poubelle [act="10"]),
-// avec order:-1 en mode Vmail Plus une ligne (html.vmrr-th) et 0 conflit avec placeExpandButton / orderedSib / thBarApply.
-// Tout le CSS vit dans des Shadow DOM isoles (aucune interference avec gmail.css de Vmail Plus).
+// avec order:-1 en mode Mon Projet une ligne (html.vmrr-th) et 0 conflit avec placeExpandButton / orderedSib / thBarApply.
+// Tout le CSS vit dans des Shadow DOM isoles (aucune interference avec gmail.css de Mon Projet).
 (() => {
   'use strict';
   // Nettoyage d'un ancien bouton / panneau laisse par une version precedente apres mise a jour de l'extension
@@ -192,7 +192,7 @@
     return { text: head.join('\n') + (blocks.length ? '\n\n' + blocks.join('\n\n---\n\n') : '\n\n(message sans texte visible)'), count: blocks.length };
   }
 
-  // Extraction de secours pour une autre boite Gmail (vue impression de Gmail, meme session, meme URL ?view=pt&search=all&th= que Vmail Plus)
+  // Extraction de secours pour une autre boite Gmail (vue impression de Gmail, meme session, meme URL ?view=pt&search=all&th= que Mon Projet)
   async function extractThreadFromGmail(threadId, subject, accountEmail) {
     if (threadId && /^[0-9a-f]{10,24}$/i.test(threadId)) {
       try {
@@ -240,7 +240,7 @@
     if (hostEl) return;
     hostEl = document.createElement('span');
     hostEl.id = 'kd-mail-host';
-    // position:relative + z-index:3 indispensables : Gmail pose un ::before en position:absolute sur .G-atb qui avale les clics (cf. vmailplus/gmail.css L1711)
+    // position:relative + z-index:3 indispensables : Gmail pose un ::before en position:absolute sur .G-atb qui avale les clics (cf. monprojet/gmail.css L1711)
     hostEl.style.cssText = 'position:relative;z-index:3;display:inline-flex;align-items:center;align-self:center;flex:none;margin:0 6px;vertical-align:middle;pointer-events:auto;';
     hostShadow = hostEl.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
@@ -737,7 +737,7 @@
       trashItem = (ni && ni.parentElement === toolbar) ? ni : (trash.parentElement === toolbar ? trash : null);
     }
     if (trashItem) {
-      // Si Vmail Plus a pose .vmrr-expbtn (Tout developper) juste avant la poubelle, se mettre AVANT .vmrr-expbtn (0 conflit avec placeExpandButton)
+      // Si Mon Projet a pose .vmrr-expbtn (Tout developper) juste avant la poubelle, se mettre AVANT .vmrr-expbtn (0 conflit avec placeExpandButton)
       const prev = trashItem.previousElementSibling;
       if (prev && prev !== hostEl && prev.classList.contains('vmrr-expbtn')) return prev;
       return trashItem;
@@ -777,7 +777,7 @@
     const toolbar = bar && bar.querySelector('.G-tF');
     if (!toolbar) return;
     ensureButton();
-    // En mode Vmail Plus une ligne (html.vmrr-th), Retour [act="19"] est en position:absolute a gauche du titre
+    // En mode Mon Projet une ligne (html.vmrr-th), Retour [act="19"] est en position:absolute a gauche du titre
     // et thBarApply ordonne les boutons de la capsule a order:10, 20... => order:-1 garantit la 1re place a gauche de la poubelle.
     // Hors vmrr-th, Retour [act="19"] est dans le flux flex : order:'' laisse Retour a gauche et notre bouton juste devant la poubelle.
     const wantOrd = document.documentElement.classList.contains('vmrr-th') ? '-1' : '';

@@ -295,7 +295,7 @@ async function extMailLaunch(body, browser) {
 async function extRoute(req, res, u) {
   if (!u.pathname.startsWith('/api/ext/') || req.method !== 'POST') return false;
   const op = u.pathname.slice(9);
-  if (!/^(poll|reply|hello|models|mail-launch)$/.test(op)) return false;
+  if (!/^(poll|reply|hello|models|mail-launch|sessions|lend)$/.test(op)) return false;
   const b = extByKey(req.headers['x-kloni-ext']);
   if (!b) { json(res, 401, { error: 'cle inconnue' }); return true; }
   let body = {}; try { body = await readBody(req); } catch (e) { json(res, 400, { error: 'corps' }); return true; }
@@ -318,6 +318,27 @@ async function extRoute(req, res, u) {
     if (p && p.browserId === b.id) { extPending.delete(String(body.id)); clearTimeout(p.timer); p.resolve(body.out || { error: 'reponse vide' }); }
     l.seenAt = Date.now();
     json(res, 200, { ok: true }); return true;
+  }
+  // popup de l'extension : sessions disponibles, et onglet CONFIE a une session (08/12 puis 10/12)
+  if (op === 'sessions') {
+    const list = [...sessions.values()].sort((a, c) => (c.lastTurnAt || c.created || 0) - (a.lastTurnAt || a.created || 0)).slice(0, 25)
+      .map(s => ({ id: s.id, title: String(s.title || s.id).slice(0, 70), engine: s.agy ? 'google' : s.engine === 'codex' ? 'codex' : 'claude', status: s.status }));
+    json(res, 200, { sessions: list }); return true;
+  }
+  if (op === 'lend') {
+    const s = sessions.get(String(body.sid || '')), tabId = Number(body.tabId);
+    if (!s) { json(res, 404, { error: 'session inconnue (fermee ?)' }); return true; }
+    if (!Number.isInteger(tabId)) { json(res, 400, { error: 'onglet invalide' }); return true; }
+    const lv = extLiveOf(b.id), pcName = String((lv.info && lv.info.pc) || b.pc || '').toUpperCase();
+    const url = String(body.url || '').slice(0, 300), title = String(body.title || '').slice(0, 120), note = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    s.extLent = { browserId: b.id, tabId, url, title, at: Date.now() };
+    s.extBrowserId = b.id; s.extLast = { browserId: b.id, pc: pcName, tabId, url, title, at: Date.now(), login: '' };
+    (s.extUsed || (s.extUsed = new Set())).add(b.id);
+    log('chrome onglet confie', s.id, pcName, url.slice(0, 80));
+    if (!process.env.KLONIDESK_EXT_NOSEND) {
+      try { send(s, '[KloniDesk] ' + USER_NAME + ' te confie un onglet DEJA OUVERT et connecte de son Chrome ' + (pcName || '') + ' : « ' + (title || url) + ' » (' + url + '). Appelle tabs_context_mcp : il y figure avec lent:true (tabId ' + tabId + '). Travaille DANS cet onglet (tabId ' + tabId + '), sans en ouvrir un autre ; ne le ferme pas (tabs_close_mcp le rend seulement). ' + (note ? 'Consigne : ' + note : 'Continue ce que tu faisais sur cette page.')); } catch (e) { log('onglet confie : message', e.message); }
+    }
+    json(res, 200, { ok: true, title: s.title || '' }); return true;
   }
   // poll / hello : infos du navigateur (PC, activite, version)
   const inf = body && typeof body === 'object' ? body : {};
@@ -450,7 +471,7 @@ const EXT_TOOLS = [
   { name: 'browser_batch', description: 'Execute several browser tool calls in ONE round trip, sequentially, stopping at the first error. Each item is {name, input} exactly as for the standalone tool (explicit tabId required). Screenshots are returned interleaved.', inputSchema: { type: 'object', properties: { actions: { type: 'array', minItems: 1, items: { type: 'object', properties: { name: { type: 'string' }, input: { type: 'object' } }, required: ['name', 'input'] } } }, required: ['actions'] } },
   { name: 'downloads', description: 'Files downloaded in this Chrome since the session started. action "list" = the downloads (id, name, state, size); action "get" with id = copy the file to the KloniDesk machine and return its path (then read it, attach it to a mail...). 25 MB max.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'get'] }, id: { type: 'number', description: 'Download id from action list (for get).' } }, required: ['action'] } },
   { name: 'site_notes', description: 'Shared memory of website particularities (all sessions, all machines). action "read" (site = host or URL) = what is known about this site: how to log in (which account / which button, NEVER passwords), where things are, how to download, traps to avoid. action "add" (site, section, text) = save ONE useful fact you just learned, right away, so no session falls into the same trap again. action "list" = sites with notes. Notes of a site are also shown automatically after navigate. Never store passwords, codes, card or account numbers.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['read', 'add', 'list'] }, site: { type: 'string', description: 'Host (kore.co.il) or URL.' }, section: { type: 'string', enum: ['connexion', 'navigation', 'telechargement', 'piege', 'divers'] }, text: { type: 'string', description: 'One fact, short and concrete (500 characters max).' } }, required: ['action'] } },
-  { name: 'site_recipe', description: 'Replayable recipes per website (all sessions): once you have SUCCEEDED at a repeatable task on a site (download an invoice, export a statement...), save the exact steps with action "save" so that KloniDesk can replay them itself next time with action "run" (fast, no thinking, no quota). Steps = list of {name, input} like browser_batch, without tabId (KloniDesk fills it); prefer robust steps: {"name":"click_text","input":{"query":"Factures"}} (find + click), {"name":"type_into","input":{"query":"search field","text":"..."}}, {"name":"wait_for","input":{"text":"Total","timeout":15}}, {"name":"save_download"} (copies the newest download of the run to the KloniDesk machine), plus any browser tool (navigate, computer, get_page_text...). Parameters: write {{name}} in a step and pass params at run time ({{yyyy}}, {{mm}}, {{yyyy_mm}} = current month are built in). Actions: save (site, name, description, steps), run (site, name, params), list (site optional), delete (site, name). A failed run says which step broke: repair the steps and save again.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['save', 'run', 'list', 'delete'] }, site: { type: 'string' }, name: { type: 'string', description: 'Short id, e.g. factures-mensuelles' }, description: { type: 'string' }, steps: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, input: { type: 'object' } }, required: ['name'] } }, params: { type: 'object', description: 'Values for {{placeholders}} at run time.' } }, required: ['action'] } },
+  { name: 'site_recipe', description: 'Replayable recipes per website (all sessions): once you have SUCCEEDED at a repeatable task on a site (download an invoice, export a statement...), save the exact steps with action "save" so that KloniDesk can replay them itself next time with action "run" (fast, no thinking, no quota). Steps = list of {name, input} like browser_batch, without tabId (KloniDesk fills it); prefer robust steps: {"name":"click_text","input":{"query":"Factures"}} (find + click), {"name":"type_into","input":{"query":"search field","text":"..."}}, {"name":"wait_for","input":{"text":"Total","timeout":15}}, {"name":"save_download"} (copies the newest download of the run to the KloniDesk machine), plus any browser tool (navigate, computer, get_page_text...). Parameters: write {{name}} in a step and pass params at run time ({{yyyy}}, {{mm}}, {{yyyy_mm}} = current month are built in). Actions: save (site, name, description, steps), run (site, name, params), list (site optional), delete (site, name). A failed run says which step broke and shows the page: DO THE TASK BY HAND in that tab, then save again under the SAME name (that repairs the recipe for next time; the previous version is kept, action restore swaps back).', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['save', 'run', 'list', 'delete', 'restore'] }, site: { type: 'string' }, name: { type: 'string', description: 'Short id, e.g. factures-mensuelles' }, description: { type: 'string' }, steps: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, input: { type: 'object' } }, required: ['name'] } }, params: { type: 'object', description: 'Values for {{placeholders}} at run time.' } }, required: ['action'] } },
   { name: 'show_tab', description: 'Bring a tab of this session to the front of the user\'s Chrome so he can SEE it. Only when the user asks to see / show the page, or must act himself (login, code): never otherwise, it changes the tab he is looking at.', inputSchema: { type: 'object', properties: { tabId: TAB }, required: ['tabId'] } },
 ];
 const EXT_TOOL_NAMES = new Set(EXT_TOOLS.map(t => t.name));
@@ -550,7 +571,9 @@ async function recipeRun(s, rec, params) {
   const vars = Object.assign({ yyyy: now.getFullYear(), mm: pad(now.getMonth() + 1), yyyy_mm: now.getFullYear() + '-' + pad(now.getMonth() + 1) }, params || {});
   const ctx = await extCall(s, 'tabs_context_mcp', { createIfEmpty: true });
   if (ctx.isError) return ctx;
-  let tab; try { tab = JSON.parse(ctx.content[0].text).availableTabs[0].tabId; } catch (e) { return bad('pas d onglet pour la recette'); }
+  let tab; try { const own = JSON.parse(ctx.content[0].text).availableTabs.find(t => !t.lent); tab = own && own.tabId; } catch (e) { /* ci-dessous */ }
+  if (!tab) { const c2 = await extCall(s, 'tabs_create_mcp', {}); const m = /Nouvel onglet (\d+)/.exec(((c2.content || [])[0] || {}).text || ''); if (m) tab = Number(m[1]); } // onglet confie = a l'utilisateur : une recette ne s'y execute JAMAIS
+  if (!tab) return bad('pas d onglet pour la recette');
   const t0 = Date.now(), out = [], files = [];
   for (let i = 0; i < rec.steps.length; i++) {
     const st = recipeFill(rec.steps[i], vars), nm = String(st.name || ''), inp = Object.assign({}, st.input || {});
@@ -559,9 +582,13 @@ async function recipeRun(s, rec, params) {
     if (!RECIPE_TOOLS.has(nm)) return { content: out.concat([{ type: 'text', text: 'Etape ' + (i + 1) + ' : outil non permis dans une recette : ' + nm }]), isError: true };
     inp.tabId = tab;
     let r;
+    for (let attempt = 0; attempt < 2; attempt++) { // 2e chance : la page charge parfois lentement (auto-reparation, 10/12)
+    if (attempt) { await new Promise(z => setTimeout(z, 3000)); if (r && !r.isError) break; }
     if (nm === 'click_text' || nm === 'type_into') {
-      const f = await extCall(s, 'find', { query: String(inp.query || ''), tabId: tab });
-      const ref = !f.isError && (/\[(ref_\d+)\]/.exec((f.content[0] || {}).text || '') || [])[1];
+      let f = await extCall(s, 'find', { query: String(inp.query || ''), tabId: tab });
+      let ref = !f.isError && (/\[(ref_\d+)\]/.exec((f.content[0] || {}).text || '') || [])[1];
+      // libelle change legerement (« Factures » -> « Mes factures ») : on essaie chaque mot significatif, du plus long au plus court
+      if (!ref) for (const w of String(inp.query || '').split(/\s+/).filter(x => x.length >= 4).sort((a, c) => c.length - a.length).slice(0, 3)) { f = await extCall(s, 'find', { query: w, tabId: tab }); ref = !f.isError && (/\[(ref_\d+)\]/.exec((f.content[0] || {}).text || '') || [])[1]; if (ref) break; }
       r = !ref ? { content: [{ type: 'text', text: 'introuvable : « ' + inp.query + ' »' }], isError: true } : await extCall(s, 'computer', { action: 'left_click', ref, tabId: tab });
       if (!r.isError && nm === 'type_into') r = await extCall(s, 'computer', { action: 'type', text: String(inp.text || ''), tabId: tab });
     } else if (nm === 'wait_for') {
@@ -582,9 +609,17 @@ async function recipeRun(s, rec, params) {
       delete inp.tabId; if (!(nm === 'downloads')) inp.tabId = tab;
       r = await extCall(s, nm, inp);
     }
+    }
     const txt = (r.content || []).filter(c => c.type === 'text').map(c => c.text).join(' ').slice(0, 300);
     out.push({ type: 'text', text: '#' + (i + 1) + ' ' + nm + (r.isError ? ' ECHEC' : ' ok') + ' : ' + txt });
-    if (r.isError) return { content: out, isError: true, failedStep: i + 1 };
+    if (r.isError) {
+      // recette CASSEE : la page en l'etat + la marche a suivre (c'est la session qui la repare en la refaisant, puis la ré-enregistre)
+      const shot = await extCall(s, 'computer', { action: 'screenshot', scale: 0.5, tabId: tab });
+      const cur = await extCall(s, 'javascript_tool', { action: 'javascript_exec', text: 'location.href', tabId: tab });
+      out.push({ type: 'text', text: '⚠️ RECETTE CASSEE a l\'etape ' + (i + 1) + ' (' + nm + '), page actuelle : ' + String(((cur.content || [])[0] || {}).text || '?').slice(0, 200) + '. Le site a sans doute change. REPARE-LA : fais la tache a la main dans CET onglet (tabId ' + tab + '), puis enregistre la version qui marche avec site_recipe save (MEME name, toutes les etapes) ; la precedente est gardee en secours. Note aussi ce qui a change (site_notes add, section piege).' });
+      for (const c of (shot.content || [])) if (c.type === 'image') out.push(c);
+      return { content: out, isError: true, failedStep: i + 1, tab };
+    }
   }
   return { content: out.concat([{ type: 'text', text: 'Recette terminee en ' + Math.round((Date.now() - t0) / 1000) + ' s' + (files.length ? ' ; fichier(s) : ' + files.join(' | ') : '') + '.' }]), files };
 }
@@ -679,7 +714,7 @@ async function extCall(s, name, inp) {
   if (name === 'site_recipe') {
     const R = recipesLoad(inp.site), id = String(inp.name || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
     if (inp.action === 'list') {
-      if (inp.site) { const ks = Object.entries(R.data.recettes || {}); return ok(ks.length ? ks.map(([k, v]) => '- ' + k + ' : ' + (v.description || '') + ' (' + (v.steps || []).length + ' etapes, ' + (v.runs || 0) + ' rejeux, dernier ' + (v.lastOk ? 'OK ' + v.lastOk.slice(0, 10) : v.lastError ? 'ECHEC : ' + v.lastError.slice(0, 80) : 'jamais') + ')').join('\n') : 'Aucune recette pour ' + R.site + '.'); }
+      if (inp.site) { const ks = Object.entries(R.data.recettes || {}); return ok(ks.length ? ks.map(([k, v]) => '- ' + k + ' : ' + (v.description || '') + ' (' + (v.steps || []).length + ' etapes, ' + (v.runs || 0) + ' rejeux, dernier ' + (v.lastOk && !v.lastError ? 'OK ' + v.lastOk.slice(0, 10) : v.lastError ? 'ECHEC : ' + v.lastError.slice(0, 80) + ' => A REPARER' : 'jamais') + (v.repairedAt ? ', reparee ' + v.repairedAt.slice(0, 10) : '') + ')').join('\n') : 'Aucune recette pour ' + R.site + '.'); }
       let l = []; try { l = fs.readdirSync(sitesDir()).filter(f => f.endsWith('.recettes.json')).map(f => f.replace(/\.recettes\.json$/, '')); } catch (e) { /* aucun */ }
       return ok(l.length ? 'Sites avec recettes : ' + l.join(', ') : 'Aucune recette pour le moment.');
     }
@@ -691,9 +726,15 @@ async function extCall(s, name, inp) {
       if (!steps.length) return bad('steps vide');
       for (const [i, st] of steps.entries()) { if (!st || !RECIPE_TOOLS.has(String(st.name))) return bad('etape ' + (i + 1) + ' : outil non permis (' + (st && st.name) + '). Permis : ' + [...RECIPE_TOOLS].join(', ')); if (siteSecretLike(JSON.stringify(st.input || {}))) return bad('etape ' + (i + 1) + ' : ressemble a un secret (mot de passe, code, numero) : jamais dans une recette'); }
       const prev = R.data.recettes[id] || {};
-      R.data.recettes[id] = { description: String(inp.description || prev.description || '').slice(0, 300), steps: steps.map(st => ({ name: st.name, input: Object.assign({}, st.input || {}, { tabId: undefined }) })), saved: new Date().toISOString(), by: String(s.title || '').slice(0, 60), runs: prev.runs || 0, lastOk: prev.lastOk, lastError: prev.lastError };
+      if (prev.steps && JSON.stringify(prev.steps) !== JSON.stringify(steps.map(st => ({ name: st.name, input: Object.assign({}, st.input || {}, { tabId: undefined }) })))) prev.prevSteps = prev.steps; // la version qui marchait avant : jamais perdue
+      R.data.recettes[id] = { description: String(inp.description || prev.description || '').slice(0, 300), steps: steps.map(st => ({ name: st.name, input: Object.assign({}, st.input || {}, { tabId: undefined }) })), saved: new Date().toISOString(), by: String(s.title || '').slice(0, 60), runs: prev.runs || 0, lastOk: prev.lastOk, lastError: undefined, prevSteps: prev.prevSteps, repairedAt: prev.lastError ? new Date().toISOString() : prev.repairedAt }; // une recette re-enregistree apres un echec = reparee
       recipesSave(R);
       return ok('Recette « ' + id + ' » enregistree pour ' + R.site + ' (' + steps.length + ' etapes). Rejeu : site_recipe action run.');
+    }
+    if (inp.action === 'restore') { // retour a la version d'AVANT la derniere modification
+      const rec = R.data.recettes[id]; if (!rec || !rec.prevSteps) return bad('pas de version precedente');
+      [rec.steps, rec.prevSteps] = [rec.prevSteps, rec.steps]; rec.lastError = undefined; recipesSave(R);
+      return ok('Version precedente remise (' + rec.steps.length + ' etapes) ; l\'autre est gardee : restore la rebascule.');
     }
     if (inp.action === 'run') {
       const rec = R.data.recettes[id]; if (!rec) return bad('recette inconnue : site_recipe action list');
@@ -702,7 +743,7 @@ async function extCall(s, name, inp) {
       recipesSave(R);
       return { content: r.content, isError: r.isError };
     }
-    return bad('action : save | run | list | delete');
+    return bad('action : save | run | list | delete | restore');
   }
   if (name === 'site_notes') {
     if (inp.action === 'list') { let l = []; try { l = fs.readdirSync(sitesDir()).filter(f => f.endsWith('.md') && !/^readme/i.test(f)).map(f => f.slice(0, -3)).sort(); } catch (e) { /* aucun */ } return ok(l.length ? l.length + ' site(s) : ' + l.join(', ') : 'Aucune note de site pour le moment.'); }

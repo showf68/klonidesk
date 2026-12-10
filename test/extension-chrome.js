@@ -54,7 +54,7 @@ const web = http.createServer((req, res) => {
 });
 
 async function startServer() {
-  const srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--port=' + PORT], { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1', KLONIDESK_LOGIN_GATE: 'off' }), windowsHide: true, stdio: 'ignore' });
+  const srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--port=' + PORT], { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1', KLONIDESK_LOGIN_GATE: 'off', KLONIDESK_EXT_NOSEND: '1' }), windowsHide: true, stdio: 'ignore' });
   for (let i = 0; i < 80; i++) { await sleep(250); try { const st = JSON.parse(fs.readFileSync(path.join(DATA, 'server.json'), 'utf8')); if (st.pid === srv.pid) { TOKEN = st.token; return srv; } } catch (e) { /* pas encore */ } }
   srv.kill(); throw new Error('serveur non demarre');
 }
@@ -227,7 +227,8 @@ async function rpc(sid, key, method, params) {
     check(!r.isError && /emulation/.test(text(r)) && Number(await js(tab, 'innerWidth')) === 500, 'resize_window : taille de la PAGE emulee (500 px), la fenetre de l\'utilisateur ne bouge pas', text(r));
     r = await call('list_connected_browsers');
     const lb = JSON.parse(text(r));
-    check(lb.length === 1 && lb[0].connected && lb[0].inUse, 'list_connected_browsers : 1 Chrome, utilise');
+    const lg = fs.readFileSync(path.join(DATA, 'kloni.log'), 'utf8').split('\n').filter(l => /chrome (liaison|relie|ancienne)/.test(l));
+    check(lb.filter(x => x.connected).length === 1 && lb.find(x => x.connected).inUse, 'list_connected_browsers : 1 Chrome joignable, utilise', lg.join(' | ').slice(0, 600));
     r = await call('select_browser', { deviceId: lb[0].deviceId });
     check(!r.isError, 'select_browser');
     r = await call('tabs_create_mcp');
@@ -344,6 +345,41 @@ async function rpc(sid, key, method, params) {
     { const s9 = await api('/api/new', { engine: 'codex', title: 'Autre session' }); const k9 = crypto.createHmac('sha256', secret).update(s9.id).digest('hex').slice(0, 40);
       const nav = await rpc(s9.id, k9, 'tools/call', { name: 'navigate', arguments: { url: SITE } });
       check(/Recettes rejouables ici \(site_recipe run\) : .*commande-test/.test(JSON.stringify(nav.body)), 'une AUTRE session voit les recettes du site des son arrivee', JSON.stringify(nav.body).slice(0, 400)); }
+    console.log('15. Recette reparee, onglet confie par l utilisateur');
+    r = await call('site_recipe', { action: 'run', site: SITE, name: 'cassee' });
+    check(r.isError && /RECETTE CASSEE a l'etape 2/.test(text(r)) && (r.content || []).some(c => c.type === 'image'), 'recette cassee : etape, page, capture et marche a suivre rendues', text(r).slice(-350));
+    r = await call('site_recipe', { action: 'list', site: SITE });
+    check(/cassee.*A REPARER/.test(text(r)), 'recette cassee marquee « A REPARER » dans la liste', text(r));
+    r = await call('site_recipe', { action: 'save', site: SITE, name: 'cassee', steps: [{ name: 'navigate', input: { url: SITE } }, { name: 'wait_for', input: { text: 'Bonjour Kloni', timeout: 5 } }] });
+    r = await call('site_recipe', { action: 'run', site: SITE, name: 'cassee' });
+    check(!r.isError, 'recette REPAREE (re-enregistree) : rejeu OK', text(r).slice(-200));
+    r = await call('site_recipe', { action: 'list', site: SITE });
+    check(/cassee.*reparee/.test(text(r)) && !/cassee.*A REPARER/.test(text(r)), 'liste : « reparee », plus « A REPARER »', text(r));
+    r = await call('site_recipe', { action: 'restore', site: SITE, name: 'cassee' });
+    check(!r.isError && /precedente remise \(2 etapes\)/.test(text(r)), 'restore : la version d avant revient (2 etapes), l autre gardee', text(r));
+    await call('site_recipe', { action: 'restore', site: SITE, name: 'cassee' });
+    const popupEval = async expr => {
+      const t = await (await fetch('http://127.0.0.1:' + CDP + '/json/new?chrome-extension://dfllllblmaaialjfpidgemjfajjmihdo/popup.html', { method: 'PUT' })).json();
+      const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(ok => { ws.onopen = ok; }); await sleep(1200);
+      const v = await new Promise(ok => { ws.onmessage = m => { const o = JSON.parse(m.data); if (o.id === 1) ok(o.result && o.result.result ? (o.result.result.value !== undefined ? o.result.result.value : (o.result.exceptionDetails || {}).text) : null); }; ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: expr, awaitPromise: true, returnByValue: true } })); });
+      ws.close(); await fetch('http://127.0.0.1:' + CDP + '/json/close/' + t.id); return v;
+    };
+    const lentId = await popupEval('(async () => { const t = await chrome.tabs.create({ url: ' + JSON.stringify(SITE + 'b') + ', active: false }); await new Promise(r => setTimeout(r, 1500)); return t.id; })()');
+    const sl = await popupEval('chrome.runtime.sendMessage({ op: "sessions_list" })');
+    check(sl && sl.ok && JSON.stringify(sl.servers).includes(s.id), 'popup : la liste des sessions du KloniDesk relie arrive', JSON.stringify(sl).slice(0, 200));
+    const ld = await popupEval('chrome.runtime.sendMessage({ op: "lend", srv: ' + JSON.stringify('http://127.0.0.1:' + PORT) + ', sid: ' + JSON.stringify(s.id) + ', tabId: ' + lentId + ', text: "lis la page" })');
+    check(ld && ld.ok, 'onglet confie a la session (popup -> serveur -> extension)', JSON.stringify(ld));
+    r = await call('tabs_context_mcp', {});
+    const lt = JSON.parse(text(r)).availableTabs.find(x => x.lent);
+    check(lt && lt.tabId === lentId, 'tabs_context_mcp : l onglet confie figure, marque lent:true', text(r));
+    r = await call('get_page_text', { tabId: lentId });
+    check(!r.isError && /Titre : Page B/.test(text(r)), 'la session lit l onglet confie', text(r));
+    const lst2 = await listOnce(); const me2 = lst2.find(x => x.id === s.id);
+    check(me2 && me2.ext && me2.ext.tabId === lentId, 'pastille : la session pointe sur l onglet confie', JSON.stringify(me2 && me2.ext));
+    r = await call('tabs_close_mcp', { tabId: lentId });
+    const still = await popupEval('chrome.tabs.get(' + lentId + ').then(t => t.url, () => "ferme")');
+    check(/rendu a l'utilisateur/.test(text(r)) && /\/b$/.test(String(still)), 'tabs_close_mcp : l onglet confie est RENDU, jamais ferme', text(r) + ' / ' + still);
+    await popupEval('chrome.tabs.remove(' + lentId + ').then(() => 1, () => 0)');
     console.log('14. Canal de l\'extension');
     const pr = await fetch('http://127.0.0.1:' + PORT + '/api/ext/poll', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kloni-Ext': 'ab'.repeat(32), Origin: 'chrome-extension://' + 'a'.repeat(32) }, body: '{}' });
     check(pr.status === 401, 'TEMOIN mauvaise cle d\'extension refusee (401)', pr.status);

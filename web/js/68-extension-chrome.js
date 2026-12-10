@@ -32,7 +32,11 @@ function kextMsg(m) {
   });
 }
 let kext = { installed: false, hello: null, status: null };
-async function kextLink(force) {
+// Un seul appariement a la fois : le delai de depart ET le signal « extension prete » arrivent presque ensemble, et deux cles creees
+// a 200 ms d'ecart laissaient une liaison orpheline (10/12, vu au test : 2 Chrome relies pour un seul).
+let kextBusy = null;
+function kextLink(force) { if (kextBusy) return kextBusy; kextBusy = kextLink0(force).finally(() => { kextBusy = null; }); return kextBusy; }
+async function kextLink0(force) {
   if (typeof EMBED !== 'undefined' && EMBED) return;
   let st = null; try { st = await api('/api/ext/status'); } catch (e) { return; }
   const h = await kextMsg({ op: 'hello', serverId: st.serverId });

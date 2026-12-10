@@ -326,6 +326,17 @@ body {
 }
 .pcrow input:focus { border-color: var(--accent); }
 
+.lendbtn { width: 100%; margin: 8px 0 0; }
+.lendpanel { margin-top: 8px; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.lendtab { font-size: 12px; font-weight: 600; margin-bottom: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lendlist { max-height: 140px; overflow: auto; display: flex; flex-direction: column; gap: 4px; margin-bottom: 7px; font-size: 12px; color: var(--muted); }
+.lendses { text-align: left; border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 8px; padding: 5px 8px; font: inherit; font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lendses:hover { border-color: var(--accent); }
+.lendses.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.lendpanel input { width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 12px; background: transparent; color: var(--ink); }
+.lendact { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.lendmsg { margin-top: 6px; font-size: 11.5px; color: var(--ok); }
+.lendmsg.bad { color: var(--bad); }
 .btn {
   border: 1px solid var(--line);
   background: var(--card);

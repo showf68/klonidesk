@@ -2,7 +2,7 @@
 // les outils navigateur demandes par leurs sessions (Claude de n'importe quel compte, Codex, Google).
 // Transport = requetes HTTP en attente (long-poll) : mesure 06/12, depuis une extension un WebSocket n'emporte PAS le cookie
 // Cloudflare Access (SameSite=Lax), un fetch si. Un seul chemin de code pour serveur distant et PC local.
-import { runTool, detachIdle, ToolError, setBlocked } from './tools.js';
+import { lendTab, runTool, detachIdle, ToolError, setBlocked } from './tools.js';
 
 const VERSION = chrome.runtime.getManifest().version;
 const POLL_MS = 25000;
@@ -306,6 +306,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await chrome.tabs.create({ url: target, active: true });
       }
       return sendResponse({ ok: true });
+    }
+    if (msg.op === 'sessions_list') { // popup : sessions des KloniDesk relies, pour leur confier l'onglet courant
+      const { servers = [] } = await chrome.storage.local.get('servers');
+      const { state = {} } = await chrome.storage.session.get('state');
+      const out = [];
+      for (const s of servers) {
+        if (!(state[s.url] && state[s.url].ok)) continue;
+        try { const r = await call(s, '/api/ext/sessions', {}, 10000); if (r.json && Array.isArray(r.json.sessions)) out.push({ srv: s.url, sessions: r.json.sessions }); } catch (e) { /* injoignable */ }
+      }
+      return sendResponse({ ok: true, servers: out });
+    }
+    if (msg.op === 'lend' && typeof msg.tabId === 'number' && msg.sid && msg.srv) {
+      const { servers = [] } = await chrome.storage.local.get('servers');
+      const s = servers.find(x => x.url === msg.srv); if (!s) return sendResponse({ ok: false, error: 'serveur inconnu' });
+      let tb; try { tb = await chrome.tabs.get(msg.tabId); } catch (e) { return sendResponse({ ok: false, error: 'onglet introuvable' }); }
+      if (!/^https?:/i.test(tb.url || '')) return sendResponse({ ok: false, error: 'seulement une page web (http/https)' });
+      let r; try { r = await call(s, '/api/ext/lend', { sid: String(msg.sid), tabId: tb.id, url: tb.url, title: tb.title || '', text: String(msg.text || '').slice(0, 600) }, 15000); } catch (e) { return sendResponse({ ok: false, error: 'serveur injoignable' }); }
+      if (!(r.json && r.json.ok)) return sendResponse({ ok: false, error: (r.errJson && r.errJson.error) || (r.json && r.json.error) || 'refuse' });
+      await lendTab(String(msg.sid), tb.id);
+      return sendResponse({ ok: true, title: r.json.title || '' });
     }
     if (msg.op === 'status') {
       const { servers = [] } = await chrome.storage.local.get('servers');

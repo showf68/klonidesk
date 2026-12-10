@@ -12,7 +12,7 @@ const server = http.createServer(async (req, res) => {
   const okHost = hostAllowed(host);
   const origin = req.headers.origin;
   const okOrigin = !origin || origin === 'http://127.0.0.1:' + PORT || origin === 'http://localhost:' + PORT || (PUBLIC_HOST && origin === 'https://' + PUBLIC_HOST) || (CONFIG.lanBind && lanHostOk(origin.replace(/^https?:\/\//, '')))
-    || (/^chrome-extension:\/\/[a-p]{32}$/.test(origin) && /^\/api\/ext\/(poll|reply|hello|models|mail-launch)$/.test(String(req.url || '').split('?')[0])); // extension KloniDesk Chrome : sa propre cle (47-extension-chrome.js)
+    || (/^chrome-extension:\/\/[a-p]{32}$/.test(origin) && /^\/api\/ext\/(poll|reply|hello|models|mail-launch|sessions|lend)$/.test(String(req.url || '').split('?')[0])); // extension KloniDesk Chrome : sa propre cle (47-extension-chrome.js)
   if (!okHost || !okOrigin) { res.writeHead(403); res.end('refuse'); return; }
   const u = new URL(req.url, 'http://127.0.0.1');
   // Par le tunnel : si Cloudflare Access est configure (ex. pi6), on exige le jeton signe Cloudflare Access.

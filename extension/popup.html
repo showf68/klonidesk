@@ -37,6 +37,14 @@
         <button id="scanEmpty" type="button" class="btn prim">Détecter un onglet ouvert</button>
       </div>
 
+      <button id="lendBtn" type="button" class="btn lendbtn" title="La session travaille dans CET onglet, deja ouvert et connecte">Donner cet onglet à une session</button>
+      <div id="lendPanel" class="lendpanel" hidden>
+        <div id="lendTab" class="lendtab"></div>
+        <div id="lendList" class="lendlist"></div>
+        <input id="lendText" type="text" maxlength="500" placeholder="Consigne (facultatif) : que doit-elle y faire ?">
+        <div class="lendact"><button id="lendOk" type="button" class="btn prim" disabled>Confier</button><button id="lendNo" type="button" class="tlink">Annuler</button></div>
+        <div id="lendMsg" class="lendmsg"></div>
+      </div>
       <div id="liveBar" class="livebar" hidden>
         <span class="ldot"></span>
         <span id="liveTxt" class="ltxt"></span>
@@ -68,7 +76,7 @@
       <div class="sblock">
         <label class="slbl" for="pcInput">Nom de ce PC</label>
         <div class="pcrow">
-          <input id="pcInput" type="text" maxlength="30" placeholder="ex. FOCH4">
+          <input id="pcInput" type="text" maxlength="30" placeholder="ex. PC-C">
           <button id="pcSave" type="button" class="btn">Enregistrer</button>
         </div>
       </div>
