@@ -26,16 +26,40 @@ async function walkDir(dirEntry, base, acc) {
   }
   return acc;
 }
+// Gros fichier par morceaux de 1,5 Mo (10/12) : chaque morceau porte sa position, 4 essais ; le serveur recompose et verifie la taille.
+async function uploadBig(f, meta, onPct) {
+  const CH = 1536 * 1024, up = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+  let off = 0, res = null;
+  while (off < f.size || !res) {
+    const end = Math.min(off + CH, f.size), last = end >= f.size;
+    const data = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => ok(null); r.readAsDataURL(f.slice(off, end)); });
+    if (data === null) throw new Error('lecture impossible');
+    let r = null, err = '';
+    for (let k = 0; k < 4 && !(r && r.ok); k++) {
+      r = await api('/api/upload-chunk', Object.assign({ up, off, total: f.size, last, data }, meta)).catch(e => ({ error: e.message }));
+      if (!(r && r.ok)) { err = (r && r.error) || 'erreur reseau'; if (/perdu|invalide|place|incoh/.test(err)) break; await new Promise(ok => setTimeout(ok, 800 * (k + 1))); }
+    }
+    if (!(r && r.ok)) throw new Error(err);
+    off = end; if (onPct) onPct(Math.floor(off / f.size * 100));
+    if (last) res = r;
+  }
+  return res;
+}
 async function uploadFolder(dirEntry) {
   if (!cur) { toast('Ouvrez d’abord une session'); return; }
   const list = await walkDir(dirEntry, '', []);
   let total = 0; const files = [];
   for (const x of list) { const f = await fileOf(x.en).catch(() => null); if (f) { files.push([x.rel, f]); total += f.size; } }
-  if (total > 300 * 1024 * 1024 || files.length > 3000) { toast('Dossier trop gros pour etre recopie (' + files.length + ' fichiers, ' + Math.round(total / 1048576) + ' Mo ; max 3000 / 300 Mo)'); insertAtCursor(dirEntry.name); return; }
+  if (total > 20 * 1024 ** 3 || files.length > 3000) { toast('Dossier trop gros pour etre recopie (' + files.length + ' fichiers, ' + Math.round(total / 1048576) + ' Mo ; max 3000 / 20 Go)'); insertAtCursor(dirEntry.name); return; }
   const folder = dirEntry.name.replace(/[^\w .()-]/g, '_').slice(0, 60) + '-' + Math.random().toString(36).slice(2, 7);
   let done = 0, root = '';
   for (const [rel, f] of files) {
-    if (f.size > 28 * 1024 * 1024) continue;
+    if (f.size > 12 * 1024 * 1024) {
+      toast('Copie de ' + rel + ' (' + Math.round(f.size / 1048576) + ' Mo)...');
+      const rb = await uploadBig(f, { id: cur, folder, rel }, null).catch(e => { toast('Non copie : ' + rel + ' (' + e.message + ')'); return null; });
+      if (rb) { root = rb.folderPath || root; done++; }
+      continue;
+    }
     const data = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => ok(''); r.readAsDataURL(f); });
     const res = await api('/api/upload', { id: cur, folder, rel, data }).catch(() => ({}));
     if (res.folderPath) root = res.folderPath;

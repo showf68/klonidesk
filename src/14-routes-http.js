@@ -650,6 +650,50 @@ const server = http.createServer(async (req, res) => {
         if (to === 'codex' && !CODEX) return json(res, 400, { error: 'Codex n’est pas installe sur cette machine' });
         const ns = handoff(s, to); return json(res, 200, { id: ns.id });
       }
+      if (u.pathname === '/api/upload-chunk') {
+        // Gros fichier (video...) envoye par morceaux de ~1,5 Mo (10/12) : chaque morceau ecrit a sa position `off` => un morceau rejoue
+        // (retry reseau) n'abime rien. Le fichier est cree au morceau 0 ; `last` rend le chemin. Plafond 20 Go, place disque verifiee.
+        const upId = String(b.up || '');
+        if (!/^[A-Za-z0-9_-]{8,40}$/.test(upId)) return json(res, 400, { error: 'envoi invalide' });
+        const chunk = typeof b.data === 'string' ? Buffer.from(b.data, 'base64') : null;
+        const off = Number(b.off), total = Number(b.total);
+        if (!chunk || !Number.isSafeInteger(off) || off < 0 || !Number.isSafeInteger(total) || total <= 0 || total > 20 * 1024 ** 3 || off + chunk.length > total) return json(res, 400, { error: 'morceau invalide' });
+        const ups = global.__kUps || (global.__kUps = new Map());
+        let st = ups.get(upId);
+        if (!st) {
+          if (off !== 0) return json(res, 409, { error: 'envoi perdu (serveur relance) : recommencez' });
+          const dir0 = path.join(DATA_DIR, 'uploads', new Date().toISOString().slice(0, 10));
+          let dest, root = '';
+          if (b.folder !== undefined) {
+            const folder = String(b.folder || '');
+            const parts = String(b.rel || '').split(/[\\/]+/).filter(Boolean).map(p => p.replace(/[:*?"<>|\x00-\x1f]/g, '_'));
+            if (!/^[\w .()-]{1,100}$/.test(folder) || !parts.length || parts.some(p => p === '.' || p === '..' || p.length > 200)) return json(res, 400, { error: 'chemin invalide' });
+            root = path.join(dir0, folder); dest = path.join(root, ...parts);
+            if (!dest.startsWith(root + path.sep)) return json(res, 400, { error: 'chemin invalide' });
+            fs.mkdirSync(path.dirname(dest), { recursive: true });
+          } else {
+            const name = String(b.name || 'fichier').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').slice(0, 120) || 'fichier';
+            fs.mkdirSync(dir0, { recursive: true });
+            dest = path.join(dir0, name); let k = 1;
+            while (fs.existsSync(dest)) dest = path.join(dir0, name.replace(/(\.[^.]*)?$/, m => '-' + (k++) + m));
+          }
+          try { const sf = fs.statfsSync(path.dirname(dest)); if (sf.bavail * sf.bsize < total * 1.1 + 512 * 1024 ** 2) return json(res, 507, { error: 'pas assez de place sur le disque de la machine' }); } catch (e) { /* statfs indisponible : on tente */ }
+          fs.writeFileSync(dest, '', { mode: 0o600 });
+          st = { dest, root, total, got: 0 }; ups.set(upId, st);
+        }
+        if (total !== st.total) return json(res, 400, { error: 'taille incoherente' });
+        const fd = fs.openSync(st.dest, 'r+');
+        try { fs.writeSync(fd, chunk, 0, chunk.length, off); } finally { fs.closeSync(fd); }
+        st.got = Math.max(st.got, off + chunk.length); st.at = Date.now();
+        if (ups.size > 8) for (const [k, v] of ups) if (Date.now() - (v.at || 0) > 6 * 3600e3) ups.delete(k);
+        if (b.last) {
+          const size = fs.statSync(st.dest).size;
+          if (size !== st.total || st.got !== st.total) return json(res, 409, { error: 'fichier incomplet (' + size + ' / ' + st.total + ' octets)' });
+          ups.delete(upId);
+          return json(res, 200, { ok: true, path: st.dest.split(path.sep).join('/'), folderPath: st.root ? st.root.split(path.sep).join('/') : undefined, size });
+        }
+        return json(res, 200, { ok: true, got: st.got });
+      }
       if (u.pathname === '/api/upload') {
         // Fichier glisse dans la saisie (PDF, Word, zip...) : depose sur la machine qui fait tourner Claude, qui le lira.
         const name = String(b.name || 'fichier').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').slice(0, 120) || 'fichier';

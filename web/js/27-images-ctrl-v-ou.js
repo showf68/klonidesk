@@ -18,7 +18,7 @@ function renderAtts() {
       d.title = a.state === 'ok' ? a.name + ' : clic pour voir le fichier' : a.name;
       d.innerHTML = '<span class="fi"><b></b></span><span class="ft"><span class="fn"></span><small></small></span>';
       d.querySelector('.fi b').textContent = k.t; d.querySelector('.fn').textContent = a.name; d.querySelector('.fn').dir = 'auto';
-      d.querySelector('small').textContent = a.state === 'up' ? 'envoi en cours…' : a.state === 'err' ? (a.error || 'non envoyé') : attFileSize(a.size || 0) + ' · joint';
+      d.querySelector('small').textContent = a.state === 'up' ? 'envoi en cours…' + (a.pct != null ? ' ' + a.pct + ' %' : '') : a.state === 'err' ? (a.error || 'non envoyé') : attFileSize(a.size || 0) + ' · joint';
       if (a.state === 'up') d.querySelector('.fi').classList.add('spin');
       const open = () => { if (a.state === 'ok' && a.path && typeof openFilePane === 'function') openFilePane(a.path); };
       d.onclick = open; d.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
@@ -32,10 +32,16 @@ function renderAtts() {
 }
 // Tout autre fichier (PDF, Word, Excel, zip, texte...) : envoye sur la machine de Claude ; une carte l'affiche, son chemin part avec le message
 function uploadFile(f) {
-  if (f.size > 28 * 1024 * 1024) { toast('Fichier trop lourd (max 28 Mo) : ' + f.name); return; }
+  if (f.size > 20 * 1024 ** 3) { toast('Fichier trop lourd (max 20 Go) : ' + f.name); return; }
   if (!cur) { toast('Ouvrez d\u2019abord une session'); return; }
   const sid = cur, card = { kind: 'file', name: f.name, size: f.size, state: 'up', path: '' };
   atts.push(card); renderAtts();
+  if (f.size > 12 * 1024 * 1024) { // gros fichier (video...) : par morceaux, avec progression sur la carte
+    uploadBig(f, { id: sid, name: f.name }, p => { card.pct = p; if (cur === sid) renderAtts(); }).then(res => {
+      card.state = 'ok'; card.path = res.path; card.size = res.size || card.size; delete card.pct;
+    }).catch(e => { card.state = 'err'; card.error = e.message || 'non envoyé'; toast('Fichier non envoyé : ' + card.error); }).then(() => { if (cur === sid) renderAtts(); });
+    return;
+  }
   const r = new FileReader();
   r.onload = async () => {
     const res = await api('/api/upload', { id: sid, name: f.name, data: String(r.result).split(',')[1] || '' }).catch(() => ({}));
