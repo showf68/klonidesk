@@ -473,7 +473,7 @@ function agyMcpConfig(home, s) {
   const py = typeof lazyPython === 'function' ? lazyPython() : '';
   const lazyOk = typeof SETTINGS !== 'undefined' && SETTINGS.lazyMcp !== false && !!py && typeof LAZY_SHIM === 'string' && fs.existsSync(LAZY_SHIM);
   const toHeaders = h => Object.entries(h || {}).map(([name, value]) => ({ name: String(name), value: String(value) }));
-  const toEnv = e => Object.entries(e || {}).map(([name, value]) => ({ name: String(name), value: String(value) }));
+  const toEnv = e => Object.entries(e || {}).map(([name, value]) => ({ name: String(name), value: mcpExpandEnv(value) })); // ${VAR:-defaut} : sinon la formule part telle quelle (Access denied mcp_user, 11/12/2026)
   for (const [name, v] of Object.entries(servers)) {
     if (!v || typeof v !== 'object') continue;
     allNames.add(name);

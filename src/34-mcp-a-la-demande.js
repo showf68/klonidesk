@@ -20,6 +20,11 @@ function lazyPython() {
 }
 // delai d'extinction par outil : le navigateur garde ses pages plus longtemps
 function lazyIdle(name) { return /navig|playwright|chrome/i.test(name) ? 1800 : 600; }
+// ${VAR:-defaut} comme Claude Code (.mcp.json ICALL : MYSQL_PASS = ${ICALL_MCP_MYSQL_PASS:-..}, 11/12/2026) : tout env recopie
+// hors de Claude Code (agy, --mcp-config genere) doit etre developpe, sinon la formule part comme mot de passe.
+function mcpExpandEnv(value) {
+  return String(value).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (m, n, d) => process.env[n] !== undefined ? process.env[n] : (d !== undefined ? d : ''));
+}
 function readMcp(file) { try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return (j && j.mcpServers) || {}; } catch (e) { return {}; } }
 
 // ---------- Hub MCP partage (06/12/2026, serveur sature) ----------
@@ -78,7 +83,7 @@ function mcpArgsFor(cwd, extra) {
     const h = hubEntryFor(name, v, srcOf[name], cwd);
     if (h) { wrapped[name] = h; changed = true; continue; }
     if (!lazyOk) { wrapped[name] = v; continue; }
-    wrapped[name] = Object.assign({}, v, { command: lazyPython(), args: [LAZY_SHIM, '--name', name, '--idle', String(lazyIdle(name)), '--', v.command, ...(v.args || [])] });
+    wrapped[name] = Object.assign({}, v, v.env ? { env: Object.fromEntries(Object.entries(v.env).map(([k, x]) => [k, mcpExpandEnv(x)])) } : {}, { command: lazyPython(), args: [LAZY_SHIM, '--name', name, '--idle', String(lazyIdle(name)), '--', v.command, ...(v.args || [])] });
     changed = true;
   }
   if (!changed) return extra;
