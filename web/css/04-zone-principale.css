@@ -881,5 +881,5 @@ pre.rtlpre .copy { right: auto; left: 6px; }
 #accpanel:not(.detail) .accfam .ring .rl b, #accpanel:not(.detail) .accfam .gx .ring .rl b { font-size: 10.5px; }
 
 #membar .hog { display: flex; align-items: center; gap: 10px; padding: 4px 0; font-size: 12px; border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent); }
-#membar .hog b { min-width: 64px; } #membar .hog i { min-width: 150px; opacity: .75; font-style: normal; } #membar .hog code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#membar .hog em { opacity: .6; } #membar .hog button { padding: 3px 12px; }
+#membar .hog b { min-width: 64px; } #membar .hog i { min-width: 150px; opacity: .75; font-style: normal; } #membar .hog code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#membar .hog em { opacity: .6; } #membar .hog button { padding: 3px 12px; flex-shrink: 0; } #membar .hog b, #membar .hog i, #membar .hog em { flex-shrink: 0; } #memhogs { min-width: 0; max-width: 100%; }

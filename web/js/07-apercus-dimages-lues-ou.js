@@ -139,6 +139,8 @@ function onEv(o) {
           if (o.fin) setFinOf(cur, { pick: o.fin.pick || '', close: o.fin.close, go: o.fin.go ? { send: o.fin.go, label: goLabel(o.fin.go), store: !!o.fin.store, ici: !!o.fin.ici, amp: !!o.fin.amp } : null });
           else if (last && last.classList.contains('msg-ai')) setFinOf(cur, finDeTour(last.innerText || last.textContent || ''));
         }
+        { const rr = st.replayResult; st.replayResult = null; // dernier resultat relu : barre de reponses une seule fois (si rien n'a ete ecrit apres)
+          updateSendBtn(); if (rr && !rr.is_error && last && last.classList.contains('msg-ai')) showReplies(rr.result || ''); }
         break;
       }
       case 'history_end': st.sepPending = true; break;
@@ -290,9 +292,12 @@ function onEv(o) {
     // \u00AB Tu peux fermer \u00BB dans la reponse finale = bouton pour fermer la session (avec les 5 s d'annulation habituelles)
     // => le bouton Envoyer devient \u00ab Fermer \u00bb tant que la saisie est vide (ecrire ou dicter le remet en Envoyer)
     // 19/11 : « attend ton GO » => le bouton devient GO ; « tu peux fermer » => Fermer (meme regle que le serveur : 00-fin-de-tour.js)
+    // 10/12 : pendant la RELECTURE, chaque ancien tour basculait le bouton GO/Envoyer et la barre de reponses (clignotement
+    // a l'ouverture d'une grosse session) : on garde seulement le dernier resultat, applique une fois a replay_end.
+    if (st.replaying) { st.replayResult = o; return; }
     if (cur) setFinOf(cur, o.is_error ? null : finDeTour(o.result || ''));
     updateSendBtn();
-    showReplies(o.is_error ? '' : o.result || ''); // la derniere reponse gagne (relecture comprise)
+    showReplies(o.is_error ? '' : o.result || ''); // la derniere reponse gagne
     return;
   }
 }
