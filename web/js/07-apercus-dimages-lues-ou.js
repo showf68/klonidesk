@@ -138,6 +138,7 @@ function onEv(o) {
         if (cur && o.status !== 'working' && o.status !== 'starting') {
           if (o.fin) setFinOf(cur, { pick: o.fin.pick || '', close: o.fin.close, go: o.fin.go ? { send: o.fin.go, label: goLabel(o.fin.go), store: !!o.fin.store, ici: !!o.fin.ici, amp: !!o.fin.amp } : null });
           else if (last && last.classList.contains('msg-ai')) setFinOf(cur, finDeTour(last.innerText || last.textContent || ''));
+          else setFinOf(cur, null); // 10/12 (revue Codex) : l'historique finit par TON message => l'ancien GO/Fermer garde en memoire est consomme
         }
         { const rr = st.replayResult; st.replayResult = null; // dernier resultat relu : barre de reponses une seule fois (si rien n'a ete ecrit apres)
           updateSendBtn(); if (rr && !rr.is_error && last && last.classList.contains('msg-ai')) showReplies(rr.result || ''); }
