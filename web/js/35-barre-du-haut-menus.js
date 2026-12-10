@@ -49,3 +49,48 @@ if (IS_CLOUD) {
     armed = setTimeout(() => { armed = 0; b.innerHTML = label; b.classList.remove('danger'); }, 4000);
   };
 }
+
+// ---------- Modeles affiches dans le menu Modele (10/12) : crayon = choisir lesquels on voit ----------
+// « je veux choisir les modeles que je vois et en mettre plusieurs » : crayon a cote de « Moteur » ; en mode edition TOUS les modeles
+// du fournisseur sont montres (coche = affiche, plus = masque), un clic bascule ; hors edition seuls les affiches restent (le modele de la
+// session en cours reste toujours visible). Reglage par navigateur (localStorage kloni.seghidden = identifiants masques : un NOUVEAU modele
+// apparait donc tout seul).
+(() => {
+  const seg = $('#seg'), pop = $('#mdlpop'), hd = pop && pop.querySelector('.mhd'); if (!seg || !hd) return;
+  const KEY = 'kloni.seghidden';
+  const hiddenSet = () => { try { const a = JSON.parse(localStorage.getItem(KEY) || '[]'); return new Set(Array.isArray(a) ? a : []); } catch (e) { return new Set(); } };
+  const save = s => { try { localStorage.setItem(KEY, JSON.stringify([...s])); } catch (e) { /* rien */ } };
+  let edit = false;
+  const pen = document.createElement('button'); pen.type = 'button'; pen.className = 'segpen'; pen.title = 'Choisir les modèles affichés'; pen.setAttribute('aria-label', 'Choisir les modèles affichés');
+  pen.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+  hd.appendChild(pen);
+  const note = document.createElement('div'); note.className = 'segnote'; note.hidden = true; note.textContent = 'Clique un modèle pour l’afficher (✓) ou le masquer (+). Le crayon referme.';
+  hd.after(note);
+  function apply() {
+    const h = hiddenSet();
+    seg.classList.toggle('editing', edit); pen.classList.toggle('on', edit); note.hidden = !edit;
+    for (const b of seg.querySelectorAll('button')) {
+      const off = h.has(b.dataset.id || '');
+      b.classList.toggle('kx-off', off);
+      const want = !edit && off && !b.classList.contains('on') ? 'none' : '';
+      if (b.style.display !== want) b.style.display = want;
+    }
+  }
+  pen.onclick = e => { e.stopPropagation(); edit = !edit; apply(); };
+  // en edition, un clic sur un modele le bascule (et ne lance / ne change rien)
+  for (const ev of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick', 'dblclick', 'contextmenu', 'click']) seg.addEventListener(ev, e => {
+    if (!edit) return;
+    const b = e.target.closest('button'); if (!b || !seg.contains(b)) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (ev !== 'click') return;
+    const h = hiddenSet(), id = b.dataset.id || '';
+    if (!id) return;
+    if (h.has(id)) h.delete(id);
+    else { const shown = [...seg.querySelectorAll('button')].filter(x => !h.has(x.dataset.id || '')).length; if (shown <= 1) { toast('Garde au moins un modèle affiché'); return; } h.add(id); }
+    save(h); apply();
+  }, true);
+  new MutationObserver(apply).observe(seg, { childList: true });
+  seg.addEventListener('click', () => setTimeout(apply, 0)); // apres un choix de modele : le nouveau choisi reste visible, l'ancien peut se masquer
+  new MutationObserver(() => { if (!pop.classList.contains('open') && edit) { edit = false; apply(); } }).observe(pop, { attributes: true, attributeFilter: ['class'] });
+  apply();
+})();
