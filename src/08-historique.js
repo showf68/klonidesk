@@ -112,6 +112,7 @@ async function listHistoryAsync(cwd, limit) {
   const top = rows.filter(x => x.size > 2000).sort((a, b) => b.mtime - a.mtime).slice(0, Math.max(1, Math.min(300, Number(limit) || 40)));
   const out = [];
   for (const x of top) out.push({ id: x.id, mtime: x.mtime, size: x.size, title: await sessionTitleAsync(x.p, x.size) });
+  if (typeof closedEngRows === 'function') return out.concat(closedEngRows()).sort((a, b) => b.mtime - a.mtime).slice(0, Math.max(1, Math.min(300, Number(limit) || 40)));
   return out;
 }
 function transcriptLine(l, out) {
@@ -348,3 +349,19 @@ async function conversationText(file) {
   } catch (e) { /* fichier disparu en cours de lecture : on rend ce qu'on a */ }
   return out.join('\n\n');
 }
+
+// ---------- Sessions Codex / Google FERMEES dans « Recentes » (10/12/2026, l’auteur : « recentes ne garde que Claude ») ----------
+// « Recentes » lisait seulement les journaux .jsonl de Claude Code : une session Codex ou Google fermee disparaissait pour toujours.
+// A la fermeture on note son fil (codexThread) ; la liste les fusionne ; un clic la rouvre sur le MEME fil, avec le meme identifiant
+// de session (sa conversation affichee est relue de codex-transcripts/<id>.jsonl par cxRestore).
+const CLOSED_ENG_FILE = path.join(DATA_DIR, 'closed-engines.json');
+let closedEng = []; try { closedEng = JSON.parse(fs.readFileSync(CLOSED_ENG_FILE, 'utf8')); if (!Array.isArray(closedEng)) closedEng = []; } catch (e) { /* aucun encore */ }
+function closedEngSave() { fs.writeFile(CLOSED_ENG_FILE + '.tmp', JSON.stringify(closedEng), e => { if (!e) fs.rename(CLOSED_ENG_FILE + '.tmp', CLOSED_ENG_FILE, () => {}); }); }
+function closedEngRemember(s) {
+  if (s.engine !== 'codex' || !s.codexThread) return;
+  closedEng = closedEng.filter(x => x.thread !== s.codexThread);
+  closedEng.unshift({ sid: s.id, thread: s.codexThread, agy: !!s.agy, cwd: s.cwd, title: s.title || '', model: s.model || '', effort: s.effort || '', mode: s.permissionMode || s.mode || '', account: s.cxAccount || null, mtime: Date.now() });
+  closedEng = closedEng.slice(0, 300); closedEngSave();
+}
+function closedEngTake(thread) { const i = closedEng.findIndex(x => x.thread === thread); if (i < 0) return null; const x = closedEng.splice(i, 1)[0]; closedEngSave(); return x; }
+function closedEngRows() { return closedEng.map(x => ({ id: x.thread, mtime: x.mtime, size: 0, title: x.title || '(sans titre)', engine: x.agy ? 'agy' : 'codex' })); }

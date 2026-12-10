@@ -583,8 +583,8 @@ function showWelcome() {
   renderLive();
 }
 async function resume(h, cwd) {
-  const existing = sessions.find(s => s.claudeSession === h.id);
+  const existing = sessions.find(s => s.claudeSession === h.id || (h.engine && s.codexThread === h.id));
   if (existing) return openSession(existing.id);
-  const r = await api('/api/new', { cwd, resume: h.id, title: h.title });
+  const r = await api('/api/new', h.engine ? { resumeEngine: h.id, title: h.title } : { cwd, resume: h.id, title: h.title });
   if (r.id) openSession(r.id); else toast('Echec : ' + (r.error || '?'));
 }

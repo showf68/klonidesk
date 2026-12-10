@@ -437,6 +437,14 @@ const server = http.createServer(async (req, res) => {
         let cwd = okDir(b.cwd) ? b.cwd : DEFAULT_CWD;
         let model = b.model, mode = b.mode, env = null, label = '';
         // Codex : session sans processus permanent (12-codex.js), dans le dossier du 1er profil (le depot de travail)
+        if (b.resumeEngine) { // session Codex / Google fermee, rouverte depuis « Recentes » sur le meme fil (08-historique.js)
+          const x = closedEngTake(String(b.resumeEngine));
+          if (!x) return json(res, 404, { error: 'session introuvable dans Recentes' });
+          const s = createSession({ id: sessions.has(x.sid) ? undefined : x.sid, cwd: okDir(x.cwd) ? x.cwd : cwd, model: x.model, mode: x.mode, engine: 'codex', agy: x.agy, codexThread: x.thread, cxAccount: x.account, title: x.title, autoTitle: false });
+          if (x.agy) { s.permissionMode = x.mode || 'bypassPermissions'; if (x.effort) s.effort = x.effort; }
+          saveOpen();
+          return newDone({ id: s.id, ids: [s.id] });
+        }
         if (b.engine === 'agy') { // modeles Google de l'abonnement (44-comptes-google.js, agy acp)
           if (!ggReady()) return json(res, 400, { error: 'aucun compte Google connecte : ajoute-en un dans le panneau Comptes' });
           const p0 = wtPresets()[0]; if (!b.cwd && p0 && fs.existsSync(p0.cwd)) cwd = p0.cwd;

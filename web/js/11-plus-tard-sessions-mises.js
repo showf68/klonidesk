@@ -49,11 +49,11 @@ function histSearchContent() {
 }
 function renderHist() {
   const q = histQuery();
-  const sig = JSON.stringify([histList.map(h => [h.id, h.mtime, h.title]), liveList.map(l => l.sessionId), sessions.map(x => x.claudeSession), q, histHits.q === q ? histHits.list.map(x => x.id) : 0, histLimit]);
+  const sig = JSON.stringify([histList.map(h => [h.id, h.mtime, h.title]), liveList.map(l => l.sessionId), sessions.map(x => x.claudeSession || x.codexThread), q, histHits.q === q ? histHits.list.map(x => x.id) : 0, histLimit]);
   if (sig === sigHist) return;
   sigHist = sig;
   const box = $('#hist'); box.innerHTML = '';
-  const skip = new Set(liveList.map(l => l.sessionId).concat(sessions.map(s => s.claudeSession)));
+  const skip = new Set(liveList.map(l => l.sessionId).concat(sessions.map(s => s.claudeSession), sessions.map(s => s.codexThread)));
   const byTitle = histList.filter(h => !skip.has(h.id) && (!q || h.title.toLowerCase().includes(q)));
   const shownIds = new Set(byTitle.map(h => h.id));
   const inside = histHits.q === q && q ? histHits.list.filter(x => !skip.has(x.id) && !shownIds.has(x.id)) : [];
@@ -66,7 +66,7 @@ function renderHist() {
   for (const h of list) {
     const b = band(h.mtime);
     if (!q && b !== last) { box.appendChild(el('div', 'dsep', esc(b))); last = b; }
-    box.appendChild(itemEl({ title: h.title, metaHtml: '<span>' + esc(ago(h.mtime)) + ' \u00b7 ' + Math.round(h.size / 1024) + ' Ko</span>', dot: 'hist', onclick: () => resume(h, meta.defaultCwd) }));
+    box.appendChild(itemEl({ title: h.title, metaHtml: '<span>' + esc(ago(h.mtime)) + ' \u00b7 ' + (h.engine ? (h.engine === 'agy' ? 'Google' : 'Codex') : Math.round(h.size / 1024) + ' Ko') + '</span>', dot: 'hist', onclick: () => resume(h, meta.defaultCwd) }));
   }
   if (!q && byTitle.length > histLimit) { const m = el('button', 'histmore', 'Afficher plus (' + (byTitle.length - histLimit) + ')'); m.type = 'button'; m.onclick = () => { histLimit += 40; renderHist(); }; box.appendChild(m); }
   if (inside.length) {
