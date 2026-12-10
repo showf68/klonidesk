@@ -1,7 +1,7 @@
 'use strict';
 // Test « Commande a autoriser » (src/39-commande-autorisee.js + tools/commande-kloni), serveur isole.
 // Temoins : autorise -> sortie + code rendus ; refuse -> RIEN n'a tourne (fichier temoin absent) ; sans jeton local -> 403 ;
-// mot destructeur -> danger:true.  Usage : node test/commande-autorisee.js
+// mot destructeur -> danger:true ; admin (Windows) -> carte admin, sortie + code rendus, refus = rien lance.  Usage : node test/commande-autorisee.js
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..'), PORT = 47000 + Math.floor(Math.random() * 900);
@@ -18,15 +18,15 @@ function req(method, p, body, headers) {
     r.on('error', reject); if (data) r.write(data); r.end();
   });
 }
-function ask(cmd, why, nowait) {
+function ask(cmd, why, nowait, admin) {
   const f = path.join(WORK, 'c' + Math.random().toString(36).slice(2) + '.txt'); fs.writeFileSync(f, cmd);
-  const p = spawn(process.execPath, [path.join(ROOT, 'tools', 'commande-kloni'), '--why', why, '--cwd', WORK, '--file', f].concat(nowait ? [] : ['--wait']), { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA }) });
+  const p = spawn(process.execPath, [path.join(ROOT, 'tools', 'commande-kloni'), '--why', why, '--cwd', WORK, '--file', f].concat(nowait ? [] : ['--wait'], admin ? ['--admin'] : []), { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA }) });
   let out = ''; p.stdout.on('data', d => out += d);
   return new Promise(resolve => p.on('close', rc => resolve({ rc, out })));
 }
 async function pending() { for (let i = 0; i < 40; i++) { const x = JSON.parse((await req('GET', '/api/cmdok/pending')).body); if (x.list && x.list.length) return x.list[0]; await sleep(150); } return null; }
 (async () => {
-  const srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--restart', '--port=' + PORT], { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1' }) });
+  const srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--restart', '--port=' + PORT], { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1', KLONIDESK_ADMIN_TRIGGER: 'direct' }) });
   for (let i = 0; i < 80 && !TOKEN; i++) { await sleep(250); try { const st = JSON.parse(fs.readFileSync(path.join(DATA, 'server.json'), 'utf8')); if (st.pid === srv.pid) TOKEN = st.token; } catch (e) { /* pas encore */ } }
   try {
     // 1. autorisee : sortie et code retour rendus
@@ -50,6 +50,17 @@ async function pending() { for (let i = 0; i < 40; i++) { const x = JSON.parse((
     p = await pending(); await req('POST', '/api/cmdok/answer', { id: p.id, ok: true });
     let logged = false; for (let i = 0; i < 30 && !logged; i++) { await sleep(200); try { logged = /resultat (livre|non livre)/.test(fs.readFileSync(path.join(DATA, 'kloni.log'), 'utf8')); } catch (e) { /* pas encore */ } }
     ok('sans --wait -> livraison tentee par le serveur', logged);
+    // 6. admin (Windows) : meme carte, PowerShell par le runner de la tache (ici lance direct, pas d'UAC dans un test)
+    if (process.platform === 'win32') {
+      job = ask('Write-Output "admin-$(40+2)"; exit 5', 'Test : admin', false, true);
+      p = await pending(); ok('admin -> carte marquee admin', p && p.admin === true, JSON.stringify(p && { admin: p.admin }));
+      await req('POST', '/api/cmdok/answer', { id: p.id, ok: true });
+      r = await job; ok('admin -> sortie rendue', r.out.trim() === 'admin-42', r.out.trim()); ok('admin -> code retour 5', r.rc === 5, String(r.rc));
+      const am = path.join(WORK, 'temoin-admin');
+      job = ask("New-Item -ItemType File -Path '" + am + "'", 'Test : admin refuse', false, true);
+      p = await pending(); await req('POST', '/api/cmdok/answer', { id: p.id, ok: false });
+      r = await job; ok('admin refuse -> code 3 et rien lance', r.rc === 3 && !fs.existsSync(am), String(r.rc));
+    }
     // 5. sans jeton local : refuse
     const x = await req('POST', '/api/cmdok/ask', { why: 'x', cmd: 'id' }, { 'X-Kloni-Pin': 'faux' });
     ok('jeton local faux -> 403', x.code === 403, String(x.code));

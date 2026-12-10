@@ -2,14 +2,15 @@
 'use strict';
 // commande-kloni : demande a Yossef Haim d'AUTORISER une commande (carte dans la page KloniDesk), puis rend sa sortie.
 // Pour les commandes qu'un garde refuse a Claude avec la consigne « la personne la lance elle-meme ». Rien ne tourne sans son clic.
-//   commande-kloni --why "explication en francais simple" [--cwd <dossier>] --file <fichier contenant la commande> [--wait]
+//   commande-kloni --why "explication en francais simple" [--cwd <dossier>] --file <fichier contenant la commande> [--wait] [--admin]
+// --admin (Windows) : la commande est du PowerShell lance en ADMINISTRATEUR (tache KloniDeskAdmin), toujours apres le clic.
 // Par defaut : rend la main tout de suite ; des que Yossef Haim clique, le resultat (ou le refus) ARRIVE TOUT SEUL dans la session
 // comme un message (src/39-commande-autorisee.js). --wait : attend ici et affiche la sortie (code retour = celui de la commande,
 // 3 = refusee, 4 = pas de clic en 10 min).
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const DATA = process.env.KLONIDESK_DATA || path.join(os.homedir(), '.local', 'share', 'klonidesk');
 const a = process.argv.slice(2), opt = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : ''; };
-const why = opt('--why'), file = opt('--file'), cwd = opt('--cwd') || process.cwd(), wait = a.includes('--wait');
+const why = opt('--why'), file = opt('--file'), cwd = opt('--cwd') || process.cwd(), wait = a.includes('--wait'), admin = a.includes('--admin');
 if (!why || !file) { console.error('usage: commande-kloni --why "..." [--cwd dir] --file <commande.txt>'); process.exit(2); }
 const cmd = fs.readFileSync(file, 'utf8').trim();
 function call(method, pth, body, timeoutMs) {
@@ -26,7 +27,7 @@ function call(method, pth, body, timeoutMs) {
   });
 }
 (async () => {
-  const x = await call('POST', '/api/cmdok/ask', { why, cmd, cwd, wait, sid: process.env.KLONIDESK_SID || '' });
+  const x = await call('POST', '/api/cmdok/ask', { why, cmd, cwd, wait, admin, sid: process.env.KLONIDESK_SID || '' });
   if (!x.id) { console.error('demande refusee par le serveur : ' + (x.error || '?')); process.exit(2); }
   if (!wait) { console.log('[commande-kloni] carte « Commande a autoriser » affichee ; le resultat arrivera tout seul dans cette session des que Yossef Haim aura clique.'); process.exit(0); }
   console.error('[commande-kloni] carte « Commande a autoriser » affichee, en attente du clic de Yossef Haim (10 min max)...');

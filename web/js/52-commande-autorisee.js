@@ -23,7 +23,8 @@ if (!EMBED) {
       + '<div class="pinr"><button type="button" class="pinno">Refuser</button><button type="button" class="pinok">Autoriser</button></div></div>';
     m.querySelector('.cmdwhy').textContent = r.why;
     m.querySelector('.cmdtxt').textContent = r.cmd;
-    m.querySelector('.pine').textContent = r.danger ? '⛔ Attention : cette commande supprime ou publie quelque chose.' : '';
+    m.querySelector('.pine').textContent = (r.admin ? '\u{1F511} En ADMINISTRATEUR Windows' + (r.adminReady ? '. ' : ' : Windows va demander la permission une seule fois pour ce PC. ') : '') + (r.danger ? '⛔ Attention : cette commande supprime ou publie quelque chose.' : '');
+    if (r.admin) m.querySelector('.pinh b').textContent = 'Commande admin à autoriser';
     const answer = async (ok) => {
       if (busy) return; busy = true;
       try { const x = await api('/api/cmdok/answer', { id: r.id, ok }); if (x.error) toast(x.error); else toast(ok ? 'Commande lancée' : 'Commande refusée'); }
