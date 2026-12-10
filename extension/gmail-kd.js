@@ -285,6 +285,10 @@
       button.kd-btn { gap: 5px; padding: 0 8px; color: color-mix(in srgb, var(--bc, var(--c)) 88%, #1a1a1a); }
       .kd-split.dark button.kd-btn { color: #f3f1ec; }
       .pills { display: inline-flex; align-items: stretch; }
+      .pills button.kd-btn[draggable="true"] { cursor: grab; }
+      button.kd-btn.dragging, .mbtn.dragging { opacity: .45; }
+      button.kd-btn.dropL { box-shadow: inset 2px 0 0 var(--bc, var(--c)); }
+      button.kd-btn.dropR { box-shadow: inset -2px 0 0 var(--bc, var(--c)); }
       .pills button.kd-btn + button.kd-btn { border-left: 1px solid color-mix(in srgb, var(--c) 24%, transparent); }
       .pills button.kd-btn.cur.multi { background: color-mix(in srgb, var(--bc, var(--c)) 16%, transparent); }
       .kd-split.busy button.kd-btn:not(.cur) .spin { display: none; }
@@ -375,11 +379,48 @@
         launchMail(savedModel, '');
       });
       b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); openModelPanel(); });
+      if (list.length > 1) makeDraggable(b, m.key);
       pillsEl.append(b);
       if (m.key === savedModel.key) btnEl = b;
     }
     if (!btnEl) btnEl = pillsEl.firstElementChild;
     if (btnEl && !btnEl.classList.contains('cur')) btnEl.classList.add('cur');
+  }
+  // Le modele memorise est TOUJOURS l'un des boutons de la barre : sinon (ex. Hydrogen memorise, barre = Opus seul) le bouton affichait le mauvais nom.
+  function normalizePinned() {
+    if (pinned.length && !pinned.some(x => x.key === savedModel.key)) { savedModel = Object.assign({}, pinned[0]); sendBg({ op: 'gmail_save_model', model: savedModel }); }
+  }
+  let dragKey = null;
+  function movePin(fromKey, toKey, after) {
+    const arr = pillList().map(x => Object.assign({}, x));
+    const fi = arr.findIndex(x => x.key === fromKey); if (fi < 0 || fromKey === toKey) return;
+    const [mv] = arr.splice(fi, 1);
+    let ti = arr.findIndex(x => x.key === toKey); if (ti < 0) { arr.push(mv); } else arr.splice(after ? ti + 1 : ti, 0, mv);
+    pinned = arr;
+    try { chrome.storage.local.set({ gmailPinned: arr }); } catch (e) { /* sans storage */ }
+    lastPaintSig = '';
+    paintButton();
+    if (panelEl) { renderPanelBody(); positionPanel(); }
+  }
+  // glisser-deposer : le bouton (ou la carte epinglee du panneau) se depose avant / apres un autre selon la moitie visee
+  function makeDraggable(el, key) {
+    el.draggable = true;
+    el.addEventListener('dragstart', (e) => { dragKey = key; try { e.dataTransfer.setData('text/plain', 'kdpin:' + key); e.dataTransfer.effectAllowed = 'move'; } catch (x) { /* synthetique */ } el.classList.add('dragging'); });
+    el.addEventListener('dragend', () => { dragKey = null; el.classList.remove('dragging'); [...(el.getRootNode().querySelectorAll ? el.getRootNode().querySelectorAll('.dropL,.dropR') : [])].forEach(x => x.classList.remove('dropL', 'dropR')); });
+    el.addEventListener('dragover', (e) => {
+      if (!dragKey || dragKey === key) return;
+      e.preventDefault(); try { e.dataTransfer.dropEffect = 'move'; } catch (x) { /* rien */ }
+      const r = el.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      el.classList.toggle('dropR', after); el.classList.toggle('dropL', !after);
+    });
+    el.addEventListener('dragleave', () => el.classList.remove('dropL', 'dropR'));
+    el.addEventListener('drop', (e) => {
+      if (!dragKey || dragKey === key) return;
+      e.preventDefault(); e.stopPropagation();
+      const r = el.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      const from = dragKey; dragKey = null; el.classList.remove('dropL', 'dropR');
+      movePin(from, key, after);
+    });
   }
   function togglePin(m) {
     const arr = pillList().map(x => Object.assign({}, x));
@@ -392,6 +433,7 @@
       arr.push({ key: m.key, label: m.label, tier: m.tier || 2, engine: m.engine || 'claude', model: m.model || '', preset: m.preset || '', account: '' });
     }
     pinned = arr;
+    normalizePinned();
     try { chrome.storage.local.set({ gmailPinned: arr }); } catch (e) { /* sans storage */ }
     lastPaintSig = '';
     paintButton();
@@ -402,9 +444,10 @@
     { const ps = pillList().map(m => m.key + ':' + m.label + ':' + m.tier).join(',') + '|' + savedModel.key; if (ps !== lastPillsSig) { renderPills(); lastPaintSig = ''; } }
     if (!btnEl) return;
     const dark = isDark(false);
-    const txt = customText || savedModel.label || 'Opus';
+    const curM = pillList().find(m => m.key === savedModel.key) || pillList()[0] || savedModel;
+    const txt = customText || curM.label || 'Opus';
     const srvName = serverInfo && serverInfo.url ? serverInfo.url.replace(/^https?:\/\//, '') : 'KDC';
-    const sig = pillList().length + '|' + (state || '') + '|' + txt + '|' + savedModel.key + '|' + savedModel.tier + '|' + (dark ? 1 : 0) + '|' + (ctrlHeld ? 1 : 0) + '|' + srvName;
+    const sig = pillList().length + '|' + (state || '') + '|' + txt + '|' + curM.key + '|' + curM.tier + '|' + (dark ? 1 : 0) + '|' + (ctrlHeld ? 1 : 0) + '|' + srvName;
     if (sig === lastPaintSig) return;
     lastPaintSig = sig;
     splitEl.classList.toggle('dark', dark);
@@ -412,10 +455,10 @@
     splitEl.classList.toggle('sent', state === 'sent');
     splitEl.classList.toggle('err', state === 'err');
     splitEl.classList.toggle('ctrl-held', ctrlHeld);
-    splitEl.style.setProperty('--c', tierColor(savedModel.tier));
+    splitEl.style.setProperty('--c', tierColor(curM.tier));
     const lbl = btnEl.querySelector('.lbl');
     if (lbl && lbl.textContent !== txt) lbl.textContent = txt;
-    btnEl.title = 'Envoyer ce fil à ' + srvName + ' (' + (savedModel.label || 'Opus') + ') · Ctrl+clic, clic droit ou flèche : choisir le modèle';
+    btnEl.title = 'Envoyer ce fil à ' + srvName + ' (' + (curM.label || 'Opus') + ') · Ctrl+clic, clic droit ou flèche : choisir le modèle';
   }
 
   // ---------- Shadow DOM panneau modeles + toast sur documentElement ----------
@@ -513,7 +556,9 @@
       .icbtn.on { opacity: 1; background: rgba(0,0,0,.09); }
       .panel.dark .icbtn.on { background: rgba(255,255,255,.14); }
       .panel.editing .mbtn { position: relative; opacity: .6; }
-      .panel.editing .mbtn.pin { opacity: 1; }
+      .panel.editing .mbtn.pin { opacity: 1; cursor: grab; }
+      .mbtn.dropL { box-shadow: inset 3px 0 0 var(--c); }
+      .mbtn.dropR { box-shadow: inset -3px 0 0 var(--c); }
       .panel.editing .mbtn::after { content: '+'; position: absolute; top: 3px; right: 6px; font-size: 13px; font-weight: 700; color: #8a867b; }
       .panel.editing .mbtn.pin::after { content: '\\2713'; font-size: 11px; font-weight: 800; color: var(--c); }
       .hint { margin-top: 7px; font-size: 10.5px; color: #7b776c; display: flex; justify-content: space-between; gap: 6px; }
@@ -628,7 +673,7 @@
       }
       h += '<div class="note-row"><input type="text" class="note-in" placeholder="Consigne facultative (Entrée = envoyer avec ' + escHtml(savedModel.label) + ')…"></div>';
       h += panelEdit
-        ? '<div class="hint"><span>Clique un modèle : ajouter (\u2713) ou retirer de la barre</span><span>Crayon : terminer</span></div>'
+        ? '<div class="hint"><span>Clic : ajouter (\u2713) / retirer · glisser les \u2713 pour changer l\u2019ordre</span><span>Crayon : terminer</span></div>'
         : '<div class="hint"><span>Clic : choisir + envoyer</span><span>Shift+clic : mémoriser seul</span></div>';
     }
     panelEl.innerHTML = h;
@@ -655,6 +700,7 @@
         }
       });
     }
+    if (panelEdit && pillList().length > 1) panelEl.querySelectorAll('.mbtn.pin').forEach((b) => makeDraggable(b, b.dataset.key));
     panelEl.querySelectorAll('.mbtn').forEach((b) => {
       b.addEventListener('click', async (e) => {
         e.preventDefault();
@@ -870,10 +916,12 @@
       if (area !== 'local') return;
       if (changes.gmailModel && changes.gmailModel.newValue) {
         savedModel = Object.assign({}, DEFAULT_MODEL, changes.gmailModel.newValue);
+        normalizePinned();
         if (!busy) paintButton();
       }
       if (changes.gmailPinned) {
         pinned = Array.isArray(changes.gmailPinned.newValue) ? changes.gmailPinned.newValue.filter(m => m && m.key).slice(0, MAXPIN) : [];
+        lastPaintSig = '';
         if (!busy) paintButton();
       }
       if (changes.gmailModelsCache && changes.gmailModelsCache.newValue && changes.gmailModelsCache.newValue.data) {
@@ -884,11 +932,11 @@
   } catch (e) { /* sans storage */ }
 
   // ---------- Demarrage ----------
-  try { chrome.storage.local.get('gmailPinned').then(({ gmailPinned }) => { if (Array.isArray(gmailPinned)) { pinned = gmailPinned.filter(m => m && m.key).slice(0, MAXPIN); if (!busy) paintButton(); } }); } catch (e) { /* sans storage */ }
+  try { chrome.storage.local.get('gmailPinned').then(({ gmailPinned }) => { if (Array.isArray(gmailPinned)) { pinned = gmailPinned.filter(m => m && m.key).slice(0, MAXPIN); normalizePinned(); lastPaintSig = ''; if (!busy) paintButton(); } }); } catch (e) { /* sans storage */ }
   sendBg({ op: 'gmail_init' }).then((r) => {
     if (r && r.ok) {
       serverInfo = r.server || null;
-      if (r.saved) savedModel = Object.assign({}, DEFAULT_MODEL, r.saved);
+      if (r.saved) { savedModel = Object.assign({}, DEFAULT_MODEL, r.saved); normalizePinned(); }
       if (r.models) { modelsData = r.models; modelsFetchedAt = Date.now(); }
     }
     schedulePlace();

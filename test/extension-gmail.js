@@ -428,11 +428,46 @@ async function cdpClient(wsUrl) {
       return { n: l.length, key: l[0] && l[0].modelKey, cur: [...sr.querySelectorAll('.kd-btn.cur')].map(b => b.dataset.key) };
     })()`);
     check(pillClick.n === 1 && pillClick.key === 'fable' && pillClick.cur.join() === 'fable', 'un clic sur le bouton Fable envoie avec Fable, qui devient le modele courant', JSON.stringify(pillClick));
+    // glisser-deposer : Fable passe devant Opus
+    const dnd = await cdp.evalJs(`(async () => {
+      const sr = document.getElementById('kd-mail-host').shadowRoot, ov = () => document.getElementById('kd-mail-overlay').shadowRoot;
+      const pill = k => [...sr.querySelectorAll('.kd-btn')].find(b => b.dataset.key === k);
+      const fire = (el, type, x) => { const ev = new DragEvent(type, { bubbles: true, cancelable: true, clientX: x }); el.dispatchEvent(ev); };
+      const before = [...sr.querySelectorAll('.kd-btn')].map(b => b.dataset.key);
+      const op = pill('opus'), r = op.getBoundingClientRect();
+      fire(pill('fable'), 'dragstart', 0); fire(op, 'dragover', r.left + 2); fire(op, 'drop', r.left + 2); fire(pill('fable'), 'dragend', 0);
+      await new Promise(x => setTimeout(x, 200));
+      const after = [...sr.querySelectorAll('.kd-btn')].map(b => b.dataset.key);
+      const stored = (window.__testLog.pinned || []).map(m => m.key);
+      // meme chose dans le panneau (edition) : Sonnet passe avant Fable
+      sr.querySelector('.kd-arrow').click(); await new Promise(x => setTimeout(x, 200));
+      ov().querySelector('.p-edit').click(); await new Promise(x => setTimeout(x, 120));
+      const cards = k => ov().querySelector('.mbtn[data-key="' + k + '"]'), c = cards('fable'), cr = c.getBoundingClientRect();
+      fire(cards('sonnet'), 'dragstart', 0); fire(c, 'dragover', cr.left + 2); fire(c, 'drop', cr.left + 2); fire(cards('sonnet'), 'dragend', 0);
+      await new Promise(x => setTimeout(x, 200));
+      const after2 = [...sr.querySelectorAll('.kd-btn')].map(b => b.dataset.key);
+      ov().querySelector('.p-x').click(); await new Promise(x => setTimeout(x, 100));
+      return { before, after, stored, after2 };
+    })()`);
+    check(dnd.after.join() === 'fable,opus,sonnet' && dnd.stored.join() === 'fable,opus,sonnet', 'glisser Fable devant Opus : la barre change d ordre et le garde', JSON.stringify(dnd));
+    check(dnd.after2.join() === 'sonnet,fable,opus', 'glisser dans le panneau (edition) : Sonnet passe devant Fable (devient le 1er)', JSON.stringify(dnd));
+    // bug vu chez l utilisateur : barre = Opus seul alors que le modele memorise est un autre -> le bouton affichait le nom du memorise
+    const bug = await cdp.evalJs(`(async () => {
+      const sr = document.getElementById('kd-mail-host').shadowRoot, ov = () => document.getElementById('kd-mail-overlay').shadowRoot;
+      [...sr.querySelectorAll('.kd-btn')].find(b => b.dataset.key === 'fable').click(); await new Promise(x => setTimeout(x, 300)); // memorise = Fable
+      sr.querySelector('.kd-arrow').click(); await new Promise(x => setTimeout(x, 200));
+      ov().querySelector('.p-edit').click(); await new Promise(x => setTimeout(x, 120));
+      ov().querySelector('.mbtn[data-key="fable"]').click(); await new Promise(x => setTimeout(x, 150)); // retire Fable de la barre
+      ov().querySelector('.p-x').click(); await new Promise(x => setTimeout(x, 100));
+      const pills = [...sr.querySelectorAll('.kd-btn')].map(b => b.dataset.key + '=' + b.querySelector('.lbl').textContent);
+      return { pills, cur: [...sr.querySelectorAll('.kd-btn.cur')].map(b => b.dataset.key), saved: window.__testLog.saved.slice(-1)[0].key };
+    })()`);
+    check(bug.pills.join() === 'sonnet=Sonnet,opus=Opus' && bug.cur.join() === 'sonnet' && bug.saved === 'sonnet', 'modele memorise retire de la barre : chaque bouton garde SON nom, le memorise devient le 1er bouton', JSON.stringify(bug));
     const unpin = await cdp.evalJs(`(async () => {
       const sr = document.getElementById('kd-mail-host').shadowRoot, ov = () => document.getElementById('kd-mail-overlay').shadowRoot;
       sr.querySelector('.kd-arrow').click(); await new Promise(r => setTimeout(r, 200));
       ov().querySelector('.p-edit').click(); await new Promise(r => setTimeout(r, 120));
-      for (const k of ['sonnet', 'fable']) { ov().querySelector('.mbtn[data-key="' + k + '"]').click(); await new Promise(r => setTimeout(r, 120)); }
+      ov().querySelector('.mbtn[data-key="sonnet"]').click(); await new Promise(r => setTimeout(r, 120));
       const last = ov().querySelectorAll('.mbtn.pin').length;
       ov().querySelector('.mbtn[data-key="opus"]').click(); await new Promise(r => setTimeout(r, 120));   // dernier : refuse
       const after = ov().querySelectorAll('.mbtn.pin').length;
