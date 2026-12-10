@@ -2,7 +2,7 @@
 // ---------- Gros processus du serveur (10/12/2026, pi6 sature : 7 Go de dossiers de test dans /tmp = en RAM, un ffmpeg a 5 Go) ----------
 // La garde memoire (22) ne savait que mettre au repos les sessions inactives. Ici : voir les processus qui mangent la RAM,
 // en tuer un a la demande (jamais automatiquement), et vider les dossiers de test de /tmp (tmpfs = RAM) que rien n'utilise.
-const HOG_MIN_MB = 100, HOG_NOKILL = /kloni\.js|sshd|cloudflared|systemd|php -S 127\.0\.0\.1:8082/;
+const HOG_MIN_MB = 100, HOG_CPU_PCT = 50, HOG_NOKILL = /kloni\.js|sshd|cloudflared|systemd|php -S 127\.0\.0\.1:8082/;
 async function memHogs() {
   if (IS_WIN) return [];
   const out = await execFileP('ps', ['-eo', 'pid=,ppid=,uid=,rss=,pcpu=,etimes=,stat=,args=', '--sort=-rss'], { timeout: 5000 }); if (out === null) return [];
@@ -12,10 +12,12 @@ async function memHogs() {
   for (const l of out.split('\n')) {
     const m = l.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.*)$/); if (!m) continue;
     const r = { pid: +m[1], ppid: +m[2], uid: +m[3], mb: Math.round(+m[4] / 1024), cpu: +m[5], age: +m[6], stat: m[7], args: m[8].slice(0, 220) };
-    if (r.mb < HOG_MIN_MB) break; // trie par RSS decroissant
-    r.session = owner.get(r.pid) || '';
+    // gros en RAM (8 premiers), OU qui mange du CPU depuis > 10 min meme petit (boucle d'attente folle : bash 2 Mo a 94 % CPU pendant 6 h, 10/12)
+    const cpuHog = r.cpu >= HOG_CPU_PCT && r.age >= 600;
+    if (!(r.mb >= HOG_MIN_MB && rows.length < 8) && !cpuHog) continue;
+    r.session = owner.get(r.pid) || ''; r.cpuHog = cpuHog;
     r.protect = r.uid !== me || r.pid === process.pid || r.pid === process.ppid || HOG_NOKILL.test(r.args);
-    rows.push(r); if (rows.length >= 8) break;
+    rows.push(r); if (rows.length >= 14) break;
   }
   return rows;
 }
