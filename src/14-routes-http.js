@@ -641,7 +641,7 @@ const server = http.createServer(async (req, res) => {
       }
       const s = sessions.get(b.id);
       if (u.pathname === '/api/allow-retry') { if (!s) return json(res, 404, { error: 'session inconnue' }); const r = allowRetry(s, String(b.toolUseId || '')); return json(res, r.error ? 400 : 200, r); }
-      if (u.pathname === '/api/mem/kill') return json(res, 200, await memKill(b.pid));
+      if (u.pathname === '/api/mem/kill') return json(res, 200, await memKill(b.pid, b.start));
       if (u.pathname === '/api/mem/tmp') return json(res, 200, await tmpFree());
       if (u.pathname === '/api/mem-test' && process.env.KLONIDESK_MEM_TEST) { if (b.resume) SETTINGS.memResume = b.resume; if (b.hold) SETTINGS.memHold = b.hold; return json(res, 200, { ok: true }); } // test/memoire.js seulement
       if (u.pathname === '/api/quit') { json(res, 200, { ok: true }); shutdown(!!(b && b.keep)); return; }
