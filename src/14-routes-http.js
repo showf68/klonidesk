@@ -760,6 +760,11 @@ const server = http.createServer(async (req, res) => {
           if (seen.size > 64) for (const [k, v] of seen) if (now - v.at > 600000 || seen.size > 64) seen.delete(k);
         }
         quickHit(text); // compteur des boutons rapides (01-config.js)
+        // 11/12 : « /ici [PROJET] » = recharger CETTE session dans un autre dossier (defaut : defaultProject) SANS la recommencer.
+        // Claude Code ne lit commandes, CLAUDE.md, hooks et MCP que depuis le dossier de demarrage : on copie la conversation
+        // dans le dossier de projets du nouveau dossier, on change le cwd, on arrete le processus ; le prochain message repart en --resume.
+        { const mi = /^\/ici(?:\s+([\w.-]+))?$/i.exec(text);
+          if (mi) { const r = moveSessionCwd(s, mi[1] || CONFIG.defaultProject || ''); return json(res, r.ok ? 200 : 409, r); } }
         // Chrome du PC ou se trouve l’auteur (choisi dans la page) : fixe au demarrage, annonce si on change en cours
         const br = typeof b.browser === 'string' && /^[A-Za-z0-9 ._-]{1,30}$/.test(b.browser) ? b.browser : '';
         let note = '';
@@ -898,3 +903,30 @@ const server = http.createServer(async (req, res) => {
 
 process.on('uncaughtException', e => log('ERREUR', e && e.stack || e));
 process.on('unhandledRejection', e => log('ERREUR promesse', e && e.stack || e));
+
+// /ici : change le dossier de travail d'une session au repos et garde la conversation (voir /api/send)
+function moveSessionCwd(s, name) {
+  if (s.engine === 'codex') return { error: 'session Codex ou Google : pas de dossier a changer ici' };
+  if (s.status === 'working' || s.status === 'waiting' || s.status === 'starting') return { error: 'attends la fin du tour, puis renvoie /ici' };
+  if (!/^[\w.-]+$/.test(String(name || ''))) return { error: 'projet inconnu (ex. /ici monprojet)' };
+  const target = path.join(DEV_ROOT, name);
+  let isDir = false; try { isDir = fs.statSync(target).isDirectory(); } catch (e) { /* absent */ }
+  if (!isDir) return { error: 'dossier introuvable : ' + target.split(path.sep).join('/') };
+  const key = d => path.resolve(String(d)).replace(/[^a-zA-Z0-9]/g, '-');
+  const was = s.cwd;
+  if (key(was) === key(target)) return { ok: true, same: true };
+  if (s.claudeSession) {
+    const from = path.join(PROJECTS_DIR, key(was)), to = path.join(PROJECTS_DIR, key(target)), id = String(s.claudeSession);
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return { error: 'identifiant de conversation inattendu' };
+    try {
+      fs.mkdirSync(to, { recursive: true });
+      fs.copyFileSync(path.join(from, id + '.jsonl'), path.join(to, id + '.jsonl'));
+      if (fs.existsSync(path.join(from, id))) fs.cpSync(path.join(from, id), path.join(to, id), { recursive: true });
+    } catch (e) { return { error: 'copie de la conversation impossible : ' + e.message }; }
+  }
+  s.cwd = target.split(path.sep).join('/');
+  stopIdle(s);
+  emit(s, { type: 'kloni', subtype: 'notice', text: 'Dossier change : ' + String(was).split(path.sep).join('/') + ' → ' + s.cwd + '. La discussion continue au prochain message, avec les commandes et outils de ce dossier.' });
+  saveOpen(); broadcastList();
+  return { ok: true, cwd: s.cwd };
+}
