@@ -112,17 +112,17 @@ function ocParseTok(s) {
   const u = (m[2] || '').toLowerCase();
   return Math.round(v * (u === 'b' ? 1e9 : u === 'm' ? 1e6 : u === 'k' ? 1e3 : 1));
 }
-function ocRefreshStats() {
-  if (!ocInstalled() || ocStatsCache.busy || Date.now() - ocStatsCache.at < 60000) return;
+function ocRefreshStats(force) {
+  if (!ocInstalled() || ocStatsCache.busy || (!force && Date.now() - ocStatsCache.at < 60000)) return;
   ocStatsCache.busy = true;
   const { execFile } = require('child_process');
-  execFile(OC, ['stats', '--models'], { encoding: 'utf8', timeout: 8000, env: Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' }), windowsHide: true }, (err, out) => {
+  execFile(OC, ['stats', '--models'], { encoding: 'utf8', timeout: 15000, env: Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' }), windowsHide: true }, (err, out) => {
     ocStatsCache.busy = false;
+    if (err || !out) { ocStatsCache.at = Date.now() - 50000; return; }
     ocStatsCache.at = Date.now();
-    if (err || !out) return;
     let ultraTokens = 0, freeTokens = 0, ultraSteps = 0, freeSteps = 0;
     for (const line of String(out).split(/\r?\n/)) {
-      const m = line.match(/^(\S+)\s+([\d.,]+[kmb]?)\s+(\d+)\s+\$/i);
+      const m = line.replace(/\x1b\[[0-9;]*m/g, '').trim().match(/^(\S+)\s+([\d.,]+[kmb]?)\s+(\d+)\s+\$/i);
       if (!m) continue;
       const mid = m[1], toks = ocParseTok(m[2]), steps = Number(m[3]) || 0;
       if (/google-ai-plan|gemini/i.test(mid)) { ultraTokens += toks; ultraSteps += steps; }
@@ -135,6 +135,7 @@ function ocRefreshStats() {
     ocStatsCache.freeSteps = freeSteps;
   });
 }
+if (OC) setTimeout(() => ocRefreshStats(true), 2000);
 
 function ocReadAuthEmail() {
   try {
