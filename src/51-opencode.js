@@ -75,20 +75,30 @@ function ocFormatModel(opt) {
   return { id, name: rawName, label, isGoogle, tier, rank };
 }
 
-// Liste des modeles proposes dans KloniDesk : tous les modeles Google/Gemini du pilote Ultra + 2 modeles gratuits OpenCode
+// Liste des modeles proposes dans KloniDesk : quand Google AI Ultra est actif, uniquement les modeles Google dedoublonnes (Neon, Carbon, Hydrogen, Flash Lite) ; sinon 4 modeles gratuits OpenCode
 function ocModels() {
   const all = (ocState.models || []).map(ocFormatModel).filter(m => m.id);
   all.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
-  const goog = all.filter(m => m.isGoogle);
-  const others = all.filter(m => !m.isGoogle).slice(0, goog.length ? 2 : 4);
-  const picked = goog.concat(others);
-  if (picked.length) return picked;
+  const dedup = arr => { const seen = new Set(); return arr.filter(m => { const k = m.label.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }); };
+  const goog = dedup(all.filter(m => m.isGoogle));
+  if (goog.length) return goog;
+  const others = dedup(all.filter(m => !m.isGoogle)).slice(0, 4);
+  if (others.length) return others;
   return [{ id: 'opencode/big-pickle', name: 'OpenCode / Big Pickle', label: 'Big Pickle', isGoogle: false, tier: 2, rank: 20 }];
 }
 function ocDefaultModel() {
   const ms = ocModels();
   const neon = ms.find(m => /neon/i.test(m.id));
   return (neon || ms[0] || { id: 'opencode/big-pickle' }).id;
+}
+
+function ocReadAuthEmail() {
+  try {
+    const out = execFileSync(OC, ['auth', 'list'], { encoding: 'utf8', timeout: 4000, env: Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' }), windowsHide: true });
+    const line = String(out || '').split(/\r?\n/).find(l => /google\s+ai\s+ultra/i.test(l));
+    const em = line && line.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i);
+    return em ? em[0] : '';
+  } catch (e) { return ''; }
 }
 
 // Decouverte des modeles reels via un handshake `opencode acp` (0 quota consomme)
@@ -105,7 +115,9 @@ async function ocRefreshModels() {
       try { killTree(p); } catch (e) { /* deja fini */ }
       const auth = ocReadAuth();
       ocState.ultra = auth.ultra || (ocState.models || []).some(m => /gemini|google/i.test(String(m.value || m.id || '')));
-      if (auth.email) ocState.email = auth.email;
+      const em = auth.email || (ocState.ultra ? ocReadAuthEmail() : '');
+      if (em) ocState.email = em;
+      else if (!ocState.ultra) ocState.email = '';
       ocState.checkedAt = Date.now();
       ocSaveState();
       resolve(ocState);
