@@ -196,42 +196,58 @@ async function ocOp(b, here) {
   }
   if (b.op === 'oc-add') {
     const L = ocStartLogin();
-    for (let i = 0; i < 40 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 200));
+    for (let i = 0; i < 90 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 200));
     if (!L.url) return [500, { error: 'Lien Google introuvable : ' + L.out.replace(/\s+/g, ' ').slice(-220) }];
     return [200, { id: L.id, url: L.url, port: L.port, here: !!here }];
   }
   if (b.op === 'oc-code') {
-    const L = ocLogins.get(String(b.id || '')) || [...ocLogins.values()].find(x => !x.done);
-    if (!L || L.done) return [400, { error: 'Connexion expirée : clique sur Nouveau lien Google' }];
+    const L = ocLogins.get(String(b.id || '')) || [...ocLogins.values()].find(x => !x.done) || null;
     const raw = String(b.code || '').trim();
     if (!raw || raw.length < 12) return [400, { error: 'Colle l’adresse complète http://127.0.0.1:…/oauth2callback?code=…' }];
-    let cbUrl = '';
+    let cbUrl = '', cbPort = 0;
     if (/^https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/oauth2callback\?/i.test(raw)) {
       cbUrl = raw.replace(/^https?:\/\/localhost:/i, 'http://127.0.0.1:');
-    } else if (/^[\w\-./~%+=:@]{16,1200}$/.test(raw) && L.port) {
+      try {
+        const u = new URL(cbUrl);
+        const pt = Number(u.port);
+        if (u.pathname === '/oauth2callback' && pt >= 1024 && pt <= 65535 && u.searchParams.get('code')) cbPort = pt;
+      } catch (e) { cbPort = 0; }
+    } else if (/^[\w\-./~%+=:@]{16,1200}$/.test(raw) && L && !L.done && L.port) {
       // L'utilisateur n'a colle que le parametre code= sans state -> on le passe tel quel au stdin d'opencode
       cbUrl = '';
     } else {
       return [400, { error: 'Adresse invalide : copie toute la barre d’adresse commençant par http://127.0.0.1:…/oauth2callback?…' }];
     }
-    if (cbUrl && L.port) {
-      // Renvoi local direct vers le serveur callback d'opencode sur cette machine (marche meme depuis un PC distant)
+    const targetPort = (L && !L.done && L.port) ? L.port : cbPort;
+    if (!targetPort && (!L || L.done)) return [400, { error: 'Connexion expirée : clique sur Nouveau lien Google' }];
+    if (cbUrl && targetPort) {
+      // Renvoi local direct vers le serveur callback d'opencode sur cette machine (marche meme depuis un PC distant ou apres un reload)
       try {
         const u = new URL(cbUrl);
-        const localCb = 'http://127.0.0.1:' + L.port + '/oauth2callback' + u.search;
-        await fetch(localCb, { signal: AbortSignal.timeout(10000) });
+        const localCb = 'http://127.0.0.1:' + targetPort + '/oauth2callback' + u.search;
+        const resp = await fetch(localCb, { signal: AbortSignal.timeout(10000) });
+        if (!L && !resp.ok) return [400, { error: 'Lien expiré ou refusé par OpenCode (HTTP ' + resp.status + ') : clique sur Nouveau lien Google' }];
       } catch (e) {
+        if (!L || L.done) return [400, { error: 'Le port local ' + targetPort + ' n’écoute plus (lien expiré) : clique sur Nouveau lien Google' }];
         // Repli : ecriture sur stdin d'opencode auth login
         try { L.p.stdin.write(cbUrl + '\n'); } catch (e2) { /* ferme */ }
       }
-    } else {
+    } else if (L && !L.done) {
       try { L.p.stdin.write(raw + '\n'); } catch (e) { /* ferme */ }
     }
-    for (let i = 0; i < 40 && !L.done; i++) await new Promise(r => setTimeout(r, 250));
-    if (!L.done) return [200, { ok: true, pending: true }];
-    if (!L.ok) return [400, { error: 'Validation refusée : ' + L.out.replace(/\s+/g, ' ').slice(-220) }];
+    if (L) {
+      for (let i = 0; i < 40 && !L.done; i++) await new Promise(r => setTimeout(r, 250));
+      if (!L.done) return [200, { ok: true, pending: true }];
+      if (!L.ok) return [400, { error: 'Validation refusée : ' + L.out.replace(/\s+/g, ' ').slice(-220) }];
+    } else {
+      // Callback transmis directement au daemon opencode serve : laisser 1 s pour ecrire auth.json
+      await new Promise(r => setTimeout(r, 1200));
+    }
     await ocRefreshModels();
-    return [200, { ok: true, opencode: ocView() }];
+    const view = ocView();
+    if (!L && !view.ultra) return [400, { error: 'Google AI Ultra non confirmé après validation : clique sur Nouveau lien Google' }];
+    if (typeof broadcastList === 'function') broadcastList();
+    return [200, { ok: true, opencode: view }];
   }
   if (b.op === 'oc-cancel') {
     const L = ocLogins.get(String(b.id || ''));

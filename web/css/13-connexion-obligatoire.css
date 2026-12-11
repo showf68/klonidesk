@@ -209,11 +209,17 @@
   font-size: 12px;
 }
 
-/* Grille des 3 moteurs IA */
+/* Grille des 3 ou 4 moteurs IA */
+#logingate .lg-card:has(.lg-cards.n4) {
+  width: min(1080px, 100%);
+}
 #logingate .lg-cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
+}
+#logingate .lg-cards.n4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 #logingate .lg-p {
   position: relative;
@@ -239,6 +245,7 @@
 #logingate .lg-p.p-claude { --pc: #c96442; --pc2: #e0835e; }
 #logingate .lg-p.p-codex { --pc: #10a37f; --pc2: #18b992; }
 #logingate .lg-p.p-google { --pc: #3b6fd8; --pc2: #8b5cf6; }
+#logingate .lg-p.p-opencode { --pc: #7c3aed; --pc2: #a855f7; }
 
 #logingate .lg-ph {
   display: flex;
@@ -640,9 +647,12 @@
 }
 #logingate .lg-start.ready:active { transform: scale(.985); }
 
+@media (max-width: 980px) {
+  #logingate .lg-cards.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 780px) {
   #logingate .lg-card { padding: 22px 18px 18px; border-radius: 20px; }
-  #logingate .lg-cards { grid-template-columns: 1fr; }
+  #logingate .lg-cards, #logingate .lg-cards.n4 { grid-template-columns: 1fr; }
   #logingate .lg-top { flex-direction: column; }
   #logingate .lg-lang-menu { inset-inline-end: auto; inset-inline-start: 0; }
   #logingate .lg-foot { flex-direction: column; align-items: stretch; }

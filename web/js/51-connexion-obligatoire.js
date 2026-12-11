@@ -6,7 +6,7 @@
 let loginGateOn = false, lgManageMode = false, lgState = null, lgAcc = null, lgPollT = 0, lgLastSig = '', lgCheckSeq = 0, lgLastReady = null, lgKeyBound = false;
 
 function lgHasAnyAccount(st) {
-  return !!(st && (st.claude || st.codex || st.google));
+  return !!(st && (st.claude || st.codex || st.google || st.opencode));
 }
 function lgSig(st, acc) {
   const pick = (arr, kind) => (arr || []).map(a => {
@@ -14,8 +14,8 @@ function lgSig(st, acc) {
     return [a.alias, a.pending, a.h5 && a.h5.pct, a.d7 && a.d7.pct, a.credit && a.credit.left, a.error || ''];
   });
   return JSON.stringify([
-    st ? [!!st.claude, !!st.codex, !!st.google, st.claudeAccount || '', st.codexAccount || '', st.googleAccount || '', st.claudeInstalled !== false, !!st.codexInstalled, !!st.googleInstalled, st.googleDiscover || []] : null,
-    acc ? [acc.active, pick(acc.list, 'cl'), acc.codex && acc.codex.active, pick(acc.codex && acc.codex.list, 'cx'), acc.google && acc.google.active, pick(acc.google && acc.google.list, 'gg')] : null,
+    st ? [!!st.claude, !!st.codex, !!st.google, !!st.opencode, st.claudeAccount || '', st.codexAccount || '', st.googleAccount || '', st.opencodeAccount || '', st.claudeInstalled !== false, !!st.codexInstalled, !!st.googleInstalled, !!st.opencodeInstalled, st.googleDiscover || []] : null,
+    acc ? [acc.active, pick(acc.list, 'cl'), acc.codex && acc.codex.active, pick(acc.codex && acc.codex.list, 'cx'), acc.google && acc.google.active, pick(acc.google && acc.google.list, 'gg'), acc.opencode ? [!!acc.opencode.available, !!acc.opencode.ultra, acc.opencode.email || '', (acc.opencode.models || []).length] : null] : null,
   ]);
 }
 
@@ -176,14 +176,33 @@ function lgRenderCards(st, acc) {
   const disc = (st.googleInstalled && Array.isArray(st.googleDiscover) && st.googleDiscover.length)
     ? '<div class="lg-disc"><span>Déjà sur ce PC :</span>' + st.googleDiscover.map(n => '<button type="button" class="lg-imp" data-a="' + esc(n) + '">+ ' + esc(n) + '</button>').join('') + '</div>'
     : '';
+  const oc = (acc && acc.opencode) || (st.opencodeInstalled ? { available: true, ultra: !!st.opencode, email: st.opencodeAccount || '', models: [] } : null);
+  const hasOc = !!(oc && oc.available);
+  const ocConnected = !!(hasOc && (oc.ultra || st.opencode));
+  const ocModelsTxt = hasOc && Array.isArray(oc.models) && oc.models.length ? oc.models.slice(0, 4).map(m => m.label || m.name || m.id).join(' · ') : '';
+  const ocAccsHtml = ocConnected
+    ? '<div class="lg-acclist"><div class="lg-acc act"><div class="lg-acc-top"><span class="lg-acc-nm" data-noi18n>' + esc(oc.email || 'Google AI Ultra') + '</span><span class="lg-dot" title="Google AI Ultra actif"></span></div><div class="lg-gauges"><span class="lg-pend">' + esc(ocModelsTxt ? 'Quota bonus · ' + ocModelsTxt : 'Quota mensuel bonus séparé') + '</span></div></div></div>'
+    : '';
+  const ocCard = hasOc
+    ? '<section class="lg-p p-opencode' + (ocConnected ? ' connected' : '') + '">'
+      + '<div class="lg-ph"><span class="pl">' + lgLogo('opencode') + '</span>'
+      + '<div class="lg-pt"><b>OpenCode</b>' + (ocConnected ? '<span class="lg-st done">' + checkSvg + '<span>Connecté</span></span>' : '<span class="lg-st ok">CLI prêt</span>') + '</div></div>'
+      + '<p class="lg-sub">Neon, Carbon, Hydrogen · Pilote Ultra (quota séparé)</p>'
+      + ocAccsHtml
+      + '<button id="lg-oc" class="lg-cta' + (ocConnected ? ' addmore' : '') + '" type="button">' + (ocConnected ? 'Reconnecter Google AI Ultra' : 'Connecter Google AI Ultra') + '</button>'
+      + '</section>'
+    : '';
+  host.classList.toggle('n4', hasOc);
   host.innerHTML =
     card('p-claude', 'claude', 'claude', 'Claude', 'Fable, Opus, Sonnet · claude.ai', st.claudeInstalled !== false, !!st.claude || clList.some(a => !a.pending), lgAccountsHtml('claude', clList, acc && acc.active), 'lg-c', 'Se connecter avec claude.ai', 'claude', 'Claude Code')
     + card('p-codex', 'codex', 'codex', 'Codex', 'Astra, Sol, Terra · ChatGPT', !!st.codexInstalled, !!st.codex || cxList.some(a => !a.pending), lgAccountsHtml('codex', cxList, acc && acc.codex && acc.codex.active), 'lg-x', 'Se connecter avec ChatGPT', 'codex', 'Codex')
-    + card('p-google', 'google', 'google', 'Gemini', 'Neon, Hydrogen + Claude · Google', !!st.googleInstalled, !!st.google || ggList.some(a => !a.pending), lgAccountsHtml('google', ggList, acc && acc.google && acc.google.active), 'lg-g', 'Se connecter avec Google', 'agy', 'Antigravity', disc);
+    + card('p-google', 'google', 'google', 'Gemini', 'Neon, Hydrogen + Claude · Google', !!st.googleInstalled, !!st.google || ggList.some(a => !a.pending), lgAccountsHtml('google', ggList, acc && acc.google && acc.google.active), 'lg-g', 'Se connecter avec Google', 'agy', 'Antigravity', disc)
+    + ocCard;
 
   const bc = document.getElementById('lg-c'); if (bc) bc.onclick = () => accForm('login');
   const bx = document.getElementById('lg-x'); if (bx) bx.onclick = () => cxForm();
   const bg = document.getElementById('lg-g'); if (bg) bg.onclick = () => ggForm();
+  const boc = document.getElementById('lg-oc'); if (boc && typeof ocForm === 'function') boc.onclick = () => ocForm();
   host.querySelectorAll('button[data-inst]').forEach(b => {
     b.onclick = () => lgInstallCli(b.dataset.inst, b.dataset.lbl, b);
   });
@@ -266,8 +285,11 @@ function lgRenderStart(st) {
 window._loginGateShow = function (st) {
   loginGateShow(st, false);
 };
-window._loginGateOpenManage = async function () {
-  if (loginGateOn) return;
+window._loginGateOpenManage = async function (focusProv) {
+  if (loginGateOn) {
+    if (focusProv === 'opencode' && typeof ocForm === 'function') ocForm();
+    return;
+  }
   let st = lgState;
   try {
     const [s, a] = await Promise.all([api('/api/login-state'), api('/api/accounts').catch(() => null)]);
@@ -275,6 +297,7 @@ window._loginGateOpenManage = async function () {
     if (a) lgAcc = a;
   } catch (e) { /* ok */ }
   loginGateShow(st || { claude: true, codex: false, google: false, need: false, claudeInstalled: true, codexInstalled: true, googleInstalled: true }, true);
+  if (focusProv === 'opencode' && typeof ocForm === 'function') setTimeout(() => ocForm(), 40);
 };
 
 function loginGateShow(st, manage) {

@@ -45,6 +45,7 @@ const PROVIDER_LOGOS = {
   claude: '<svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M17.3 3.5 13.7 10l5.9-3.9 1.2 1.8-6.4 3.4 7.1.3v2.1l-7.1-.3 6.2 3.7-1.1 1.8-5.9-4.1 3.3 6.6-1.9 1-3.1-6.9-1.9 7.1-2.1-.6 2.1-6.9-5.1 5.3-1.5-1.5 5.4-5-6.9 1.8-.6-2.1 7.1-1.6-6.7-3.4 1-1.9 6.6 3.6-3.9-6.2 1.8-1.1 3.7 6.3.6-7.3h2.1l-.5 7.3 4.3-6.1 1.7 1.3z"/></svg>',
   codex: '<svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9 5.98 5.98 0 0 0 4.5 2.01 6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.73-7.07zM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zM3.6 18.3a4.47 4.47 0 0 1-.54-3.01l.14.08 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06l-4.84 2.79a4.5 4.5 0 0 1-6.13-1.64zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.83-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.85-5.84-3.38 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.67a.79.79 0 0 0-.4-.68zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.8.8 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></svg>',
   google: '<svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M12 1.5C12.8 7.2 16.8 11.2 22.5 12c-5.7.8-9.7 4.8-10.5 10.5C11.2 16.8 7.2 12.8 1.5 12 7.2 11.2 11.2 7.2 12 1.5z"/></svg>',
+  opencode: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3.5"/><path d="M8 9.5 11.5 12 8 14.5"/><path d="M13.5 14.5H16.5"/></svg>',
 };
 const ACC_SPIN = '<span class="acc-spin" aria-hidden="true"></span>';
 const ACC_COPY_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
@@ -65,7 +66,7 @@ function renderAcc() {
   if (accPanel.querySelector('#accform.on')) return; // ajout de compte en cours : ne pas effacer le formulaire (22/11)
   if (accPanel.querySelector('.gconf')) return; // confirmation de reinitialisation ouverte : ne pas l'effacer
   // Claude puis Codex puis Gemini : uniquement les familles qui ont au moins un compte connecte
-  let h = '<div class="acctop"><b>Comptes &amp; quotas</b><span class="acctop-b"><button type="button" id="accref-top" title="Actualiser les quotas">&#8635;</button><button type="button" id="accadd-top" class="prim">+ Ajouter</button></span></div>';
+  let h = '<div class="acctop"><b>Comptes &amp; quotas</b><span class="acctop-b"><button type="button" id="accref-top" title="Actualiser les quotas">&#8635;</button><button type="button" id="accadd-top" class="prim" title="Gérer et connecter des comptes dans Accueil">Accueil → Comptes</button></span></div>';
   if (alerts.length) h += '<div class="accalerts">' + alerts.map(x => '<div class="al-' + x.kind + '">' + esc(x.text) + '</div>').join('') + '</div>';
   const gClaudeCards = typeof ggClaudeCardsHtml === 'function' ? ggClaudeCardsHtml(d.google) : '';
   if (d.list.length || gClaudeCards) {
@@ -81,7 +82,7 @@ function renderAcc() {
     h += gClaudeCards;
     h += '</div></section>';
   }
-  h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + (typeof ocHtml === 'function' ? ocHtml(d.opencode) : '') + '<div class="add one"><button id="accadd"><span class="pl">+</span><b>Gérer / ajouter un compte</b><small>Claude, Codex, Google ou OpenCode — renommer, supprimer, quotas</small></button></div><div id="accform"></div>';
+  h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + (typeof ocHtml === 'function' ? ocHtml(d.opencode) : '') + '<div class="add one"><button id="accadd"><span class="pl">→</span><b>Gérer / connecter dans Accueil</b><small>Claude, Codex, Google ou OpenCode</small></button></div>';
   accPanel.innerHTML = h;
   // Liste = noms + petites jauges ; clic sur un compte = sa fiche (e-mail, grandes jauges, reinitialisations, utiliser / renommer / retirer)
   const open = accOpen && [...accPanel.querySelectorAll('.acc')].find(c => (c.classList.contains('cx') ? 'x:' : c.classList.contains('gxc') ? 'gc:' : c.classList.contains('gx') ? 'g:' : 'c:') + c.dataset.a === accOpen);
@@ -115,11 +116,11 @@ setInterval(() => { if (!document.hidden) loadAcc(); }, 60000); setTimeout(loadA
 // ---------- Ajouter un compte (22/11, « plus facilement ») : un bouton, 2 gros choix, plus de nom a taper ----------
 // Le nom est facultatif : « claude 2 » / « codex 2 » puis, une fois connecte, le debut de l'e-mail (renomme par le serveur).
 // Le lien s'ouvre TOUT SEUL dans un nouvel onglet ; le code colle est valide tout seul (plus de bouton « Valider »).
-function openAccountsHub() {
+function openAccountsHub(focusProv) {
   accPanel.classList.remove('on');
   if (typeof kloniLazy === 'function') {
     kloniLazy('login-gate', true).then(() => {
-      if (typeof window._loginGateOpenManage === 'function') window._loginGateOpenManage();
+      if (typeof window._loginGateOpenManage === 'function') window._loginGateOpenManage(focusProv);
       else accChooser();
     }).catch(() => accChooser());
   } else {
@@ -149,7 +150,7 @@ function accChooser() {
       ? prov('p-google', PROVIDER_LOGOS.google, 'Google \u00b7 Gemini', 'Neon, Hydrogen, et Claude Opus / Sonnet 5.5 \u2014 AI Pro ou Ultra', '<button id="acc-g" class="main">Se connecter avec Google</button>', gDisc)
       : prov('p-google', PROVIDER_LOGOS.google, 'Google \u00b7 Gemini', 'Antigravity (agy) manquant sur cette machine', '<button id="acc-g-inst" class="main">Installer Antigravity</button>', ''))
     + (d0.opencode && d0.opencode.available
-      ? prov('p-google', PROVIDER_LOGOS.google, 'OpenCode \u00b7 Pilote Ultra', 'Quota mensuel bonus séparé (Neon, Carbon, Hydrogen)', '<button id="acc-oc" class="main">Connecter Google AI Ultra</button>', '')
+      ? prov('p-opencode', PROVIDER_LOGOS.opencode, 'OpenCode \u00b7 Pilote Ultra', 'Quota mensuel bonus séparé (Neon, Carbon, Hydrogen)', '<button id="acc-oc" class="main">Connecter Google AI Ultra</button>', '')
       : '')
     + '</div><div class="row"><button id="acccancel">Annuler</button></div>';
   $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
@@ -274,7 +275,7 @@ accPanel.addEventListener('click', async e => {
   // plus rien. Un clic sur une carte le referme d'abord.
   if (card) { const fo = $('#accform.on'); if (fo) { fo.classList.remove('on'); fo.innerHTML = ''; } }
   if (card && !accPanel.classList.contains('detail')) { accOpen = (card.classList.contains('cx') ? 'x:' : card.classList.contains('gxc') ? 'gc:' : card.classList.contains('gx') ? 'g:' : 'c:') + alias; return renderAcc(); }
-  if (t.closest('#accadd') || t.closest('#accadd-top')) return openAccountsHub();
+  if (t.closest('#accadd') || t.closest('#accadd-top')) { accPanel.classList.remove('on'); if (typeof goHome === 'function') return goHome(false, 'accounts'); return openAccountsHub(); }
   if (t.closest('#accref-top')) { toast('Actualisation des quotas…'); return loadAcc(); }
   { const gi = t.closest('.gimp'); if (gi) { gi.disabled = true; const r = await api('/api/account', { op: 'gg-import', alias: gi.dataset.a }); if (r.error) toast(r.error); else toast('Compte Google ajouté : ' + gi.dataset.a + ' (mesure du quota en cours)'); await loadAcc(); setTimeout(loadAcc, 2500); return; } }
   { const gr = t.closest('.grefresh'); if (gr) return ggRefresh(gr); }

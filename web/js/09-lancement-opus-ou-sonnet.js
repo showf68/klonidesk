@@ -76,15 +76,17 @@ function launchHtml(big) {
     add('oc:' + m.id, 'codex ' + cls, m.label || m.id, 'data-engine="opencode" data-model="' + esc(m.id) + '"', 'Nouvelle session OpenCode · ' + (m.name || m.id) + (m.isGoogle ? ' (quota bonus Ultra)' : '') + tip, 'OpenCode', m.name || m.id);
   }
   launchItems = items;
-  if (big) { // onglet Lancer : 3 cartes moteurs compactes et propres (tient 100% sans scroller)
+  if (big) { // onglet Lancer : 3 ou 4 cartes moteurs compactes et propres (tient 100% sans scroller)
     const d = typeof accData !== 'undefined' ? accData : null;
-    const logos = typeof PROVIDER_LOGOS !== 'undefined' ? PROVIDER_LOGOS : { claude: 'A', codex: 'O', google: 'G' };
+    const logos = typeof PROVIDER_LOGOS !== 'undefined' ? PROVIDER_LOGOS : { claude: 'A', codex: 'O', google: 'G', opencode: 'OC' };
     const clList = (d && d.list || []).filter(a => !a.pending);
     const cxList = (d && d.codex && d.codex.list || []).filter(a => !a.pending);
     const ggList = (d && d.google && d.google.list || []).filter(a => !a.pending);
     const clAcc = clList.find(a => a.alias === (d && d.active)) || clList[0];
     const cxAcc = cxList.find(a => a.alias === (d && d.codex && d.codex.active)) || cxList[0];
     const ggAcc = ggList.find(a => a.on) || ggList[0];
+    const oc = (d && d.opencode) || (meta && meta.opencode ? { available: true, ultra: false, models: meta.opencodeModels || [] } : null);
+    const hasOc = !!(oc && oc.available);
     const qPill = (w, lbl) => {
       if (!w || typeof w.pct !== 'number') return '';
       const cls = w.pct >= 90 ? 'hi' : w.pct >= 70 ? 'md' : 'lo';
@@ -98,22 +100,33 @@ function launchHtml(big) {
         + '<span class="wmdots" aria-hidden="true">' + [3, 2, 1].map(n => '<i' + (n >= t ? ' class="on"' : '') + '></i>').join('') + '</span></span>'
         + '</button>';
     };
-    const card = (prov, cls, title, acc, total, qHtml, groupKey, emptyTxt) => {
+    const card = (prov, cls, title, acc, total, qHtml, groupKey, emptyTxt, addTarget, extraBody) => {
       const its = items.filter(i => i.group === groupKey);
       const body = its.length
-        ? '<div class="wmgrid">' + its.map(modelBtn).join('') + '</div>'
-        : '<div class="wmempty"><button type="button" class="wmconn" data-wadd="1">' + esc(emptyTxt) + '</button></div>';
+        ? '<div class="wmgrid">' + its.map(modelBtn).join('') + '</div>' + (extraBody || '')
+        : '<div class="wmempty"><button type="button" class="wmconn" data-wadd="' + esc(addTarget || '1') + '">' + esc(emptyTxt) + '</button></div>';
       const subBtn = '<button type="button" class="wcsub-btn' + (acc ? ' on' : '') + '" data-wtabgo="accounts" title="Gérer les comptes"><i></i><span data-noi18n>' + esc(acc ? acc.alias : 'Connecter') + '</span>' + (total > 1 ? '<em>+' + (total - 1) + '</em>' : '') + qHtml + '</button>';
       return '<section class="wlcard ' + cls + '">'
         + '<header class="wchd"><span class="wclogo">' + (logos[prov] || prov[0].toUpperCase()) + '</span>'
         + '<div class="wct"><b>' + esc(title) + '</b>' + subBtn + '</div>'
-        + '<button type="button" class="wcadd" data-wadd="1" title="Ajouter un compte">+</button></header>'
+        + '<button type="button" class="wcadd" data-wadd="' + esc(addTarget || '1') + '" title="Ajouter un compte">+</button></header>'
         + body + '</section>';
     };
-    return '<div class="wlgrid">'
+    const ocCard = hasOc
+      ? card(
+          'opencode', 'pc-opencode', 'OpenCode',
+          oc.ultra ? { alias: oc.email || 'Google AI Ultra' } : null,
+          oc.ultra ? 1 : 0,
+          oc.ultra ? '<span class="wqp lo" title="Quota mensuel bonus séparé d’Antigravity">Ultra</span>' : '',
+          'OpenCode', 'Connecter Google AI Ultra', 'opencode',
+          !oc.ultra ? '<div class="wmempty"><button type="button" class="wmconn" data-wadd="opencode">+ Connecter Google AI Ultra</button></div>' : ''
+        )
+      : '';
+    return '<div class="wlgrid' + (hasOc ? ' n4' : '') + '">'
       + card('claude', 'pc-claude', 'Claude', clAcc, clList.length, clAcc ? qPill(clAcc.d7 || clAcc.h5, clAcc.d7 ? '7j' : '5h') : '', 'Claude', 'Connecter Claude')
       + card('codex', 'pc-codex', 'Codex', cxAcc, cxList.length, cxAcc ? qPill(cxAcc.d7 || cxAcc.h5, cxAcc.d7 ? '7j' : '5h') : '', 'Codex', 'Connecter ChatGPT')
       + card('google', 'pc-google', 'Gemini', ggAcc, ggList.length, ggAcc ? qPill((ggAcc.gem && (ggAcc.gem.d7 || ggAcc.gem.h5)) || (ggAcc.cl && ggAcc.cl.d7), '7j') : '', 'Google', 'Connecter Google')
+      + ocCard
       + '</div>';
   }
   // 08/12 : acces rapide personnalise (plus de remplacement auto par les 3 derniers) : l'utilisateur choisit, glisse depuis « ... » ou retire avec × en mode edition
@@ -413,12 +426,14 @@ function switchHomeTab(name) {
 }
 function welcomeAccountsHtml() {
   const d = typeof accData !== 'undefined' ? accData : null;
-  const logos = typeof PROVIDER_LOGOS !== 'undefined' ? PROVIDER_LOGOS : { claude: 'A', codex: 'O', google: 'G' };
+  const logos = typeof PROVIDER_LOGOS !== 'undefined' ? PROVIDER_LOGOS : { claude: 'A', codex: 'O', google: 'G', opencode: 'OC' };
   const clList = (d && d.list || []).filter(a => !a.pending);
   const cxList = (d && d.codex && d.codex.list || []).filter(a => !a.pending);
   const ggList = (d && d.google && d.google.list || []).filter(a => !a.pending);
+  const oc = (d && d.opencode) || (meta && meta.opencode ? { available: true, ultra: false, models: meta.opencodeModels || [] } : null);
+  const hasOc = !!(oc && oc.available);
   const clActive = d && d.active, cxActive = d && d.codex && d.codex.active;
-  const totalCnt = clList.length + cxList.length + ggList.length;
+  const totalCnt = clList.length + cxList.length + ggList.length + (hasOc && oc.ultra ? 1 : 0);
   const badge = document.getElementById('wtab-acc-cnt');
   if (badge) { badge.textContent = String(totalCnt); badge.style.display = totalCnt ? '' : 'none'; }
   const bar = (lbl, w) => {
@@ -445,10 +460,28 @@ function welcomeAccountsHtml() {
       + '<button type="button" class="wmconn" data-wadd="1">' + esc(cta) + '</button>'
       + '</section>';
   };
-  return '<div class="wlgrid">'
+  const ocCol = (() => {
+    if (!hasOc) return '';
+    const ms = Array.isArray(oc.models) ? oc.models : [];
+    const names = ms.slice(0, 4).map(m => m.label || m.name || m.id).join(' · ');
+    const body = oc.ultra
+      ? '<div class="wacard on">'
+        + '<div class="wahd"><span class="wcchip-sel"><i></i><span data-noi18n>' + esc(oc.email || 'Google AI Ultra') + '</span><em class="waact">actif</em></span>'
+        + '<button type="button" class="wcchip-ic ocrefresh" title="Actualiser les modèles OpenCode">&#8635;</button></div>'
+        + '<div class="waoc-meta">Quota mensuel bonus séparé d’Antigravity' + (names ? '<br>Modèles : <b>' + esc(names) + '</b>' : '') + '</div></div>'
+      : '<div class="waempty">Google AI Ultra non connecté.<br><small>Connecte <b>ravyhelg</b> pour débloquer Neon / Carbon / Hydrogen en quota mensuel séparé.</small></div>';
+    return '<section class="wlcard pc-opencode wacol">'
+      + '<header class="wchd"><span class="wclogo">' + (logos.opencode || 'OC') + '</span>'
+      + '<div class="wct"><b>OpenCode</b><small>Pilote Ultra · Quota bonus séparé</small></div></header>'
+      + '<div class="walist">' + body + '</div>'
+      + '<button type="button" class="wmconn" data-wadd="opencode">' + (oc.ultra ? 'Reconnecter Google AI Ultra' : '+ Connecter Google AI Ultra') + '</button>'
+      + '</section>';
+  })();
+  return '<div class="wlgrid' + (hasOc ? ' n4' : '') + '">'
     + col('claude', 'pc-claude', 'Claude', 'Fable, Opus, Sonnet · claude.ai', clList, '+ Connecter Claude')
     + col('codex', 'pc-codex', 'Codex', 'Astra, Sol, Terra · ChatGPT', cxList, '+ Connecter ChatGPT')
     + col('google', 'pc-google', 'Gemini', 'Neon, Hydrogen + Claude · Google', ggList, '+ Connecter Google')
+    + ocCol
     + '</div>';
 }
 function goHome(toggleBack, tab) {
@@ -482,8 +515,9 @@ function bindWelcomeEngines(root) {
   root.querySelectorAll('[data-wadd]').forEach(add => {
     add.onclick = e => {
       e.stopPropagation();
-      if (typeof openAccountsHub === 'function') return openAccountsHub();
-      if (typeof accPanel !== 'undefined') { accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc(); if (typeof accChooser === 'function') accChooser(); }
+      const target = add.dataset.wadd && add.dataset.wadd !== '1' ? add.dataset.wadd : '';
+      if (typeof openAccountsHub === 'function') return openAccountsHub(target);
+      if (typeof accPanel !== 'undefined') { accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc(); if (target === 'opencode' && typeof ocForm === 'function') ocForm(); else if (typeof accChooser === 'function') accChooser(); }
     };
   });
   root.querySelectorAll('[data-wupd]').forEach(upd => { upd.onclick = () => { if (typeof openUpdatesPanel === 'function') openUpdatesPanel(); }; });
@@ -542,7 +576,8 @@ function showWelcome() {
   const d = typeof accData !== 'undefined' ? accData : null;
   const totalAccs = ((d && d.list || []).filter(a => !a.pending).length)
     + ((d && d.codex && d.codex.list || []).filter(a => !a.pending).length)
-    + ((d && d.google && d.google.list || []).filter(a => !a.pending).length);
+    + ((d && d.google && d.google.list || []).filter(a => !a.pending).length)
+    + (d && d.opencode && d.opencode.available && d.opencode.ultra ? 1 : 0);
   const icoBolt = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
   const icoAcc = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>';
   const icoGear = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';

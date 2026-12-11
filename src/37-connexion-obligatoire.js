@@ -32,16 +32,20 @@ function loginState() {
   const claude = !forced && (!!clAcc || !!process.env.CLAUDE_CODE_OAUTH_TOKEN || !!process.env.ANTHROPIC_API_KEY);
   const codex = !!cxAcc;
   const google = !!ggAcc;
+  const oc = !forced && typeof ocView === 'function' ? ocView() : { available: false, ultra: false, email: '' };
+  const opencode = !!(oc && oc.available && oc.ultra);
   const googleDiscover = !forced && typeof ggDiscover === 'function' ? ggDiscover() : [];
   return {
-    claude, codex, google,
+    claude, codex, google, opencode,
     claudeAccount: clAcc ? (clAcc.alias || accEmail(clAcc) || '') : '',
     codexAccount: cxAcc ? (cxAcc.alias || '') : '',
     googleAccount: ggAcc ? (ggAcc.alias || '') : '',
-    need: gate !== 'off' && !claude && !codex && !google,
+    opencodeAccount: oc && oc.email ? oc.email : (opencode ? 'Google AI Ultra' : ''),
+    need: gate !== 'off' && !claude && !codex && !google && !opencode,
     claudeInstalled: !!CLAUDE,
     codexInstalled: !!CODEX,
     googleInstalled: typeof AGY !== 'undefined' && !!AGY,
+    opencodeInstalled: !!(oc && oc.available),
     googleDiscover,
     defaultCwd: DEFAULT_CWD,
     claudeToken: CONFIG.claudeToken === true,

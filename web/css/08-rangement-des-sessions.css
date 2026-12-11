@@ -150,6 +150,7 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 /* ecran d'accueil / hub a onglets horizontaux (zero scroll, ancre en haut, 09/12/2026) */
 #conv:has(> #welcome) { margin-top: 0; padding-top: 14px; }
 #welcome { max-width: 940px; width: 100%; margin: 0 auto 18px; padding: 0 10px; display: flex; flex-direction: column; gap: 14px; }
+#welcome:has(.wlgrid.n4) { max-width: 1100px; }
 #welcome .whead { display: flex; flex-direction: column; gap: 11px; padding: 14px 16px 12px; border-radius: 18px; background: linear-gradient(135deg, color-mix(in srgb, #c96442 6%, var(--panel)), color-mix(in srgb, #3b82f6 4%, var(--panel))); border: 1px solid var(--line); box-shadow: 0 6px 22px rgba(0,0,0,.04); }
 #welcome .whead-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 #welcome .whero-l { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
@@ -180,11 +181,15 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 /* Cartes moteurs 3 colonnes */
 #welcome .launch { padding: 0; margin: 0; }
 #welcome .wlgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+#welcome .wlgrid.n4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 #welcome .wlcard { --pc: #c96442; --pc2: #e0835e; display: flex; flex-direction: column; gap: 10px; padding: 13px 14px 13px; border-radius: 16px; border: 1px solid var(--line); background: linear-gradient(180deg, color-mix(in srgb, var(--pc) 5%, var(--panel)), var(--panel) 85%); box-shadow: 0 4px 14px rgba(0,0,0,.03); transition: border-color .15s, box-shadow .15s; }
 #welcome .wlcard:hover { border-color: color-mix(in srgb, var(--pc) 45%, var(--line)); box-shadow: 0 8px 22px color-mix(in srgb, var(--pc) 9%, rgba(0,0,0,.05)); }
 #welcome .wlcard.pc-claude { --pc: #c96442; --pc2: #e0835e; }
 #welcome .wlcard.pc-codex { --pc: #10a37f; --pc2: #18b992; }
 #welcome .wlcard.pc-google { --pc: #3b6fd8; --pc2: #8b5cf6; }
+#welcome .wlcard.pc-opencode { --pc: #7c3aed; --pc2: #a855f7; }
+#welcome .waoc-meta { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+#welcome .waoc-meta b { color: var(--text); font-weight: 650; }
 #welcome .wchd { display: flex; align-items: center; gap: 9px; }
 #welcome .wclogo { width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, var(--pc), var(--pc2)); color: #fff; display: grid; place-items: center; flex: none; box-shadow: 0 3px 10px color-mix(in srgb, var(--pc) 26%, transparent); }
 #welcome .wclogo svg { width: 17px; height: 17px; display: block; }
@@ -310,8 +315,11 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 #welcome .wseg button { border: 0; background: transparent; color: var(--muted); font: 600 11px var(--sans); padding: 3px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; outline: none; }
 #welcome .wseg button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 #welcome .actions:empty { display: none; }
+@media (max-width: 1020px) {
+  #welcome .wlgrid.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 860px) {
-  #welcome .wlgrid, #welcome .wpref-cols, #welcome .wstats-grid { grid-template-columns: 1fr; }
+  #welcome .wlgrid, #welcome .wlgrid.n4, #welcome .wpref-cols, #welcome .wstats-grid { grid-template-columns: 1fr; }
   #welcome .wkpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #welcome .wtabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
