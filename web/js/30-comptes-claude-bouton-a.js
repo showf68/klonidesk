@@ -85,7 +85,7 @@ function renderAcc() {
   h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + (typeof ocHtml === 'function' ? ocHtml(d.opencode) : '') + '<div class="add one"><button id="accadd"><span class="pl">→</span><b>Gérer / connecter dans Accueil</b><small>Claude, Codex, Google ou OpenCode</small></button></div>';
   accPanel.innerHTML = h;
   // Liste = noms + petites jauges ; clic sur un compte = sa fiche (e-mail, grandes jauges, reinitialisations, utiliser / renommer / retirer)
-  const open = accOpen && [...accPanel.querySelectorAll('.acc')].find(c => (c.classList.contains('cx') ? 'x:' : c.classList.contains('gxc') ? 'gc:' : c.classList.contains('gx') ? 'g:' : 'c:') + c.dataset.a === accOpen);
+  const open = accOpen && [...accPanel.querySelectorAll('.acc')].find(c => (c.classList.contains('ocx') ? 'oc:' : c.classList.contains('cx') ? 'x:' : c.classList.contains('gxc') ? 'gc:' : c.classList.contains('gx') ? 'g:' : 'c:') + c.dataset.a === accOpen);
   accPanel.classList.toggle('detail', !!open);
   if (open) { open.classList.add('open'); const b = el('button', 'accback', '\u2190 Comptes'); accPanel.prepend(b); } else accOpen = null;
 }
@@ -128,7 +128,9 @@ function openAccountsHub(focusProv) {
   }
 }
 function accChooser() {
-  const f = $('#accform'); f.classList.add('on'); const d0 = accData || { list: [] };
+  const f = $('#accform');
+  if (!f) { accPanel.classList.remove('on'); if (typeof goHome === 'function') goHome(false, 'accounts'); return; }
+  f.classList.add('on'); const d0 = accData || { list: [] };
   const hasRl = d0.list.some(a => a.kind === 'routerlab'), hasG = d0.google && d0.google.available, hasCx = !d0.codex || d0.codex.available !== false;
   const hasCl = !(typeof meta !== 'undefined' && meta && meta.claude === false);
   const gDisc = (hasG && d0.google.discover && d0.google.discover.length)
@@ -274,7 +276,7 @@ accPanel.addEventListener('click', async e => {
   // 26/11 (« si je clique sur un compte ca ne fait plus rien ») : le formulaire d'ajout reste ouvert => renderAcc ne redessine
   // plus rien. Un clic sur une carte le referme d'abord.
   if (card) { const fo = $('#accform.on'); if (fo) { fo.classList.remove('on'); fo.innerHTML = ''; } }
-  if (card && !accPanel.classList.contains('detail')) { accOpen = (card.classList.contains('cx') ? 'x:' : card.classList.contains('gxc') ? 'gc:' : card.classList.contains('gx') ? 'g:' : 'c:') + alias; return renderAcc(); }
+  if (card && !accPanel.classList.contains('detail')) { accOpen = (card.classList.contains('ocx') ? 'oc:' : card.classList.contains('cx') ? 'x:' : card.classList.contains('gxc') ? 'gc:' : card.classList.contains('gx') ? 'g:' : 'c:') + alias; return renderAcc(); }
   if (t.closest('#accadd') || t.closest('#accadd-top')) { accPanel.classList.remove('on'); if (typeof goHome === 'function') return goHome(false, 'accounts'); return openAccountsHub(); }
   if (t.closest('#accref-top')) { toast('Actualisation des quotas…'); return loadAcc(); }
   { const gi = t.closest('.gimp'); if (gi) { gi.disabled = true; const r = await api('/api/account', { op: 'gg-import', alias: gi.dataset.a }); if (r.error) toast(r.error); else toast('Compte Google ajouté : ' + gi.dataset.a + ' (mesure du quota en cours)'); await loadAcc(); setTimeout(loadAcc, 2500); return; } }

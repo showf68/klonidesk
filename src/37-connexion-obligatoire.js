@@ -32,7 +32,8 @@ function loginState() {
   const claude = !forced && (!!clAcc || !!process.env.CLAUDE_CODE_OAUTH_TOKEN || !!process.env.ANTHROPIC_API_KEY);
   const codex = !!cxAcc;
   const google = !!ggAcc;
-  const oc = !forced && typeof ocView === 'function' ? ocView() : { available: false, ultra: false, email: '' };
+  let oc = { available: false, ultra: false, email: '' };
+  if (!forced && typeof ocView === 'function') { try { oc = ocView() || oc; } catch (e) { /* isole */ } }
   const opencode = !!(oc && oc.available && oc.ultra);
   const googleDiscover = !forced && typeof ggDiscover === 'function' ? ggDiscover() : [];
   return {

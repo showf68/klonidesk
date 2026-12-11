@@ -3,7 +3,7 @@
 let engView = null, engLastCur = null; const engAcc = {}; // fournisseur regarde dans le menu ; compte choisi pour un AUTRE fournisseur
 const ENG = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Gemini', 'Gemini'], ['GClaude', 'Claude·Google'], ['OpenCode', 'OpenCode']]; // 03/12 + 11/12 : Google natif, Claude par Google et OpenCode separes
 const engIsG = g => g === 'Gemini' || g === 'GClaude';
-const engItemGrp = i => i.group === 'ClaudeG' ? 'GClaude' : i.group === 'Google' ? 'Gemini' : i.group;
+const engItemGrp = i => i.group === 'ClaudeG' ? 'GClaude' : i.group === 'Google' ? 'Gemini' : i.group === 'OpenCodeFree' ? 'OpenCode' : i.group;
 const engCurGrp = s => s.opencode ? 'OpenCode' : s.agy ? (/claude|gpt/i.test(s.model || '') ? 'GClaude' : 'Gemini') : s.engine === 'codex' ? 'Codex' : 'Claude';
 function engWhen(sec) { if (!sec) return ''; const ms = sec * 1000 - Date.now(); if (ms <= 0) return 'réinitialisé'; const h = Math.floor(ms / 3600e3); return 'remise à zéro ' + (h < 24 ? 'dans ' + h + ' h' : new Date(sec * 1000).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })); }
 function engAccounts(g) {

@@ -58,41 +58,42 @@ function ocReadAuth() {
   return { ultra: false, email: '', file: '' };
 }
 
-// Formate un modele OpenCode pour l'affichage KloniDesk (priorite aux Gemini 4 du pilote Ultra + top 3 gratuits)
+// Formate un modele OpenCode pour l'affichage KloniDesk (priorite aux Gemini 4 du pilote Ultra + top 3 gratuits ancres sur -free$)
 const OC_TOP_FREE = [
-  [/subq-savant/i, 'Savant 1.4', 2, 20],
-  [/deepseek-v4/i, 'DeepSeek 4.1', 2, 21],
-  [/mimo-v2\.6/i, 'MiMo 2.6', 3, 22],
+  [/^opencode\/subq-savant.*-free$/i, 'Savant 1.4', 2, 20],
+  [/^opencode\/deepseek-v4.*-free$/i, 'DeepSeek 4.1', 2, 21],
+  [/^opencode\/mimo-v2\.6.*-free$/i, 'MiMo 2.6', 3, 22],
 ];
 function ocFormatModel(opt) {
   const id = String(opt && (opt.value || opt.id) || '');
   const rawName = String(opt && opt.name || id);
-  const isGoogle = /gemini|google/i.test(id + ' ' + rawName);
+  const isGoogle = /^google-ai-plan\//i.test(id) || (/gemini|google/i.test(id + ' ' + rawName) && !/-free$/i.test(id));
+  const isFree = /-free$/i.test(id) || id === 'opencode/big-pickle';
   let label = rawName.replace(/^[^/]+\/\s*/, '').trim();
   let tier = 2, rank = 50, topFree = false;
-  if (/neon/i.test(id)) { label = 'Neon'; tier = 1; rank = 1; }
-  else if (/carbon/i.test(id)) { label = 'Carbon'; tier = 1; rank = 2; }
-  else if (/hydrogen/i.test(id)) { label = 'Hydrogen'; tier = 3; rank = 3; }
-  else if (/flash-lite/i.test(id)) { label = 'Flash Lite'; tier = 3; rank = 9; }
+  if (/neon/i.test(id) && isGoogle) { label = 'Neon'; tier = 1; rank = 1; }
+  else if (/carbon/i.test(id) && isGoogle) { label = 'Carbon'; tier = 1; rank = 2; }
+  else if (/hydrogen/i.test(id) && isGoogle) { label = 'Hydrogen'; tier = 3; rank = 3; }
+  else if (/flash-lite/i.test(id) && isGoogle) { label = 'Flash Lite'; tier = 3; rank = 9; }
   else if (isGoogle) { tier = 2; rank = 10; }
-  else {
+  else if (isFree) {
     const f = OC_TOP_FREE.find(([re]) => re.test(id));
     if (f) { label = f[1]; tier = f[2]; rank = f[3]; topFree = true; }
-    else if (/big-pickle/i.test(id)) { label = 'Big Pickle'; tier = 3; rank = 40; }
+    else if (id === 'opencode/big-pickle') { label = 'Big Pickle'; tier = 3; rank = 40; }
   }
-  return { id, name: rawName, label, isGoogle, isFree: !isGoogle, topFree, tier, rank };
+  return { id, name: rawName, label, isGoogle, isFree, topFree, tier, rank };
 }
 
 // Liste des modeles proposes dans KloniDesk :
 // - Google AI Ultra (si connecte) : Neon, Carbon, Hydrogen (3 phares, sans doublon Flash Lite)
-// - Top 3 meilleurs gratuits OpenCode : Savant 1.4, DeepSeek 4.1, MiMo 2.6
+// - Top 3 meilleurs gratuits OpenCode strictement -free$ : Savant 1.4, DeepSeek 4.1, MiMo 2.6
 function ocModels() {
   const all = (ocState.models || []).map(ocFormatModel).filter(m => m.id);
   all.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
   const dedup = arr => { const seen = new Set(); return arr.filter(m => { const k = m.label.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }); };
-  const goog = dedup(all.filter(m => m.isGoogle && !/flash-lite/i.test(m.id)));
+  const goog = ocState.ultra ? dedup(all.filter(m => m.isGoogle && !/flash-lite/i.test(m.id))) : [];
   const topFree = dedup(all.filter(m => m.topFree));
-  const freePicked = topFree.length ? topFree : dedup(all.filter(m => !m.isGoogle)).slice(0, 3);
+  const freePicked = topFree.length ? topFree : dedup(all.filter(m => m.isFree)).slice(0, 3);
   const picked = goog.concat(freePicked);
   if (picked.length) return picked;
   return [{ id: 'opencode/deepseek-v4.1-flash-free', name: 'OpenCode / DeepSeek V4.1 Flash Free', label: 'DeepSeek 4.1', isGoogle: false, isFree: true, topFree: true, tier: 2, rank: 21 }];
@@ -116,7 +117,7 @@ function ocRefreshStats(force) {
   if (!ocInstalled() || ocStatsCache.busy || (!force && Date.now() - ocStatsCache.at < 60000)) return;
   ocStatsCache.busy = true;
   const { execFile } = require('child_process');
-  execFile(OC, ['stats', '--models'], { encoding: 'utf8', timeout: 15000, env: Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' }), windowsHide: true }, (err, out) => {
+  execFile(OC, ['stats', '--models'], { encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', env: Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' }), windowsHide: true }, (err, out) => {
     ocStatsCache.busy = false;
     if (err || !out) { ocStatsCache.at = Date.now() - 50000; return; }
     ocStatsCache.at = Date.now();
@@ -262,19 +263,21 @@ async function ocLaunchChromeAuto(L, br) {
       const list = ocParseTabs(res);
       if (!list.length) break; // l'utilisateur a ferme l'onglet
       const hit = list.find(t => /^https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/oauth2callback\?/i.test(String(t.url || '')) && /[?&]code=/.test(String(t.url || '')));
-      if (hit) {
-        const hitUrl = String(hit.url);
-        ocCloseExtGroup(L);
+      if (hit && !L.used) {
         try {
-          const u = new URL(hitUrl.replace(/^https?:\/\/localhost:/i, 'http://127.0.0.1:'));
-          const targetPort = L.port || Number(u.port);
-          if (targetPort >= 1024 && targetPort <= 65535) {
-            await fetch('http://127.0.0.1:' + targetPort + '/oauth2callback' + u.search, { signal: AbortSignal.timeout(10000) });
+          const u = new URL(String(hit.url).replace(/^https?:\/\/localhost:/i, 'http://127.0.0.1:'));
+          const code = u.searchParams.get('code') || '';
+          const state = u.searchParams.get('state') || '';
+          if (code && L.port && (!L.state || state === L.state)) {
+            L.used = true;
+            ocCloseExtGroup(L);
+            const q = new URLSearchParams({ code }); if (state) q.set('state', state);
+            await fetch('http://127.0.0.1:' + L.port + '/oauth2callback?' + q.toString(), { signal: AbortSignal.timeout(10000) });
+            break;
           }
         } catch (e) {
           log('opencode auto-callback', e.message);
         }
-        break;
       }
     }
     if (L.canceled || L.done) ocCloseExtGroup(L);
@@ -285,6 +288,7 @@ function ocStartLogin() {
   // Ferme une ancienne tentative encore ouverte
   for (const [k, L] of ocLogins.entries()) {
     L.canceled = true;
+    if (L.timer) clearTimeout(L.timer);
     ocCloseExtGroup(L);
     if (!L.done) { try { killTree(L.p); } catch (e) { /* fini */ } }
     ocLogins.delete(k);
@@ -292,8 +296,11 @@ function ocStartLogin() {
   const id = crypto.randomBytes(6).toString('hex');
   const env = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1', BROWSER: 'true' });
   const p = spawn(OC, ['auth', 'login', 'Google AI Ultra plan'], { cwd: DEFAULT_CWD, env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] });
-  const L = { id, p, url: '', port: 0, done: false, ok: false, out: '', at: Date.now(), canceled: false, extBrowserId: '', extSess: null };
+  const L = { id, p, url: '', port: 0, state: '', used: false, done: false, ok: false, out: '', at: Date.now(), canceled: false, extBrowserId: '', extSess: null, timer: null };
   ocLogins.set(id, L);
+  L.timer = setTimeout(() => {
+    if (!L.done) { L.canceled = true; ocCloseExtGroup(L); try { killTree(L.p); } catch (e) { /* fini */ } L.done = true; }
+  }, 10 * 60000);
   const onData = d => {
     const s = String(d);
     L.out = (L.out + s).slice(-4000);
@@ -301,8 +308,17 @@ function ocStartLogin() {
       const m = L.out.match(/https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?[^\s\r\n]+/);
       if (m) {
         L.url = m[0];
-        const pm = decodeURIComponent(L.url).match(/127\.0\.0\.1:(\d+)\/oauth2callback/);
-        if (pm) L.port = Number(pm[1]) || 0;
+        try {
+          const u = new URL(L.url);
+          L.state = u.searchParams.get('state') || '';
+          const redir = u.searchParams.get('redirect_uri') || '';
+          const pm = redir.match(/127\.0\.0\.1:(\d+)\/oauth2callback/);
+          if (pm) L.port = Number(pm[1]) || 0;
+        } catch (e) { /* fallback regex */ }
+        if (!L.port) {
+          const pm = decodeURIComponent(L.url).match(/127\.0\.0\.1:(\d+)\/oauth2callback/);
+          if (pm) L.port = Number(pm[1]) || 0;
+        }
       }
     }
   };
@@ -312,6 +328,7 @@ function ocStartLogin() {
   p.on('exit', code => {
     L.done = true;
     L.ok = code === 0;
+    if (L.timer) { clearTimeout(L.timer); L.timer = null; }
     ocCloseExtGroup(L);
     if (L.ok) {
       ocRefreshModels().then(() => { if (typeof broadcastList === 'function') broadcastList(); }).catch(() => {});
@@ -340,57 +357,47 @@ async function ocOp(b, here) {
   }
   if (b.op === 'oc-code') {
     const L = ocLogins.get(String(b.id || '')) || [...ocLogins.values()].find(x => !x.done) || null;
+    if (!L || L.done || !L.port) return [400, { error: 'Connexion expirée : clique sur Nouveau lien Google' }];
+    if (L.used) return [400, { error: 'Lien déjà utilisé : attends la finalisation ou recommence' }];
     const raw = String(b.code || '').trim();
     if (!raw || raw.length < 12) return [400, { error: 'Colle l’adresse complète http://127.0.0.1:…/oauth2callback?code=…' }];
-    let cbUrl = '', cbPort = 0;
-    if (/^https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/oauth2callback\?/i.test(raw)) {
-      cbUrl = raw.replace(/^https?:\/\/localhost:/i, 'http://127.0.0.1:');
-      try {
-        const u = new URL(cbUrl);
-        const pt = Number(u.port);
-        if (u.pathname === '/oauth2callback' && pt >= 1024 && pt <= 65535 && u.searchParams.get('code')) cbPort = pt;
-      } catch (e) { cbPort = 0; }
-    } else if (/^[\w\-./~%+=:@]{16,1200}$/.test(raw) && L && !L.done && L.port) {
-      // L'utilisateur n'a colle que le parametre code= sans state -> on le passe tel quel au stdin d'opencode
-      cbUrl = '';
+    let code = '', state = '';
+    if (/^https?:\/\//i.test(raw)) {
+      let u;
+      try { u = new URL(raw); } catch (e) { return [400, { error: 'Adresse invalide' }]; }
+      if ((u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') || u.pathname !== '/oauth2callback') {
+        return [400, { error: 'Adresse refusée : seul http://127.0.0.1:…/oauth2callback?… est accepté' }];
+      }
+      code = u.searchParams.get('code') || '';
+      state = u.searchParams.get('state') || '';
+      if (!code) return [400, { error: 'Paramètre code manquant dans le lien de retour' }];
+      if (L.state && state !== L.state) return [400, { error: 'Lien de retour invalide (state différent de la tentative en cours)' }];
     } else {
       return [400, { error: 'Adresse invalide : copie toute la barre d’adresse commençant par http://127.0.0.1:…/oauth2callback?…' }];
     }
-    const targetPort = (L && !L.done && L.port) ? L.port : cbPort;
-    if (!targetPort && (!L || L.done)) return [400, { error: 'Connexion expirée : clique sur Nouveau lien Google' }];
-    if (cbUrl && targetPort) {
-      // Renvoi local direct vers le serveur callback d'opencode sur cette machine (marche meme depuis un PC distant ou apres un reload)
-      try {
-        const u = new URL(cbUrl);
-        const localCb = 'http://127.0.0.1:' + targetPort + '/oauth2callback' + u.search;
-        const resp = await fetch(localCb, { signal: AbortSignal.timeout(10000) });
-        if (!L && !resp.ok) return [400, { error: 'Lien expiré ou refusé par OpenCode (HTTP ' + resp.status + ') : clique sur Nouveau lien Google' }];
-      } catch (e) {
-        if (!L || L.done) return [400, { error: 'Le port local ' + targetPort + ' n’écoute plus (lien expiré) : clique sur Nouveau lien Google' }];
-        // Repli : ecriture sur stdin d'opencode auth login
-        try { L.p.stdin.write(cbUrl + '\n'); } catch (e2) { /* ferme */ }
-      }
-    } else if (L && !L.done) {
-      try { L.p.stdin.write(raw + '\n'); } catch (e) { /* ferme */ }
+    L.used = true;
+    ocCloseExtGroup(L);
+    // Reconstruit strictement l'URL vers le port local ouvert par L (jamais un host/port/path fourni par le client)
+    try {
+      const q = new URLSearchParams({ code });
+      if (state) q.set('state', state);
+      await fetch('http://127.0.0.1:' + L.port + '/oauth2callback?' + q.toString(), { signal: AbortSignal.timeout(10000) });
+    } catch (e) {
+      L.used = false;
+      return [400, { error: 'Le serveur local OpenCode ne répond plus : clique sur Nouveau lien Google' }];
     }
-    if (L) {
-      for (let i = 0; i < 40 && !L.done; i++) await new Promise(r => setTimeout(r, 250));
-      if (!L.done) return [200, { ok: true, pending: true }];
-      if (!L.ok) return [400, { error: 'Validation refusée : ' + L.out.replace(/\s+/g, ' ').slice(-220) }];
-    } else {
-      // Callback transmis directement au daemon opencode serve : laisser 1 s pour ecrire auth.json
-      await new Promise(r => setTimeout(r, 1200));
-    }
+    for (let i = 0; i < 40 && !L.done; i++) await new Promise(r => setTimeout(r, 250));
+    if (!L.done) return [200, { ok: true, pending: true }];
+    if (!L.ok) return [400, { error: 'Validation refusée : ' + L.out.replace(/\s+/g, ' ').slice(-220) }];
     await ocRefreshModels();
-    const view = ocView();
-    if (!L && !view.ultra) return [400, { error: 'Google AI Ultra non confirmé après validation : clique sur Nouveau lien Google' }];
     if (typeof broadcastList === 'function') broadcastList();
-    return [200, { ok: true, opencode: view }];
+    return [200, { ok: true, opencode: ocView() }];
   }
   if (b.op === 'oc-cancel') {
     const L = ocLogins.get(String(b.id || ''));
     if (L) {
       L.canceled = true;
+      if (L.timer) { clearTimeout(L.timer); L.timer = null; }
       ocCloseExtGroup(L);
       if (!L.done) { try { killTree(L.p); } catch (e) { /* fini */ } L.done = true; }
     }
