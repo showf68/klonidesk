@@ -45,7 +45,8 @@ function ocForm() {
     }
     return { perm, before };
   })();
-  const w = typeof preOpen === 'function' ? preOpen() : null;
+  const expectAutoChrome = !!(typeof accData !== 'undefined' && accData && accData.opencode && accData.opencode.autoChrome);
+  const w = !expectAutoChrome && typeof preOpen === 'function' ? preOpen() : null;
   (async () => {
     const [clipInit, r] = await Promise.all([
       clipInitP,
@@ -53,22 +54,26 @@ function ocForm() {
     ]);
     if (!alive()) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.id) api('/api/account', { op: 'oc-cancel', id: r.id }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
-    const lid = r.id, opened = typeof goTo === 'function' ? goTo(w, r.url) : false;
+    const lid = r.id;
+    const autoChrome = !!r.autoChrome;
+    if (autoChrome) { try { if (w && !w.closed) w.close(); } catch (e) { /* ouvert par l'extension */ } }
+    const opened = autoChrome ? true : (typeof goTo === 'function' ? goTo(w, r.url) : false);
     let clipPerm = clipInit.perm, clipBefore = clipInit.before;
     const isOcCallback = s => {
       if (!s || s === clipBefore || /\s/.test(s)) return false;
       return /^https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/oauth2callback\?/i.test(s) && /[?&]code=/.test(s);
     };
+    const stepsHtml = autoChrome
+      ? '<div class="acc-step"><span class="acc-num">1</span><div>Onglet Google ouvert dans ton Chrome' + (r.browserName ? ' (<b>' + esc(r.browserName) + '</b>)' : '') + ' : choisis ton compte <b>Google AI Ultra</b> (<code>ravyhelg</code>) puis clique <b>Continuer</b>.</div></div>'
+        + '<div class="acc-step"><span class="acc-num">2</span><div><b>Rien à copier !</b> KloniDesk détecte automatiquement le retour Google, ferme l’onglet et active tes modèles Ultra.</div></div>'
+      : '<div class="acc-step"><span class="acc-num">1</span><div>' + (opened ? 'Dans l’onglet Google ouvert, choisis ton compte <b>Google AI Ultra</b> (<code>ravyhelg</code>) puis <b>Continuer</b>.' : '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvre la page Google</a>, choisis ton compte <b>Google AI Ultra</b> puis <b>Continuer</b>.') + '</div></div>'
+        + '<div class="acc-step"><span class="acc-num">2</span><div id="ocstep2">Chrome va afficher <b>« Ce site est inaccessible »</b> sur <code>127.0.0.1</code> — <b>c’est normal</b> (OpenCode tourne sur <code>pi6</code>). Copie toute la barre d’adresse (<b>Ctrl+L</b> puis <b>Ctrl+C</b>) et ' + (clipPerm === 'granted' ? 'reviens ici : <b>détection automatique active</b>.' : 'colle-la ci-dessous (<b>Ctrl+V</b>).') + '</div></div>';
     f.innerHTML = '<div class="acc-box">'
-      + '<div class="acc-head"><span class="acc-head-ico">' + ocLogo + '</span><div class="acc-head-txt"><b class="acc-title">Google AI Ultra via OpenCode</b><small>Quota mensuel bonus séparé d’Antigravity</small></div></div>'
-      + '<div class="acc-steps">'
-      + '<div class="acc-step"><span class="acc-num">1</span><div>' + (opened ? 'Dans l’onglet Google ouvert, choisis ton compte <b>Google AI Ultra</b> (<code>ravyhelg</code>) puis <b>Continuer</b>.' : '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">Ouvre la page Google</a>, choisis ton compte <b>Google AI Ultra</b> puis <b>Continuer</b>.') + '</div></div>'
-      + '<div class="acc-step"><span class="acc-num">2</span><div id="ocstep2">Chrome va afficher <b>« Ce site est inaccessible »</b> sur <code>127.0.0.1</code> — <b>c’est normal</b> (OpenCode tourne sur <code>pi6</code>). Copie toute la barre d’adresse (<b>Ctrl+L</b> puis <b>Ctrl+C</b>) et ' + (clipPerm === 'granted' ? 'reviens ici : <b>détection automatique active</b>.' : 'colle-la ci-dessous (<b>Ctrl+V</b>).') + '</div></div>'
-      + '</div>'
-      + '<div id="occlipzone" class="acc-clip-row"></div>'
-      + '<div><input id="occode" autocomplete="off" spellcheck="false" placeholder="Colle ici http://127.0.0.1:…/oauth2callback?code=…"></div>'
+      + '<div class="acc-head"><span class="acc-head-ico">' + ocLogo + '</span><div class="acc-head-txt"><b class="acc-title">Google AI Ultra via OpenCode</b><small>' + (autoChrome ? 'Connexion automatique via extension KloniDesk Chrome' : 'Quota mensuel bonus séparé d’Antigravity') + '</small></div></div>'
+      + '<div class="acc-steps">' + stepsHtml + '</div>'
+      + (autoChrome ? '' : '<div id="occlipzone" class="acc-clip-row"></div><div><input id="occode" autocomplete="off" spellcheck="false" placeholder="Colle ici http://127.0.0.1:…/oauth2callback?code=…"></div>')
       + '<div class="msg"></div>'
-      + '<div class="acc-status"><span class="acc-status-l">' + spin + '<span>En attente du lien de retour…</span></span>'
+      + '<div class="acc-status"><span class="acc-status-l">' + spin + '<span>' + (autoChrome ? 'En attente de ton clic « Continuer » dans Google…' : 'En attente du lien de retour…') + '</span></span>'
       + '<span class="acc-status-r"><a class="acc-reopen" href="' + esc(r.url) + '" target="_blank" rel="noopener">Rouvrir Google</a><button type="button" id="acccancel" class="acc-cancel">Annuler</button></span></div>'
       + '</div>';
     let onFocusClip = null;
@@ -158,7 +163,7 @@ function ocForm() {
         clipZone.innerHTML = '';
       }
     };
-    renderClipControls();
+    if (!autoChrome) renderClipControls();
     if (inp) {
       inp.addEventListener('paste', () => setTimeout(() => submitUrl(inp.value, false), 30));
       inp.addEventListener('input', () => { const v = inp.value.trim(); if (isOcCallback(v)) submitUrl(v, false); });
@@ -166,23 +171,26 @@ function ocForm() {
       if (clipPerm !== 'granted') inp.focus();
     }
     f.querySelector('#acccancel').onclick = async () => { closeAll(); try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } api('/api/account', { op: 'oc-cancel', id: lid }).catch(() => {}); };
-    // Surveille aussi si la connexion aboutit en local (ex. navigateur sur la meme machine)
-    for (let i = 0; i < 300 && alive() && f.classList.contains('on'); i++) {
-      await new Promise(res => setTimeout(res, 1500));
+    // Surveille la finalisation (capture auto par l'extension Chrome ou connexion locale)
+    for (let i = 0; i < 600 && alive() && f.classList.contains('on'); i++) {
+      await new Promise(res => setTimeout(res, autoChrome ? 1000 : 1500));
       if (!alive()) { cleanupClip(); return; }
-      if (!sent && clipPerm === 'granted') await checkClipAuto();
+      if (!autoChrome && !sent && clipPerm === 'granted') await checkClipAuto();
       if (!alive() || sent) continue;
-      if (i % 2 === 1) {
+      if (autoChrome || i % 2 === 1) {
         const st = await api('/api/account', { op: 'oc-status', id: lid }).catch(() => ({}));
         if (!alive()) { cleanupClip(); return; }
-        if (st && st.done && st.ok) {
-          try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ }
-          toast('Google AI Ultra connecté dans OpenCode !');
-          closeAll();
-          try { meta = await api('/api/meta'); } catch (e) { /* ok */ }
-          if (typeof loadAcc === 'function') await loadAcc();
-          if (typeof loginGateCheck === 'function') await loginGateCheck(true);
-          return;
+        if (st && st.done) {
+          if (st.ok) {
+            try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ }
+            toast('Google AI Ultra connecté dans OpenCode !');
+            closeAll();
+            try { meta = await api('/api/meta'); } catch (e) { /* ok */ }
+            if (typeof loadAcc === 'function') await loadAcc();
+            if (typeof loginGateCheck === 'function') await loginGateCheck(true);
+            return;
+          }
+          return msg('Échec de la connexion : ' + esc((st.tail || 'lien expiré').trim().slice(-180)), true);
         }
       }
     }

@@ -137,31 +137,96 @@ async function ocRefreshModels() {
 // Au demarrage : sonde non bloquante si cache vide et binaire present
 if (OC && !ocState.checkedAt) setTimeout(() => { ocRefreshModels().then(() => { if (typeof broadcastList === 'function') broadcastList(); }).catch(() => {}); }, 4000);
 
+function ocExtPick() {
+  if (typeof extPick !== 'function' || typeof extDispatch !== 'function') return null;
+  const br = extPick({});
+  return br && !br.error && br.id ? br : null;
+}
+
 function ocView() {
   const inst = ocInstalled();
   const auth = inst ? ocReadAuth() : { ultra: false, email: '' };
   const hasGoogleModels = (ocState.models || []).some(m => /gemini|google/i.test(String(m.value || m.id || '')));
+  const br = ocExtPick();
   return {
     available: inst,
     ultra: !!(auth.ultra || hasGoogleModels),
     email: auth.email || ocState.email || '',
     models: inst ? ocModels() : [],
     checkedAt: ocState.checkedAt || 0,
+    autoChrome: !!br,
+    browserName: br && typeof extName === 'function' ? extName(br) : '',
   };
 }
 
 // ---- Connexion OAuth Google AI Ultra (`opencode auth login "Google AI Ultra plan"`) ----
-const ocLogins = new Map(); // id -> { p, url, port, done, ok, out, at }
+const ocLogins = new Map(); // id -> { id, p, url, port, done, ok, out, at, canceled, extBrowserId, extSess }
+function ocParseTabs(r) {
+  try {
+    const t = r && Array.isArray(r.content) && r.content.find(x => x && x.type === 'text');
+    if (!t || !t.text) return [];
+    const j = JSON.parse(t.text);
+    return Array.isArray(j.availableTabs) ? j.availableTabs : [];
+  } catch (e) { return []; }
+}
+function ocCloseExtGroup(L) {
+  if (!L || !L.extBrowserId || !L.extSess || typeof extDispatch !== 'function') return;
+  const bid = L.extBrowserId, sess = L.extSess;
+  L.extBrowserId = '';
+  extDispatch(bid, 'close_group', {}, sess, 8000).catch(() => {});
+}
+async function ocLaunchChromeAuto(L, br) {
+  const sess = { id: 'oc-oauth-' + L.id, title: 'OpenCode Google AI Ultra' };
+  L.extBrowserId = br.id;
+  L.extSess = sess;
+  const ctx = await extDispatch(br.id, 'tabs_context_mcp', { createIfEmpty: true }, sess, 15000);
+  if (!ctx || ctx.error) { L.extBrowserId = ''; return false; }
+  const tabs = ocParseTabs(ctx);
+  const tabId = tabs[0] && tabs[0].tabId;
+  if (!tabId) { ocCloseExtGroup(L); return false; }
+  // Ouvre la page Google OAuth et passe l'onglet devant l'utilisateur (sans attendre le chargement complet pour rester reactif)
+  extDispatch(br.id, 'navigate', { url: L.url, tabId }, sess, 25000).catch(() => {});
+  setTimeout(() => { if (!L.done && !L.canceled && L.extBrowserId) extDispatch(br.id, 'show_tab', { tabId }, sess, 10000).catch(() => {}); }, 350);
+  // Surveille l'onglet : des que Chrome redirige vers 127.0.0.1:<port>/oauth2callback?..., on la rejoue sur pi6 et on ferme l'onglet
+  (async () => {
+    while (!L.done && !L.canceled && Date.now() - L.at < 10 * 60000) {
+      await new Promise(r => setTimeout(r, 1000));
+      if (L.done || L.canceled || !L.extBrowserId) break;
+      let res;
+      try { res = await extDispatch(br.id, 'tabs_context_mcp', {}, sess, 8000); } catch (e) { continue; }
+      const list = ocParseTabs(res);
+      if (!list.length) break; // l'utilisateur a ferme l'onglet
+      const hit = list.find(t => /^https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/oauth2callback\?/i.test(String(t.url || '')) && /[?&]code=/.test(String(t.url || '')));
+      if (hit) {
+        try {
+          const u = new URL(String(hit.url).replace(/^https?:\/\/localhost:/i, 'http://127.0.0.1:'));
+          const targetPort = L.port || Number(u.port);
+          if (targetPort >= 1024 && targetPort <= 65535) {
+            await fetch('http://127.0.0.1:' + targetPort + '/oauth2callback' + u.search, { signal: AbortSignal.timeout(10000) });
+          }
+        } catch (e) {
+          log('opencode auto-callback', e.message);
+        }
+        ocCloseExtGroup(L);
+        break;
+      }
+    }
+    if (L.canceled || L.done) ocCloseExtGroup(L);
+  })();
+  return true;
+}
 function ocStartLogin() {
   // Ferme une ancienne tentative encore ouverte
   for (const [k, L] of ocLogins.entries()) {
+    L.canceled = true;
+    ocCloseExtGroup(L);
     if (!L.done) { try { killTree(L.p); } catch (e) { /* fini */ } }
     ocLogins.delete(k);
   }
   const id = crypto.randomBytes(6).toString('hex');
   const env = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1', BROWSER: 'true' });
   const p = spawn(OC, ['auth', 'login', 'Google AI Ultra plan'], { cwd: DEFAULT_CWD, env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] });
-  const L = { id, p, url: '', port: 0, done: false, ok: false, out: '', at: Date.now() };
+  const L = { id, p, url: '', port: 0, done: false, ok: false, out: '', at: Date.now(), canceled: false, extBrowserId: '', extSess: null };
   ocLogins.set(id, L);
   const onData = d => {
     const s = String(d);
@@ -181,6 +246,7 @@ function ocStartLogin() {
   p.on('exit', code => {
     L.done = true;
     L.ok = code === 0;
+    ocCloseExtGroup(L);
     if (L.ok) {
       ocRefreshModels().then(() => { if (typeof broadcastList === 'function') broadcastList(); }).catch(() => {});
     }
@@ -198,7 +264,13 @@ async function ocOp(b, here) {
     const L = ocStartLogin();
     for (let i = 0; i < 90 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 200));
     if (!L.url) return [500, { error: 'Lien Google introuvable : ' + L.out.replace(/\s+/g, ' ').slice(-220) }];
-    return [200, { id: L.id, url: L.url, port: L.port, here: !!here }];
+    let autoChrome = false, browserName = '';
+    const br = ocExtPick();
+    if (br) {
+      autoChrome = await ocLaunchChromeAuto(L, br).catch(() => false);
+      if (autoChrome && typeof extName === 'function') browserName = extName(br);
+    }
+    return [200, { id: L.id, url: L.url, port: L.port, here: !!here, autoChrome, browserName }];
   }
   if (b.op === 'oc-code') {
     const L = ocLogins.get(String(b.id || '')) || [...ocLogins.values()].find(x => !x.done) || null;
@@ -251,7 +323,11 @@ async function ocOp(b, here) {
   }
   if (b.op === 'oc-cancel') {
     const L = ocLogins.get(String(b.id || ''));
-    if (L && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } L.done = true; }
+    if (L) {
+      L.canceled = true;
+      ocCloseExtGroup(L);
+      if (!L.done) { try { killTree(L.p); } catch (e) { /* fini */ } L.done = true; }
+    }
     return [200, { ok: true }];
   }
   if (b.op === 'oc-status') {
