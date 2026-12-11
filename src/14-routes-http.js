@@ -762,7 +762,16 @@ const server = http.createServer(async (req, res) => {
         const q = s.queue || [];
         // Codex (exec) : pas d'injection en plein tour -> on interrompt ; Google (agy acp) injecte directement sans interrompre (08/12)
         if (b.op === 'now' && s.engine === 'codex' && !s.agy && (s.proc || s.cxLive)) { if (!q.length) return json(res, 200, { ok: true, sent: 0 }); cxInterrupt(s); return json(res, 200, { ok: true, sent: 0, interrupted: q.length }); }
-        if (b.op === 'now') { const items = q.splice(0); for (const m of items) send(s, m.text, m.images); broadcastList(); return json(res, 200, { ok: true, sent: items.length }); }
+        if (b.op === 'now') {
+          const items = q.splice(0);
+          if (s.agy && s.acpBusy && items.length > 1) {
+            // 11/12 : regrouper plusieurs messages en attente en UN seul session/prompt (evite les rafales concurrentes dans agy acp)
+            send(s, items.map(m => m.text).filter(Boolean).join('\n\n'), items.flatMap(m => m.images || []));
+          } else {
+            for (const m of items) send(s, m.text, m.images);
+          }
+          broadcastList(); return json(res, 200, { ok: true, sent: items.length });
+        }
         if (b.op === 'remove') { const i = Number(b.index); if (i >= 0 && i < q.length) q.splice(i, 1); broadcastList(); return json(res, 200, { ok: true }); }
         if (b.op === 'edit') { const i = Number(b.index); if (i >= 0 && i < q.length) { const m = q.splice(i, 1)[0]; broadcastList(); return json(res, 200, { ok: true, text: m.text }); } return json(res, 404, { error: 'introuvable' }); }
         return json(res, 400, { error: 'operation inconnue' });

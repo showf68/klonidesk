@@ -512,6 +512,11 @@ function agyWrite(s, obj) {
   if (!s.acpProc || !s.acpProc.stdin || !s.acpProc.stdin.writable) return false;
   try { s.acpProc.stdin.write(JSON.stringify(obj) + '\n'); return true; } catch (e) { log('google acp write', s.id, e.message); return false; }
 }
+function agyPromptsInFlight(s) {
+  let n = 0;
+  if (s.acpWait) for (const w of s.acpWait.values()) if (w.method === 'session/prompt') n++;
+  return n;
+}
 function agyReq(s, method, params) {
   return new Promise((resolve, reject) => {
     const id = ++s.acpSeq;
@@ -619,7 +624,10 @@ function agyOnAcp(s, o) {
     const w = s.acpWait && s.acpWait.get(o.id);
     if (w) { s.acpWait.delete(o.id); if (o.error) w.reject(new Error(o.error.message || JSON.stringify(o.error))); else w.resolve(o.result); return; }
     // Reponse d'un tour lance AVANT une relance du serveur (rebranche par le relais) : on conclut le tour proprement
-    if (s.acpBusy && ((o.result && o.result.stopReason) || o.error)) {
+    // 11/12 : JAMAIS si un nouveau session/prompt a deja ete injecte depuis la relance (acpOrphanPrompt=false ou acpWait non vide),
+    // sinon l'ancien prompt clos en 19 ms par agy acp terminait prematurement le tour en cours (prouve sur 00c61b / 56b45d).
+    if (s.acpOrphanPrompt && s.acpBusy && agyPromptsInFlight(s) === 0 && ((o.result && o.result.stopReason) || o.error)) {
+      s.acpOrphanPrompt = false;
       agyClearCancelTimer(s);
       agyFlushStream(s);
       s.acpBusy = false; s.cxLive = null;
@@ -837,6 +845,8 @@ function agyRecoverBlockedPrompt(s, text, images) {
   s._agyPermRecover = true;
   log('google acp permission orpheline -> session/cancel + renvoi', s.id);
   for (const id of [...s.perms.keys()]) agyAnswerPerm(s, id, 'deny');
+  s.acpTurnGen = (s.acpTurnGen || 0) + 1;
+  s.acpOrphanPrompt = false;
   if (s.acpWait) {
     for (const [wid, w] of [...s.acpWait.entries()]) {
       if (w.method === 'session/prompt') { s.acpWait.delete(wid); try { w.resolve(null); } catch (e) { /* ignore */ } }
@@ -875,8 +885,9 @@ async function agySend(s, text, images) {
   }
   s.account = acc.alias; if (!s.codexThread) s.cxAccount = acc.alias;
   s.cxTurn = (s.cxTurn || 0) + 1; s.acpMsgSeq = 0; s.acpTools = new Map(); s.acpStream = null;
-  s.cxLast = ''; s.cxEnded = false; s.cxAborted = false; s.acpBusy = true;
+  s.cxLast = ''; s.cxEnded = false; s.cxAborted = false; s.acpBusy = true; s.acpOrphanPrompt = false;
   s.ggPromptChars = String(text || '').length;
+  const myGen = (s.acpTurnGen = (s.acpTurnGen || 0) + 1);
   const myPromptId = (s.acpPromptSeq = (s.acpPromptSeq || 0) + 1);
   s.acpActivePromptId = myPromptId;
   log('google', s.id, s.cwd, parts.slug, (s.codexThread ? 'resume ' + s.codexThread : 'nouveau'), 'compte', acc.alias);
@@ -890,7 +901,8 @@ async function agySend(s, text, images) {
     }
     prompt.push({ type: 'text', text: text || 'Regarde les images jointes.' });
     const r = await agyReq(s, 'session/prompt', { sessionId: s.codexThread, prompt });
-    if (s.acpActivePromptId !== myPromptId) return; // un message injecte en plein tour (agyInject) a repris la main sur le tour
+    // 11/12 : on conclut seulement quand PLUS AUCUN session/prompt n'est en vol (agy acp peut resoudre hors ordre en rafale)
+    if (s.acpTurnGen !== myGen || agyPromptsInFlight(s) > 0) return;
     s._agyPermRecover = false;
     agyClearCancelTimer(s);
     agyFlushStream(s);
@@ -903,8 +915,9 @@ async function agySend(s, text, images) {
       const a2 = ggGet(s.cxAccount); if (a2) ggUsage(a2, true).then(() => broadcastList()).catch(() => {});
     }
   } catch (e) {
-    if (s.acpActivePromptId !== myPromptId) return;
+    if (s.acpTurnGen !== myGen) return;
     if (/waiting for a permission or question answer/i.test(String(e && e.message || e)) && agyRecoverBlockedPrompt(s, text, images)) return;
+    if (agyPromptsInFlight(s) > 0) { log('google prompt erreur (autre prompt en cours)', s.id, String(e && e.message || e)); return; }
     s._agyPermRecover = false;
     agyClearCancelTimer(s);
     agyFlushStream(s);
@@ -914,7 +927,7 @@ async function agySend(s, text, images) {
       cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : String(e.message || e || 'erreur Google'), s.cxAborted);
     }
   } finally {
-    if (s.acpActivePromptId === myPromptId) {
+    if (s.acpTurnGen === myGen && agyPromptsInFlight(s) === 0) {
       agyClearCancelTimer(s);
       s.cxAborted = false;
       agyDrainQueue(s);
@@ -928,6 +941,8 @@ async function agySend(s, text, images) {
 async function agyInject(s, text, images) {
   if (!s.acpProc || !s.acpReady || !s.codexThread) return;
   if (s.perms && s.perms.size && agyRecoverBlockedPrompt(s, text, images)) return;
+  s.acpOrphanPrompt = false; s.cxEnded = false; s.acpBusy = true;
+  const myGen = (s.acpTurnGen = s.acpTurnGen || 1);
   const myPromptId = (s.acpPromptSeq = (s.acpPromptSeq || 0) + 1);
   s.acpActivePromptId = myPromptId;
   s.ggPromptChars = (s.ggPromptChars || 0) + String(text || '').length;
@@ -939,7 +954,7 @@ async function agyInject(s, text, images) {
     }
     prompt.push({ type: 'text', text: text || 'Regarde les images jointes.' });
     const r = await agyReq(s, 'session/prompt', { sessionId: s.codexThread, prompt });
-    if (s.acpActivePromptId !== myPromptId) return;
+    if (s.acpTurnGen !== myGen || agyPromptsInFlight(s) > 0) return;
     s._agyPermRecover = false;
     agyClearCancelTimer(s);
     agyFlushStream(s);
@@ -952,8 +967,9 @@ async function agyInject(s, text, images) {
       const a2 = ggGet(s.cxAccount); if (a2) ggUsage(a2, true).then(() => broadcastList()).catch(() => {});
     }
   } catch (e) {
-    if (s.acpActivePromptId !== myPromptId) return;
+    if (s.acpTurnGen !== myGen) return;
     if (/waiting for a permission or question answer/i.test(String(e && e.message || e)) && agyRecoverBlockedPrompt(s, text, images)) return;
+    if (agyPromptsInFlight(s) > 0) { log('google inject erreur (autre prompt en cours)', s.id, String(e && e.message || e)); return; }
     s._agyPermRecover = false;
     agyClearCancelTimer(s);
     agyFlushStream(s);
@@ -963,7 +979,7 @@ async function agyInject(s, text, images) {
       cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : String(e.message || e || 'erreur Google'), s.cxAborted);
     }
   } finally {
-    if (s.acpActivePromptId === myPromptId) {
+    if (s.acpTurnGen === myGen && agyPromptsInFlight(s) === 0) {
       agyClearCancelTimer(s);
       s.cxAborted = false;
       agyDrainQueue(s);

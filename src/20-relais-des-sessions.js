@@ -75,6 +75,7 @@ function relayReattach(s, x) {
     s.acpProc = p; s.acpReady = true; s.acpSeq = 1000; s.acpWait = new Map();
     s.cxTurn = s.cxTurn || 1; s.acpMsgSeq = s.acpMsgSeq || 0;
     s.acpBusy = s.status === 'working' || s.status === 'waiting';
+    s.acpOrphanPrompt = s.acpBusy; // un prompt lance AVANT la relance tourne peut-etre encore (id inconnu de acpWait)
     if (s.acpBusy) s.cxLive = p;
     agyWireProc(s, p);
   } else wireProc(s, p);
