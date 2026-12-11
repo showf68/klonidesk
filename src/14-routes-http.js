@@ -145,7 +145,7 @@ const server = http.createServer(async (req, res) => {
       }
       try { fs.unlinkSync(cancelFile); } catch (e) { /* absent */ }
       // relais : les sessions Claude et Google (agy acp) passent la relance sans coupure ; seul un tour Codex direct (ou sans relais) la retient
-      const busy = [...sessions.values()].filter(s => s.status === 'working' && ((s.engine === 'codex' && !s.agy) || !relayOn())).length;
+      const busy = [...sessions.values()].filter(s => s.status === 'working' && ((s.engine === 'codex' && !s.agy && !s.opencode) || !relayOn())).length;
       // force : relance TOUT DE SUITE (2e clic sur le bouton) ; sinon on attend que les sessions aient fini leur tour
       const child = spawn(process.execPath, [path.join(__dirname, 'tools', 'restart-when-idle.js')], { detached: true, stdio: 'ignore', windowsHide: true, env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA_DIR, KLONIDESK_FROM_SERVER: '1' }, (b && b.force) || !busy ? { KLONIDESK_FORCE: '1' } : {}) });
       child.unref();
@@ -155,7 +155,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (u.pathname === '/api/login-state') return json(res, 200, loginState()); // 37-connexion-obligatoire.js
     if (u.pathname.startsWith('/api/ext/') && typeof extPageRoute === 'function') return await extPageRoute(req, res, u); // liaison de l'extension KloniDesk Chrome
-    if (u.pathname === '/api/meta') return json(res, 200, { claudeToken: CONFIG.claudeToken === true, presetMode: PRESET_MODE, server: SERVER_NAME, peers: PEERS, machines: CONFIG.machines || [], hostMachine: IS_WIN ? HOST_NAME.toUpperCase() : '', cloudUrl: String(CONFIG.cloudUrl || ''), superchrome: !!SC_BIN, mails: !!MAIL_API, userName: USER_NAME, repos: listRepos(), defaultCwd: DEFAULT_CWD, claude: CLAUDE, presets: wtPresets().map(p => ({ id: p.id, name: p.name, model: p.model, mode: p.mode, cwd: p.cwd, multi: p.multi })), google: typeof ggReady === 'function' && ggReady(), codex: !!CODEX, codexModels: CODEX ? cxModels() : [], codexDefault: CODEX ? cxDefaultModel() : '', models: wtModels(), actions: readActions() });
+    if (u.pathname === '/api/meta') return json(res, 200, { claudeToken: CONFIG.claudeToken === true, presetMode: PRESET_MODE, server: SERVER_NAME, peers: PEERS, machines: CONFIG.machines || [], hostMachine: IS_WIN ? HOST_NAME.toUpperCase() : '', cloudUrl: String(CONFIG.cloudUrl || ''), superchrome: !!SC_BIN, mails: !!MAIL_API, userName: USER_NAME, repos: listRepos(), defaultCwd: DEFAULT_CWD, claude: CLAUDE, presets: wtPresets().map(p => ({ id: p.id, name: p.name, model: p.model, mode: p.mode, cwd: p.cwd, multi: p.multi })), google: typeof ggReady === 'function' && ggReady(), opencode: typeof ocReady === 'function' && ocReady(), opencodeModels: typeof ocModels === 'function' ? ocModels() : [], codex: !!CODEX, codexModels: CODEX ? cxModels() : [], codexDefault: CODEX ? cxDefaultModel() : '', models: wtModels(), actions: readActions() });
     if (u.pathname === '/api/sc/tabs') { const t = await scTabs(); return json(res, 200, t ? { up: true, tabs: t.map(x => ({ id: x.id, url: x.url, title: x.title })) } : { up: false, tabs: [] }); }
     if (u.pathname === '/api/sc/stream') { await scStream(req, res, u.searchParams.get('tab'), Number(u.searchParams.get('w')), Number(u.searchParams.get('h')), Number(u.searchParams.get('pw')), Number(u.searchParams.get('ph')), Number(u.searchParams.get('q'))); return; }
     if (u.pathname === '/api/sc/shot') {
@@ -284,12 +284,17 @@ const server = http.createServer(async (req, res) => {
       } else inp = statusInput({ cwd: DEFAULT_CWD });
       const sd = statusData(inp, s && s.init ? s.init.mcp : null, s && s.account || ACC.active);
       if (inp && inp.compacted && !(s && s.lastUsage)) { sd.compacted = true; if (sd.ctx) sd.ctx.used = 0; } // apres /compact : plus l'ancien %
-      // session Codex / Google : modele, compte, contexte, cout, MCP et quotas propres au moteur
+      // session Codex / Google / OpenCode : modele, compte, contexte, cout, MCP et quotas propres au moteur
       if (s && s.engine === 'codex' && sd && typeof sd === 'object') {
-        sd.model = (s.agy ? 'Google' : 'Codex') + (s.model && s.model !== 'codex' ? ' · ' + s.model : '');
-        sd.account = s.account || (s.agy ? (typeof ggActive === 'function' && ggActive() || {}).alias : CX.active);
+        sd.model = (s.opencode ? 'OpenCode' : s.agy ? 'Google' : 'Codex') + (s.model && s.model !== 'codex' ? ' · ' + s.model : '');
+        sd.account = s.account || (s.opencode ? 'OpenCode' : s.agy ? (typeof ggActive === 'function' && ggActive() || {}).alias : CX.active);
         sd.ctx = ctxOf(s) || sd.ctx; sd.engine = 'codex';
-        if (s.agy) {
+        if (s.opencode) {
+          sd.opencode = true; sd.ocmodel = s.model || ''; sd.cost = s.cost || 0;
+          if ((!sd.mcp || !sd.mcp.length) && typeof agyMcpConfig === 'function') {
+            sd.mcp = agyMcpConfig(HOME, s).initMcp.map(x => ({ name: x.name, ok: x.status === 'connected', status: x.status }));
+          }
+        } else if (s.agy) {
           sd.agy = true; sd.gmodel = s.model || ''; sd.cost = s.cost || 0;
           const g = ggSessionGauges(s); sd.h5 = g.h5; sd.d7 = g.d7;
           if ((!sd.mcp || !sd.mcp.length) && typeof agyMcpConfig === 'function') {
@@ -440,10 +445,19 @@ const server = http.createServer(async (req, res) => {
         if (b.resumeEngine) { // session Codex / Google fermee, rouverte depuis « Recentes » sur le meme fil (08-historique.js)
           const x = closedEngPeek(String(b.resumeEngine)); // retire de Recentes seulement apres createSession reussi (relecture /brain 10/12)
           if (!x) return json(res, 404, { error: 'session introuvable dans Recentes' });
-          const s = createSession({ id: sessions.has(x.sid) ? undefined : x.sid, cwd: okDir(x.cwd) ? x.cwd : cwd, model: x.model, mode: x.mode, engine: 'codex', agy: x.agy, codexThread: x.thread, cxAccount: x.account, title: x.title, autoTitle: false });
-          if (x.agy) s.permissionMode = x.mode || 'bypassPermissions';
+          const s = createSession({ id: sessions.has(x.sid) ? undefined : x.sid, cwd: okDir(x.cwd) ? x.cwd : cwd, model: x.model, mode: x.mode, engine: 'codex', agy: x.agy, opencode: x.opencode, codexThread: x.thread, cxAccount: x.account, title: x.title, autoTitle: false });
+          if (x.agy || x.opencode) s.permissionMode = x.mode || 'bypassPermissions';
           if (x.effort) s.effort = x.effort; // Codex aussi lit s.effort (12-codex.js)
           closedEngTake(x.thread); saveOpen();
+          return newDone({ id: s.id, ids: [s.id] });
+        }
+        if (b.engine === 'opencode') { // OpenCode CLI ACP (51-opencode.js, pilote Google AI Ultra)
+          if (typeof ocReady !== 'function' || !ocReady()) return json(res, 400, { error: 'OpenCode CLI non installe sur cette machine' });
+          const p0 = wtPresets()[0]; if (!b.cwd && p0 && fs.existsSync(p0.cwd)) cwd = p0.cwd;
+          const oModel = (typeof b.model === 'string' && b.model) || ocDefaultModel();
+          const oMode = lockBypass() ? 'bypassPermissions' : (typeof b.mode === 'string' && b.mode) || (p0 && p0.mode) || 'bypassPermissions';
+          const s = createSession({ cwd, model: oModel, mode: oMode, engine: 'codex', opencode: true, title: b.title || '', autoTitle: !b.title });
+          s.permissionMode = oMode;
           return newDone({ id: s.id, ids: [s.id] });
         }
         if (b.engine === 'agy') { // modeles Google de l'abonnement (44-comptes-google.js, agy acp)
@@ -543,6 +557,7 @@ const server = http.createServer(async (req, res) => {
         return e ? json(res, 400, { error: e }) : json(res, 200, settingsView());
       }
       if (u.pathname === '/api/account' && /^gg-/.test(String(b.op || ''))) { const here = !req.appService && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(String(req.headers.host || '')); const [code, out] = await ggOp(b, here); return json(res, code, out); } // comptes Google (44-comptes-google.js)
+      if (u.pathname === '/api/account' && /^oc-/.test(String(b.op || ''))) { const here = !req.appService && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(String(req.headers.host || '')); const [code, out] = typeof ocOp === 'function' ? await ocOp(b, here) : [400, { error: 'OpenCode indisponible' }]; return json(res, code, out); } // OpenCode (51-opencode.js)
       if (u.pathname === '/api/account' && /^cx-/.test(String(b.op || ''))) {
         // comptes Codex : utiliser, renommer, retirer, ajouter (connexion par lien + code)
         const a = cxGet(b.alias);
@@ -760,11 +775,11 @@ const server = http.createServer(async (req, res) => {
       }
       if (u.pathname === '/api/queue') {
         const q = s.queue || [];
-        // Codex (exec) : pas d'injection en plein tour -> on interrompt ; Google (agy acp) injecte directement sans interrompre (08/12)
-        if (b.op === 'now' && s.engine === 'codex' && !s.agy && (s.proc || s.cxLive)) { if (!q.length) return json(res, 200, { ok: true, sent: 0 }); cxInterrupt(s); return json(res, 200, { ok: true, sent: 0, interrupted: q.length }); }
+        // Codex (exec) : pas d'injection en plein tour -> on interrompt ; Google / OpenCode (ACP) injectent directement sans interrompre
+        if (b.op === 'now' && s.engine === 'codex' && !s.agy && !s.opencode && (s.proc || s.cxLive)) { if (!q.length) return json(res, 200, { ok: true, sent: 0 }); cxInterrupt(s); return json(res, 200, { ok: true, sent: 0, interrupted: q.length }); }
         if (b.op === 'now') {
           const items = q.splice(0);
-          if (s.agy && s.acpBusy && items.length > 1) {
+          if ((s.agy || s.opencode) && s.acpBusy && items.length > 1) {
             // 11/12 : regrouper plusieurs messages en attente en UN seul session/prompt (evite les rafales concurrentes dans agy acp)
             send(s, items.map(m => m.text).filter(Boolean).join('\n\n'), items.flatMap(m => m.images || []));
           } else {
@@ -778,6 +793,11 @@ const server = http.createServer(async (req, res) => {
       }
       if (s.engine === 'codex' && /^\/api\/(rc|rewind)$/.test(u.pathname)) return json(res, 409, { error: 'pas disponible pour une session Codex' });
       if (s.engine === 'codex' && u.pathname === '/api/control') {
+        if (s.opencode && typeof ocControl === 'function') {
+          if (b.mode && lockBypass() && b.mode !== 'bypassPermissions') return json(res, 409, { error: 'mode verrouille sur « tout autoriser » (Parametres > Sessions)' });
+          ocControl(s, { model: b.model, mode: b.mode });
+          return json(res, 200, { ok: true });
+        }
         if (s.agy && typeof agyControl === 'function') {
           if (b.mode && lockBypass() && b.mode !== 'bypassPermissions') return json(res, 409, { error: 'mode verrouille sur « tout autoriser » (Parametres > Sessions)' });
           if (b.effort !== undefined) { const v = String(b.effort || ''); if (v && v !== 'auto' && !EFFORTS.includes(v)) return json(res, 400, { error: 'reflexion invalide' }); }

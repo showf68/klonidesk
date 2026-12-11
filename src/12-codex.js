@@ -140,15 +140,16 @@ function cxOnLine(s, o) {
 }
 // Fin d'un tour : meme chemin que le « result » de Claude (fil Haiku, notification, file d'attente, « tu peux fermer »)
 function cxFinish(s, err, msg, aborted) {
-  if (!s.agy) s.proc = null; // Codex : processus termine ; Google ACP : le processus reste chaud entre les tours (arrete par stopIdle)
+  if (!s.agy && !s.opencode) s.proc = null; // Codex : processus termine ; ACP (Google / OpenCode) : le processus reste chaud entre les tours (arrete par stopIdle)
   delete s.titleFrom; // le titre de Claude (generate_session_title) n'existe pas chez Codex : on garde le 1er message
   const res = { type: 'result', subtype: err ? 'error' : 'success', is_error: !!err, result: err ? msg : (s.cxLast || ''), terminal_reason: aborted ? 'aborted_streaming' : undefined, total_cost_usd: 0 };
   onEvent(s, res);
   cxLogEvent(s, res);
-  if (!s.agy) cxUsage(cxGet(s.account) || cxActive(), true).then(() => broadcastList()).catch(() => {});
+  if (!s.agy && !s.opencode) cxUsage(cxGet(s.account) || cxActive(), true).then(() => broadcastList()).catch(() => {});
 }
 function cxSend(s, text, images) {
   if (s.agy) return agySend(s, text, images); // modeles Google par agy (44-comptes-google.js)
+  if (s.opencode && typeof ocSend === 'function') return ocSend(s, text, images); // OpenCode ACP (51-opencode.js)
   if (!CODEX) { cxFinish(s, true, 'Codex n’est pas installe sur cette machine'); return; }
   // Un fil Codex vit dans le CODEX_HOME qui l'a cree (sessions/*.jsonl) : on le reprend TOUJOURS avec ce compte-la,
   // meme si le compte actif a change depuis (sinon la reprise ne le trouve pas). Nouveau fil = compte actif.
@@ -230,7 +231,7 @@ function cxCtx(s) {
     return s.cxCtxLast;
   } catch (e) { return s.cxCtxLast || null; }
 }
-function cxInterrupt(s) { if (s.agy && typeof agyInterrupt === 'function') return agyInterrupt(s); if (s.proc) { s.cxAborted = true; killTree(s.proc); } }
+function cxInterrupt(s) { if (s.agy && typeof agyInterrupt === 'function') return agyInterrupt(s); if (s.opencode && typeof ocInterrupt === 'function') return ocInterrupt(s); if (s.proc) { s.cxAborted = true; killTree(s.proc); } }
 
 // ---- modeles Codex proposes (cache de Codex du compte actif : ceux marques « list ») et modele par defaut ----
 const CX_MODELS_FALLBACK = [
@@ -276,7 +277,7 @@ function handoffText(s, fromName) {
     + '\nDerniers echanges :\n' + (hist || '(aucun)') + '\n\nContinue ce travail la ou il s’est arrete. Commence par me dire en deux lignes ce que tu as compris et ce que tu vas faire.';
 }
 function handoff(s, to) {
-  const from = s.agy ? 'Google' : s.engine === 'codex' ? 'Codex' : 'Claude';
+  const from = s.opencode ? 'OpenCode' : s.agy ? 'Google' : s.engine === 'codex' ? 'Codex' : 'Claude';
   const text = handoffText(s, from);
   let ns;
   if (to === 'codex') ns = createSession({ cwd: s.cwd, engine: 'codex', title: s.title + ' (Codex)', autoTitle: false });

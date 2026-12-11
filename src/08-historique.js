@@ -360,9 +360,9 @@ function closedEngSave() { try { fs.writeFileSync(CLOSED_ENG_FILE + '.tmp', JSON
 function closedEngRemember(s) {
   if (s.engine !== 'codex' || !s.codexThread) return;
   closedEng = closedEng.filter(x => x.thread !== s.codexThread);
-  closedEng.unshift({ sid: s.id, thread: s.codexThread, agy: !!s.agy, cwd: s.cwd, title: s.title || '', model: s.model || '', effort: s.effort || '', mode: s.permissionMode || s.mode || '', account: s.cxAccount || null, mtime: Date.now() });
+  closedEng.unshift({ sid: s.id, thread: s.codexThread, agy: !!s.agy, opencode: !!s.opencode, cwd: s.cwd, title: s.title || '', model: s.model || '', effort: s.effort || '', mode: s.permissionMode || s.mode || '', account: s.cxAccount || null, mtime: Date.now() });
   closedEng = closedEng.slice(0, 300); closedEngSave();
 }
 function closedEngPeek(thread) { return closedEng.find(x => x.thread === thread) || null; }
 function closedEngTake(thread) { const i = closedEng.findIndex(x => x.thread === thread); if (i < 0) return null; const x = closedEng.splice(i, 1)[0]; closedEngSave(); return x; } // a appeler APRES la reouverture reussie
-function closedEngRows() { return closedEng.map(x => ({ id: x.thread, mtime: x.mtime, size: 0, title: x.title || '(sans titre)', engine: x.agy ? 'agy' : 'codex' })); }
+function closedEngRows() { return closedEng.map(x => ({ id: x.thread, mtime: x.mtime, size: 0, title: x.title || '(sans titre)', engine: x.opencode ? 'opencode' : x.agy ? 'agy' : 'codex' })); }

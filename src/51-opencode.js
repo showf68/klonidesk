@@ -1,0 +1,712 @@
+'use strict';
+// ---------- OpenCode CLI (`opencode acp`) : pilote Google AI Ultra (quota bonus separe) + modeles OpenCode (11/12/2026) ----------
+// Protocole ACP bidirectionnel (JSON-RPC 2.0 sur stdin/stdout, comme agy acp) :
+//   - streaming temps reel des pensees (`agent_thought_chunk`) et du texte (`agent_message_chunk`),
+//   - demandes de permission interactives (`session/request_permission`) + modes (`build` / `plan`),
+//   - changement a chaud du modele et du mode (`session/set_config_option`),
+//   - memes serveurs MCP que Claude (`mcpServers` HTTP + stdio + extension Chrome),
+//   - vrais jetons + jauge de contexte (`usage_update` + `usage`), reprise par `session/resume`,
+//   - connexion OAuth Google AI Ultra depuis le panneau Comptes (renvoi local du callback 127.0.0.1:<port>/oauth2callback).
+
+function findOpencode() {
+  if (CONFIG.opencode && fs.existsSync(CONFIG.opencode)) return CONFIG.opencode;
+  const cands = [
+    path.join(HOME, '.local', 'bin', 'opencode'),
+    path.join(HOME, '.opencode', 'bin', 'opencode'),
+    '/usr/local/bin/opencode',
+    '/usr/bin/opencode',
+  ];
+  for (const p of cands) if (fs.existsSync(p)) return p;
+  try {
+    const lines = execFileSync(IS_WIN ? 'where' : 'which', ['opencode'], { encoding: 'utf8', timeout: 3000, windowsHide: true }).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (lines[0] && fs.existsSync(lines[0])) return lines[0];
+  } catch (e) { /* absent */ }
+  return null;
+}
+
+let OC = findOpencode();
+const OC_CACHE_FILE = path.join(DATA_DIR, 'opencode-state.json');
+const OC_AUTH_FILES = [
+  path.join(HOME, '.local', 'share', 'opencode', 'auth.json'),
+  path.join(HOME, '.config', 'opencode', 'auth.json'),
+];
+let ocState = { models: [], ultra: false, email: '', checkedAt: 0 };
+try {
+  const saved = JSON.parse(fs.readFileSync(OC_CACHE_FILE, 'utf8'));
+  if (saved && Array.isArray(saved.models)) ocState = Object.assign(ocState, saved);
+} catch (e) { /* 1er lancement */ }
+function ocSaveState() {
+  try { fs.writeFileSync(OC_CACHE_FILE, JSON.stringify(ocState, null, 1), { mode: 0o600 }); } catch (e) { log('opencode save', e.message); }
+}
+
+function ocInstalled() { if (!OC) OC = findOpencode(); return !!OC; }
+function ocReady() { return ocInstalled(); }
+
+// Lecture rapide des credentials OpenCode (sans lancer de sous-processus)
+function ocReadAuth() {
+  for (const f of OC_AUTH_FILES) {
+    try {
+      if (!fs.existsSync(f)) continue;
+      const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+      const raw = JSON.stringify(j || {});
+      const hasUltra = /google[-_ ]?ai[-_ ]?ultra|google[-_ ]?ultra|peruserquota|680186431664/i.test(raw)
+        || Object.keys(j || {}).some(k => /google|gemini/i.test(k) && j[k] && (j[k].access || j[k].refresh || j[k].token || j[k].type === 'oauth'));
+      const em = (raw.match(/[\w.+-]+@gmail\.com/i) || [])[0] || '';
+      return { ultra: hasUltra, email: em, file: f };
+    } catch (e) { /* illisible */ }
+  }
+  return { ultra: false, email: '', file: '' };
+}
+
+// Formate un modele OpenCode pour l'affichage KloniDesk (priorite aux Gemini 4 du pilote Ultra)
+function ocFormatModel(opt) {
+  const id = String(opt && (opt.value || opt.id) || '');
+  const rawName = String(opt && opt.name || id);
+  const isGoogle = /gemini|google/i.test(id + ' ' + rawName);
+  let label = rawName.replace(/^[^/]+\/\s*/, '').trim();
+  let tier = 2, rank = 50;
+  if (/neon/i.test(id)) { label = 'Neon'; tier = 1; rank = 1; }
+  else if (/carbon/i.test(id)) { label = 'Carbon'; tier = 1; rank = 2; }
+  else if (/hydrogen/i.test(id)) { label = 'Hydrogen'; tier = 3; rank = 3; }
+  else if (/flash-lite/i.test(id)) { label = 'Flash Lite'; tier = 3; rank = 4; }
+  else if (/big-pickle/i.test(id)) { label = 'Big Pickle'; tier = 2; rank = 20; }
+  else if (/deepseek/i.test(id)) { label = 'DeepSeek'; tier = 2; rank = 21; }
+  else if (isGoogle) { tier = 2; rank = 10; }
+  return { id, name: rawName, label, isGoogle, tier, rank };
+}
+
+// Liste des modeles proposes dans KloniDesk : tous les modeles Google/Gemini du pilote Ultra + 2 modeles gratuits OpenCode
+function ocModels() {
+  const all = (ocState.models || []).map(ocFormatModel).filter(m => m.id);
+  all.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+  const goog = all.filter(m => m.isGoogle);
+  const others = all.filter(m => !m.isGoogle).slice(0, goog.length ? 2 : 4);
+  const picked = goog.concat(others);
+  if (picked.length) return picked;
+  return [{ id: 'opencode/big-pickle', name: 'OpenCode / Big Pickle', label: 'Big Pickle', isGoogle: false, tier: 2, rank: 20 }];
+}
+function ocDefaultModel() {
+  const ms = ocModels();
+  const neon = ms.find(m => /neon/i.test(m.id));
+  return (neon || ms[0] || { id: 'opencode/big-pickle' }).id;
+}
+
+// Decouverte des modeles reels via un handshake `opencode acp` (0 quota consomme)
+let ocProbeBusy = null;
+async function ocRefreshModels() {
+  if (!ocInstalled()) return ocState;
+  if (ocProbeBusy) return ocProbeBusy;
+  ocProbeBusy = new Promise(resolve => {
+    const env = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' });
+    let buf = '', done = false;
+    const p = spawn(OC, ['acp'], { cwd: DEFAULT_CWD, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const fin = () => {
+      if (done) return; done = true; clearTimeout(tm);
+      try { killTree(p); } catch (e) { /* deja fini */ }
+      const auth = ocReadAuth();
+      ocState.ultra = auth.ultra || (ocState.models || []).some(m => /gemini|google/i.test(String(m.value || m.id || '')));
+      if (auth.email) ocState.email = auth.email;
+      ocState.checkedAt = Date.now();
+      ocSaveState();
+      resolve(ocState);
+    };
+    const tm = setTimeout(fin, 18000);
+    p.on('error', fin);
+    p.on('exit', fin);
+    p.stdout.setEncoding('utf8');
+    p.stdout.on('data', d => {
+      buf += d; let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const l = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!l.trim()) continue;
+        let o; try { o = JSON.parse(l); } catch (e) { continue; }
+        if (o.id === 1 && !o.error) {
+          try { p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'session/new', params: { cwd: DEFAULT_CWD, mcpServers: [] } }) + '\n'); } catch (e) { fin(); }
+        } else if (o.id === 2) {
+          const opts = (((o.result && o.result.configOptions) || []).find(c => c.id === 'model') || {}).options;
+          if (Array.isArray(opts) && opts.length) ocState.models = opts;
+          fin();
+        }
+      }
+    });
+    try { p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, clientCapabilities: {} } }) + '\n'); } catch (e) { fin(); }
+  }).finally(() => { ocProbeBusy = null; });
+  return ocProbeBusy;
+}
+
+// Au demarrage : sonde non bloquante si cache vide et binaire present
+if (OC && !ocState.checkedAt) setTimeout(() => { ocRefreshModels().then(() => { if (typeof broadcastList === 'function') broadcastList(); }).catch(() => {}); }, 4000);
+
+function ocView() {
+  const inst = ocInstalled();
+  const auth = inst ? ocReadAuth() : { ultra: false, email: '' };
+  const hasGoogleModels = (ocState.models || []).some(m => /gemini|google/i.test(String(m.value || m.id || '')));
+  return {
+    available: inst,
+    ultra: !!(auth.ultra || hasGoogleModels),
+    email: auth.email || ocState.email || '',
+    models: inst ? ocModels() : [],
+    checkedAt: ocState.checkedAt || 0,
+  };
+}
+
+// ---- Connexion OAuth Google AI Ultra (`opencode auth login "Google AI Ultra plan"`) ----
+const ocLogins = new Map(); // id -> { p, url, port, done, ok, out, at }
+function ocStartLogin() {
+  // Ferme une ancienne tentative encore ouverte
+  for (const [k, L] of ocLogins.entries()) {
+    if (!L.done) { try { killTree(L.p); } catch (e) { /* fini */ } }
+    ocLogins.delete(k);
+  }
+  const id = crypto.randomBytes(6).toString('hex');
+  const env = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1', BROWSER: 'true' });
+  const p = spawn(OC, ['auth', 'login', 'Google AI Ultra plan'], { cwd: DEFAULT_CWD, env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] });
+  const L = { id, p, url: '', port: 0, done: false, ok: false, out: '', at: Date.now() };
+  ocLogins.set(id, L);
+  const onData = d => {
+    const s = String(d);
+    L.out = (L.out + s).slice(-4000);
+    if (!L.url) {
+      const m = L.out.match(/https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?[^\s\r\n]+/);
+      if (m) {
+        L.url = m[0];
+        const pm = decodeURIComponent(L.url).match(/127\.0\.0\.1:(\d+)\/oauth2callback/);
+        if (pm) L.port = Number(pm[1]) || 0;
+      }
+    }
+  };
+  p.stdout.setEncoding('utf8'); p.stdout.on('data', onData);
+  p.stderr.setEncoding('utf8'); p.stderr.on('data', onData);
+  p.stdin.on('error', () => { /* ferme */ });
+  p.on('exit', code => {
+    L.done = true;
+    L.ok = code === 0;
+    if (L.ok) {
+      ocRefreshModels().then(() => { if (typeof broadcastList === 'function') broadcastList(); }).catch(() => {});
+    }
+  });
+  return L;
+}
+
+async function ocOp(b, here) {
+  if (!ocInstalled()) return [400, { error: 'OpenCode CLI non installe sur cette machine' }];
+  if (b.op === 'oc-refresh') {
+    await ocRefreshModels();
+    return [200, { ok: true, opencode: ocView() }];
+  }
+  if (b.op === 'oc-add') {
+    const L = ocStartLogin();
+    for (let i = 0; i < 40 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 200));
+    if (!L.url) return [500, { error: 'Lien Google introuvable : ' + L.out.replace(/\s+/g, ' ').slice(-220) }];
+    return [200, { id: L.id, url: L.url, port: L.port, here: !!here }];
+  }
+  if (b.op === 'oc-code') {
+    const L = ocLogins.get(String(b.id || '')) || [...ocLogins.values()].find(x => !x.done);
+    if (!L || L.done) return [400, { error: 'Connexion expirée : clique sur Nouveau lien Google' }];
+    const raw = String(b.code || '').trim();
+    if (!raw || raw.length < 12) return [400, { error: 'Colle l’adresse complète http://127.0.0.1:…/oauth2callback?code=…' }];
+    let cbUrl = '';
+    if (/^https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/oauth2callback\?/i.test(raw)) {
+      cbUrl = raw.replace(/^https?:\/\/localhost:/i, 'http://127.0.0.1:');
+    } else if (/^[\w\-./~%+=:@]{16,1200}$/.test(raw) && L.port) {
+      // L'utilisateur n'a colle que le parametre code= sans state -> on le passe tel quel au stdin d'opencode
+      cbUrl = '';
+    } else {
+      return [400, { error: 'Adresse invalide : copie toute la barre d’adresse commençant par http://127.0.0.1:…/oauth2callback?…' }];
+    }
+    if (cbUrl && L.port) {
+      // Renvoi local direct vers le serveur callback d'opencode sur cette machine (marche meme depuis un PC distant)
+      try {
+        const u = new URL(cbUrl);
+        const localCb = 'http://127.0.0.1:' + L.port + '/oauth2callback' + u.search;
+        await fetch(localCb, { signal: AbortSignal.timeout(10000) });
+      } catch (e) {
+        // Repli : ecriture sur stdin d'opencode auth login
+        try { L.p.stdin.write(cbUrl + '\n'); } catch (e2) { /* ferme */ }
+      }
+    } else {
+      try { L.p.stdin.write(raw + '\n'); } catch (e) { /* ferme */ }
+    }
+    for (let i = 0; i < 40 && !L.done; i++) await new Promise(r => setTimeout(r, 250));
+    if (!L.done) return [200, { ok: true, pending: true }];
+    if (!L.ok) return [400, { error: 'Validation refusée : ' + L.out.replace(/\s+/g, ' ').slice(-220) }];
+    await ocRefreshModels();
+    return [200, { ok: true, opencode: ocView() }];
+  }
+  if (b.op === 'oc-cancel') {
+    const L = ocLogins.get(String(b.id || ''));
+    if (L && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } L.done = true; }
+    return [200, { ok: true }];
+  }
+  if (b.op === 'oc-status') {
+    const L = ocLogins.get(String(b.id || ''));
+    return [200, L ? { done: L.done, ok: L.ok, tail: L.done && !L.ok ? L.out.slice(-260) : '' } : { none: true }];
+  }
+  return [400, { error: 'operation OpenCode inconnue' }];
+}
+
+// ---------- Moteur ACP `opencode acp` ----------
+const OC_TOOLS = {
+  shell: 'Bash', bash: 'Bash', run_command: 'Bash',
+  read: 'Read', view_file: 'Read', read_file: 'Read',
+  write: 'Write', write_file: 'Write',
+  edit: 'Edit', patch: 'Edit', apply_patch: 'Edit', multiedit: 'Edit',
+  grep: 'Grep', glob: 'Glob', list: 'Glob', ls: 'Glob',
+  webfetch: 'WebFetch', websearch: 'WebSearch',
+  todowrite: 'TodoWrite', todoread: 'TodoWrite',
+  question: 'AskUserQuestion', ask_question: 'AskUserQuestion',
+};
+function ocToolName(rawName, p) {
+  const n = String(rawName || 'outil');
+  if (OC_TOOLS[n]) return OC_TOOLS[n];
+  if (OC_TOOLS[n.toLowerCase()]) return OC_TOOLS[n.toLowerCase()];
+  return n;
+}
+function ocToolInput(rawName, p) {
+  p = p || {};
+  const n = String(rawName || '').toLowerCase();
+  if (n === 'shell' || n === 'bash' || n === 'run_command') return { command: String(p.command || p.CommandLine || '').slice(0, 4000) };
+  if (/^(read|write|edit|patch|view_file|read_file|write_file)$/.test(n)) {
+    return { file_path: String(p.filePath || p.file_path || p.path || p.Path || '') };
+  }
+  if (n === 'grep') return { pattern: String(p.pattern || p.query || ''), path: String(p.path || '') };
+  if (n === 'glob' || n === 'list') return { pattern: String(p.pattern || p.path || '') };
+  if (n === 'websearch') return { query: String(p.query || '') };
+  if (n === 'webfetch') return { url: String(p.url || '') };
+  return p;
+}
+function ocToolHasPayload(rawName, p) {
+  if (!p || typeof p !== 'object') return false;
+  const n = String(rawName || '').toLowerCase();
+  if (n === 'shell' || n === 'bash') return !!(p.command || p.CommandLine);
+  if (/^(read|write|edit|patch)$/.test(n)) return !!(p.filePath || p.file_path || p.path);
+  return Object.keys(p).length > 0;
+}
+// OpenCode met le vrai texte de sortie dans u.content[].content.text (rawOutput ne porte souvent que {metadata:{exit:0}})
+function ocToolOutput(u) {
+  if (Array.isArray(u.content)) {
+    const t = u.content.map(c => c && c.content && typeof c.content.text === 'string' ? c.content.text : (c && typeof c.text === 'string' ? c.text : '')).filter(Boolean).join('\n');
+    if (t) return t;
+  }
+  const ro = u.rawOutput;
+  if (typeof ro === 'string') return ro;
+  if (ro && typeof ro === 'object') {
+    if (typeof ro.output === 'string') return ro.output;
+    if (typeof ro.content === 'string') return ro.content;
+    if (typeof ro.error === 'string') return ro.error;
+    try { return JSON.stringify(ro); } catch (e) { /* ignore */ }
+  }
+  return 'fait';
+}
+
+function ocWrite(s, obj) {
+  if (!s.acpProc || !s.acpProc.stdin || !s.acpProc.stdin.writable) return false;
+  try { s.acpProc.stdin.write(JSON.stringify(obj) + '\n'); return true; } catch (e) { log('opencode acp write', s.id, e.message); return false; }
+}
+function ocPromptsInFlight(s) {
+  let n = 0;
+  if (s.acpWait) for (const w of s.acpWait.values()) if (w.method === 'session/prompt') n++;
+  return n;
+}
+function ocReq(s, method, params) {
+  return new Promise((resolve, reject) => {
+    const id = ++s.acpSeq;
+    s.acpWait.set(id, { resolve, reject, method });
+    if (!ocWrite(s, { jsonrpc: '2.0', id, method, params })) { s.acpWait.delete(id); reject(new Error('opencode acp ferme')); }
+  });
+}
+
+function ocFlushStream(s) {
+  const st = s.acpStream;
+  if (!st) return;
+  if (st.openIdx !== null) { emit(s, { type: 'stream_event', event: { type: 'content_block_stop', index: st.openIdx } }, false); st.openIdx = null; st.openKind = ''; }
+  const content = [];
+  if (st.think && st.think.trim()) content.push({ type: 'thinking', thinking: st.think });
+  if (st.text && st.text.trim()) { content.push({ type: 'text', text: st.text }); s.cxLast = st.text; }
+  if (content.length) cxEmit(s, { type: 'assistant', message: { id: st.mid, role: 'assistant', model: 'opencode', content } });
+  s.acpStream = null;
+}
+function ocEnsureStream(s, kind) {
+  let st = s.acpStream;
+  if (!st) {
+    s.acpMsgSeq = (s.acpMsgSeq || 0) + 1;
+    const mid = 'oc-' + s.id + '-' + s.cxTurn + '-m' + s.acpMsgSeq;
+    st = s.acpStream = { mid, nextIdx: 0, openIdx: null, openKind: '', think: '', text: '' };
+    emit(s, { type: 'stream_event', event: { type: 'message_start', message: { id: mid, role: 'assistant', model: 'opencode', content: [] } } }, false);
+  }
+  if (st.openKind !== kind) {
+    if (st.openIdx !== null) emit(s, { type: 'stream_event', event: { type: 'content_block_stop', index: st.openIdx } }, false);
+    const idx = st.nextIdx++;
+    st.openIdx = idx; st.openKind = kind;
+    emit(s, { type: 'stream_event', event: { type: 'content_block_start', index: idx, content_block: kind === 'thinking' ? { type: 'thinking', thinking: '' } : { type: 'text', text: '' } } }, false);
+  }
+  return st;
+}
+
+async function ocApplyConfig(s) {
+  if (!s.acpReady || !s.codexThread) return;
+  const wantModel = s.model && s.model !== 'opencode' ? s.model : ocDefaultModel();
+  const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
+  s.mode = mode; s.permissionMode = mode;
+  const ocMode = mode === 'plan' ? 'plan' : 'build';
+  try {
+    if (wantModel && s.acpAppliedModel !== wantModel) {
+      await ocReq(s, 'session/set_config_option', { sessionId: s.codexThread, configId: 'model', value: wantModel });
+      s.acpAppliedModel = wantModel;
+    }
+    if (s.acpAppliedMode !== ocMode) {
+      await ocReq(s, 'session/set_config_option', { sessionId: s.codexThread, configId: 'mode', value: ocMode });
+      s.acpAppliedMode = ocMode;
+    }
+  } catch (e) { log('opencode acp config', s.id, e.message); }
+}
+
+function ocControl(s, changes) {
+  if (changes.model !== undefined && changes.model) {
+    s.model = String(changes.model);
+    emit(s, { type: 'kloni', subtype: 'notice', text: 'Modèle OpenCode : ' + s.model });
+  }
+  if (changes.mode !== undefined) {
+    s.mode = changes.mode; s.permissionMode = changes.mode;
+    if (s.init) s.init.permissionMode = changes.mode;
+    emit(s, { type: 'kloni', subtype: 'mode', mode: changes.mode });
+  }
+  saveOpen(); broadcastList();
+  if (s.acpReady) ocApplyConfig(s).catch(() => {});
+}
+
+function ocAnswerPerm(s, reqId, decision, message, answers) {
+  const r = s.perms.get(reqId);
+  if (!r || !r._acpId) return false;
+  s.perms.delete(reqId);
+  const opts = r._acpOpts || [];
+  let pick = null;
+  if (decision === 'deny') pick = opts.find(x => x.kind === 'reject_once' || x.kind === 'reject_always') || opts[opts.length - 1];
+  else if (decision === 'always') pick = opts.find(x => x.kind === 'allow_always') || opts.find(x => x.kind === 'allow_once') || opts[0];
+  else pick = opts.find(x => x.kind === 'allow_once') || opts[0];
+  if (pick) ocWrite(s, { jsonrpc: '2.0', id: r._acpId, result: { outcome: { outcome: 'selected', optionId: pick.optionId } } });
+  else ocWrite(s, { jsonrpc: '2.0', id: r._acpId, result: { outcome: { outcome: 'cancelled' } } });
+  if (!s.perms.size) { s.status = 'working'; broadcastList(); }
+  emit(s, { type: 'kloni', subtype: 'perm_done', reqId, decision, answers: answers || null });
+  return true;
+}
+
+function ocClearCancelTimer(s) {
+  if (s.acpCancelTimer) { clearTimeout(s.acpCancelTimer); s.acpCancelTimer = null; }
+}
+function ocDrainQueue(s) {
+  if (!s.acpBusy && s.status !== 'working' && s.done && s.queue && s.queue.length && sessions.get(s.id) === s) {
+    const m = s.queue.shift();
+    setTimeout(() => {
+      if (sessions.get(s.id) !== s) return;
+      if (m.direct) { s.status = 'working'; s.done = false; broadcastList(); ocSend(s, m.text, m.images); }
+      else send(s, m.text, m.images);
+    }, 250);
+  }
+}
+
+function ocOnAcp(s, o) {
+  lastActivity = Date.now(); s.updated = Date.now();
+  if (o.id !== undefined && !o.method) {
+    const w = s.acpWait && s.acpWait.get(o.id);
+    if (w) { s.acpWait.delete(o.id); if (o.error) w.reject(new Error(o.error.message || JSON.stringify(o.error))); else w.resolve(o.result); return; }
+    if (s.acpOrphanPrompt && s.acpBusy && ocPromptsInFlight(s) === 0 && ((o.result && o.result.stopReason) || o.error)) {
+      s.acpOrphanPrompt = false;
+      ocClearCancelTimer(s);
+      ocFlushStream(s);
+      s.acpBusy = false; s.cxLive = null;
+      if (!s.cxEnded) {
+        s.cxEnded = true;
+        if (o.error) cxFinish(s, true, String(o.error.message || o.error));
+        else {
+          const aborted = s.cxAborted || o.result.stopReason === 'cancelled';
+          cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
+        }
+      }
+      s.cxAborted = false;
+      ocDrainQueue(s);
+      broadcastList();
+    }
+    return;
+  }
+  if (o.method === 'session/request_permission' && o.params) {
+    const tc = o.params.toolCall || {}, rawName = tc.name || tc.title || 'outil', rawIn = tc.rawInput || tc.args || {};
+    const name = ocToolName(rawName, rawIn), input = ocToolInput(rawName, rawIn);
+    const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
+    const opts = Array.isArray(o.params.options) ? o.params.options : [];
+    if (mode === 'bypassPermissions' && name !== 'AskUserQuestion') {
+      const allow = opts.find(x => x.kind === 'allow_once') || opts[0];
+      if (allow) ocWrite(s, { jsonrpc: '2.0', id: o.id, result: { outcome: { outcome: 'selected', optionId: allow.optionId } } });
+      else ocWrite(s, { jsonrpc: '2.0', id: o.id, result: { outcome: { outcome: 'cancelled' } } });
+      return;
+    }
+    ocFlushStream(s);
+    const reqId = 'ocp-' + Date.now() + '-' + String(o.id);
+    const req = { tool_name: name, input, description: tc.title || '', _acpId: o.id, _acpOpts: opts };
+    s.perms.set(reqId, req);
+    s.status = 'waiting';
+    if (typeof pushOnWaiting === 'function') pushOnWaiting(s, name === 'AskUserQuestion' ? 'OpenCode te pose une question' : 'OpenCode attend ton accord');
+    s.unread = true;
+    emit(s, { type: 'kloni', subtype: 'perm', reqId, req: { tool_name: name, input, description: tc.title || '' } });
+    return;
+  }
+  if (o.method === 'session/update' && o.params && o.params.update) {
+    const u = o.params.update, kind = u.sessionUpdate;
+    if (kind === 'agent_thought_chunk' && u.content && typeof u.content.text === 'string' && u.content.text) {
+      const st = ocEnsureStream(s, 'thinking');
+      st.think += u.content.text;
+      emit(s, { type: 'stream_event', event: { type: 'content_block_delta', index: st.openIdx, delta: { type: 'thinking_delta', thinking: u.content.text } } }, false);
+      return;
+    }
+    if (kind === 'agent_message_chunk' && u.content && typeof u.content.text === 'string' && u.content.text) {
+      const st = ocEnsureStream(s, 'text');
+      st.text += u.content.text;
+      emit(s, { type: 'stream_event', event: { type: 'content_block_delta', index: st.openIdx, delta: { type: 'text_delta', text: u.content.text } } }, false);
+      return;
+    }
+    if (kind === 'tool_call' || kind === 'tool_call_update') {
+      ocFlushStream(s);
+      const tid = String(u.toolCallId || ('oc-t-' + s.cxTurn + '-' + (++s.acpMsgSeq)));
+      if (!s.acpTools) s.acpTools = new Map();
+      const prev = s.acpTools.get(tid);
+      const rawName = u.name || (prev && prev.rawName) || 'outil';
+      const rawIn = u.rawInput || u.args || (prev && prev.rawIn) || {};
+      const name = ocToolName(rawName, rawIn), input = ocToolInput(rawName, rawIn);
+      const isDone = u.status === 'completed' || u.status === 'failed';
+      // OpenCode envoie tool_call(pending) sans command, puis tool_call_update(in_progress) avec command -> on emet tool_use des que les args sont la (ou a la fin)
+      if (!prev) {
+        const ready = ocToolHasPayload(rawName, rawIn) || isDone;
+        s.acpTools.set(tid, { rawName, rawIn, name, emitted: ready, done: false });
+        if (ready) {
+          if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name) && input.file_path) (s.touched || (s.touched = new Set())).add(String(input.file_path));
+          cxEmit(s, { type: 'assistant', message: { id: tid + '-t', role: 'assistant', model: 'opencode', content: [{ type: 'tool_use', id: tid, name, input }] } });
+        }
+      } else if (!prev.emitted && (ocToolHasPayload(rawName, rawIn) || isDone)) {
+        prev.rawName = rawName; prev.rawIn = rawIn; prev.name = name; prev.emitted = true;
+        if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name) && input.file_path) (s.touched || (s.touched = new Set())).add(String(input.file_path));
+        cxEmit(s, { type: 'assistant', message: { id: tid + '-t', role: 'assistant', model: 'opencode', content: [{ type: 'tool_use', id: tid, name, input }] } });
+      }
+      if (isDone && !s.acpTools.get(tid).done) {
+        s.acpTools.get(tid).done = true;
+        const out = ocToolOutput(u);
+        const exitCode = u.rawOutput && u.rawOutput.metadata && typeof u.rawOutput.metadata.exit === 'number' ? u.rawOutput.metadata.exit : (u.rawOutput && typeof u.rawOutput.exit_code === 'number' ? u.rawOutput.exit_code : 0);
+        const isErr = u.status === 'failed' || exitCode !== 0;
+        cxEmit(s, trimEvent({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tid, content: String(out).slice(0, MAX_TOOL_RESULT), is_error: isErr }] } }));
+      }
+      return;
+    }
+    if (kind === 'usage_update' && typeof u.used === 'number') {
+      s.ggCtx = { used: u.used, win: u.size || 200000 };
+      broadcastList();
+      return;
+    }
+    if (kind === 'session_info_update' && u.title && !s.renamed) {
+      const t = String(u.title).replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (t) { s.title = t; broadcastList(); }
+      return;
+    }
+    if (kind === 'available_commands_update' && Array.isArray(u.availableCommands)) {
+      if (s.init) s.init.slash = u.availableCommands.map(c => c.name).filter(Boolean);
+      return;
+    }
+  }
+}
+
+function ocWireProc(s, p) {
+  let buf = '', errTail = '', ended = false;
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', d => {
+    buf += d; let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const l = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (!l.trim()) continue;
+      let o; try { o = JSON.parse(l); } catch (e) { continue; }
+      ocOnAcp(s, o);
+    }
+  });
+  p.stderr.setEncoding('utf8');
+  p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
+  p.stdin.on('error', () => { /* ferme */ });
+  p.on('error', e => {
+    if (s.acpWait) { for (const w of s.acpWait.values()) w.reject(e); s.acpWait.clear(); }
+  });
+  const onDone = code => {
+    if (ended) return; ended = true;
+    ocClearCancelTimer(s);
+    if (buf.trim()) { try { ocOnAcp(s, JSON.parse(buf)); } catch (e) { /* tronque */ } buf = ''; }
+    if (s.acpProc === p) { s.acpProc = null; s.acpReady = false; }
+    if (s.proc === p) s.proc = null;
+    if (s.cxLive === p) s.cxLive = null;
+    for (const id of s.perms.keys()) emit(s, { type: 'kloni', subtype: 'perm_done', reqId: id, decision: 'annule' });
+    s.perms.clear();
+    const err = new Error('opencode acp arrete (code ' + code + ') ' + errTail.replace(/\s+/g, ' ').slice(-250));
+    if (s.acpWait) { for (const w of s.acpWait.values()) w.reject(err); s.acpWait.clear(); }
+    if (s.acpBusy && !s.cxEnded) {
+      s.acpBusy = false; s.cxEnded = true;
+      ocFlushStream(s);
+      const aborted = !!s.cxAborted;
+      cxFinish(s, !aborted, aborted ? 'Interrompu.' : err.message, aborted);
+      s.cxAborted = false;
+      if (aborted) ocDrainQueue(s);
+    } else if (s.status === 'idle') {
+      s.status = 'stopped';
+    }
+    broadcastList();
+  };
+  p.on('close', onDone);
+  p.on('exit', onDone);
+}
+
+async function ocEnsureAcp(s) {
+  if (s.acpProc && s.acpReady && s.codexThread) return;
+  if (s.acpStarting) return s.acpStarting;
+  s.acpStarting = (async () => {
+    const ocEnv = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' });
+    const mcp = typeof agyMcpConfig === 'function' ? agyMcpConfig(HOME, s) : { acpServers: [], initMcp: [] };
+    const p = typeof relayOn === 'function' && relayOn()
+      ? relaySpawn(s, OC, ['acp'], ocEnv)
+      : spawn(OC, ['acp'], { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: ocEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    s.proc = p; s.acpProc = p; s.acpReady = false; s.acpSeq = 0; s.acpWait = new Map();
+    s.acpAppliedModel = ''; s.acpAppliedMode = '';
+    ocWireProc(s, p);
+    await ocReq(s, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
+    let res;
+    if (s.codexThread) {
+      try {
+        res = await ocReq(s, 'session/resume', { sessionId: s.codexThread, cwd: s.cwd, mcpServers: mcp.acpServers });
+      } catch (e) {
+        log('opencode acp resume echec, nouvelle session', s.id, e.message);
+        res = await ocReq(s, 'session/new', { cwd: s.cwd, mcpServers: mcp.acpServers });
+      }
+    } else {
+      res = await ocReq(s, 'session/new', { cwd: s.cwd, mcpServers: mcp.acpServers });
+    }
+    if (res && res.sessionId && s.codexThread !== res.sessionId) { s.codexThread = res.sessionId; saveOpen(); }
+    // Profite du handshake pour rafraichir le catalogue reel de modeles OpenCode (0 appel en plus)
+    const opts = (((res && res.configOptions) || []).find(c => c.id === 'model') || {}).options;
+    if (Array.isArray(opts) && opts.length) {
+      ocState.models = opts;
+      ocState.ultra = ocReadAuth().ultra || opts.some(m => /gemini|google/i.test(String(m.value || m.id || '')));
+      ocState.checkedAt = Date.now();
+      ocSaveState();
+    }
+    s.acpReady = true;
+    const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
+    s.mode = mode; s.permissionMode = mode;
+    s.init = { model: s.model || ocDefaultModel(), permissionMode: mode, mcp: mcp.initMcp, slash: (s.init && s.init.slash) || [], cwd: s.cwd };
+    emit(s, { type: 'kloni', subtype: 'init', init: s.init }, true);
+    await ocApplyConfig(s);
+  })();
+  try { await s.acpStarting; } finally { s.acpStarting = null; }
+}
+
+function ocInterrupt(s) {
+  s.cxAborted = true;
+  ocClearCancelTimer(s);
+  if (s.acpProc && s.codexThread) {
+    const p = s.acpProc, turn = s.cxTurn;
+    ocWrite(s, { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: s.codexThread } });
+    s.acpCancelTimer = setTimeout(() => {
+      s.acpCancelTimer = null;
+      if (s.acpBusy && s.acpProc === p && s.cxTurn === turn) killTree(p);
+    }, 5000);
+  } else if (s.proc) killTree(s.proc);
+}
+
+async function ocSend(s, text, images) {
+  if (!ocInstalled()) {
+    s.cxTurn = (s.cxTurn || 0) + 1;
+    cxFinish(s, true, 'OpenCode CLI non installe sur cette machine.');
+    return;
+  }
+  if (!s.model || s.model === 'opencode' || s.model === 'codex') s.model = ocDefaultModel();
+  s.account = 'OpenCode';
+  s.cxTurn = (s.cxTurn || 0) + 1; s.acpMsgSeq = 0; s.acpTools = new Map(); s.acpStream = null;
+  s.cxLast = ''; s.cxEnded = false; s.cxAborted = false; s.acpBusy = true; s.acpOrphanPrompt = false;
+  const myGen = (s.acpTurnGen = (s.acpTurnGen || 0) + 1);
+  log('opencode', s.id, s.cwd, s.model, s.codexThread ? 'resume ' + s.codexThread : 'nouveau');
+  try {
+    const isFirst = !s.codexThread;
+    await ocEnsureAcp(s);
+    await ocApplyConfig(s);
+    s.cxLive = s.acpProc;
+    const prompt = [];
+    for (const im of images || []) {
+      if (im && im.data && im.type) prompt.push({ type: 'image', data: im.data, mimeType: im.type });
+    }
+    let bodyText = text || 'Regarde les images jointes.';
+    if (isFirst && !s._ocSysSent && typeof agySystemPrompt === 'function') {
+      s._ocSysSent = true;
+      bodyText = '[Consignes KloniDesk — à appliquer dans tes réponses]\n' + agySystemPrompt(s) + '\n\n[Demande de l’utilisateur]\n' + bodyText;
+    }
+    prompt.push({ type: 'text', text: bodyText });
+    const r = await ocReq(s, 'session/prompt', { sessionId: s.codexThread, prompt });
+    if (s.acpTurnGen !== myGen || ocPromptsInFlight(s) > 0) return;
+    ocClearCancelTimer(s);
+    ocFlushStream(s);
+    s.acpBusy = false; s.cxLive = null;
+    if (!s.cxEnded) {
+      s.cxEnded = true;
+      const aborted = s.cxAborted || (r && r.stopReason === 'cancelled');
+      cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
+    }
+  } catch (e) {
+    if (s.acpTurnGen !== myGen) return;
+    if (ocPromptsInFlight(s) > 0) return;
+    ocClearCancelTimer(s);
+    ocFlushStream(s);
+    s.acpBusy = false; s.cxLive = null;
+    if (!s.cxEnded) {
+      s.cxEnded = true;
+      cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : String(e.message || e || 'erreur OpenCode'), s.cxAborted);
+    }
+  } finally {
+    if (s.acpTurnGen === myGen && ocPromptsInFlight(s) === 0) {
+      ocClearCancelTimer(s);
+      s.cxAborted = false;
+      ocDrainQueue(s);
+      broadcastList();
+    }
+  }
+}
+
+async function ocInject(s, text, images) {
+  if (!s.acpProc || !s.acpReady || !s.codexThread) return;
+  s.acpOrphanPrompt = false; s.cxEnded = false; s.acpBusy = true;
+  const myGen = (s.acpTurnGen = s.acpTurnGen || 1);
+  log('opencode inject', s.id);
+  try {
+    const prompt = [];
+    for (const im of images || []) {
+      if (im && im.data && im.type) prompt.push({ type: 'image', data: im.data, mimeType: im.type });
+    }
+    prompt.push({ type: 'text', text: text || 'Regarde les images jointes.' });
+    const r = await ocReq(s, 'session/prompt', { sessionId: s.codexThread, prompt });
+    if (s.acpTurnGen !== myGen || ocPromptsInFlight(s) > 0) return;
+    ocClearCancelTimer(s);
+    ocFlushStream(s);
+    s.acpBusy = false; s.cxLive = null;
+    if (!s.cxEnded) {
+      s.cxEnded = true;
+      const aborted = s.cxAborted || (r && r.stopReason === 'cancelled');
+      cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
+    }
+  } catch (e) {
+    if (s.acpTurnGen !== myGen) return;
+    if (ocPromptsInFlight(s) > 0) return;
+    ocClearCancelTimer(s);
+    ocFlushStream(s);
+    s.acpBusy = false; s.cxLive = null;
+    if (!s.cxEnded) {
+      s.cxEnded = true;
+      cxFinish(s, !s.cxAborted, s.cxAborted ? 'Interrompu.' : String(e.message || e || 'erreur OpenCode'), s.cxAborted);
+    }
+  } finally {
+    if (s.acpTurnGen === myGen && ocPromptsInFlight(s) === 0) {
+      ocClearCancelTimer(s);
+      s.cxAborted = false;
+      ocDrainQueue(s);
+      broadcastList();
+    }
+  }
+}

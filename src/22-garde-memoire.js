@@ -63,7 +63,7 @@ function memTick() {
   if (pct >= memCfg('shed') || (memLast.swapPct >= 85 && pct >= memCfg('warn')) || swapHard) {
     const minAge = (pct >= memCfg('shed') || (memLast.swapPct >= 85 && pct >= memCfg('warn'))) ? 0 : 5 * 60000;
     const now = Date.now();
-    const idle = [...sessions.values()].filter(s => (s.proc || s.acpProc) && (s.engine !== 'codex' || s.agy) && s.status !== 'working' && s.status !== 'waiting' && !s.pending && !s.acpBusy && !s.acpStarting && !(s.perms && s.perms.size) && !bgBusy(s)
+    const idle = [...sessions.values()].filter(s => (s.proc || s.acpProc) && (s.engine !== 'codex' || s.agy || s.opencode) && s.status !== 'working' && s.status !== 'waiting' && !s.pending && !s.acpBusy && !s.acpStarting && !(s.perms && s.perms.size) && !bgBusy(s)
       && (!minAge || now - (s.updated || s.lastTurnAt || 0) > minAge)) // agent de fond : ne pas le tuer
       .sort((a, b) => (a.clients.size - b.clients.size) || ((a.updated || 0) - (b.updated || 0)));
     if (idle[0]) { log('memoire', pct + '% (swap ' + memLast.swapPct + '%) : processus rendu', idle[0].id, idle[0].title); stopIdle(idle[0]); }

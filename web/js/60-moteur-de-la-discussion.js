@@ -30,7 +30,7 @@ async function engHandoff(key, account, opts) {
   const modelFinal = (opts && opts.modelOverride) || d.model;
   const labelFinal = (opts && opts.labelOverride) || it.label;
   const body = d.engine
-    ? Object.assign({ engine: d.engine === 'agy' ? 'agy' : 'codex', cwd: oldCwd }, modelFinal ? { model: modelFinal } : {}, account ? { account } : {}, oldTitle ? { title: oldTitle } : {})
+    ? Object.assign({ engine: d.engine === 'opencode' ? 'opencode' : d.engine === 'agy' ? 'agy' : 'codex', cwd: oldCwd }, modelFinal ? { model: modelFinal } : {}, account ? { account } : {}, oldTitle ? { title: oldTitle } : {})
     : Object.assign({ preset: d.p, count: 1, cwd: oldCwd }, modelFinal ? { model: modelFinal } : {}, account ? { account } : {}, oldTitle ? { title: oldTitle } : {});
   launchLabelNext = labelFinal;
   await launchRun(labelFinal, async () => {

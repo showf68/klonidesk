@@ -81,7 +81,7 @@ function renderAcc() {
     h += gClaudeCards;
     h += '</div></section>';
   }
-  h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + '<div class="add one"><button id="accadd"><span class="pl">+</span><b>Gérer / ajouter un compte</b><small>Claude, Codex ou Google — renommer, supprimer, quotas</small></button></div><div id="accform"></div>';
+  h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + (typeof ocHtml === 'function' ? ocHtml(d.opencode) : '') + '<div class="add one"><button id="accadd"><span class="pl">+</span><b>Gérer / ajouter un compte</b><small>Claude, Codex, Google ou OpenCode — renommer, supprimer, quotas</small></button></div><div id="accform"></div>';
   accPanel.innerHTML = h;
   // Liste = noms + petites jauges ; clic sur un compte = sa fiche (e-mail, grandes jauges, reinitialisations, utiliser / renommer / retirer)
   const open = accOpen && [...accPanel.querySelectorAll('.acc')].find(c => (c.classList.contains('cx') ? 'x:' : c.classList.contains('gxc') ? 'gc:' : c.classList.contains('gx') ? 'g:' : 'c:') + c.dataset.a === accOpen);
@@ -96,16 +96,17 @@ function rlCreditHtml(c) {
 }
 async function loadAcc() {
   try {
-    const was = codexPaid(), wasRl = rlActive(), wasGg = JSON.stringify((accData && accData.google && accData.google.models) || null), wasGgOn = !!(typeof meta !== 'undefined' && meta && meta.google);
+    const was = codexPaid(), wasRl = rlActive(), wasGg = JSON.stringify((accData && accData.google && accData.google.models) || null), wasGgOn = !!(typeof meta !== 'undefined' && meta && meta.google), wasOc = JSON.stringify((typeof meta !== 'undefined' && meta && meta.opencodeModels) || null);
     accData = await api('/api/accounts');
     const nowGgOn = !!(accData && accData.google && accData.google.available && (accData.google.list || []).some(a => !a.pending));
     if (typeof meta !== 'undefined' && meta && nowGgOn !== wasGgOn) meta.google = nowGgOn;
+    if (typeof meta !== 'undefined' && meta && accData && accData.opencode) { meta.opencode = !!accData.opencode.available; meta.opencodeModels = accData.opencode.models || []; }
     renderAcc();
     const we = document.getElementById('weng'); if (we && typeof welcomeEnginesHtml === 'function') { we.innerHTML = welcomeEnginesHtml(); bindWelcomeEngines(we); }
     const wl = document.getElementById('wlaunch'); if (wl && !cur && typeof launchHtml === 'function') { wl.innerHTML = launchHtml(true); bindLaunch(wl); bindWelcomeEngines(wl); }
     const wa = document.getElementById('waccounts'); if (wa && !cur && typeof welcomeAccountsHtml === 'function') { wa.innerHTML = welcomeAccountsHtml(); bindWelcomeEngines(wa); }
     if (typeof syncWelcomeQuotas === 'function') syncWelcomeQuotas();
-    if ((codexPaid() !== was || rlActive() !== wasRl || nowGgOn !== wasGgOn || JSON.stringify((accData.google && accData.google.models) || null) !== wasGg) && $('#launch')) { $('#launch').innerHTML = launchHtml(false); bindLaunch($('#launch')); } // ligne Codex payant / Google
+    if ((codexPaid() !== was || rlActive() !== wasRl || nowGgOn !== wasGgOn || JSON.stringify((accData.google && accData.google.models) || null) !== wasGg || JSON.stringify((meta && meta.opencodeModels) || null) !== wasOc) && $('#launch')) { $('#launch').innerHTML = launchHtml(false); bindLaunch($('#launch')); } // ligne Codex payant / Google / OpenCode
   } catch (e) { /* hors ligne */ }
 }
 $('#accbtn').onclick = e => { e.stopPropagation(); accOpen = null; accPanel.classList.toggle('on'); if (accPanel.classList.contains('on')) { renderAcc(); loadAcc(); } };
@@ -147,8 +148,12 @@ function accChooser() {
     + (hasG
       ? prov('p-google', PROVIDER_LOGOS.google, 'Google \u00b7 Gemini', 'Neon, Hydrogen, et Claude Opus / Sonnet 5.5 \u2014 AI Pro ou Ultra', '<button id="acc-g" class="main">Se connecter avec Google</button>', gDisc)
       : prov('p-google', PROVIDER_LOGOS.google, 'Google \u00b7 Gemini', 'Antigravity (agy) manquant sur cette machine', '<button id="acc-g-inst" class="main">Installer Antigravity</button>', ''))
+    + (d0.opencode && d0.opencode.available
+      ? prov('p-google', PROVIDER_LOGOS.google, 'OpenCode \u00b7 Pilote Ultra', 'Quota mensuel bonus séparé (Neon, Carbon, Hydrogen)', '<button id="acc-oc" class="main">Connecter Google AI Ultra</button>', '')
+      : '')
     + '</div><div class="row"><button id="acccancel">Annuler</button></div>';
   $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
+  { const ocb = $('#acc-oc'); if (ocb && typeof ocForm === 'function') ocb.onclick = () => ocForm(); }
   { const cb = $('#acc-c'); if (cb) cb.onclick = () => accForm('login'); }
   { const ci = $('#acc-c-inst'); if (ci) ci.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('claude'); }; }
   { const xb = $('#acc-x'); if (xb) xb.onclick = () => cxForm(); }

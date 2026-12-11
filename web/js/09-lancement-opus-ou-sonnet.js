@@ -70,6 +70,11 @@ function launchHtml(big) {
   // 30/11 : modeles de l'abonnement Google (agy, 44-comptes-google.js) : Gemini 4 et le Claude de Google (quota separe, jauges du panneau Comptes)
   if (meta.google) for (const [cls, lbl, mid, tp] of ggShown())
     add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + tip, /neon|carbon|hydrogen|orchestrator/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, ''));
+  // 11/12 : OpenCode CLI (`opencode acp`, pilote Google AI Ultra quota bonus separe + modeles OpenCode)
+  if (meta.opencode) for (const m of (meta.opencodeModels || [])) {
+    const cls = m.tier === 1 ? 'gg-neon' : m.tier === 3 ? 'gg-hydrogen' : 'cx-sol';
+    add('oc:' + m.id, 'codex ' + cls, m.label || m.id, 'data-engine="opencode" data-model="' + esc(m.id) + '"', 'Nouvelle session OpenCode · ' + (m.name || m.id) + (m.isGoogle ? ' (quota bonus Ultra)' : '') + tip, 'OpenCode', m.name || m.id);
+  }
   launchItems = items;
   if (big) { // onglet Lancer : 3 cartes moteurs compactes et propres (tient 100% sans scroller)
     const d = typeof accData !== 'undefined' ? accData : null;
@@ -128,7 +133,11 @@ function launchHtml(big) {
 // Un nouveau modele = une entree ici (jamais une couleur propre). Couleurs : --t1 / --t2 / --t3 (02-barre-laterale.css).
 const TIER = { fable: 1, 'cx:astra': 1, 'gg:neon': 1, 'gg:carbon': 1, 'gg:orch': 2, opus: 2, 'cx:sol': 2, 'gg:hydrogen': 3, sonnet: 3, 'cx:terra': 3, haiku: 3, 'cx:luna': 3 };
 const TIER_TXT = { 1: 'palier 1 sur 3 : le plus puissant', 2: 'palier 2 sur 3', 3: 'palier 3 sur 3 : le plus léger' };
-function tierOf(i) { const k = i.key.startsWith('gg:') ? (/orchestrator/.test(i.key) ? 'gg:orch' : /neon/.test(i.key) ? 'gg:neon' : /carbon/.test(i.key) ? 'gg:carbon' : /hydrogen/.test(i.key) ? 'gg:hydrogen' : /opus/.test(i.key) ? 'opus' : 'sonnet') : i.key; return TIER[k] || 3; }
+function tierOf(i) {
+  if (i.key.startsWith('oc:')) return /neon|carbon/i.test(i.key) ? 1 : /hydrogen|flash-lite/i.test(i.key) ? 3 : 2;
+  const k = i.key.startsWith('gg:') ? (/orchestrator/.test(i.key) ? 'gg:orch' : /neon/.test(i.key) ? 'gg:neon' : /carbon/.test(i.key) ? 'gg:carbon' : /hydrogen/.test(i.key) ? 'gg:hydrogen' : /opus/.test(i.key) ? 'opus' : 'sonnet') : i.key;
+  return TIER[k] || 3;
+}
 let launchItems = [];
 // numero de version affiche apres le nom (Fable 5.2, Opus 5.5, Astra 6.2, Neon 4...)
 function lpVer(i) { const m = /(\d+(?:\.\d+)?)/.exec((i.desc || '') + ' ' + (i.group === 'Google' ? (/gemini-(\d+)/.exec(i.attrs) || [])[1] || '' : '')); return m ? m[1] : ''; }
@@ -200,7 +209,7 @@ function launchFrom(d, prompt, account) {
 function openLaunchPanel(anchor) {
   const old = $('#lpanel'); if (old) { launchEdit = false; old.remove(); refreshLaunchBar(); return; }
   const pan = el('div', '', ''); pan.id = 'lpanel'; pan.setAttribute('role', 'menu');
-  const groups = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Google', 'Google']];
+  const groups = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Google', 'Google'], ['OpenCode', 'OpenCode (Ultra bonus)']];
   const viaG = claudeViaGoogle();
   const gAcc = (typeof accData !== 'undefined' && accData && accData.google && (accData.google.list || []).find(a => a.on)) || null;
   let outside, esc2;
@@ -365,7 +374,7 @@ const launchLbl = () => { const l = launchLabelNext; launchLabelNext = ''; retur
 function newCodex(prompt, model, engine, account) { return launchPending ? launchRun('', null) : launchRun(launchLbl(), () => newCodexGo(prompt, model, engine, account)); }
 function newSessions(presetId, count, prompt, model, account) { return launchPending ? launchRun('', null) : launchRun(launchLbl(), () => newSessionsGo(presetId, count, prompt, model, account)); }
 async function newCodexGo(prompt, model, engine, account) {
-  const r = await apiNew(Object.assign({ engine: engine === 'agy' ? 'agy' : 'codex', cwd: startCwd() }, model ? { model } : {}, account ? { account } : {}));
+  const r = await apiNew(Object.assign({ engine: engine === 'opencode' ? 'opencode' : engine === 'agy' ? 'agy' : 'codex', cwd: startCwd() }, model ? { model } : {}, account ? { account } : {}));
   if (!r.id) { toast('Echec : ' + (r.error || '?')); showWelcome(); return; }
   openSession(r.id);
   if (prompt) await api('/api/send', { id: r.id, text: prompt });

@@ -77,6 +77,7 @@ async function accountsView() {
   return {
     codex: await cxView(), // comptes Codex (12-codex.js), memes jauges
     google: typeof ggView === 'function' ? ggView() : { available: false, list: [], discover: [] }, // comptes Google / Antigravity (44-comptes-google.js)
+    opencode: typeof ocView === 'function' ? ocView() : { available: false, ultra: false, models: [] }, // OpenCode CLI / pilote Google AI Ultra (51-opencode.js)
     active: visible.some(a => a.alias === ACC.active) ? ACC.active : (visible[0] ? visible[0].alias : ''), canLogin: !IS_WIN, rlModels: RL_MODELS, // modeles du secours RouterLab (03-comptes.js)
     alerts: typeof accAlerts !== 'undefined' ? accAlerts : [], // 21-alertes-comptes.js
     list: visible.map(a => {

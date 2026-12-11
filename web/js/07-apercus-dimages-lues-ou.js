@@ -334,9 +334,25 @@ function updateTop(info) {
   // session Codex : pas de choix Opus/Sonnet ni de mode (Codex tourne tout autorise, modele de sa config)
   const isCx = s.engine === 'codex';
   const isGg = isCx && s.agy; // session sur un modele Google (agy) : les modeles Google a la place de ceux de Codex
-  seg.style.display = cur && (!isCx || isGg || (meta.codexModels || []).length) ? '' : 'none';
+  const isOc = isCx && s.opencode; // session OpenCode ACP (51-opencode.js)
+  seg.style.display = cur && (!isCx || isGg || isOc || (meta.codexModels || []).length) ? '' : 'none';
   // session Codex : les modeles de Codex (cache de Codex, ceux proposes) a la place d'Opus / Sonnet
-  if (cur && isGg) {
+  if (cur && isOc) {
+    const cm = s.model || '';
+    const ocMs = (meta.opencodeModels && meta.opencodeModels.length) ? meta.opencodeModels : [{ id: cm || 'opencode/big-pickle', label: 'OpenCode', name: cm || 'OpenCode', tier: 2 }];
+    seg.innerHTML = ocMs.map(m => '<button class="codex ' + (m.tier === 1 ? 'gg-neon' : m.tier === 3 ? 'gg-hydrogen' : 'cx-sol') + (m.id === cm ? ' on' : '') + '" data-id="' + esc(m.id) + '" data-sub="' + esc(m.isGoogle ? 'Ultra bonus' : 'OpenCode') + '" title="' + esc(m.name || m.id) + '">' + esc(m.label || m.id) + '</button>').join('');
+    seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
+      async () => {
+        if (b.classList.contains('on')) return;
+        seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+        const so = sessions.find(x => x.id === cur); if (so) so.model = b.dataset.id;
+        await api('/api/control', { id: cur, model: b.dataset.id });
+        toast('Modèle OpenCode : ' + b.title);
+        updateTop();
+      },
+      e => { if (cur && typeof engHandoff === 'function') { e.stopPropagation(); engHandoff('oc:' + b.dataset.id); } }
+    ));
+  } else if (cur && isGg) {
     const cm = s.model || '', isGCl = /claude|gpt/i.test(cm);
     const ggFam = m => /orchestrator/i.test(m) ? 'orch' : /neon/i.test(m) ? 'neon' : /carbon/i.test(m) ? 'carbon' : /hydrogen/i.test(m) ? 'hydrogen' : /opus/i.test(m) ? 'opus' : /sonnet/i.test(m) ? 'sonnet' : m;
     const cf = ggFam(cm);
@@ -376,7 +392,7 @@ function updateTop(info) {
       }
     ));
   }
-  { const mb0 = $('#modebtn'), rcb0 = $('#rcbtn'); if (mb0) mb0.style.visibility = (isCx && !isGg) ? 'hidden' : ''; if (rcb0) rcb0.style.visibility = isCx ? 'hidden' : ''; }
+  { const mb0 = $('#modebtn'), rcb0 = $('#rcbtn'); if (mb0) mb0.style.visibility = (isCx && !isGg && !isOc) ? 'hidden' : ''; if (rcb0) rcb0.style.visibility = isCx ? 'hidden' : ''; }
   if (cur && !isCx) {
     const curModel = (s.model || (initInfo && initInfo.model) || '').toLowerCase();
     const order = { fable: 0, opus: 1, sonnet: 2, haiku: 3 }; // du plus fort a gauche au plus leger a droite
@@ -403,7 +419,7 @@ function updateTop(info) {
   // reflexion de la session : CURSEUR adapte au moteur (Claude, Codex, Google)
   { const er = $('#effrow'), es = $('#effseg');
     const ggOrch = isGg && /orchestrator/i.test(s.model || '');
-    er.style.display = cur ? '' : 'none';
+    er.style.display = cur && !isOc ? '' : 'none';
     if (cur && ggOrch) {
       es.innerHTML = '<div class="effwarn">Orchestrator choisit automatiquement la réflexion du planificateur et de l’exécuteur.</div>';
       $('#effname').textContent = '';

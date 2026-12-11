@@ -1,10 +1,10 @@
 'use strict';
 // ---------- Menu du modele = « Moteur » : fournisseur, compte, modele (03/12/2026) ----------
 let engView = null, engLastCur = null; const engAcc = {}; // fournisseur regarde dans le menu ; compte choisi pour un AUTRE fournisseur
-const ENG = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Gemini', 'Gemini'], ['GClaude', 'Claude·Google']]; // 03/12 : Google natif et Claude par Google separes (quotas distincts)
+const ENG = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Gemini', 'Gemini'], ['GClaude', 'Claude·Google'], ['OpenCode', 'OpenCode']]; // 03/12 + 11/12 : Google natif, Claude par Google et OpenCode separes
 const engIsG = g => g === 'Gemini' || g === 'GClaude';
 const engItemGrp = i => i.group === 'ClaudeG' ? 'GClaude' : i.group === 'Google' ? 'Gemini' : i.group;
-const engCurGrp = s => s.agy ? (/claude|gpt/i.test(s.model || '') ? 'GClaude' : 'Gemini') : s.engine === 'codex' ? 'Codex' : 'Claude';
+const engCurGrp = s => s.opencode ? 'OpenCode' : s.agy ? (/claude|gpt/i.test(s.model || '') ? 'GClaude' : 'Gemini') : s.engine === 'codex' ? 'Codex' : 'Claude';
 function engWhen(sec) { if (!sec) return ''; const ms = sec * 1000 - Date.now(); if (ms <= 0) return 'réinitialisé'; const h = Math.floor(ms / 3600e3); return 'remise à zéro ' + (h < 24 ? 'dans ' + h + ' h' : new Date(sec * 1000).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })); }
 function engAccounts(g) {
   const a = typeof accData !== 'undefined' && accData; if (!a) return [];
@@ -16,6 +16,10 @@ function engAccounts(g) {
     return base.concat(gCl);
   }
   if (g === 'Codex') return ((a.codex || {}).list || []).filter(x => !x.pending).map(x => { const w = x.d7 || x.h5; return { alias: x.alias, pct: mx(x.d7, x.h5), sub: w ? (x.d7 ? 'semaine' : '5 h') + ' · ' + engWhen(w.resetsAt) : 'pas de limite lue' }; });
+  if (g === 'OpenCode') {
+    const oc = a.opencode;
+    return oc && oc.available ? [{ alias: oc.email || 'OpenCode', pct: null, sub: oc.ultra ? 'Pilote Google AI Ultra (quota bonus séparé)' : 'OpenCode (non connecté Ultra)' }] : [];
+  }
   const fam = g === 'GClaude' ? 'cl' : 'gem', win = w => !w ? '' : (w.d7 ? 'semaine ' + w.d7.pct + ' %' : '') + (w.d7 && w.h5 ? ' · ' : '') + (w.h5 ? '5 h ' + w.h5.pct + ' %' : '');
   return ((a.google || {}).list || []).filter(x => !x.pending).map(x => { const w = x[fam]; return { alias: x.alias, pct: w ? mx(w.d7, w.h5) : null, sub: (g === 'GClaude' ? 'Claude + GPT' : 'Gemini') + ' : ' + (win(w) || 'pas de limite lue'), off: x.on === false }; });
 }

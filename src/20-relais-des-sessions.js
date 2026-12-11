@@ -71,13 +71,13 @@ function relaySpawn(s, cmd, args, env) {
 function relayReattach(s, x) {
   const p = new RelayProc(x.relay);
   s.proc = p; s.status = x.status === 'working' || x.status === 'waiting' ? x.status : 'idle'; s.pending = !!x.pending;
-  if (s.agy && typeof agyWireProc === 'function') {
+  if ((s.agy && typeof agyWireProc === 'function') || (s.opencode && typeof ocWireProc === 'function')) {
     s.acpProc = p; s.acpReady = true; s.acpSeq = 1000; s.acpWait = new Map();
     s.cxTurn = s.cxTurn || 1; s.acpMsgSeq = s.acpMsgSeq || 0;
     s.acpBusy = s.status === 'working' || s.status === 'waiting';
     s.acpOrphanPrompt = s.acpBusy; // un prompt lance AVANT la relance tourne peut-etre encore (id inconnu de acpWait)
     if (s.acpBusy) s.cxLive = p;
-    agyWireProc(s, p);
+    if (s.opencode) ocWireProc(s, p); else agyWireProc(s, p);
   } else wireProc(s, p);
   p.once('attached', () => {
     log('relais rebranche', s.id, x.relay);
@@ -86,7 +86,7 @@ function relayReattach(s, x) {
     if (s.perms.size) s.status = 'waiting';
     // Remote Control (19/11) : l'etat n'etait pas garde => apres chaque relance du serveur la page affichait « RC coupe »
     // et rien ne le rallumait. On reprend l'adresse gardee ; sinon (ancienne sauvegarde) on le rallume, sauf si coupe expres.
-    if (!s.agy) {
+    if (!s.agy && !s.opencode) {
       if (x.rc && x.rc.url) s.rc = { state: 'ready', url: x.rc.url };
       else if (rcWanted(s) && !process.env.KLONIDESK_NO_RC) setTimeout(() => { if (s.proc === p && !s.rc) enableRc(s, true, true); }, 800);
     }
