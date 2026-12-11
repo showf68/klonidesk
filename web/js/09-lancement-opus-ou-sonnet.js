@@ -49,7 +49,7 @@ function launchHtml(big) {
   const tip = ' \u2014 Clic : nouvelle session · Clic molette : nouvelle session + coller · Ctrl+clic : reprendre la session en cours ici (sans la fermer)';
   // Tous les modeles lancables, a plat : { key, cls, label, attrs, title, group, desc } (sert aux pastilles ET au panneau « ... »)
   const items = [];
-  const add = (key, cls, label, attrs, title, group, desc) => items.push({ key, cls, label, attrs: attrs + ' data-key="' + esc(key) + '"', title, group, desc });
+  const add = (key, cls, label, attrs, title, group, desc, tier) => items.push({ key, cls, label, attrs: attrs + ' data-key="' + esc(key) + '"', title, group, desc, tier });
   if (fable && pOpus) add('fable', 'fable', 'Fable', 'data-p="' + esc(pOpus.id) + '" data-model="' + esc(fable.id) + '"', 'Nouvelle session ' + fable.name + tip, 'Claude', fable.name + ' : le plus puissant');
   if (pOpus) add('opus', 'opus', 'Opus', 'data-p="' + esc(pOpus.id) + '"', 'Nouvelle session ' + pOpus.name + ' (Alt+O)' + tip, 'Claude', pOpus.name + ' : raisonnement poussé');
   if (pSon) add('sonnet', 'sonnet', 'Sonnet', 'data-p="' + esc(pSon.id) + '"', 'Nouvelle session ' + pSon.name + ' (Alt+S)' + tip, 'Claude', pSon.name + ' : équilibré');
@@ -70,10 +70,11 @@ function launchHtml(big) {
   // 30/11 : modeles de l'abonnement Google (agy, 44-comptes-google.js) : Gemini 4 et le Claude de Google (quota separe, jauges du panneau Comptes)
   if (meta.google) for (const [cls, lbl, mid, tp] of ggShown())
     add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + tip, /neon|carbon|hydrogen|orchestrator/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, ''));
-  // 11/12 : OpenCode CLI (`opencode acp`, pilote Google AI Ultra quota bonus separe + modeles OpenCode)
+  // 11/12 : OpenCode CLI (`opencode acp`, pilote Google AI Ultra quota bonus separe + top 3 gratuits OpenCode)
   if (meta.opencode) for (const m of (meta.opencodeModels || [])) {
     const cls = m.tier === 1 ? 'gg-neon' : m.tier === 3 ? 'gg-hydrogen' : 'cx-sol';
-    add('oc:' + m.id, 'codex ' + cls, m.label || m.id, 'data-engine="opencode" data-model="' + esc(m.id) + '"', 'Nouvelle session OpenCode · ' + (m.name || m.id) + (m.isGoogle ? ' (quota bonus Ultra)' : '') + tip, 'OpenCode', m.name || m.id);
+    const grp = m.isGoogle ? 'OpenCode' : 'OpenCodeFree';
+    add('oc:' + m.id, 'codex ' + cls, m.label || m.id, 'data-engine="opencode" data-model="' + esc(m.id) + '"', 'Nouvelle session OpenCode · ' + (m.name || m.id) + (m.isGoogle ? ' (quota bonus Ultra)' : ' (modèle gratuit OpenCode)') + tip, grp, m.name || m.id, m.tier);
   }
   launchItems = items;
   if (big) { // onglet Lancer : 3 ou 4 cartes moteurs compactes et propres (tient 100% sans scroller)
@@ -112,6 +113,10 @@ function launchHtml(big) {
         + '<button type="button" class="wcadd" data-wadd="' + esc(addTarget || '1') + '" title="Ajouter un compte">+</button></header>'
         + body + '</section>';
     };
+    const ocFreeIts = items.filter(i => i.group === 'OpenCodeFree');
+    const ocFreeHtml = ocFreeIts.length
+      ? '<div class="waoc-sep">Gratuits</div><div class="wmgrid">' + ocFreeIts.map(modelBtn).join('') + '</div>'
+      : '';
     const ocCard = hasOc
       ? card(
           'opencode', 'pc-opencode', 'OpenCode',
@@ -119,7 +124,7 @@ function launchHtml(big) {
           oc.ultra ? 1 : 0,
           oc.ultra ? '<span class="wqp lo" title="Quota mensuel bonus séparé d’Antigravity">Ultra</span>' : '',
           'OpenCode', 'Connecter Google AI Ultra', 'opencode',
-          !oc.ultra ? '<div class="wmempty"><button type="button" class="wmconn" data-wadd="opencode">+ Connecter Google AI Ultra</button></div>' : ''
+          (!oc.ultra ? '<div class="wmempty"><button type="button" class="wmconn" data-wadd="opencode">+ Connecter Google AI Ultra</button></div>' : '') + ocFreeHtml
         )
       : '';
     return '<div class="wlgrid' + (hasOc ? ' n4' : '') + '">'
@@ -147,7 +152,8 @@ function launchHtml(big) {
 const TIER = { fable: 1, 'cx:astra': 1, 'gg:neon': 1, 'gg:carbon': 1, 'gg:orch': 2, opus: 2, 'cx:sol': 2, 'gg:hydrogen': 3, sonnet: 3, 'cx:terra': 3, haiku: 3, 'cx:luna': 3 };
 const TIER_TXT = { 1: 'palier 1 sur 3 : le plus puissant', 2: 'palier 2 sur 3', 3: 'palier 3 sur 3 : le plus léger' };
 function tierOf(i) {
-  if (i.key.startsWith('oc:')) return /neon|carbon/i.test(i.key) ? 1 : /hydrogen|flash-lite/i.test(i.key) ? 3 : 2;
+  if (i && (i.tier === 1 || i.tier === 2 || i.tier === 3)) return i.tier;
+  if (i.key.startsWith('oc:')) return /neon|carbon/i.test(i.key) ? 1 : /hydrogen|flash-lite|mimo|big-pickle/i.test(i.key) ? 3 : 2;
   const k = i.key.startsWith('gg:') ? (/orchestrator/.test(i.key) ? 'gg:orch' : /neon/.test(i.key) ? 'gg:neon' : /carbon/.test(i.key) ? 'gg:carbon' : /hydrogen/.test(i.key) ? 'gg:hydrogen' : /opus/.test(i.key) ? 'opus' : 'sonnet') : i.key;
   return TIER[k] || 3;
 }
@@ -222,7 +228,7 @@ function launchFrom(d, prompt, account) {
 function openLaunchPanel(anchor) {
   const old = $('#lpanel'); if (old) { launchEdit = false; old.remove(); refreshLaunchBar(); return; }
   const pan = el('div', '', ''); pan.id = 'lpanel'; pan.setAttribute('role', 'menu');
-  const groups = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Google', 'Google'], ['OpenCode', 'OpenCode (Ultra bonus)']];
+  const groups = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Google', 'Google'], ['OpenCode', 'OpenCode · Ultra bonus'], ['OpenCodeFree', 'OpenCode · Gratuits']];
   const viaG = claudeViaGoogle();
   const gAcc = (typeof accData !== 'undefined' && accData && accData.google && (accData.google.list || []).find(a => a.on)) || null;
   let outside, esc2;
@@ -463,16 +469,24 @@ function welcomeAccountsHtml() {
   const ocCol = (() => {
     if (!hasOc) return '';
     const ms = Array.isArray(oc.models) ? oc.models : [];
-    const names = ms.slice(0, 4).map(m => m.label || m.name || m.id).join(' · ');
+    const gNames = ms.filter(m => m.isGoogle).map(m => m.label || m.id).join(' · ');
+    const fNames = ms.filter(m => !m.isGoogle).map(m => m.label || m.id).join(' · ');
+    const fmtTok = n => !n ? '0' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
+    const u = oc.usage || {};
+    const usageHtml = '<div class="waoc-usage">'
+      + '<span>Ultra : <b>' + fmtTok(u.ultraTokens) + ' tok</b></span>'
+      + '<span>Gratuits : <b>' + fmtTok(u.freeTokens) + ' tok</b></span>'
+      + '</div>';
     const body = oc.ultra
       ? '<div class="wacard on">'
         + '<div class="wahd"><span class="wcchip-sel"><i></i><span data-noi18n>' + esc(oc.email || 'Google AI Ultra') + '</span><em class="waact">actif</em></span>'
-        + '<button type="button" class="wcchip-ic ocrefresh" title="Actualiser les modèles OpenCode">&#8635;</button></div>'
-        + '<div class="waoc-meta">Quota mensuel bonus séparé d’Antigravity' + (names ? '<br>Modèles : <b>' + esc(names) + '</b>' : '') + '</div></div>'
-      : '<div class="waempty">Google AI Ultra non connecté.<br><small>Connecte <b>ravyhelg</b> pour débloquer Neon / Carbon / Hydrogen en quota mensuel séparé.</small></div>';
+        + '<button type="button" class="wcchip-ic ocrefresh" title="Actualiser les modèles et compteurs OpenCode">&#8635;</button></div>'
+        + usageHtml
+        + '<div class="waoc-meta">' + (gNames ? 'Ultra : <b>' + esc(gNames) + '</b>' : 'Quota mensuel bonus séparé') + (fNames ? '<br>Gratuits : <b>' + esc(fNames) + '</b>' : '') + '</div></div>'
+      : '<div class="waempty">Google AI Ultra non connecté.<br><small>Connecte <b>ravyhelg</b> pour débloquer Neon / Carbon / Hydrogen en quota mensuel séparé.</small>' + (fNames ? '<br><small>Gratuits prêts : <b>' + esc(fNames) + '</b></small>' : '') + '</div>';
     return '<section class="wlcard pc-opencode wacol">'
       + '<header class="wchd"><span class="wclogo">' + (logos.opencode || 'OC') + '</span>'
-      + '<div class="wct"><b>OpenCode</b><small>Pilote Ultra · Quota bonus séparé</small></div></header>'
+      + '<div class="wct"><b>OpenCode</b><small>Pilote Ultra + top gratuits</small></div></header>'
       + '<div class="walist">' + body + '</div>'
       + '<button type="button" class="wmconn" data-wadd="opencode">' + (oc.ultra ? 'Reconnecter Google AI Ultra' : '+ Connecter Google AI Ultra') + '</button>'
       + '</section>';

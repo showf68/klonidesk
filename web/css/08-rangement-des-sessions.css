@@ -190,6 +190,9 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 #welcome .wlcard.pc-opencode { --pc: #7c3aed; --pc2: #a855f7; }
 #welcome .waoc-meta { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
 #welcome .waoc-meta b { color: var(--text); font-weight: 650; }
+#welcome .waoc-usage { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#welcome .waoc-usage b { color: var(--text); font-weight: 700; }
+#welcome .waoc-sep { font: 700 10px var(--sans); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-top: 2px; padding-inline-start: 2px; }
 #welcome .wchd { display: flex; align-items: center; gap: 9px; }
 #welcome .wclogo { width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, var(--pc), var(--pc2)); color: #fff; display: grid; place-items: center; flex: none; box-shadow: 0 3px 10px color-mix(in srgb, var(--pc) 26%, transparent); }
 #welcome .wclogo svg { width: 17px; height: 17px; display: block; }

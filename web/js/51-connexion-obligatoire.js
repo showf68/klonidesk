@@ -179,9 +179,12 @@ function lgRenderCards(st, acc) {
   const oc = (acc && acc.opencode) || (st.opencodeInstalled ? { available: true, ultra: !!st.opencode, email: st.opencodeAccount || '', models: [] } : null);
   const hasOc = !!(oc && oc.available);
   const ocConnected = !!(hasOc && (oc.ultra || st.opencode));
-  const ocModelsTxt = hasOc && Array.isArray(oc.models) && oc.models.length ? oc.models.slice(0, 4).map(m => m.label || m.name || m.id).join(' · ') : '';
+  const ocModelsTxt = hasOc && Array.isArray(oc.models) && oc.models.length ? oc.models.filter(m => m.isGoogle).map(m => m.label || m.id).join(' · ') : '';
+  const fmtOcTok = n => !n ? '0' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
+  const ocU = oc && oc.usage ? oc.usage : null;
+  const ocUsageTxt = ocU ? ('Ultra ' + fmtOcTok(ocU.ultraTokens) + ' · Gratuits ' + fmtOcTok(ocU.freeTokens) + ' tok') : (ocModelsTxt ? 'Quota bonus · ' + ocModelsTxt : 'Quota mensuel bonus séparé');
   const ocAccsHtml = ocConnected
-    ? '<div class="lg-acclist"><div class="lg-acc act"><div class="lg-acc-top"><span class="lg-acc-nm" data-noi18n>' + esc(oc.email || 'Google AI Ultra') + '</span><span class="lg-dot" title="Google AI Ultra actif"></span></div><div class="lg-gauges"><span class="lg-pend">' + esc(ocModelsTxt ? 'Quota bonus · ' + ocModelsTxt : 'Quota mensuel bonus séparé') + '</span></div></div></div>'
+    ? '<div class="lg-acclist"><div class="lg-acc act"><div class="lg-acc-top"><span class="lg-acc-nm" data-noi18n>' + esc(oc.email || 'Google AI Ultra') + '</span><span class="lg-dot" title="Google AI Ultra actif"></span></div><div class="lg-gauges"><span class="lg-pend">' + esc(ocUsageTxt) + '</span></div></div></div>'
     : '';
   const ocCard = hasOc
     ? '<section class="lg-p p-opencode' + (ocConnected ? ' connected' : '') + '">'

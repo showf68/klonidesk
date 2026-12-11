@@ -58,38 +58,82 @@ function ocReadAuth() {
   return { ultra: false, email: '', file: '' };
 }
 
-// Formate un modele OpenCode pour l'affichage KloniDesk (priorite aux Gemini 4 du pilote Ultra)
+// Formate un modele OpenCode pour l'affichage KloniDesk (priorite aux Gemini 4 du pilote Ultra + top 3 gratuits)
+const OC_TOP_FREE = [
+  [/subq-savant/i, 'Savant 1.4', 2, 20],
+  [/deepseek-v4/i, 'DeepSeek 4.1', 2, 21],
+  [/mimo-v2\.6/i, 'MiMo 2.6', 3, 22],
+];
 function ocFormatModel(opt) {
   const id = String(opt && (opt.value || opt.id) || '');
   const rawName = String(opt && opt.name || id);
   const isGoogle = /gemini|google/i.test(id + ' ' + rawName);
   let label = rawName.replace(/^[^/]+\/\s*/, '').trim();
-  let tier = 2, rank = 50;
+  let tier = 2, rank = 50, topFree = false;
   if (/neon/i.test(id)) { label = 'Neon'; tier = 1; rank = 1; }
   else if (/carbon/i.test(id)) { label = 'Carbon'; tier = 1; rank = 2; }
   else if (/hydrogen/i.test(id)) { label = 'Hydrogen'; tier = 3; rank = 3; }
-  else if (/flash-lite/i.test(id)) { label = 'Flash Lite'; tier = 3; rank = 4; }
-  else if (/big-pickle/i.test(id)) { label = 'Big Pickle'; tier = 2; rank = 20; }
-  else if (/deepseek/i.test(id)) { label = 'DeepSeek'; tier = 2; rank = 21; }
+  else if (/flash-lite/i.test(id)) { label = 'Flash Lite'; tier = 3; rank = 9; }
   else if (isGoogle) { tier = 2; rank = 10; }
-  return { id, name: rawName, label, isGoogle, tier, rank };
+  else {
+    const f = OC_TOP_FREE.find(([re]) => re.test(id));
+    if (f) { label = f[1]; tier = f[2]; rank = f[3]; topFree = true; }
+    else if (/big-pickle/i.test(id)) { label = 'Big Pickle'; tier = 3; rank = 40; }
+  }
+  return { id, name: rawName, label, isGoogle, isFree: !isGoogle, topFree, tier, rank };
 }
 
-// Liste des modeles proposes dans KloniDesk : quand Google AI Ultra est actif, uniquement les modeles Google dedoublonnes (Neon, Carbon, Hydrogen, Flash Lite) ; sinon 4 modeles gratuits OpenCode
+// Liste des modeles proposes dans KloniDesk :
+// - Google AI Ultra (si connecte) : Neon, Carbon, Hydrogen (3 phares, sans doublon Flash Lite)
+// - Top 3 meilleurs gratuits OpenCode : Savant 1.4, DeepSeek 4.1, MiMo 2.6
 function ocModels() {
   const all = (ocState.models || []).map(ocFormatModel).filter(m => m.id);
   all.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
   const dedup = arr => { const seen = new Set(); return arr.filter(m => { const k = m.label.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }); };
-  const goog = dedup(all.filter(m => m.isGoogle));
-  if (goog.length) return goog;
-  const others = dedup(all.filter(m => !m.isGoogle)).slice(0, 4);
-  if (others.length) return others;
-  return [{ id: 'opencode/big-pickle', name: 'OpenCode / Big Pickle', label: 'Big Pickle', isGoogle: false, tier: 2, rank: 20 }];
+  const goog = dedup(all.filter(m => m.isGoogle && !/flash-lite/i.test(m.id)));
+  const topFree = dedup(all.filter(m => m.topFree));
+  const freePicked = topFree.length ? topFree : dedup(all.filter(m => !m.isGoogle)).slice(0, 3);
+  const picked = goog.concat(freePicked);
+  if (picked.length) return picked;
+  return [{ id: 'opencode/deepseek-v4.1-flash-free', name: 'OpenCode / DeepSeek V4.1 Flash Free', label: 'DeepSeek 4.1', isGoogle: false, isFree: true, topFree: true, tier: 2, rank: 21 }];
 }
 function ocDefaultModel() {
   const ms = ocModels();
   const neon = ms.find(m => /neon/i.test(m.id));
-  return (neon || ms[0] || { id: 'opencode/big-pickle' }).id;
+  return (neon || ms[0] || { id: 'opencode/deepseek-v4.1-flash-free' }).id;
+}
+
+// Compteur local de tokens OpenCode (`opencode stats --models`, cache 60 s non bloquant)
+let ocStatsCache = { at: 0, busy: false, ultraTokens: 0, freeTokens: 0, totalTokens: 0, ultraSteps: 0, freeSteps: 0 };
+function ocParseTok(s) {
+  const m = String(s || '').trim().match(/^([\d.,]+)\s*([kmb])?$/i);
+  if (!m) return 0;
+  const v = parseFloat(m[1].replace(',', '.')) || 0;
+  const u = (m[2] || '').toLowerCase();
+  return Math.round(v * (u === 'b' ? 1e9 : u === 'm' ? 1e6 : u === 'k' ? 1e3 : 1));
+}
+function ocRefreshStats() {
+  if (!ocInstalled() || ocStatsCache.busy || Date.now() - ocStatsCache.at < 60000) return;
+  ocStatsCache.busy = true;
+  const { execFile } = require('child_process');
+  execFile(OC, ['stats', '--models'], { encoding: 'utf8', timeout: 8000, env: Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' }), windowsHide: true }, (err, out) => {
+    ocStatsCache.busy = false;
+    ocStatsCache.at = Date.now();
+    if (err || !out) return;
+    let ultraTokens = 0, freeTokens = 0, ultraSteps = 0, freeSteps = 0;
+    for (const line of String(out).split(/\r?\n/)) {
+      const m = line.match(/^(\S+)\s+([\d.,]+[kmb]?)\s+(\d+)\s+\$/i);
+      if (!m) continue;
+      const mid = m[1], toks = ocParseTok(m[2]), steps = Number(m[3]) || 0;
+      if (/google-ai-plan|gemini/i.test(mid)) { ultraTokens += toks; ultraSteps += steps; }
+      else { freeTokens += toks; freeSteps += steps; }
+    }
+    ocStatsCache.ultraTokens = ultraTokens;
+    ocStatsCache.freeTokens = freeTokens;
+    ocStatsCache.totalTokens = ultraTokens + freeTokens;
+    ocStatsCache.ultraSteps = ultraSteps;
+    ocStatsCache.freeSteps = freeSteps;
+  });
 }
 
 function ocReadAuthEmail() {
@@ -160,6 +204,7 @@ function ocView() {
   const auth = inst ? ocReadAuth() : { ultra: false, email: '' };
   const hasGoogleModels = (ocState.models || []).some(m => /gemini|google/i.test(String(m.value || m.id || '')));
   const br = ocExtPick();
+  if (inst) ocRefreshStats();
   return {
     available: inst,
     ultra: !!(auth.ultra || hasGoogleModels),
@@ -168,6 +213,13 @@ function ocView() {
     checkedAt: ocState.checkedAt || 0,
     autoChrome: !!br,
     browserName: br && typeof extName === 'function' ? extName(br) : '',
+    usage: {
+      ultraTokens: ocStatsCache.ultraTokens,
+      freeTokens: ocStatsCache.freeTokens,
+      totalTokens: ocStatsCache.totalTokens,
+      ultraSteps: ocStatsCache.ultraSteps,
+      freeSteps: ocStatsCache.freeSteps,
+    },
   };
 }
 
@@ -199,10 +251,10 @@ async function ocLaunchChromeAuto(L, br) {
   // Ouvre la page Google OAuth et passe l'onglet devant l'utilisateur (sans attendre le chargement complet pour rester reactif)
   extDispatch(br.id, 'navigate', { url: L.url, tabId }, sess, 25000).catch(() => {});
   setTimeout(() => { if (!L.done && !L.canceled && L.extBrowserId) extDispatch(br.id, 'show_tab', { tabId }, sess, 10000).catch(() => {}); }, 350);
-  // Surveille l'onglet : des que Chrome redirige vers 127.0.0.1:<port>/oauth2callback?..., on la rejoue sur pi6 et on ferme l'onglet
+  // Surveille l'onglet (toutes les 300 ms) : des que Chrome redirige vers 127.0.0.1:<port>/oauth2callback?..., on ferme l'onglet et on valide sur pi6
   (async () => {
     while (!L.done && !L.canceled && Date.now() - L.at < 10 * 60000) {
-      await new Promise(r => setTimeout(r, 1000));
+      await new Promise(r => setTimeout(r, 300));
       if (L.done || L.canceled || !L.extBrowserId) break;
       let res;
       try { res = await extDispatch(br.id, 'tabs_context_mcp', {}, sess, 8000); } catch (e) { continue; }
@@ -210,8 +262,10 @@ async function ocLaunchChromeAuto(L, br) {
       if (!list.length) break; // l'utilisateur a ferme l'onglet
       const hit = list.find(t => /^https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/oauth2callback\?/i.test(String(t.url || '')) && /[?&]code=/.test(String(t.url || '')));
       if (hit) {
+        const hitUrl = String(hit.url);
+        ocCloseExtGroup(L);
         try {
-          const u = new URL(String(hit.url).replace(/^https?:\/\/localhost:/i, 'http://127.0.0.1:'));
+          const u = new URL(hitUrl.replace(/^https?:\/\/localhost:/i, 'http://127.0.0.1:'));
           const targetPort = L.port || Number(u.port);
           if (targetPort >= 1024 && targetPort <= 65535) {
             await fetch('http://127.0.0.1:' + targetPort + '/oauth2callback' + u.search, { signal: AbortSignal.timeout(10000) });
@@ -219,7 +273,6 @@ async function ocLaunchChromeAuto(L, br) {
         } catch (e) {
           log('opencode auto-callback', e.message);
         }
-        ocCloseExtGroup(L);
         break;
       }
     }
