@@ -134,6 +134,7 @@ function onEv(o) {
         // Session rouverte (rechargement, serveur relance) : l'historique relu ne contient pas l'evenement « result »,
         // donc « Tu peux fermer » n'etait plus vu. On relit le dernier texte de Claude s'il est apres le dernier message.
         // 19/11 : le serveur donne son etat (meme regle, sur le texte markdown) ; sinon (terminal) on relit le texte affiche
+        if (typeof showNewsCard === 'function') setTimeout(showNewsCard, 250); // session vide : nouveautes de Claude Code (72)
         const last = [...conv.querySelectorAll('.msg-ai, .msg-user')].pop();
         const rr = st.replayResult; st.replayResult = null; // dernier resultat relu : barre de reponses une seule fois, seulement si le tour est fini et rien n'a suivi
         const idle = o.status !== 'working' && o.status !== 'starting' && o.status !== 'waiting';

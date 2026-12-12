@@ -15,3 +15,18 @@ async function openNouveautes() {
   const fmt = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
   body.innerHTML = d.releases.map((r, i) => '<section><h4>Version ' + esc(r.v) + (i === 0 ? ' <em>la plus récente</em>' : '') + '</h4><ul>' + r.items.map(x => '<li>' + fmt(x) + '</li>').join('') + '</ul></section>').join('');
 }
+
+// Carte « Nouveautes » dans une session VIDE (12/12) : visible a l'ouverture, disparait des qu'un message arrive (le tien ou celui de Claude)
+let newsData = null;
+async function showNewsCard() {
+  if (!cur || conv.querySelector('#newscard')) return;
+  const sid = cur;
+  if (!newsData) { try { newsData = await api('/api/nouveautes'); } catch (e) { newsData = { ok: false }; } }
+  if (cur !== sid || conv.children.length || !newsData || !newsData.ok) return; // un message est deja la : pas de carte
+  const r = newsData.releases[0], card = document.createElement('div'); card.id = 'newscard';
+  const fmt = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
+  card.innerHTML = '<div class="nchd"><b>Nouveautés de Claude Code</b><em>version ' + esc(r.v) + '</em><button type="button" class="ncall">Tout voir</button></div><ul>' + r.items.slice(0, 5).map(x => '<li>' + fmt(x) + '</li>').join('') + '</ul>';
+  card.querySelector('.ncall').onclick = () => openNouveautes();
+  conv.appendChild(card);
+  new MutationObserver((m, ob) => { if ([...conv.children].some(c => c !== card)) { card.remove(); ob.disconnect(); } }).observe(conv, { childList: true });
+}

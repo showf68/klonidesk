@@ -461,7 +461,8 @@ function welcomeAccountsHtml() {
     }).join('') : '<div class="waempty">Aucun compte connecté.</div>';
     return '<section class="wlcard ' + cls + ' wacol">'
       + '<header class="wchd"><span class="wclogo">' + (logos[prov] || prov[0].toUpperCase()) + '</span>'
-      + '<div class="wct"><b>' + esc(title) + '</b><small>' + esc(sub) + '</small></div></header>'
+      + '<div class="wct"><b>' + esc(title) + '</b><small>' + esc(sub) + '</small></div>'
+      + '<button type="button" class="wrgbtn" data-wreg="' + esc(prov) + '" title="Réglages de ' + esc(title) + '" aria-label="Réglages">&#9881;</button></header>'
       + '<div class="walist">' + rows + '</div>'
       + '<button type="button" class="wmconn" data-wadd="1">' + esc(cta) + '</button>'
       + '</section>';
@@ -486,7 +487,7 @@ function welcomeAccountsHtml() {
       : '<div class="waempty">Google AI Ultra non connecté.<br><small>Connecte <b>ravyhelg</b> pour débloquer Neon / Carbon / Hydrogen en quota mensuel séparé.</small>' + (fNames ? '<br><small>Gratuits prêts : <b>' + esc(fNames) + '</b></small>' : '') + '</div>';
     return '<section class="wlcard pc-opencode wacol">'
       + '<header class="wchd"><span class="wclogo">' + (logos.opencode || 'OC') + '</span>'
-      + '<div class="wct"><b>OpenCode</b><small>Pilote Ultra + top gratuits</small></div></header>'
+      + '<div class="wct"><b>OpenCode</b><small>Pilote Ultra + top gratuits</small></div><button type="button" class="wrgbtn" data-wreg="opencode" title="Réglages de OpenCode" aria-label="Réglages">&#9881;</button></header>'
       + '<div class="walist">' + body + '</div>'
       + '<button type="button" class="wmconn" data-wadd="opencode">' + (oc.ultra ? 'Reconnecter Google AI Ultra' : '+ Connecter Google AI Ultra') + '</button>'
       + '</section>';
@@ -534,6 +535,7 @@ function bindWelcomeEngines(root) {
       if (typeof accPanel !== 'undefined') { accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc(); if (target === 'opencode' && typeof ocForm === 'function') ocForm(); else if (typeof accChooser === 'function') accChooser(); }
     };
   });
+  root.querySelectorAll('[data-wreg]').forEach(b => { b.onclick = e => { e.stopPropagation(); if (typeof openEngineSettings === 'function') openEngineSettings(b.dataset.wreg); }; });
   root.querySelectorAll('[data-wnews]').forEach(b => { b.onclick = () => { if (typeof openNouveautes === 'function') openNouveautes(); }; });
   root.querySelectorAll('[data-wupd]').forEach(upd => { upd.onclick = () => { if (typeof openUpdatesPanel === 'function') openUpdatesPanel(); }; });
   root.querySelectorAll('[data-wset]').forEach(b => { b.onclick = () => { if (typeof openSettings === 'function') openSettings(b.dataset.wset || ''); }; });
