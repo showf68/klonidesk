@@ -18,6 +18,17 @@ function bgTask(s, o) {
 function bgInfo(s) {
   if (!s.proc || !s.tasks || !s.tasks.size) return null;
   for (const [k, t] of s.tasks) if (Date.now() - t.at > 12 * 3600 * 1000) s.tasks.delete(k);
+  // 12/12 : une commande de fond TERMINEE dont la fin n'a jamais ete annoncee (serveur relance, compactage) restait « en cours » 12 h.
+  // Une commande de fond est un processus ENFANT de Claude : plus aucun enfant (et la tache a plus de 90 s) = fantome, on l'oublie.
+  if (s.proc && s.proc.pid && Date.now() - (s.bgChk || 0) > 8000) {
+    s.bgChk = Date.now();
+    try {
+      const rows = require('child_process').execFileSync('ps', ['-eo', 'pid=,ppid='], { encoding: 'utf8', timeout: 3000 }).trim().split('\n').map(l => l.trim().split(/\s+/).map(Number));
+      const kids = new Map(); for (const [pid, pp] of rows) { if (!kids.has(pp)) kids.set(pp, []); kids.get(pp).push(pid); }
+      let nd = 0; const st = [s.proc.pid]; while (st.length && nd < 500) { const x = st.pop(); for (const c of kids.get(x) || []) { nd++; st.push(c); } }
+      if (nd === 0) for (const [k, t] of s.tasks) if (!t.agent && Date.now() - t.at > 90000) s.tasks.delete(k);
+    } catch (e) { /* mesure impossible : on garde l'etat */ }
+  }
   const v = [...s.tasks.values()]; if (!v.length) return null;
   return { n: v.length, agents: v.filter(t => t.agent).length, desc: (v.find(t => t.agent) || v[0]).desc };
 }

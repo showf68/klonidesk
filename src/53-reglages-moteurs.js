@@ -6,7 +6,8 @@ function engineFiles() {
     claude: { file: path.join(MAIN_CFG, 'settings.json'), kind: 'json', name: 'Claude Code' },
     codex: { file: path.join(HOME, '.codex', 'config.toml'), kind: 'toml', name: 'Codex' },
     google: { file: path.join(HOME, '.gemini', 'antigravity-cli', 'settings.json'), kind: 'json', name: 'Google (Antigravity)' },
-    opencode: { file: path.join(HOME, '.config', 'opencode', 'opencode.json'), kind: 'json', name: 'OpenCode' }
+    opencode: { file: path.join(HOME, '.config', 'opencode', 'opencode.json'), kind: 'json', name: 'OpenCode' },
+    kloni: { file: path.join(DATA_DIR, 'dictee-mots.json'), kind: 'json', name: 'KloniDesk (dictée)' }
   };
 }
 function claudeExtras() {

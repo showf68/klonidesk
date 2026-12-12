@@ -617,6 +617,7 @@ function showWelcome() {
     + '<div class="whead-r">'
     + '<button type="button" class="wtbtn" data-wtasks="1">' + icoTask + '<span>Tâches</span></button>'
     + '<button type="button" class="wtbtn" data-wnews="1">' + icoUpd + '<span>Nouveautés</span></button>'
+    + '<button type="button" class="wtbtn" data-wreg="kloni" title="Dictée : mots à reconnaître et corrections">' + icoUpd + '<span>Dictée</span></button>'
     + '<button type="button" class="wtbtn" data-wupd="1">' + icoUpd + '<span>Outils</span></button>'
     + '</div>'
     + '</div>'
