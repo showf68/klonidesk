@@ -49,3 +49,8 @@
 .chg pre .a { background: color-mix(in srgb, var(--ok) 14%, transparent); } .chg pre .d { background: color-mix(in srgb, var(--err) 14%, transparent); }
 .chg pre .hh { color: var(--muted); background: var(--code-bg); }
 .chg.closed pre { display: none; }
+
+/* 12/12 : session en attente d'une tache de fond (compilation...) */
+#bgbar { display: none; align-items: center; gap: 9px; width: 100%; max-width: 920px; align-self: center; padding: 7px 24px; font-size: 13px; color: #1d4ed8; background: #eff6ff; border-top: 1px solid #bfdbfe; }
+#bgbar.on { display: flex; }
+#bgbar .spin { flex: none; }

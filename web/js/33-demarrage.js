@@ -71,6 +71,7 @@
     { const me = sessions.find(x => x.id === cur), k = me ? closeReady(me) + '|' + me.status : ''; if (k !== onList.ready) { onList.ready = k; infoSoon(); if (cur) refreshStatus(); } } // « Fermer » rouge du panneau suit l'etat (19/11)
     if (cur && !sessions.some(x => x.id === cur)) { showWelcome(); return; }
     if (cur) updateTop();
+    if (typeof bgBanner === 'function') bgBanner();
     renderQueue();
     if (pendingHashS && sessions.some(s => s.id === pendingHashS)) { const h = pendingHashS; pendingHashS = ''; first = false; openSession(h); return; }
     if (first) {

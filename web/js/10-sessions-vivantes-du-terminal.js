@@ -249,3 +249,22 @@ function bgText(bg) {
   if (bg.agents) return bg.agents > 1 ? bg.agents + ' agents en fond' : 'Agent en fond';
   return bg.n > 1 ? bg.n + ' tâches de fond' : 'Tâche de fond';
 }
+
+// 12/12 : session qui ne « travaille » plus mais attend une tache / un agent de fond (compilation...) : avant, rien ne l'indiquait
+// (on la croyait en panne). Message sous le titre (tournant) ET au-dessus de la saisie, avec la description de la tache.
+let bgShown = false;
+function bgBanner() {
+  let bar = document.getElementById('bgbar');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'bgbar'; const comp = document.getElementById('composer'); if (comp && comp.parentNode) comp.parentNode.insertBefore(bar, comp); else return; }
+  const me = cur && sessions.find(x => x.id === cur);
+  const on = !!(me && me.bg && !['working', 'starting', 'waiting'].includes(me.status));
+  if (on) {
+    const t = bgText(me.bg), d = me.bg.desc ? ' : ' + me.bg.desc : '';
+    bar.innerHTML = '<span class="spin"></span><span><b>' + esc(t) + ' en cours</b>' + esc(d) + ' \u2014 ' + esc(aiName()) + ' reprend tout seul d\u00e8s que c\u2019est fini.</span>';
+    bar.classList.add('on');
+    if (!topStatus || bgShown) { setStatus(esc(t) + ' en cours\u2026', true); bgShown = true; }
+  } else {
+    bar.classList.remove('on'); bar.innerHTML = '';
+    if (bgShown) { bgShown = false; if (!(st && st.status === 'working')) setStatus(''); }
+  }
+}
