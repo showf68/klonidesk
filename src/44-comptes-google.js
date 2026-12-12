@@ -65,7 +65,7 @@ function agyRamSyncNow(blocking) {
     else spawn('python3', [GG_RAM_SYNC, 'sync', GG_DIR, GG_RAM_DIR], { detached: true, stdio: 'ignore' }).unref();
   } catch (e) { log('google ram sync', e.message); }
 }
-agyRamInit();
+agyRamInitAsync(); // 12/12 : au demarrage aussi, jamais bloquant (le serveur restait sourd jusqu a 120 s apres chaque relance)
 const GG_SRC = path.join(HOME, '.gemini', 'antigravity-cli');
 const GG_TOK = path.join('.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 function findAgy() {
