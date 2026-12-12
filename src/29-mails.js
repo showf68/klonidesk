@@ -28,7 +28,7 @@ async function mailCall(action, input) {
   if (!r.ok || j.ok === false) throw new Error('Gmail : ' + String(j.error || r.status).slice(0, 200));
   return j;
 }
-const HTML_ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const HTML_ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', bull: '•', middot: '·', hellip: '…', mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', laquo: '«', raquo: '»', euro: '€', copy: '©', reg: '®', trade: '™', zwnj: '\u200c', zwj: '\u200d', shy: '', lrm: '\u200e', rlm: '\u200f', thinsp: ' ', ensp: ' ', emsp: ' ' }; // 12/12 : « &bull; » restait en clair
 function mailUnent(s) { return String(s || '').replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => { if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); try { return String.fromCodePoint(n); } catch (x) { return m; } } return HTML_ENT[e.toLowerCase()] !== undefined ? HTML_ENT[e.toLowerCase()] : m; }); }
 function mailWho(from) { const m = String(from || '').match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>/); return m ? { name: (m[1] || '').trim() || m[2], email: m[2] } : { name: String(from || '').trim(), email: String(from || '').trim() }; }
 // Nous = la boite elle-meme (l’auteur, l’assistant, PROJET Dev... ecrivent tous depuis la boite) ou une adresse example.com / example.org
@@ -117,8 +117,13 @@ async function mailThread(id, fresh) {
   if (!MAIL_ID_RE.test(String(id || ''))) throw new Error('identifiant de fil invalide');
   const meta = mailMeta.get(id), c = mailThreadCache.get(id);
   if (!fresh && c && (meta ? meta.h && meta.h === c.h : Date.now() - c.t < 120000)) return c.v;
-  const g = await mailCall('get_thread', { threadId: id, format: 'full' });
-  const ms = (g.messages || []).map(m => { const w = mailWho(m.from); return { mid: String(m.id || ''), from: w.name, email: w.email, me: mailIsMe(m.from), to: mailUnent(m.to || ''), cc: mailUnent(m.cc || ''), date: m.date || '', ts: Number(m.internalDate) || 0, subject: mailUnent(m.subject || ''), body: mailClean(m.body || mailUnent(String(m.bodyRaw || '')) ) }; });
+  const g = await mailCall('get_thread', { threadId: id, format: 'full', includeHtml: true });
+  // 12/12 : le texte vient du HTML quand il existe (la passerelle gardait le CONTENU des <style> : CSS affiche en clair), le HTML brut est garde a part
+  const ms = (g.messages || []).map(m => { const w = mailWho(m.from), mid = String(m.id || ''), html = String(m.bodyHtml || '');
+    if (html && mid) { mailRawHtml.set(mid, { html, from: w.email }); if (mailRawHtml.size > 400) mailRawHtml.delete(mailRawHtml.keys().next().value); }
+    const plain = /<(html|body|div|p|br|table|style)\b/i.test(String(m.bodyRaw || '')) ? '' : String(m.bodyRaw || '');
+    return { mid, from: w.name, email: w.email, me: mailIsMe(m.from), to: mailUnent(m.to || ''), cc: mailUnent(m.cc || ''), date: m.date || '', ts: Number(m.internalDate) || 0, subject: mailUnent(m.subject || ''),
+      unread: (m.labelIds || []).includes('UNREAD'), body: mailClean(plain || (html ? mailHtmlText(html) : mailHtmlText(String(m.body || '')))) }; });
   const v = { id, subject: ms.length ? ms[0].subject.replace(/^\s*((re|tr|fwd?)\s*:\s*)+/i, '') : '', messages: ms };
   mailThreadCache.set(id, { h: meta ? meta.h : '', t: Date.now(), v });
   if (mailThreadCache.size > 150) mailThreadCache.delete(mailThreadCache.keys().next().value);
@@ -181,6 +186,84 @@ async function mailToAI(id, to, note) {
 }
 // « Traite » (22/11) : retirer le fil du label (il quitte la liste) ; « Annuler » = remettre le label. Seul geste ECRIVANT de ce panneau :
 // il ne touche qu'au label MAIL_LABEL, jamais aux autres labels ni au message.
+// ---------- 12/12/2026 : le mail comme dans Gmail (HTML), sans traceurs, et « lu » dans Gmail ----------
+// Methode de Vmail Plus v4 (src/vendor/vmshield.js) : chaque image est classee AVANT tout chargement (catalogue de 300+ services,
+// pixel 1x1 / cache, URL suspecte) ; une image espion est RETIREE. Les autres sont telechargees ICI par le serveur (jamais par le
+// telephone : ni son adresse, ni l'heure de lecture) et rendues en data: ; l'appli affiche le tout dans une WebView SANS reseau
+// (CSP img-src data:, aucun script du mail). Liens de suivi deballes vers leur vraie adresse, parametres espions (utm_*...) retires.
+const VmShield = require(path.join(__dirname, 'src', 'vendor', 'vmshield.js'));
+const mailRawHtml = new Map(); // message -> { html brut, expediteur } (rempli par mailThread)
+const mailSafeHtml = new Map(); // message -> { html nettoye avec images incluses, bloques }
+// Texte lisible d'un HTML : <style>/<script>/<head> retires AVEC leur contenu, puis balises, puis entites
+function mailHtmlText(h) {
+  let t = String(h || '');
+  if (!/<[a-z!/]/i.test(t)) return t;
+  t = t.replace(/<!--[\s\S]*?-->/g, '').replace(/<(style|script|head|title|noscript)\b[\s\S]*?<\/\1\s*>/gi, '').replace(/<(br|\/p|\/div|\/li|\/tr|\/h\d|\/table)\b[^>]*>/gi, '\n').replace(/<li\b[^>]*>/gi, '\n• ').replace(/<[^>]+>/g, '');
+  return mailUnent(t).replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+function mailAttr(tag, name) { const m = tag.match(new RegExp('\\s' + name + '\\s*=\\s*("([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i')); return m ? mailUnent(m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4]) : ''; }
+async function mailFetchImg(url) {
+  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36', Accept: 'image/*' }, redirect: 'follow', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const ct = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!/^image\/(png|jpe?g|gif|webp|svg\+xml|bmp|x-icon|vnd\.microsoft\.icon|avif)$/.test(ct)) throw new Error('pas une image (' + ct + ')');
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length > 1500000) throw new Error('image trop lourde');
+  if (ct === 'image/svg+xml' && /<script|on\w+\s*=|javascript:/i.test(buf.toString('utf8'))) throw new Error('svg actif');
+  // apres telechargement : un pixel 1x1 deguise (GIF/PNG sans dimensions dans le HTML) est retire aussi
+  if (buf.length < 120 && /^image\/(gif|png)$/.test(ct)) { const w = ct === 'image/gif' ? buf.readUInt16LE(6) : (buf.length > 24 ? buf.readUInt32BE(16) : 0), h = ct === 'image/gif' ? buf.readUInt16LE(8) : (buf.length > 24 ? buf.readUInt32BE(20) : 0); if (w <= 2 && h <= 2) throw new Error('pixel'); }
+  return 'data:' + ct + ';base64,' + buf.toString('base64');
+}
+async function mailSafe(mid) {
+  const c = mailSafeHtml.get(mid); if (c) return c;
+  const raw = mailRawHtml.get(mid); if (!raw) return null;
+  let h = raw.html;
+  // 1) rien d'actif : scripts, cadres, objets, formulaires, base, refresh, gestionnaires on*, javascript:
+  h = h.replace(/<(script|iframe|object|embed|applet|frameset|noscript)\b[\s\S]*?<\/\1\s*>/gi, '').replace(/<(script|iframe|object|embed|applet|base|link|frame|form|input|button|textarea|select)\b[^>]*>/gi, '').replace(/<\/(form|button|textarea|select)>/gi, '')
+       .replace(/<meta\b[^>]*http-equiv[^>]*>/gi, '').replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/(href|src)\s*=\s*(["']?)\s*(javascript|vbscript|data:text\/html)[^"'\s>]*\2/gi, '$1="#"');
+  // 2) fonds CSS distants (pas de telechargement : retires, comme un pixel cache)
+  h = h.replace(/url\(\s*(['"]?)\s*https?:[^)]*\)/gi, 'none');
+  // 3) liens : suivi deballe, parametres espions retires ; ouverture hors de l'appli (target)
+  h = h.replace(/<a\b[^>]*>/gi, tag => { const href = mailAttr(tag, 'href'); if (!href) return tag; const i = VmShield.inspectLink(href); return i.unwrap && i.cleanUrl ? tag.replace(/\shref\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, ' href="' + i.cleanUrl.replace(/"/g, '&quot;') + '"') : tag; });
+  // 4) images : classees avant chargement, espions retires, les autres incluses en data:
+  const blocked = [], jobs = [];
+  h = h.replace(/<img\b[^>]*>/gi, tag => {
+    const src = mailAttr(tag, 'src');
+    if (!src || /^data:image\//i.test(src)) return tag;
+    if (/^cid:/i.test(src)) return ''; // image jointe : visible par « Pieces jointes »
+    const v = VmShield.classifyImage({ src, widthAttr: mailAttr(tag, 'width'), heightAttr: mailAttr(tag, 'height'), style: mailAttr(tag, 'style'), alt: mailAttr(tag, 'alt') });
+    if (v.block) { blocked.push(v.service || v.reason); return ''; }
+    if (!/^https?:\/\//i.test(src) || jobs.length >= 40) return '';
+    const k = jobs.length; jobs.push(src);
+    return tag.replace(/\ssrc\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, ' src="@@KIMG' + k + '@@"').replace(/\ssrcset\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, '');
+  });
+  const got = new Array(jobs.length).fill(''); let i = 0, total = 0;
+  const one = async () => { while (i < jobs.length) { const k = i++; try { const d = await mailFetchImg(jobs[k]); if (total + d.length < 9000000) { got[k] = d; total += d.length; } } catch (e) { if (e.message === 'pixel') blocked.push('pixel'); } } };
+  await Promise.all([one(), one(), one(), one(), one(), one()]);
+  h = h.replace(/<img\b[^>]*@@KIMG(\d+)@@[^>]*>/gi, (tag, k) => got[+k] ? tag.replace('@@KIMG' + k + '@@', got[+k]) : '');
+  const out = { html: h, blocked };
+  mailSafeHtml.set(mid, out); while (mailSafeHtml.size > 40) mailSafeHtml.delete(mailSafeHtml.keys().next().value);
+  if (blocked.length) log('mails : ' + blocked.length + ' traceur(s) retire(s) du message ' + mid + ' (' + [...new Set(blocked)].join(', ') + ')');
+  return out;
+}
+// Fil + HTML nettoye de chaque message (l'appli, a l'ouverture) : les images ne sont telechargees qu'ICI, jamais par la lecture d'avance
+async function mailThreadHtml(id, fresh) {
+  const t = await mailThread(id, fresh);
+  const messages = [];
+  for (const m of t.messages) { let s = null; try { s = await mailSafe(m.mid); } catch (e) { /* texte seul */ } messages.push(Object.assign({}, m, s ? { html: s.html, blocked: s.blocked.length, blockedBy: [...new Set(s.blocked)].slice(0, 6) } : {})); }
+  return Object.assign({}, t, { messages });
+}
+// « Lu » dans Gmail (12/12) : retire UNREAD des messages qui le portent (passerelle : message par message, jamais tout le fil)
+async function mailRead(id) {
+  if (!MAIL_ID_RE.test(String(id || ''))) throw new Error('identifiant de fil invalide');
+  const r = await mailCall('remove', { threadId: id, labelName: 'UNREAD' });
+  if (r.labelId && r.labelId !== 'UNREAD') throw new Error('label UNREAD introuvable (' + r.labelId + ')');
+  for (const [k, v] of mailListCache) { if (v && Array.isArray(v.v && v.v.mails)) for (const x of v.v.mails) if (x.id === id) x.unread = false; }
+  const c = mailThreadCache.get(id); if (c) for (const m of c.v.messages) m.unread = false;
+  const mm = mailMeta.get(id); if (mm && mm.v) mm.v.unread = false;
+  return { read: true, removed: r.removed_from || 0 };
+}
+
 async function mailMark(id, done, label) {
   if (!MAIL_ID_RE.test(String(id || ''))) throw new Error('identifiant de fil invalide');
   const L = await mailLabelOf(label);

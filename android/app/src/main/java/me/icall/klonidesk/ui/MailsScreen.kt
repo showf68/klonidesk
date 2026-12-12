@@ -108,12 +108,14 @@ import org.json.JSONObject
 
 private class MailItem(val id: String, val subject: String, val from: String, val who: String, val date: Long, val n: Int, val snippet: String,
                        val unread: Boolean, val replied: Boolean, val important: Boolean)
-private class MailMsg(val from: String, val email: String, val me: Boolean, val to: String, val date: String, val ts: Long, val body: String, val mid: String = "")
+private class MailMsg(val from: String, val email: String, val me: Boolean, val to: String, val date: String, val ts: Long, val body: String, val mid: String = "",
+                      val html: String = "", val blocked: Int = 0, val blockedBy: String = "", val unread: Boolean = false)
 
 private fun mailOf(o: JSONObject) = MailItem(o.optString("id"), o.optString("subject"), o.optString("from"), o.optString("who"), o.optLong("date"), o.optInt("n"),
     o.optString("snippet"), o.optBoolean("unread"), o.optBoolean("replied"), o.optBoolean("important"))
 private fun msgsOf(a: JSONArray?) = if (a == null) emptyList() else List(a.length()) { i -> val o = a.getJSONObject(i)
-    MailMsg(o.optString("from"), o.optString("email"), o.optBoolean("me"), o.optString("to"), o.optString("date"), o.optLong("ts"), o.optString("body"), o.optString("mid")) }
+    MailMsg(o.optString("from"), o.optString("email"), o.optBoolean("me"), o.optString("to"), o.optString("date"), o.optLong("ts"), o.optString("body"), o.optString("mid"),
+        o.optString("html"), o.optInt("blocked"), o.optJSONArray("blockedBy")?.let { a -> List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }.joinToString(", ") } ?: "", o.optBoolean("unread")) }
 
 /** Fils deja ouverts (memoire de l'appli) : rouvrir un mail = immediat, puis mise a jour discrete */
 private object MailMem { val threads = HashMap<String, Pair<String, List<MailMsg>>>()
@@ -268,7 +270,7 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
         val nxt = if (at >= 0) vis.getOrNull(at + 1) else null
         val prv = if (at > 0) vis.getOrNull(at - 1) else null
         Box(Modifier.fillMaxSize()) {
-            MailDetail(openId, openSubject, if (sysLabel) "" else label, labelName, account, back = { openId = "" }, launch = { to, note, subj -> launchAi(openId, to, note, subj) }, sending = launching,
+            MailDetail(openId, openSubject, if (sysLabel) "" else label, labelName, account, back = { openId = "" }, onRead = { rid -> mails = mails.map { if (it.id == rid && it.unread) MailItem(it.id, it.subject, it.from, it.who, it.date, it.n, it.snippet, false, it.replied, it.important) else it } }, launch = { to, note, subj -> launchAi(openId, to, note, subj) }, sending = launching,
                 onDone = { id, subj -> openId = ""; markDone(id, subj) }, next = if (nxt == null) null else ({ openSubject = nxt.subject; openId = nxt.id }),
                 prev = if (prv == null) null else ({ openSubject = prv.subject; openId = prv.id }), place = if (at >= 0) (at + 1).toString() + " / " + vis.size else "")
             AiBanner(aiNote, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp), open = { sid -> aiNote = null; openSession(sid) }, dismiss = { aiNote = null })
@@ -483,7 +485,7 @@ private fun linkify(t: String): AnnotatedString = buildAnnotatedString {
 /** Un fil ouvert : messages dans l'ordre (le dernier ouvert, deja a l'ecran), anciens replies, barre d'actions en bas */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MailDetail(id: String, subject: String, doneLabel: String, labelName: String, account: String, back: () -> Unit, launch: (String, String, String) -> Unit, sending: Boolean, onDone: (String, String) -> Unit, next: (() -> Unit)? = null, prev: (() -> Unit)? = null, place: String = "") {
+private fun MailDetail(id: String, subject: String, doneLabel: String, labelName: String, account: String, back: () -> Unit, onRead: (String) -> Unit = {}, launch: (String, String, String) -> Unit, sending: Boolean, onDone: (String, String) -> Unit, next: (() -> Unit)? = null, prev: (() -> Unit)? = null, place: String = "") {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val mem = MailMem.threads[id]
@@ -501,8 +503,10 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
     LaunchedEffect(id, reload) {
         loading = true
         try {
-            val j = Net.getJson("/api/mail?id=$id" + if (reload > 0) "&fresh=1" else "")
+            val j = Net.getJson("/api/mail?html=1&id=$id" + if (reload > 0) "&fresh=1" else "", 60000)
             val l = msgsOf(j.optJSONArray("messages"))
+            // 12/12 : ouvrir un mail = « lu » aussi dans Gmail (seulement s'il ne l'etait pas)
+            if (l.any { it.unread }) scope.launch { try { Net.post("/api/mail/read", JSONObject().put("id", id)); onRead(id) } catch (e: Exception) { Toast.makeText(ctx, "Pas marqué lu dans Gmail : " + (e.message ?: "erreur"), Toast.LENGTH_SHORT).show() } }
             if (j.optString("subject").isNotBlank()) title = j.optString("subject")
             if (l.size != msgs.size) open = setOf(l.size - 1)
             msgs = l; MailMem.threads[id] = title to l
@@ -620,11 +624,17 @@ private fun MessageCard(m: MailMsg, expanded: Boolean, threadId: String = "", co
             }
         }
         if (expanded) {
+            // 12/12 : le mail tel qu'il a ete ecrit (HTML, comme Gmail), nettoye par le serveur (traceurs retires, aucune connexion depuis le telephone)
+            if (m.html.isNotBlank()) HtmlMail(m.html, Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 8.dp).clip(RoundedCornerShape(12.dp)))
+            else {
             val ann = remember(body) { linkify(body) }
             SelectionContainer {
                 Text(ann, fontSize = 15.sp, lineHeight = 22.5.sp, color = Kc.ink, style = TextStyle(textDirection = dirOf(body)), modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp))
             }
-            val links = remember(body) { URL_RE.findAll(body).map { it.value.trimEnd('.', ',', ';', ':') }.distinct().take(4).toList() }
+            }
+            if (m.blocked > 0) Text("🛡 " + m.blocked + (if (m.blocked > 1) " traceurs bloqués" else " traceur bloqué") + if (m.blockedBy.isNotBlank()) " · " + m.blockedBy else "", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ok,
+                modifier = Modifier.padding(start = 14.dp, bottom = 8.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ok.copy(alpha = 0.10f)).padding(horizontal = 10.dp, vertical = 4.dp))
+            val links = remember(body) { if (m.html.isNotBlank()) emptyList() else URL_RE.findAll(body).map { it.value.trimEnd('.', ',', ';', ':') }.distinct().take(4).toList() }
             if (links.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (u in links) Text("↗ " + (Uri.parse(u).host ?: u).removePrefix("www."), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.clay, maxLines = 1,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.claySoft).clickable {
@@ -758,4 +768,62 @@ private fun FloatBtn(icon: String, label: String, onClick: () -> Unit) {
         Spacer(Modifier.width(8.dp))
         Text(label, color = Kc.bg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
+}
+
+/** Page HTML d'un message : styles du mail en tete, CSP = aucune connexion (images deja incluses par le serveur), aucun script du mail */
+private fun mailPage(html: String): String {
+    val styles = Regex("(?is)<style\\b[^>]*>.*?</style>").findAll(html).joinToString("\n") { it.value }
+    val bodyM = Regex("(?is)<body\\b[^>]*>(.*)</body>").find(html)
+    var body = bodyM?.groupValues?.get(1) ?: html
+    body = body.replace(Regex("(?is)<style\\b[^>]*>.*?</style>"), "").replace(Regex("(?is)<head\\b[^>]*>.*?</head>"), "").replace(Regex("(?is)</?(html|body)\\b[^>]*>"), "")
+    return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'nonce-kd1'">
+<style>html,body{margin:0;padding:0;background:#fff;color:#202124;font-family:Roboto,Arial,sans-serif;font-size:15px;line-height:1.45;overflow-wrap:break-word}
+#kd{padding:6px 12px 10px} img{max-width:100%;height:auto} pre{white-space:pre-wrap}
+.kq-hide{display:none!important} a.kq{display:inline-block;margin:8px 0 4px;padding:0 12px;border-radius:10px;background:#e8eaed;color:#5f6368;font:bold 15px/22px sans-serif;text-decoration:none;letter-spacing:2px}</style>
+$styles</head><body><div id="kd" dir="auto">$body</div>
+<script nonce="kd1">
+(function(){var sel='.gmail_quote,blockquote[type=cite],.yahoo_quoted,#appendonsend,div[id^=divRplyFwdMsg],#divRplyFwdMsg';
+var all=[].slice.call(document.querySelectorAll('#kd '+sel.split(',').join(',#kd ')));
+all.forEach(function(q){for(var p=q.parentElement;p;p=p.parentElement){if(all.indexOf(p)>=0)return;}var a=document.createElement('a');a.className='kq';a.href='kloni:q';a.textContent='•••';q.parentNode.insertBefore(a,q);q.classList.add('kq-hide');q.setAttribute('data-kq','1');});
+window.kFit=function(){var b=document.body,d=document.getElementById('kd');b.style.zoom='';var w=d.scrollWidth,vw=document.documentElement.clientWidth||window.innerWidth;var z=1;if(w>vw+2){z=vw/w;b.style.zoom=z;}var r=d.getBoundingClientRect().height;return Math.ceil(Math.max(r,d.offsetHeight*z))+4;};
+window.kToggle=function(){[].forEach.call(document.querySelectorAll('[data-kq]'),function(q){q.classList.toggle('kq-hide');});return kFit();};})();
+</script></body></html>"""
+}
+
+/** Message HTML dans une WebView SANS reseau : hauteur = celle du contenu (la liste defile, pas la WebView), liens ouverts hors de l'appli */
+@Composable
+private fun HtmlMail(html: String, modifier: Modifier) {
+    val ctx = LocalContext.current
+    var hDp by remember(html) { mutableIntStateOf(0) }
+    val page = remember(html) { mailPage(html) }
+    androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+        android.webkit.WebView(c).apply {
+            settings.javaScriptEnabled = true // seulement le petit script ci-dessus (nonce) : la CSP refuse tout script du mail
+            settings.blockNetworkLoads = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.domStorageEnabled = false
+            settings.setSupportZoom(false)
+            settings.textZoom = 100
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+            setBackgroundColor(android.graphics.Color.WHITE)
+            fun measure(v: android.webkit.WebView) = v.evaluateJavascript("window.kFit?kFit():document.documentElement.scrollHeight") { r -> r?.trim('"')?.toFloatOrNull()?.let { if (it > 0) hDp = it.toInt() } }
+            webViewClient = object : android.webkit.WebViewClient() {
+                override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): Boolean {
+                    val u = r.url
+                    if (u.scheme == "kloni") { v.evaluateJavascript("kToggle()") { x -> x?.trim('"')?.toFloatOrNull()?.let { if (it > 0) hDp = it.toInt() } }; return true }
+                    if (u.scheme == "http" || u.scheme == "https" || u.scheme == "mailto" || u.scheme == "tel") try { ctx.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { Toast.makeText(ctx, "Lien impossible à ouvrir", Toast.LENGTH_SHORT).show() }
+                    return true
+                }
+                // filet : rien ne sort du telephone, meme si une adresse echappait au nettoyage du serveur
+                override fun shouldInterceptRequest(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? =
+                    if (r.url.scheme == "data" || r.url.toString() == "about:blank") null else android.webkit.WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                override fun onPageFinished(v: android.webkit.WebView, url: String?) { measure(v); v.postDelayed({ measure(v) }, 350); v.postDelayed({ measure(v) }, 1200) }
+            }
+        }
+    }, update = { w -> if (w.tag != page) { w.tag = page; w.loadDataWithBaseURL("about:blank", page, "text/html", "utf-8", null) } },
+        modifier = modifier.height(if (hDp > 0) hDp.dp else 160.dp))
 }

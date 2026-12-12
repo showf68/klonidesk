@@ -129,6 +129,7 @@ const server = http.createServer(async (req, res) => {
   lastActivity = Date.now();
   try {
     if (u.pathname === '/api/ping') return json(res, 200, { ok: true, pid: process.pid });
+    if (u.pathname === '/api/reglages/get') return json(res, 200, reglagesGet(u.searchParams.get('engine') || ''));
     if (u.pathname === '/api/nouveautes') return json(res, 200, await claudeNouveautes()); // 12/12 : « quoi de neuf » de Claude Code, affiche joliment
     if (u.pathname === '/api/health') return json(res, 200, healthView());
     // Bouton « Recharger » : la page compare sa version a celle du disque ; le serveur compare le code qui tourne au disque
@@ -212,7 +213,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/cmdok/pending') return json(res, 200, cmdPage(u, {})); // carte « Commande a autoriser » (39-commande-autorisee.js)
     if (u.pathname === '/api/taches' && req.method === 'GET') return json(res, 200, { ok: true, tasks: tasksList(), now: Date.now() }); // 35-taches-planifiees.js
     if (u.pathname === '/api/mails') { try { return json(res, 200, Object.assign({ ok: true }, await mailsList(u.searchParams.get('n'), u.searchParams.get('label'), u.searchParams.get('fresh') === '1', u.searchParams.get('q')))); } catch (e) { return json(res, 502, { error: e.message }); } } // 29-mails.js
-    if (u.pathname === '/api/mail') { try { return json(res, 200, Object.assign({ ok: true }, await mailThread(u.searchParams.get('id'), u.searchParams.get('fresh') === '1'))); } catch (e) { return json(res, 502, { error: e.message }); } }
+    if (u.pathname === '/api/mail') { try { const fr = u.searchParams.get('fresh') === '1'; return json(res, 200, Object.assign({ ok: true }, u.searchParams.get('html') === '1' ? await mailThreadHtml(u.searchParams.get('id'), fr) : await mailThread(u.searchParams.get('id'), fr))); } catch (e) { return json(res, 502, { error: e.message }); } }
     if (u.pathname === '/api/mail/copy') { try { return json(res, 200, Object.assign({ ok: true }, await mailCopy(u.searchParams.get('id'), u.searchParams.get('m')))); } catch (e) { return json(res, 502, { error: e.message }); } }
     if (u.pathname === '/api/mail/att') { try { return json(res, 200, Object.assign({ ok: true }, await mailAttachments(u.searchParams.get('id'), u.searchParams.get('m')))); } catch (e) { return json(res, 502, { error: e.message }); } }
     if (u.pathname === '/api/quota-share') return json(res, 200, quotaShare());
@@ -507,6 +508,7 @@ const server = http.createServer(async (req, res) => {
       if (u.pathname === '/api/pin/answer') { const r = pinPage(u, b); return json(res, r.error ? 409 : 200, r); }
       if (u.pathname === '/api/cmdok/answer') { const r = cmdPage(u, b); return json(res, r.error ? 409 : 200, r); }
       if (u.pathname === '/api/mail/label') { try { return json(res, 200, Object.assign({ ok: true }, await mailMark(String(b.id || ''), b.done !== false, b.label))); } catch (e) { return json(res, 502, { error: e.message }); } } // « Traite » (29-mails.js)
+      if (u.pathname === '/api/mail/read') { try { return json(res, 200, Object.assign({ ok: true }, await mailRead(String(b.id || '')))); } catch (e) { return json(res, 502, { error: e.message }); } } // 12/12 : lu dans Gmail
       if (u.pathname === '/api/mail/move') { try { return json(res, 200, Object.assign({ ok: true }, await mailMove(String(b.id || ''), b.from, b.to))); } catch (e) { return json(res, 502, { error: e.message }); } }
       if (u.pathname === '/api/taches') { try { return json(res, 200, Object.assign({ ok: true }, { task: taskOp(b) })); } catch (e) { return json(res, 400, { error: e.message }); } } // 35-taches-planifiees.js
       if (u.pathname === '/api/mail/ai') { try { return json(res, 200, Object.assign({ ok: true }, await mailToAI(String(b.id || ''), String(b.to || 'opus'), b.note))); } catch (e) { return json(res, 502, { error: e.message }); } } // 29-mails.js
@@ -535,6 +537,7 @@ const server = http.createServer(async (req, res) => {
         if (typeof b.data === 'string') voiceChunk(v, Buffer.from(b.data, 'base64'));
         return json(res, 200, { ok: true });
       }
+      if (u.pathname === '/api/reglages/set') { const r = reglagesSet(b.engine, b.text); return json(res, r.ok ? 200 : 400, r); }
       if (u.pathname === '/api/voice/stop') { const v = voices.get(b.vid); if (v) voiceStop(v); return json(res, 200, { ok: true }); }
       if (u.pathname === '/api/sc/tab') { try { return json(res, 200, { ok: true, id: await scTabOp(b) }); } catch (e) { return json(res, 503, { error: e.message }); } }
       if (u.pathname === '/api/push/sub') {
