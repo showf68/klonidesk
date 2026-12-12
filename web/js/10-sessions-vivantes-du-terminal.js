@@ -253,18 +253,36 @@ function bgText(bg) {
 // 12/12 : session qui ne « travaille » plus mais attend une tache / un agent de fond (compilation...) : avant, rien ne l'indiquait
 // (on la croyait en panne). Message sous le titre (tournant) ET au-dessus de la saisie, avec la description de la tache.
 let bgShown = false;
+// 12/12 : « J'attends quoi ? » La derniere reponse finit par une ligne « ⏳ ... » / « Ne ferme pas : ... » / « on attend ... » : Claude attend UN TIERS
+// (un job, une reponse, une date). Avant, rien ne le disait : la session semblait en panne (« j'attends ou pas ? »).
+function waitLineOf() {
+  let last = null; for (let n = conv.lastElementChild, k = 0; n && k < 40; n = n.previousElementSibling, k++) { const c = n.matches('.msg-ai, .msg-user') ? n : [...n.querySelectorAll('.msg-ai, .msg-user')].pop(); if (c) { last = c; break; } }
+  if (!last || !last.classList.contains('msg-ai')) return '';
+  const lines = (last.innerText || '').split('\n').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 6); i--) {
+    const m = lines[i].match(/^(?:⏳|⛔)?\s*(?:ne ferme pas|on attend|j'attends|en attente)\b\s*:?\s*(.*)$/i) || (/^⏳/.test(lines[i]) ? [0, lines[i].replace(/^⏳\s*/, '')] : null);
+    if (m) return (m[1] || lines[i]).slice(0, 220);
+  }
+  return '';
+}
 function bgBanner() {
   let bar = document.getElementById('bgbar');
   if (!bar) { bar = document.createElement('div'); bar.id = 'bgbar'; const comp = document.getElementById('composer'); if (comp && comp.parentNode) comp.parentNode.insertBefore(bar, comp); else return; }
   const me = cur && sessions.find(x => x.id === cur);
-  const on = !!(me && me.bg && !['working', 'starting', 'waiting'].includes(me.status));
+  const idle = !!me && !['working', 'starting', 'waiting'].includes(me.status);
+  const on = !!(idle && me.bg);
+  const wl = !on && idle && !(st && st.status === 'working') && !document.body.classList.contains('working') ? waitLineOf() : '';
   if (on) {
     const t = bgText(me.bg), d = me.bg.desc ? ' : ' + me.bg.desc : '';
     bar.innerHTML = '<span class="spin"></span><span><b>' + esc(t) + ' en cours</b>' + esc(d) + ' \u2014 ' + esc(aiName()) + ' reprend tout seul d\u00e8s que c\u2019est fini.</span>';
-    bar.classList.add('on');
+    bar.classList.add('on'); bar.classList.remove('wait');
     if (!topStatus || bgShown) { setStatus(esc(t) + ' en cours\u2026', true); bgShown = true; }
+  } else if (wl) {
+    const key = 'w:' + wl; if (bar.dataset.k !== key) { bar.dataset.k = key; bar.innerHTML = '<span class="wico">\u23f3</span><span><b>En attente</b> \u2014 ' + esc(wl) + '<small>' + esc(aiName()) + ' ne travaille pas en ce moment : il attend cela, puis tu me le dis (ou je vérifie à ta prochaine visite).</small></span>'; }
+    bar.classList.add('on', 'wait');
+    if (!topStatus || bgShown) { setStatus('\u23f3 En attente : ' + esc(wl.slice(0, 70)), false); bgShown = true; }
   } else {
-    bar.classList.remove('on'); bar.innerHTML = '';
+    bar.classList.remove('on', 'wait'); bar.innerHTML = ''; delete bar.dataset.k;
     if (bgShown) { bgShown = false; if (!(st && st.status === 'working')) setStatus(''); }
   }
 }

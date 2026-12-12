@@ -70,7 +70,7 @@ function domSaysClose() {
   } catch (e) { return false; }
 }
 function updateSendBtn() {
-  const b = $('#sendbtn'), m = sendMode(), pk = m === 'pick' ? pickAsk.get(cur) : '', g = m === 'go' ? goAsk.get(cur) : (pk ? { send: pk, label: pk.length > 14 ? pk.slice(0, 13) + '…' : pk } : null);
+  const b = $('#sendbtn'), m = sendMode(), pk = m === 'pick' ? pickAsk.get(cur) : '', g = m === 'go' ? goAsk.get(cur) : (pk ? { send: pk, label: pk.length > 24 ? pk.slice(0, 23) + '…' : pk } : null);
   b.classList.toggle('closing', m === 'close'); b.classList.toggle('going', m === 'go' || m === 'pick');
   // 19/11 : boutons RONDS a icone (avion en papier = envoyer ; croix rouge = fermer la session finie ; GO vert = accord)
   const want = m === 'go' || m === 'pick' ? 'go:' + g.send : m;
@@ -117,4 +117,4 @@ function autosize() { input.style.height = 'auto'; input.style.height = Math.min
 
 // 12/12 : le bouton rond n'etait mis a jour qu'a certains evenements ; apres le rendu de la derniere reponse (session Google / Codex / rouverte)
 // la croix « Fermer » n'apparaissait pas alors que sendMode() disait « close ». Rafraichi chaque seconde (bon marche : rien ne change = rien ne se redessine).
-setInterval(() => { if (cur && !document.hidden && typeof updateSendBtn === 'function') updateSendBtn(); }, 1000);
+setInterval(() => { if (cur && !document.hidden) { if (typeof updateSendBtn === 'function') updateSendBtn(); if (typeof bgBanner === 'function') bgBanner(); } }, 1000);

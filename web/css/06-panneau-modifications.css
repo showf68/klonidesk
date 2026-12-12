@@ -98,3 +98,6 @@
 #newscard .nchd { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; } #newscard .nchd em { font-style: normal; font-size: 11px; background: #fde8e1; color: #b0452c; border-radius: 99px; padding: 2px 9px; }
 #newscard .ncall { margin-left: auto; border: 1px solid #e7c3b8; background: #fff; border-radius: 99px; padding: 3px 12px; cursor: pointer; font-size: 12px; }
 #newscard ul { margin: 0; padding-left: 18px; } #newscard li { margin: 3px 0; } #newscard code { background: #f3f4f6; border-radius: 4px; padding: 0 4px; font-size: 11.5px; }
+
+#bgbar.wait { background: #fffbeb; color: #92400e; border-top-color: #fde68a; align-items: flex-start; }
+#bgbar .wico { font-size: 18px; line-height: 1.2; flex: none; } #bgbar small { display: block; opacity: .75; font-size: 11.5px; margin-top: 2px; }
