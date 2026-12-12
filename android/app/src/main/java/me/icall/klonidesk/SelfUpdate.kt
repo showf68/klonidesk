@@ -30,7 +30,16 @@ object SelfUpdate {
     }
 
     /** Rend une phrase d'etat pour l'ecran ; leve une exception si l'appelant doit se rabattre sur la voie du serveur. */
-    suspend fun run(ctx: Context, apkCode: Int = 0): String = withContext(Dispatchers.IO) {
+    private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 12/12 : une seule mise a jour a la fois (mesure : la notification ET le bandeau de l'appli lancaient chacun la leur ; la 2e abandonnait
+     *  la 1re => « Session was abandoned » puis repli adb inutile) */
+    suspend fun run(ctx: Context, apkCode: Int = 0): String {
+        if (!busy.compareAndSet(false, true)) return "Mise à jour déjà en cours…"
+        try { return runOnce(ctx, apkCode) } finally { busy.set(false) }
+    }
+
+    private suspend fun runOnce(ctx: Context, apkCode: Int): String = withContext(Dispatchers.IO) {
         val app = ctx.applicationContext
         // 03/12 : jamais reinstaller la meme version (ou une plus ancienne) : une notification « update » rejouee par Firebase relançait une installation de la version DEJA posee,
         // d'ou la fenetre « Voulez-vous mettre a jour ? » puis « Analyse d'appli » de Play Protect qui revenaient sans raison
@@ -113,6 +122,7 @@ class InstallResult : BroadcastReceiver() {
             PackageInstaller.STATUS_SUCCESS -> { SelfUpdate.step = "Installée"; SelfUpdate.report("installee") }
             else -> {
                 val m = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "?"
+                if (m.contains("abandoned")) { SelfUpdate.report("ancienne demande d'installation abandonnee (normal)"); return } // remplacee par une plus recente : pas d'echec
                 SelfUpdate.step = "Échec : $m"
                 SelfUpdate.report("Android a refuse l'installation (statut " + i.getIntExtra(PackageInstaller.EXTRA_STATUS, -1) + ") : $m ; repli par le serveur")
                 Thread { try { kotlinx.coroutines.runBlocking { Net.post("/api/app/update", org.json.JSONObject().put("why", "installation refusee : $m")) } } catch (e: Exception) { } }.start()
