@@ -70,6 +70,8 @@ function voiceStop(v) {
   setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 1800);
 }
 
+// Apercu d'une image pour la bulle : l'image elle-meme si legere, sinon la miniature envoyee par la page (12/12)
+function imgPreview(im) { if (im.data.length < 600000) return 'data:' + im.type + ';base64,' + im.data; return typeof im.thumb === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(im.thumb) && im.thumb.length < 150000 ? im.thumb : null; }
 const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 function send(s, text, images) {
   if (s.quotaTimer) { clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0; } // on a ecrit : la reprise automatique est annulee
@@ -81,7 +83,7 @@ function send(s, text, images) {
       if (flushFn) flushFn(s); // clore proprement le texte deja streame AVANT la bulle utilisateur
       images = (images || []).filter(im => im && IMG_TYPES.includes(im.type) && typeof im.data === 'string').slice(0, 10);
       s.lastUserText = text;
-      const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(im => im.data.length < 600000 ? 'data:' + im.type + ';base64,' + im.data : null).filter(Boolean), nimg: images.length };
+      const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(imgPreview).filter(Boolean), nimg: images.length };
       emit(s, uev); cxLogEvent(s, Object.assign({}, uev, { images: [] }));
       injFn(s, text, images);
       return;
@@ -98,7 +100,7 @@ function send(s, text, images) {
   s.pending = true;
   s.status = 'working';
   s.unread = false; s.done = false; s.canClose = false; s.reviewNote = ''; s.askGo = ''; s.askGoStore = false; s.askGoIci = false; s.askGoAmp = false; s.finChoices = []; s.finPick = ''; s.lastTurnAt = Date.now(); s.turnStart = Date.now();
-  const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(im => im.data.length < 600000 ? 'data:' + im.type + ';base64,' + im.data : null).filter(Boolean), nimg: images.length };
+  const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(imgPreview).filter(Boolean), nimg: images.length };
   emit(s, uev);
   if (s.engine === 'codex') { cxLogEvent(s, Object.assign({}, uev, { images: [] })); cxSend(s, text, images); return; }
   const content = images.length

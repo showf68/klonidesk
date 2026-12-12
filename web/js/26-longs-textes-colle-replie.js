@@ -107,7 +107,7 @@ function localUserEcho(text, images) {
   try {
     onEv({
       type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text: text || '',
-      images: (images || []).map(im => typeof im === 'string' ? im : 'data:' + im.type + ';base64,' + im.data).filter(x => x.length < 600000),
+      images: (images || []).map(im => typeof im === 'string' ? im : (im.data.length < 600000 || !im.thumb ? 'data:' + im.type + ';base64,' + im.data : im.thumb)).filter(x => x.length < 600000),
       nimg: (images || []).length, localEcho: true
     });
     if (typeof setStatus === 'function') setStatus('Envoi…');
@@ -151,7 +151,7 @@ async function sendMsg() {
   for (const tag of [...pastes.keys()]) if (raw.includes(tag)) pastes.delete(tag); // les brouillons des autres sessions gardent les leurs
   storePastes(true);
   if ((!text && !atts.length) || !cur) return;
-  const sentAtts = atts.slice(), images = atts.filter(a => !a.kind).map(a => ({ type: a.type, data: a.data }));
+  const sentAtts = atts.slice(), images = atts.filter(a => !a.kind).map(a => ({ type: a.type, data: a.data, thumb: a.thumb || '' }));
   if (text) { sent = sent.filter(x => x !== text); sent.push(text); if (sent.length > 100) sent.shift(); try { localStorage.setItem('kloni.sent', JSON.stringify(sent)); } catch (e) { /* rien */ } }
   if (rec) voiceOff(); // un envoi arrete la dictee (sinon sa transcription finale reremplissait la saisie)
   histPos = -1; drafts[cur] = ''; sendSeq++; lastRestoredSend = null;

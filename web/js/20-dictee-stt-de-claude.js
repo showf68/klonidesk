@@ -14,16 +14,21 @@ function dictScrollEnd() { try { input.scrollTop = input.scrollHeight; input.sel
 async function voiceOpenStream(R) {
   const r = await api('/api/voice/start', { lang: voiceLang });
   if (!r.vid) return r;
-  let base = input.value, lastOut = null;
-  const mySeq = sendSeq, mySid = cur; // 03/12 : la transcription finale arrive APRES l'arret du micro ; si le message est parti entre-temps (ou la session a change), elle ne doit PAS reecrire la saisie
+  const mySeq = sendSeq, mySid = R.sid || cur;
+  let base = cur === mySid ? input.value : (drafts[mySid] || ''), lastOut = null; // 03/12 : la transcription finale arrive APRES l'arret du micro ; si le message est parti entre-temps (ou la session a change), elle ne doit PAS reecrire la saisie
   const esv = new EventSource('/api/voice/events?t=' + TOKEN + '&vid=' + r.vid);
   const t0 = Date.now();
   esv.onmessage = m => {
     const o = JSON.parse(m.data);
-    if ((o.type === 'text' || o.type === 'end') && sendSeq === mySeq && cur === mySid) {
+    if ((o.type === 'text' || o.type === 'end') && sendSeq === mySeq) {
       const t2 = (o.text || '').trim();
-      if (lastOut !== null && input.value !== lastOut) base = input.value.endsWith(lastOut.slice(base.length)) ? input.value.slice(0, input.value.length - lastOut.slice(base.length).length) : input.value; // l'utilisateur a tape pendant la dictee : on garde sa frappe
-      lastOut = base + (base && t2 && !/\s$/.test(base) ? ' ' : '') + t2; input.value = lastOut; draftDirty = true; autosize(); dictScrollEnd();
+      if (cur === mySid) {
+        if (lastOut !== null && input.value !== lastOut) base = input.value.endsWith(lastOut.slice(base.length)) ? input.value.slice(0, input.value.length - lastOut.slice(base.length).length) : input.value; // l'utilisateur a tape pendant la dictee : on garde sa frappe
+        lastOut = base + (base && t2 && !/\s$/.test(base) ? ' ' : '') + t2; input.value = lastOut; draftDirty = true; autosize(); dictScrollEnd();
+      } else { // 12/12 : on a change de session (ou on est a l'Accueil) : la dictee continue, le texte va dans le BROUILLON de la session d'origine
+        lastOut = base + (base && t2 && !/\s$/.test(base) ? ' ' : '') + t2; drafts[mySid] = lastOut; storeDrafts();
+      }
+      R.text = lastOut || ''; R.seq = mySeq;
     }
     if (o.type === 'error') toast('Dictee : ' + o.text);
     if (o.type === 'end') {
@@ -32,7 +37,11 @@ async function voiceOpenStream(R) {
         R.vid = null;
         if (Date.now() - t0 < 4000 || (R.fails = (R.fails || 0) + 1) > 6) { toast('Dictee interrompue'); voiceOff(); return; }
         voiceOpenStream(R).then(n => { if (!n.vid) { toast('Dictee impossible : ' + (n.error || '?')); voiceOff(); } }, () => voiceOff());
-      } else input.focus();
+      } else {
+        if (cur === mySid) input.focus();
+        if (R.sendAfter && !R.sentAlready && sendSeq === mySeq) { R.sentAlready = true; dictSendTo(mySid, (lastOut || '').trim()); }
+        dictFabUpdate();
+      }
     }
   };
   if (rec === R) R.vid = r.vid; else api('/api/voice/stop', { vid: r.vid }); // micro deja coupe entre-temps
@@ -48,7 +57,7 @@ async function voiceOn() {
     const proc = ctx.createScriptProcessor(4096, 1, 1);
     const ratio = ctx.sampleRate / 16000;
     let chunks = [];
-    const R = { vid: null, stream, ctx, timer: null, flush: null };
+    const R = { vid: null, stream, ctx, timer: null, flush: null, sid: cur };
     rec = R; // tout de suite : voiceOpenStream compare a `rec`
     proc.onaudioprocess = e => {
       const x = e.inputBuffer.getChannelData(0), n = Math.floor(x.length / ratio), pcm = new Int16Array(n);
@@ -70,7 +79,7 @@ async function voiceOn() {
       return sending;
     };
     R.flush = flush; R.timer = setInterval(flush, 150);
-    $('#micbtn').classList.add('rec'); updateSendBtn();
+    $('#micbtn').classList.add('rec'); updateSendBtn(); dictFabUpdate();
     setStatus('<b>Je vous ecoute\u2026</b> (relachez Espace ou recliquez le micro)', false);
     let r;
     try { r = await voiceOpenStream(R); } catch (e) { r = { error: e.message }; }
@@ -88,7 +97,7 @@ function voiceOff() {
   // l'arret part APRES le dernier morceau de voix (sinon il le double a travers Cloudflare)
   const lastVid = r.vid;
   (async () => { for (let k = 0; k < 20; k++) { const p = r.flush && r.flush(); if (!p) break; await p; } if (lastVid) api('/api/voice/stop', { vid: lastVid }); })();
-  $('#micbtn').classList.remove('rec'); updateSendBtn();
+  $('#micbtn').classList.remove('rec'); updateSendBtn(); dictFabUpdate();
   if (typeof voiceLevel === 'function') voiceLevel(null);
   setStatus('');
 }
@@ -110,3 +119,35 @@ input.addEventListener('keyup', e => {
   if (spaceTimer) { clearTimeout(spaceTimer); spaceTimer = null; insertAtCaret(' '); }
   else if (spaceRec) { spaceRec = false; voiceOff(); }
 });
+
+// ---------- Bouton flottant de dictee (12/12) : la dictee continue meme si on change de session / va a l'Accueil ou aux reglages ----------
+function dictSendTo(sid, text) {
+  if (!text || !sid) return;
+  if (cur === sid) { input.value = text; draftDirty = true; sendMsg(); return; }
+  drafts[sid] = ''; storeDrafts();
+  if (typeof localUserEcho === 'function' && cur === sid) localUserEcho(text, []);
+  api('/api/send', { id: sid, text, browser: myMachine() }).then(r => { if (!r || !r.ok) { drafts[sid] = text; storeDrafts(); toast('Non envoye : ' + ((r && r.error) || '?')); } else toast('Message envoye'); }, () => { drafts[sid] = text; storeDrafts(); toast('Non envoye (brouillon garde)'); });
+}
+let dictFabEl = null, dictFabLast = null;
+function dictFabUpdate() {
+  const R = rec;
+  const show = !!(R && R.sid !== cur) || (!!R && !cur); // seulement quand on n'est PAS dans la session d'origine
+  if (!show) { if (dictFabEl) dictFabEl.style.display = 'none'; return; }
+  if (!dictFabEl) {
+    dictFabEl = document.createElement('div'); dictFabEl.id = 'dictfab';
+    dictFabEl.innerHTML = '<span class="dfdot"></span><span class="dftxt"></span><button type="button" data-k="back" title="Retourner a la session que vous dictez (la dictee continue)">Retour</button><button type="button" data-k="send" class="dfsend" title="Arreter la dictee et envoyer le message">Envoyer</button><button type="button" data-k="stop" title="Arreter la dictee, le texte reste en brouillon">\u25a0</button>';
+    document.body.appendChild(dictFabEl);
+    dictFabEl.onclick = e => {
+      const k = e.target && e.target.dataset && e.target.dataset.k, R2 = rec; if (!k || !R2) return;
+      if (k === 'back') { if (typeof openSession === 'function') openSession(R2.sid); }
+      else if (k === 'stop') voiceOff();
+      else if (k === 'send') { R2.sendAfter = true; voiceOff(); }
+      dictFabUpdate();
+    };
+  }
+  const me = typeof sessions !== 'undefined' && sessions.find(x => x.id === R.sid);
+  const label = 'Je vous ecoute \u2014 ' + ((me && me.title) || 'session').slice(0, 28);
+  if (label !== dictFabLast) { dictFabLast = label; dictFabEl.querySelector('.dftxt').textContent = label; }
+  dictFabEl.style.display = 'flex';
+}
+setInterval(dictFabUpdate, 500);

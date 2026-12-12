@@ -83,7 +83,9 @@ function addImageFile(f) {
         type = f.type === 'image/png' ? 'image/png' : 'image/jpeg';
         url = c.toDataURL(type, 0.9);
       }
-      atts.push({ type, data: url.split(',')[1] }); renderAtts(); input.focus();
+      // 12/12 : miniature (la vraie image, trop lourde, n'etait pas gardee dans la bulle : « [1 image(s)] » sans apercu)
+      let thumb = ''; try { const k2 = Math.min(1, 480 / Math.max(im.width, im.height)), c2 = document.createElement('canvas'); c2.width = Math.max(1, Math.round(im.width * k2)); c2.height = Math.max(1, Math.round(im.height * k2)); c2.getContext('2d').drawImage(im, 0, 0, c2.width, c2.height); thumb = c2.toDataURL('image/jpeg', 0.72); } catch (e) { /* sans miniature */ }
+      atts.push({ type, data: url.split(',')[1], thumb }); renderAtts(); input.focus();
     };
     im.src = r.result;
   };
