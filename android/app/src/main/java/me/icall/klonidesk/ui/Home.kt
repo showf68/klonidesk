@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
@@ -35,22 +37,35 @@ import kotlinx.coroutines.launch
 import me.icall.klonidesk.Sessions
 
 /**
- * Ecran principal, comme la page sur un telephone : cinq panneaux cote a cote qu'on fait glisser du doigt.
+ * Ecran principal, comme la page sur un telephone : cinq panneaux (tablette : cote a cote, voir layoutOf) cote a cote qu'on fait glisser du doigt.
  *   tout a gauche = les mails (label traiting, 22/11)  ·  les sessions  ·  la conversation  ·  les infos de la session  ·  l'ACCUEIL (12/12 : services connectes, quotas, reglages)
  * Glisser vers la droite = panneau de gauche ; glisser vers la gauche = panneau de droite.
  * Retour (12/12, l’utilisateur) : UN appui = le panneau juste a gauche ; DEUX appuis rapides = fermer l'appli.
  * `startPage` et `go()` gardent la numerotation d'origine (0 sessions, 1 conversation, 2 infos, 3 accueil) : les mails sont a -1,
  * le pager decale d'un cran (index 0 = mails) pour que MainActivity et les intents n'aient rien a changer.
  */
+/** 12/12 : largeur de l'ecran -> mise en page. Telephone = 5 panneaux ; tablette = panneaux cote a cote (detecte tout seul, suit la rotation). */
+enum class Layout { PHONE, MID, WIDE }
+@Composable
+fun layoutOf(): Layout { val w = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp; return if (w >= 900) Layout.WIDE else if (w >= 600) Layout.MID else Layout.PHONE }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}) {
-    val pager = rememberPagerState(initialPage = startPage + 1) { 5 }
+    val lay = layoutOf()
+    // panneaux logiques : -1 mails, 0 sessions, 1 conversation, 2 infos, 3 accueil -> page du pager selon la mise en page
+    fun pageOf(p: Int): Int = when (lay) {
+        Layout.PHONE -> p + 1
+        Layout.MID -> when (p) { -1 -> 0; 0, 1 -> 1; 2 -> 2; else -> 3 }   // mails · [sessions | conversation] · infos · accueil
+        Layout.WIDE -> when (p) { -1 -> 0; 0, 1, 2 -> 1; else -> 2 }      // mails · [sessions | conversation | infos] · accueil
+    }
+    val count = when (lay) { Layout.PHONE -> 5; Layout.MID -> 4; Layout.WIDE -> 3 }
+    val pager = androidx.compose.runtime.key(lay) { rememberPagerState(initialPage = pageOf(startPage)) { count } }
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val list by Sessions.list.collectAsState()
-    fun go(p: Int) = scope.launch { pager.animateScrollToPage(p + 1) } // p : -1 mails, 0 sessions, 1 conversation, 2 infos, 3 accueil
-    LaunchedEffect(startPage) { if (pager.currentPage != startPage + 1) pager.scrollToPage(startPage + 1) }
+    fun go(p: Int) = scope.launch { pager.animateScrollToPage(pageOf(p)) }
+    LaunchedEffect(startPage, lay) { if (pager.currentPage != pageOf(startPage)) pager.scrollToPage(pageOf(startPage)) }
     // 12/12 : retour = panneau de gauche ; 2e appui en moins de 0,6 s = fermer l'appli (tout a gauche : un petit mot le dit)
     var lastBack by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     BackHandler(enabled = true) {
@@ -60,31 +75,39 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared:
         if (pager.currentPage > 0) scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
         else android.widget.Toast.makeText(ctx, "Appuie encore une fois pour fermer", android.widget.Toast.LENGTH_SHORT).show()
     }
-    // 22/11 + 08/12 : la session affichee a ete fermee (ici ou ailleurs) => retour a la liste des sessions (depuis Discussion OU Infos)
+    // 22/11 + 08/12 : la session affichee a ete fermee (ici ou ailleurs) => retour a la liste des sessions (telephone : depuis Discussion OU Infos)
     LaunchedEffect(current, list) {
-        if (current != null && list.isNotEmpty() && list.none { it.id == current } && pager.currentPage in 2..3) {
+        if (lay == Layout.PHONE && current != null && list.isNotEmpty() && list.none { it.id == current } && pager.currentPage in 2..3) {
             kotlinx.coroutines.delay(900)
             if (Sessions.list.value.none { it.id == current } && pager.currentPage in 2..3) pager.animateScrollToPage(1)
+        }
+    }
+    @Composable fun Mails() = MailsPane(active = pager.currentPage == 0, openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE)
+    @Composable fun Sess() = SessionsPane(current, open = { setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
+    // key : tout l'etat de l'ecran (defilement, saisie, dictee) appartient a UNE session ; en changer repart de zero
+    @Composable fun Chat() = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = { go(2) }, menu = { go(0) }) } else Empty(list.isEmpty()) { go(0) }
+    @Composable fun Info() = InfoPane(current, onClosed = { go(0) })
+    @Composable fun Home2() = AccueilPane(active = pager.currentPage == count - 1, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
+    @Composable fun Split(vararg parts: Pair<Float, @Composable () -> Unit>) = Row(Modifier.fillMaxSize()) {
+        parts.forEachIndexed { i, (w, c) ->
+            if (i > 0) Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line))
+            Box(if (w > 0f) Modifier.fillMaxHeight().width(w.dp) else Modifier.fillMaxHeight().weight(1f)) { c() }
         }
     }
 
     Box(Modifier.fillMaxSize()) {
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
-            when (page) {
-                0 -> MailsPane(active = pager.currentPage == 0, openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) })
-                1 -> SessionsPane(current, open = { setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
-                // key : tout l'etat de l'ecran (defilement, saisie, dictee) appartient a UNE session ; en changer repart de zero
-                2 -> if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = { go(2) }, menu = { go(0) }) }
-                     else Empty(list.isEmpty()) { go(0) }
-                3 -> InfoPane(current, onClosed = { go(0) })
-                else -> AccueilPane(active = pager.currentPage == 4, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
+            when (lay) {
+                Layout.PHONE -> when (page) { 0 -> Mails(); 1 -> Sess(); 2 -> Chat(); 3 -> Info(); else -> Home2() }
+                Layout.MID -> when (page) { 0 -> Mails(); 1 -> Split(320f to { Sess() }, 0f to { Chat() }); 2 -> Info(); else -> Home2() }
+                Layout.WIDE -> when (page) { 0 -> Mails(); 1 -> Split(330f to { Sess() }, 0f to { Chat() }, 360f to { Info() }); else -> Home2() }
             }
         }
         // commande a autoriser / phrase d'un coffre demandees par le serveur (26/11, Approvals.kt)
         Approvals()
-        // cinq points en haut : ou suis-je (mails · sessions · conversation · infos · accueil)
+        // points en haut : ou suis-je
         Row(Modifier.align(Alignment.TopCenter).padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for (i in 0..4) Box(Modifier.size(if (pager.currentPage == i) 14.dp else 5.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(if (pager.currentPage == i) Kc.clay else Kc.line).clickable { go(i - 1) })
+            for (i in 0 until count) Box(Modifier.size(if (pager.currentPage == i) 14.dp else 5.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(if (pager.currentPage == i) Kc.clay else Kc.line).clickable { scope.launch { pager.animateScrollToPage(i) } })
         }
     }
 }

@@ -111,8 +111,13 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
             ServiceCard(Svc.CLAUDE, items(a), a.optString("active"), canAdd = a.optBoolean("canLogin", true), onAdd = { adding = Svc.CLAUDE }, onTap = { actionsFor = Svc.CLAUDE to it })
             if (gg != null && gg.optBoolean("available")) ServiceCard(Svc.GOOGLE, items(gg), gg.optString("active"), canAdd = true, onAdd = { adding = Svc.GOOGLE }, onTap = { actionsFor = Svc.GOOGLE to it })
             if (cx != null && cx.optBoolean("available")) ServiceCard(Svc.CODEX, items(cx), cx.optString("active"), canAdd = true, onAdd = { adding = Svc.CODEX }, onTap = { actionsFor = Svc.CODEX to it })
+            // 12/12 : OpenCode (pilote Google AI Ultra + modeles gratuits), comme sur la page
+            a.optJSONObject("opencode")?.let { oc -> if (oc.optBoolean("available")) OpenCodeCard(oc, reload = { scope.launch { load() } }) }
         }
 
+        // 12/12 : tout ce qu'il faut pour se depanner SANS PC (voyage) : sante, relance, gros processus, mises a jour, appareils
+        Title("Serveur " + Store.serverName)
+        ServerTools()
         Title("Réglages")
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(16.dp))) {
             SetLine("⚙", "Paramètres", "Serveur, notifications, verrou, mises à jour", first = true, onClick = settings)
@@ -288,4 +293,227 @@ private fun AddAccount(svc: Svc, onDone: () -> Unit) {
             }) { Text("Valider") }
         },
         dismissButton = { if (!connected) TextButton(onClick = { cancel() }) { Text("Annuler") } })
+}
+
+private fun tok(n: Long): String = when { n >= 1_000_000 -> String.format(java.util.Locale.FRENCH, "%.1f M", n / 1e6); n >= 1000 -> (n / 1000).toString() + " k"; else -> n.toString() }
+
+/** Carte OpenCode (12/12) : connexion Google AI Ultra, modeles disponibles, jetons consommes ; connecter = lien Google puis coller l'adresse de retour */
+@Composable
+private fun OpenCodeCard(oc: JSONObject, reload: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val col = Color(0xFF8A5CC2)
+    var login by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val ultra = oc.optBoolean("ultra"); val email = oc.optString("email")
+    val models = oc.optJSONArray("models")?.length() ?: 0
+    val u = oc.optJSONObject("usage")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 11.dp)) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(col))
+            Spacer(Modifier.width(8.dp))
+            Text("OpenCode", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.weight(1f))
+            Text(if (busy) "…" else "⟳", fontSize = 17.sp, color = Kc.mute, modifier = Modifier.padding(end = 6.dp).clip(CircleShape).clickable(enabled = !busy) {
+                busy = true; scope.launch { try { Net.post("/api/account", JSONObject().put("op", "oc-refresh")); reload() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }; busy = false }
+            }.padding(6.dp))
+            Text(if (ultra) "Reconnecter" else "+ Connecter Ultra", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = col,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, col, RoundedCornerShape(999.dp)).clickable { login = true }.padding(horizontal = 11.dp, vertical = 4.dp))
+        }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (ultra) col.copy(alpha = 0.10f) else Kc.bg).border(1.dp, if (ultra) col else Kc.line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (ultra) "Google AI Ultra connecté" else "Modèles gratuits seulement", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Kc.ink)
+                Text(listOf(email, "$models modèles").filter { it.isNotBlank() }.joinToString(" · "), fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (u != null && u.optLong("totalTokens") > 0) Text("Jetons : " + tok(u.optLong("ultraTokens")) + " Ultra · " + tok(u.optLong("freeTokens")) + " gratuits", fontSize = 11.sp, color = Kc.ink, modifier = Modifier.padding(top = 3.dp))
+            }
+            if (ultra) Text("ACTIF", fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold, color = col)
+        }
+    }
+    if (login) OpenCodeLogin(col, onDone = { login = false; reload() })
+}
+
+@Composable
+private fun OpenCodeLogin(col: Color, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var id by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var auto by remember { mutableStateOf("") }
+    var back by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var ok by remember { mutableStateOf(false) }
+    fun openUrl(x: String) { try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(x)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { } }
+    LaunchedEffect(Unit) {
+        try { val r = Net.post("/api/account", JSONObject().put("op", "oc-add")); id = r.optString("id"); url = r.optString("url")
+            if (r.optBoolean("autoChrome")) auto = r.optString("browserName").ifBlank { "le Chrome relié" } else if (url.isNotEmpty()) openUrl(url)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { err = e.message ?: "erreur" }
+    }
+    // connexion faite par le Chrome relie (extension) : on attend la fin
+    LaunchedEffect(id, auto) {
+        if (id.isEmpty() || auto.isEmpty()) return@LaunchedEffect
+        for (i in 0 until 90) { delay(2000); try { val st = Net.post("/api/account", JSONObject().put("op", "oc-status").put("id", id)); if (st.optBoolean("done")) { if (st.optBoolean("ok")) ok = true else err = st.optString("tail").ifBlank { "connexion refusée" }; break } } catch (e: Exception) { } }
+    }
+    fun cancel() { if (!ok && id.isNotEmpty()) scope.launch { try { Net.post("/api/account", JSONObject().put("op", "oc-cancel").put("id", id)) } catch (e: Exception) { } }; onDone() }
+    AlertDialog(onDismissRequest = { cancel() },
+        title = { Text(if (ok) "✓ OpenCode connecté" else "Connecter Google AI Ultra", fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                if (ok) Text("Les modèles Ultra sont disponibles.", fontSize = 14.sp, color = Kc.ink)
+                else if (url.isEmpty() && err.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { Spinner(14, col); Spacer(Modifier.width(10.dp)); Text("Préparation du lien…", fontSize = 14.sp) }
+                else if (auto.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { Spinner(12, col); Spacer(Modifier.width(8.dp)); Text("La connexion se fait dans $auto…", fontSize = 13.5.sp, color = Kc.ink) }
+                else if (url.isNotEmpty()) {
+                    Text("1. Choisis le compte Google et autorise.\n2. La page finit sur une adresse « 127.0.0.1… » qui ne s'ouvre pas : copie TOUTE l'adresse et colle-la ici.", fontSize = 13.5.sp, color = Kc.ink)
+                    OutlinedTextField(back, { back = it.trim() }, singleLine = true, enabled = !sending, label = { Text("Adresse de retour") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    Text("Rouvrir la page Google", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = col, modifier = Modifier.padding(top = 10.dp).clickable { openUrl(url) })
+                }
+                if (err.isNotEmpty()) Text("⛔ $err", fontSize = 13.sp, color = Kc.err, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            if (ok) TextButton(onClick = onDone) { Text("OK") }
+            else if (auto.isEmpty() && url.isNotEmpty()) TextButton(enabled = back.startsWith("http") && !sending, onClick = {
+                sending = true; err = ""
+                scope.launch {
+                    try { val r = Net.post("/api/account", JSONObject().put("op", "oc-code").put("id", id).put("code", back)); if (r.optBoolean("pending")) err = "Validation en cours… réessaie dans un instant" else ok = true }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { err = e.message ?: "erreur" }
+                    sending = false
+                }
+            }) { Text("Valider") }
+        },
+        dismissButton = { if (!ok) TextButton(onClick = { cancel() }) { Text("Annuler") } })
+}
+
+private fun agoTxt(ms: Long): String { if (ms <= 0) return "jamais"; val m = (System.currentTimeMillis() - ms) / 60000; return if (m < 1) "à l'instant" else if (m < 60) "il y a $m min" else if (m < 1440) "il y a " + (m / 60) + " h" else "il y a " + (m / 1440) + " j" }
+
+/** Depannage du serveur depuis le telephone (12/12) : /api/sante, /api/reload-server, /api/mem/hogs|kill|tmp, /api/updates, /api/app/devices */
+@Composable
+private fun ServerTools() {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var sante by remember { mutableStateOf<JSONObject?>(null) }
+    var open by remember { mutableStateOf("") } // "", "hogs", "upd", "dev"
+    var hogs by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var upd by remember { mutableStateOf<JSONObject?>(null) }
+    var devs by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var arm by remember { mutableStateOf("") } // geste arme (2e touche = confirmer)
+    var busy by remember { mutableStateOf("") }
+    LaunchedEffect(arm) { if (arm.isNotEmpty()) { delay(5000); arm = "" } }
+    LaunchedEffect(Unit) { while (true) { try { sante = Net.getJson("/api/sante") } catch (e: Exception) { }; delay(60_000) } }
+    fun arr(a: org.json.JSONArray?): List<JSONObject> = if (a == null) emptyList() else List(a.length()) { a.getJSONObject(it) }
+    fun loadOpen(w: String) = scope.launch {
+        try { when (w) { "hogs" -> hogs = arr(Net.getJson("/api/mem/hogs").optJSONArray("hogs")); "upd" -> upd = Net.getJson("/api/updates", 60000); "dev" -> devs = arr(org.json.JSONArray(Net.get("/api/app/devices"))) } }
+        catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+    }
+    @Composable fun Btn(t: String, c: Color, fill: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) =
+        Text(t, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (fill) Color.White else c, maxLines = 1,
+            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (fill) c else c.copy(alpha = 0.08f)).border(1.dp, c.copy(alpha = 0.5f), RoundedCornerShape(999.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 11.dp, vertical = 5.dp))
+    @Composable fun Head(key: String, icon: String, title: String, sub: String, subColor: Color = Kc.mute) {
+        Row(Modifier.fillMaxWidth().clickable { open = if (open == key) "" else key; if (open == key) loadOpen(key) }.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).clip(CircleShape).background(Kc.code), contentAlignment = Alignment.Center) { Text(icon, fontSize = 15.sp, color = Kc.ink, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) { Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink); Text(sub, fontSize = 12.sp, color = subColor, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(if (open == key) "▾" else "›", fontSize = 18.sp, color = Kc.mute)
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(16.dp))) {
+        // --- sante (gardien) ---
+        val checks = arr(sante?.optJSONArray("checks"))
+        val bad = checks.filter { !it.optBoolean("ok") }
+        Head("sante", if (bad.isEmpty()) "✓" else "!", "Santé", if (sante == null) "mesure…" else if (bad.isEmpty()) "Tout va bien · " + agoTxt(sante?.optLong("at") ?: 0) else bad.size.toString() + " point(s) à regarder", if (bad.isEmpty()) Kc.ok else Kc.warn)
+        if (open == "sante") Column(Modifier.padding(start = 16.dp, end = 14.dp, bottom = 10.dp)) {
+            for (c in bad + checks.filter { it.optBoolean("ok") }) Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (c.optBoolean("ok")) Kc.ok else Kc.warn)); Spacer(Modifier.width(8.dp))
+                Text(c.optString("text"), fontSize = 13.sp, color = Kc.ink)
+            }
+        }
+        HorizontalDivider(color = Kc.line.copy(alpha = 0.7f), modifier = Modifier.padding(start = 60.dp))
+        // --- relance ---
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).clip(CircleShape).background(Kc.code), contentAlignment = Alignment.Center) { Text("↻", fontSize = 16.sp, color = Kc.ink, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) { Text("Relancer KloniDesk", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink); Text(if (arm == "reload") "Touche encore : relance IMMÉDIATE" else "Attend la fin des tours en cours", fontSize = 12.sp, color = if (arm == "reload") Kc.err else Kc.mute) }
+            Btn(if (arm == "reload") "Forcer" else "Relancer", if (arm == "reload") Kc.err else Kc.clay, fill = arm == "reload", enabled = busy != "reload") {
+                val force = arm == "reload"; arm = if (force) "" else "reload"; busy = "reload"
+                scope.launch {
+                    try { val r = Net.post("/api/reload-server", JSONObject().put("force", force)); val n = r.optInt("busy"); Toast.makeText(ctx, if (force || n == 0) "Relance en cours : l'appli se reconnecte toute seule" else "Relance dès que $n session(s) auront fini (touche Forcer pour tout de suite)", Toast.LENGTH_LONG).show() }
+                    catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                    busy = ""
+                }
+            }
+        }
+        HorizontalDivider(color = Kc.line.copy(alpha = 0.7f), modifier = Modifier.padding(start = 60.dp))
+        // --- gros processus ---
+        Head("hogs", "▤", "Mémoire et processus", "Voir ce qui pèse, tuer, vider le temporaire")
+        if (open == "hogs") Column(Modifier.padding(start = 14.dp, end = 12.dp, bottom = 10.dp)) {
+            if (hogs.isEmpty()) Text("Chargement…", fontSize = 12.5.sp, color = Kc.mute)
+            for (h in hogs.take(10)) {
+                val key = "k" + h.optLong("pid")
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(h.optString("session").ifBlank { h.optString("args").substringAfterLast('/').take(60) }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(h.optInt("mb").toString() + " Mo · " + h.optDouble("cpu").let { String.format(java.util.Locale.FRENCH, "%.0f", it) } + " % CPU · " + h.optString("args").take(50), fontSize = 10.5.sp, color = if (h.optBoolean("cpuHog")) Kc.warn else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace)
+                    }
+                    if (!h.optBoolean("protect")) Btn(if (arm == key) "Confirmer" else "Tuer", Kc.err, fill = arm == key) {
+                        if (arm != key) arm = key else { arm = ""; scope.launch { try { val r = Net.post("/api/mem/kill", JSONObject().put("pid", h.optLong("pid")).put("start", h.optLong("start"))); Toast.makeText(ctx, if (r.optBoolean("ok")) "Processus arrêté" else r.optString("error"), Toast.LENGTH_SHORT).show(); delay(800); loadOpen("hogs") } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }
+                    }
+                }
+            }
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn("Vider le temporaire", Kc.clay, enabled = busy != "tmp") { busy = "tmp"; scope.launch { try { val r = Net.post("/api/mem/tmp", JSONObject()); Toast.makeText(ctx, if (r.optBoolean("ok")) r.optInt("freedMB").toString() + " Mo libérés" else r.optString("error"), Toast.LENGTH_SHORT).show() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }; busy = "" } }
+                Btn("Actualiser", Kc.ink) { loadOpen("hogs") }
+            }
+        }
+        HorizontalDivider(color = Kc.line.copy(alpha = 0.7f), modifier = Modifier.padding(start = 60.dp))
+        // --- mises a jour des outils ---
+        val tools = arr(upd?.optJSONArray("tools")); val old = tools.count { it.optBoolean("outdated") }
+        Head("upd", "⬆", "Mises à jour", if (upd == null) "Claude Code, Codex, Google (agy), KloniDesk" else if (old == 0) "Tout est à jour" else "$old outil(s) à mettre à jour", if (upd != null && old > 0) Kc.warn else Kc.mute)
+        if (open == "upd") Column(Modifier.padding(start = 14.dp, end = 12.dp, bottom = 10.dp)) {
+            if (upd == null) Text("Vérification…", fontSize = 12.5.sp, color = Kc.mute)
+            val kl = upd?.optJSONObject("klonidesk")
+            val rows = tools.map { Triple(it.optString("id"), it.optString("name"), it) } + (if (kl != null) listOf(Triple("klonidesk", "KloniDesk", kl)) else emptyList())
+            for ((id, name, t) in rows) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(name, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink)
+                    val sub = if (id == "klonidesk") (t.optString("head") + if (t.optInt("behind") > 0) " · " + t.optInt("behind") + " modif(s) en attente" else " · à jour") + (if (t.optBoolean("serverPending")) " · relance en attente" else "")
+                              else if (!t.optBoolean("installed")) "non installé" else t.optString("current") + if (t.optBoolean("outdated")) " → " + t.optString("latest") else " · à jour"
+                    Text(sub, fontSize = 11.sp, color = if (t.optBoolean("outdated") || t.optInt("behind") > 0) Kc.warn else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                val can = if (id == "klonidesk") t.optBoolean("canUpdate") && t.optInt("behind") > 0 else (t.optBoolean("outdated") && t.optBoolean("canUpdate")) || (!t.optBoolean("installed") && t.optBoolean("canInstall"))
+                if (busy == "u:$id") Spinner(14, Kc.clay)
+                else if (can) Btn(if (t.optBoolean("installed", true)) "Mettre à jour" else "Installer", Kc.clay, enabled = busy.isEmpty()) {
+                    busy = "u:$id"
+                    scope.launch {
+                        try {
+                            val j = Net.post("/api/updates", JSONObject().put("target", id).put("action", if (t.optBoolean("installed", true)) "update" else "install").put("async", true))
+                            if (j.has("error") && !j.optBoolean("ok", true)) throw Exception(j.optString("error"))
+                            val jid = j.optString("id"); var res: JSONObject? = null
+                            for (i in 0 until 120) { delay(2500); val v = Net.getJson("/api/updates?job=$jid"); if (v.optString("status") != "running") { res = v; break } }
+                            val ok = res?.optString("status") == "done" || res?.optJSONObject("result")?.optBoolean("ok") == true
+                            Toast.makeText(ctx, if (ok) "$name mis à jour" else "$name : " + (res?.optJSONObject("result")?.optString("error")?.ifBlank { null } ?: "échec ou encore en cours"), Toast.LENGTH_LONG).show()
+                        } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                        busy = ""; loadOpen("upd")
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = Kc.line.copy(alpha = 0.7f), modifier = Modifier.padding(start = 60.dp))
+        // --- appareils connectes ---
+        Head("dev", "▣", "Appareils connectés", "Téléphones et tablettes qui ont accès")
+        if (open == "dev") Column(Modifier.padding(start = 14.dp, end = 12.dp, bottom = 10.dp)) {
+            if (devs.isEmpty()) Text("Chargement…", fontSize = 12.5.sp, color = Kc.mute)
+            for (d in devs.sortedByDescending { it.optLong("seen") }) {
+                val key = "d" + d.optString("id")
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(d.optString("name"), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink)
+                        Text("vu " + agoTxt(d.optLong("seen")) + " · id " + d.optString("id").take(6), fontSize = 11.sp, color = Kc.mute)
+                    }
+                    Btn(if (arm == key) "Confirmer" else "Retirer", Kc.err, fill = arm == key) {
+                        if (arm != key) arm = key else { arm = ""; scope.launch { try { Net.post("/api/app/devices", JSONObject().put("op", "revoke").put("id", d.optString("id"))); Toast.makeText(ctx, "Accès retiré", Toast.LENGTH_SHORT).show(); loadOpen("dev") } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }
+                    }
+                }
+            }
+            Text("Retirer un appareil perdu lui coupe l'accès tout de suite (il devra se reconnecter avec Google).", fontSize = 11.sp, color = Kc.mute, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
 }

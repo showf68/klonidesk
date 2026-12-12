@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -188,7 +189,7 @@ private fun openInGmail(ctx: android.content.Context, account: String, id: Strin
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> Unit = {}, toHome: () -> Unit = {}) {
+fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> Unit = {}, toHome: () -> Unit = {}, wide: Boolean = false) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("kloni", android.content.Context.MODE_PRIVATE) }
@@ -264,24 +265,12 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
         }
     }
 
-    if (openId.isNotEmpty()) {
-        BackHandler(enabled = active) { openId = "" } // seulement quand ce panneau est celui qu'on voit
-        val vis = mails.filter { !onlyUnread || it.unread }; val at = vis.indexOfFirst { it.id == openId }
-        val nxt = if (at >= 0) vis.getOrNull(at + 1) else null
-        val prv = if (at > 0) vis.getOrNull(at - 1) else null
-        Box(Modifier.fillMaxSize()) {
-            MailDetail(openId, openSubject, if (sysLabel) "" else label, labelName, account, back = { openId = "" }, onRead = { rid -> mails = mails.map { if (it.id == rid && it.unread) MailItem(it.id, it.subject, it.from, it.who, it.date, it.n, it.snippet, false, it.replied, it.important) else it } }, launch = { to, note, subj -> launchAi(openId, to, note, subj) }, sending = launching,
-                onDone = { id, subj -> openId = ""; markDone(id, subj) }, next = if (nxt == null) null else ({ openSubject = nxt.subject; openId = nxt.id }),
-                prev = if (prv == null) null else ({ openSubject = prv.subject; openId = prv.id }), place = if (at >= 0) (at + 1).toString() + " / " + vis.size else "")
-            AiBanner(aiNote, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp), open = { sid -> aiNote = null; openSession(sid) }, dismiss = { aiNote = null })
-        }
-        return
-    }
 
     val q = query.trim().lowercase()
     val shown = mails.filter { (!onlyUnread || it.unread) && (q.isEmpty() || globalQ.isNotEmpty() || (it.from + " " + it.who + " " + it.subject + " " + it.snippet).lowercase().contains(q)) }
     val unreadN = mails.count { it.unread }
 
+    @Composable fun ListUi() {
     Box(Modifier.fillMaxSize().background(Kc.bg)) {
         Column(Modifier.fillMaxSize()) {
             // --- 12/12 (l’utilisateur) : UNE ligne en haut = loupe (s'elargit au toucher) · label (traiting par defaut) · rond des non lus ---
@@ -384,8 +373,29 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
             FloatBtn("☰", "Sessions", onClick = toSessions)
             FloatBtn("⌂", "Accueil", onClick = toHome)
         }
-        AiBanner(aiNote, Modifier.align(Alignment.BottomCenter).padding(bottom = if (undo != null) 128.dp else 74.dp), open = { sid -> aiNote = null; openSession(sid) }, dismiss = { aiNote = null })
+        if (!(wide && openId.isNotEmpty())) AiBanner(aiNote, Modifier.align(Alignment.BottomCenter).padding(bottom = if (undo != null) 128.dp else 74.dp), open = { sid -> aiNote = null; openSession(sid) }, dismiss = { aiNote = null })
     }
+    }
+    @Composable fun Detail() {
+        val vis = mails.filter { !onlyUnread || it.unread }; val at = vis.indexOfFirst { it.id == openId }
+        val nxt = if (at >= 0) vis.getOrNull(at + 1) else null
+        val prv = if (at > 0) vis.getOrNull(at - 1) else null
+        Box(Modifier.fillMaxSize()) {
+            MailDetail(openId, openSubject, if (sysLabel) "" else label, labelName, account, back = { openId = "" }, onRead = { rid -> mails = mails.map { if (it.id == rid && it.unread) MailItem(it.id, it.subject, it.from, it.who, it.date, it.n, it.snippet, false, it.replied, it.important) else it } }, launch = { to, note, subj -> launchAi(openId, to, note, subj) }, sending = launching,
+                onDone = { id, subj -> openId = ""; markDone(id, subj) }, next = if (nxt == null) null else ({ openSubject = nxt.subject; openId = nxt.id }),
+                prev = if (prv == null) null else ({ openSubject = prv.subject; openId = prv.id }), place = if (at >= 0) (at + 1).toString() + " / " + vis.size else "")
+            AiBanner(aiNote, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp), open = { sid -> aiNote = null; openSession(sid) }, dismiss = { aiNote = null })
+        }
+    }
+    // 12/12 : tablette = la liste reste a gauche, le mail ouvert a droite ; telephone = l'un OU l'autre
+    if (openId.isNotEmpty()) {
+        BackHandler(enabled = active) { openId = "" }
+        if (wide) Row(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxHeight().width(380.dp)) { ListUi() }
+            Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line))
+            Box(Modifier.fillMaxHeight().weight(1f)) { Detail() }
+        } else Detail()
+    } else ListUi()
 
     // --- appui long sur un mail : actions rapides ---
     actionsFor?.let { m ->

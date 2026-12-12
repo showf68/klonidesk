@@ -112,7 +112,9 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                         value = try { val o = Net.getJson("/api/quota-share").optJSONObject("sessions")?.optJSONObject(id.orEmpty()); if (o == null || o.isNull("pct")) null else o.optDouble("pct") } catch (e: Exception) { null }
                     }
                     qs?.let { p -> Text("≈ " + (if (p < 0.1) "< 0,1" else if (p < 10) String.format("%.1f", p).replace('.', ',') else p.toInt().toString()) + " % du quota", fontSize = 11.5.sp, color = Kc.mute) }
-                    if (s.rc) Text("Remote Control", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.ok, modifier = Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, Kc.ok, RoundedCornerShape(999.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
+                    // 12/12 : Remote Control allume / eteint d'ici (avant : etiquette seule)
+                    Text(if (s.rc) "Remote Control ✓" else "Remote Control", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (s.rc) Kc.ok else Kc.mute, modifier = Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, if (s.rc) Kc.ok else Kc.line, RoundedCornerShape(999.dp))
+                        .clickable { scope.launch { try { Sessions.op("/api/rc", s.id, JSONObject().put("enabled", !s.rc)); Toast.makeText(ctx, if (s.rc) "Remote Control coupé" else "Remote Control allumé", Toast.LENGTH_SHORT).show() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }.padding(horizontal = 6.dp, vertical = 1.dp))
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
