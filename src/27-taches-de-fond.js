@@ -19,14 +19,21 @@ function bgInfo(s) {
   if (!s.proc || !s.tasks || !s.tasks.size) return null;
   for (const [k, t] of s.tasks) if (Date.now() - t.at > 12 * 3600 * 1000) s.tasks.delete(k);
   // 12/12 : une commande de fond TERMINEE dont la fin n'a jamais ete annoncee (serveur relance, compactage) restait « en cours » 12 h.
-  // Une commande de fond est un processus ENFANT de Claude : plus aucun enfant (et la tache a plus de 90 s) = fantome, on l'oublie.
-  if (s.proc && s.proc.pid && Date.now() - (s.bgChk || 0) > 8000) {
+  // Claude Code ecrit la sortie de chaque tache dans /tmp/claude-<uid>/<dossier>/<session>/tasks/<id>.output et la GARDE OUVERTE tant
+  // qu'elle tourne : fichier absent, ou plus aucun processus qui l'ouvre (et tache de plus de 90 s) = fantome, on l'oublie.
+  if (Date.now() - (s.bgChk || 0) > 8000) {
     s.bgChk = Date.now();
     try {
-      const rows = require('child_process').execFileSync('ps', ['-eo', 'pid=,ppid='], { encoding: 'utf8', timeout: 3000 }).trim().split('\n').map(l => l.trim().split(/\s+/).map(Number));
-      const kids = new Map(); for (const [pid, pp] of rows) { if (!kids.has(pp)) kids.set(pp, []); kids.get(pp).push(pid); }
-      let nd = 0; const st = [s.proc.pid]; while (st.length && nd < 500) { const x = st.pop(); for (const c of kids.get(x) || []) { nd++; st.push(c); } }
-      if (nd === 0) for (const [k, t] of s.tasks) if (!t.agent && Date.now() - t.at > 90000) s.tasks.delete(k);
+      const root = '/tmp/claude-' + (process.getuid ? process.getuid() : 0), files = new Map();
+      const ls = d => { try { return fs.readdirSync(d); } catch (e) { return []; } };
+      for (const d1 of ls(root)) for (const d2 of ls(path.join(root, d1))) { const td = path.join(root, d1, d2, 'tasks'); let l; try { l = fs.readdirSync(td); } catch (e) { continue; } for (const f of l) if (f.endsWith('.output')) files.set(f.slice(0, -7), path.join(td, f)); }
+      for (const [k, t] of s.tasks) {
+        if (t.agent || Date.now() - t.at < 90000) continue;
+        const f = t.ids.map(i => files.get(i)).find(Boolean);
+        let alive = !!f;
+        if (f) { let r = ''; try { r = require('child_process').execFileSync('find', ['/proc', '-maxdepth', '3', '-path', '/proc/[0-9]*/fd/*', '-lname', '*' + path.basename(f)], { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { r = e.status === 1 && e.stdout ? String(e.stdout) : 'mesure-impossible'; } alive = !!r.trim(); } // find sort 1 des qu'un /proc d'un autre compte est illisible : la sortie reste valable
+        if (!alive) s.tasks.delete(k);
+      }
     } catch (e) { /* mesure impossible : on garde l'etat */ }
   }
   const v = [...s.tasks.values()]; if (!v.length) return null;
