@@ -21,6 +21,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
@@ -74,6 +77,7 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
     var actionsFor by remember { mutableStateOf<Pair<Svc, JSONObject>?>(null) }
     var detailFor by remember { mutableStateOf<Pair<Svc, String>?>(null) }
     var files by remember { mutableStateOf(false) }
+    var engines by remember { mutableStateOf(false) }
     suspend fun load() {
         try { acc = Net.getJson("/api/accounts", 45000); err = "" }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -126,6 +130,7 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
             SetLine("⏱", "Tâches planifiées", "Ce qui se lance tout seul", onClick = tasks)
             SetLine("◎", "SUPERCHROME", "Le Chrome du serveur, à distance", onClick = superchrome)
             SetLine("📁", "Fichiers", "Parcourir les dossiers du serveur, ouvrir un fichier", onClick = { files = true })
+            SetLine("✎", "Réglages des moteurs", "Claude, Codex, Google, OpenCode : leur fichier de réglages", onClick = { engines = true })
         }
     }
 
@@ -166,6 +171,7 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
     }
     adding?.let { svc -> AddAccount(svc, onDone = { adding = null; scope.launch { load() } }) }
     if (files) FilesBrowser { files = false }
+    if (engines) EngineSettings { engines = false }
 }
 
 @Composable private fun Title(t: String) = Text(t.uppercase(), fontSize = 11.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp))
@@ -517,6 +523,55 @@ private fun ServerTools() {
                 }
             }
             Text("Retirer un appareil perdu lui coupe l'accès tout de suite (il devra se reconnecter avec Google).", fontSize = 11.sp, color = Kc.mute, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+
+/** Reglages des moteurs (12/12, comme la page) : le fichier de reglages de chaque moteur, lu par /api/reglages/get, enregistre par
+ *  /api/reglages/set (le serveur verifie le JSON et garde une copie datee des 5 dernieres versions). */
+@Composable
+private fun EngineSettings(onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val engs = listOf("claude" to "Claude", "codex" to "Codex", "google" to "Google", "opencode" to "OpenCode")
+    var eng by remember { mutableStateOf("claude") }
+    var info by remember { mutableStateOf<JSONObject?>(null) }
+    var text by remember { mutableStateOf("") }
+    var orig by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(eng) {
+        info = null; err = ""
+        try { val r = Net.getJson("/api/reglages/get?engine=" + eng); info = r; text = r.optString("text"); orig = text; if (r.has("error")) err = r.optString("error") }
+        catch (e: Exception) { err = e.message ?: "erreur" }
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(Kc.bg).statusBarsPadding().imePadding().padding(horizontal = 12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("✕", fontSize = 18.sp, color = Kc.ink, modifier = Modifier.clip(CircleShape).clickable(onClick = onClose).padding(8.dp))
+                Text("Réglages des moteurs", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                val changed = text != orig
+                TextButton(enabled = changed && !busy && info != null, onClick = {
+                    busy = true
+                    scope.launch {
+                        try { val r = Net.post("/api/reglages/set", JSONObject().put("engine", eng).put("text", text)); if (r.optBoolean("ok")) { orig = text; err = ""; Toast.makeText(ctx, "Enregistré (copie de l'ancienne version gardée)", Toast.LENGTH_SHORT).show() } else err = r.optString("error", "refusé") }
+                        catch (e: Exception) { err = e.message ?: "erreur" }
+                        busy = false
+                    }
+                }) { Text(if (busy) "…" else "Enregistrer", fontWeight = FontWeight.Bold, color = if (changed) Kc.clay else Kc.mute) }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((k, n) in engs) Text(n, fontSize = 13.sp, fontWeight = if (k == eng) FontWeight.Bold else FontWeight.Normal, color = if (k == eng) Color.White else Kc.ink,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (k == eng) Kc.ink else Kc.card).border(1.dp, Kc.line, RoundedCornerShape(999.dp))
+                        .clickable { if (text == orig || k == eng) eng = k else Toast.makeText(ctx, "Enregistre ou annule d'abord tes changements", Toast.LENGTH_SHORT).show() }.padding(horizontal = 12.dp, vertical = 6.dp))
+            }
+            info?.let { Text(it.optString("file") + if (!it.optBoolean("exists")) "  (pas encore créé)" else "", fontSize = 11.sp, color = Kc.mute, modifier = Modifier.padding(top = 6.dp)) }
+            if (err.isNotEmpty()) Text("⚠ $err", fontSize = 12.sp, color = Kc.err, modifier = Modifier.padding(top = 4.dp))
+            if (info == null && err.isEmpty()) Text("Chargement…", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
+            else androidx.compose.foundation.text.BasicTextField(text, { text = it },
+                textStyle = androidx.compose.ui.text.TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 12.sp, color = Kc.ink),
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp).clip(RoundedCornerShape(10.dp)).background(Kc.code).verticalScroll(rememberScrollState()).padding(10.dp))
         }
     }
 }

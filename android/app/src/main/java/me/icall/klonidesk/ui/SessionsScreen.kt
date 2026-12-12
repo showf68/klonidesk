@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -263,6 +264,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             Spacer(Modifier.width(7.dp))
             Box(Modifier.size(7.dp).background(if (online) Kc.ok else Kc.err, CircleShape))
             Spacer(Modifier.weight(1f))
+            IconButton(onClick = { searchDlg = true }) { Text("🕘", fontSize = 17.sp) } // anciennes sessions + terminal (12/12)
             IconButton(onClick = { searchDlg = true }) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(20.dp)) }
             // 25/11 : sur le F21 (480 px) la 5e icone, la roue des parametres, sortait de l'ecran : tout est range dans UN menu
             Box {
@@ -627,13 +629,14 @@ private fun SearchDialog(onDone: (String?) -> Unit) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { onDone(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Fermer", tint = Kc.ink) }
                 val fr = remember { androidx.compose.ui.focus.FocusRequester() }
-                OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Chercher dans les conversations") },
+                OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Chercher, ou choisir ci-dessous") },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { go() }), modifier = Modifier.weight(1f).padding(end = 10.dp).focusRequester(fr))
                 androidx.compose.runtime.LaunchedEffect(Unit) { fr.requestFocus() }
             }
             if (busy) Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.clay); Spacer(Modifier.width(8.dp)); Text("Recherche…", color = Kc.mute, fontSize = 12.sp) }
             val r = res
+            if (r == null && q.isBlank()) { RecentLists(onDone); return@Column }
             if (r != null && r.length() == 0 && !busy) Text("Rien trouvé.", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
             if (r != null) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(r.length()) { i -> val x = r.getJSONObject(i)
@@ -643,6 +646,71 @@ private fun SearchDialog(onDone: (String?) -> Unit) {
                         Text(x.optString("title"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(x.optString("who") + " : " + x.optString("snippet"), fontSize = 12.sp, color = Kc.mute, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
                     }
+                }
+            }
+        }
+    }
+}
+
+
+/** Recherche vide (12/12, voyage sans PC) : sessions EN DIRECT dans un terminal (/api/live : « Continuer ici » = copie, « Déplacer ici »
+ *  = ferme le terminal et reprend, 2 appuis) puis ANCIENNES sessions (/api/history du dossier de depart choisi), comme la barre de la page. */
+@Composable
+private fun RecentLists(onDone: (String?) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val open by Sessions.list.collectAsState()
+    var live by remember { mutableStateOf<org.json.JSONArray?>(null) }
+    var hist by remember { mutableStateOf<org.json.JSONArray?>(null) }
+    var armed by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        try { live = Net.getArray("/api/live") } catch (e: Exception) { live = org.json.JSONArray() }
+        try { hist = Net.getArray("/api/history?limit=120" + if (Store.newCwd.isNotBlank()) "&cwd=" + java.net.URLEncoder.encode(Store.newCwd, "UTF-8") else "") } catch (e: Exception) { hist = org.json.JSONArray(); me.icall.klonidesk.toastErr(ctx, e) }
+    }
+    fun post(key: String, body: JSONObject, path: String = "/api/new") {
+        if (busy.isNotEmpty()) return
+        busy = key
+        scope.launch {
+            try { val n = Net.post(path, body); val id = n.optString("id"); if (id.isNotEmpty()) onDone(id) else Toast.makeText(ctx, n.optString("error", "échec"), Toast.LENGTH_LONG).show() }
+            catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+            busy = ""
+        }
+    }
+    @Composable
+    fun Head(t: String) = Text(t, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 2.dp))
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val l = live; val h = hist
+        if (l == null || h == null) item { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.clay); Spacer(Modifier.width(8.dp)); Text("Chargement…", color = Kc.mute, fontSize = 12.sp) } }
+        if (l != null && l.length() > 0) {
+            item { Head("EN DIRECT DANS UN TERMINAL") }
+            items(l.length()) { i -> val x = l.getJSONObject(i); val sid = x.optString("sessionId"); val idle = x.optString("status") == "idle"
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                    Text(x.optString("title"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text((if (idle) "en pause" else "travaille") + " · " + ago(x.optLong("mtime")) + " · " + x.optString("cwd").substringAfterLast('/'), fontSize = 11.5.sp, color = Kc.mute)
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { post("c$sid", JSONObject().put("cwd", x.optString("cwd")).put("resume", sid).put("title", x.optString("title"))) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(32.dp)) { Text(if (busy == "c$sid") "…" else "Continuer ici", fontSize = 12.sp) }
+                        if (idle) OutlinedButton(onClick = {
+                            if (armed != sid) { armed = sid; scope.launch { kotlinx.coroutines.delay(4000); if (armed == sid) armed = "" } }
+                            else { armed = ""; post("m$sid", JSONObject().put("sid", sid), "/api/move") }
+                        }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(32.dp)) { Text(if (busy == "m$sid") "…" else if (armed == sid) "Confirmer : fermer le terminal" else "Déplacer ici", fontSize = 12.sp, color = if (armed == sid) Kc.err else Kc.ink) }
+                    }
+                }
+            }
+        }
+        if (h != null) {
+            item { Head("ANCIENNES SESSIONS" + if (Store.newCwd.isNotBlank()) " · " + Store.newCwd.substringAfterLast('/') else "") }
+            if (h.length() == 0) item { Text("Aucune.", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
+            items(h.length()) { i -> val x = h.getJSONObject(i); val id = x.optString("id"); val eng = x.optString("engine")
+                val already = open.firstOrNull { it.claudeSession == id }
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable {
+                    if (already != null) onDone(already.id)
+                    else post("h$id", if (eng.isNotEmpty()) JSONObject().put("resumeEngine", id).put("title", x.optString("title"))
+                        else JSONObject().put("resume", id).put("title", x.optString("title")).apply { if (Store.newCwd.isNotBlank()) put("cwd", Store.newCwd) })
+                }.padding(12.dp)) {
+                    Text(x.optString("title"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text((if (busy == "h$id") "Ouverture… · " else if (already != null) "déjà ouverte · " else "") + ago(x.optLong("mtime")) + " · " +
+                        when (eng) { "agy" -> "Google"; "codex" -> "Codex"; "opencode" -> "OpenCode"; else -> (x.optLong("size") / 1024).toString() + " Ko" }, fontSize = 11.5.sp, color = Kc.mute)
                 }
             }
         }

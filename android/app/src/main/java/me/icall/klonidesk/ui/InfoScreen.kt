@@ -140,7 +140,7 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                 }
                 // 23/11 (comme la page) : copier l'identifiant de la session Claude, ou tout le texte de la conversation (sans les actions)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     @Composable fun CopyG(label: String, only: Boolean) = Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink,
                         modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.code).clickable {
                             scope.launch {
@@ -155,6 +155,23 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                         }.padding(horizontal = 12.dp, vertical = 5.dp))
                     CopyG("# Copier l'identifiant", true)
                     CopyG("Copier le texte", false)
+                    // 12/12 : partager la conversation en LECTURE SEULE (page HTML, secrets masques par le serveur : /api/share), comme la page
+                    Text("↗ Partager", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.code).clickable {
+                            scope.launch {
+                                try {
+                                    val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        val name = (s.title.replace(Regex("[^\\p{L}\\p{N} _-]+"), "").trim().take(60).ifEmpty { "session" }) + " (lecture seule).html"
+                                        val out = java.io.File(java.io.File(ctx.cacheDir, "fichiers").apply { mkdirs() }, name)
+                                        val c = Net.openRaw("/api/share?id=" + s.id)
+                                        try { if (c.responseCode != 200) throw Exception("session vide ou inconnue"); c.inputStream.use { i -> out.outputStream().use { o -> i.copyTo(o) } } } finally { c.disconnect() }
+                                        out
+                                    }
+                                    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+                                    ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/html").putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), "Partager en lecture seule").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                } catch (e: Exception) { Toast.makeText(ctx, "Partage : " + (e.message ?: "erreur"), Toast.LENGTH_LONG).show() }
+                            }
+                        }.padding(horizontal = 12.dp, vertical = 5.dp))
                 }
             } else if (id != null) {
                 Spacer(Modifier.height(6.dp))
