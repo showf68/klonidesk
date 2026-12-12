@@ -30,6 +30,8 @@ class MainActivity : ComponentActivity() {
     /** Texte ou image partages vers l'appli : deposes dans la saisie de la session ouverte */
     var shared by mutableStateOf<String?>(null)
     var sharedImage by mutableStateOf<android.net.Uri?>(null)
+    /** 12/12 : n'importe quel fichier partage (PDF, billet, document) : envoye par morceaux puis cite dans la saisie */
+    var sharedFile by mutableStateOf<android.net.Uri?>(null)
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     // Verrou a l'ouverture (25/11, reglage facultatif) : code / schema / empreinte DU TELEPHONE, demande a l'ouverture et apres 1 min hors de l'appli.
     // Aucune bibliotheque : l'ecran de confirmation d'Android (KeyguardManager). Telephone sans verrouillage = pas de verrou possible.
@@ -62,7 +64,7 @@ class MainActivity : ComponentActivity() {
                 else {
                     BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
                     when (screen) {
-                        Screen.Home -> Home(current, page, setCurrent = { current = it; Store.last = it; page = 1 }, shared, sharedImage, onShared = { shared = null; sharedImage = null },
+                        Screen.Home -> Home(current, page, setCurrent = { current = it; Store.last = it; page = 1 }, shared, sharedImage, onShared = { shared = null; sharedImage = null; sharedFile = null }, sharedFile = sharedFile,
                             settings = { screen = Screen.Settings }, superchrome = { screen = Screen.SuperChrome }, costs = { screen = Screen.Costs }, tasks = { screen = Screen.Tasks })
                         Screen.Settings -> SettingsScreen(back = { screen = Screen.Home }, logout = { Store.logout(); WatchService.sync(this); logged = false })
                         Screen.SuperChrome -> SuperChromeScreen(back = { screen = Screen.Home })
@@ -89,7 +91,11 @@ class MainActivity : ComponentActivity() {
         if (i?.getBooleanExtra("superchrome", false) == true) screen = Screen.SuperChrome
         if (i?.action == Intent.ACTION_SEND) {
             i.getStringExtra(Intent.EXTRA_TEXT)?.let { shared = it }
-            @Suppress("DEPRECATION") (i.getParcelableExtra(Intent.EXTRA_STREAM) as? android.net.Uri)?.let { sharedImage = it }
+            @Suppress("DEPRECATION") (i.getParcelableExtra(Intent.EXTRA_STREAM) as? android.net.Uri)?.let { u ->
+                val mt = i.type ?: contentResolver.getType(u) ?: ""
+                if (mt.startsWith("image/") && !mt.contains("svg")) sharedImage = u else sharedFile = u
+            }
+            if (current != null) { screen = Screen.Home; page = 1 }
         }
     }
 }

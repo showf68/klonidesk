@@ -51,7 +51,7 @@ fun layoutOf(): Layout { val w = androidx.compose.ui.platform.LocalConfiguration
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}) {
+fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, sharedFile: Uri? = null) {
     val lay = layoutOf()
     // panneaux logiques : -1 mails, 0 sessions, 1 conversation, 2 infos, 3 accueil -> page du pager selon la mise en page
     fun pageOf(p: Int): Int = when (lay) {
@@ -85,7 +85,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared:
     @Composable fun Mails() = MailsPane(active = pager.currentPage == 0, openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE)
     @Composable fun Sess() = SessionsPane(current, open = { setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
     // key : tout l'etat de l'ecran (defilement, saisie, dictee) appartient a UNE session ; en changer repart de zero
-    @Composable fun Chat() = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = { go(2) }, menu = { go(0) }) } else Empty(list.isEmpty()) { go(0) }
+    @Composable fun Chat() = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = { go(2) }, menu = { go(0) }, sharedFile = sharedFile) } else Empty(list.isEmpty()) { go(0) }
     @Composable fun Info() = InfoPane(current, onClosed = { go(0) })
     @Composable fun Home2() = AccueilPane(active = pager.currentPage == count - 1, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
     @Composable fun Split(vararg parts: Pair<Float, @Composable () -> Unit>) = Row(Modifier.fillMaxSize()) {

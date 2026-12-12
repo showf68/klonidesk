@@ -211,7 +211,8 @@ function appItems(o, st) {
       case 'more': out.push({ k: 'more' }); break;
       case 'user':
         if (/^\s*<task-notification>/.test(o.text || '')) { const m = String(o.text).match(/<summary>([\s\S]*?)<\/summary>/); out.push({ k: 'note', text: 'Tache de fond terminee : ' + (m ? m[1] : '').trim().slice(0, 300) }); break; }
-        out.push({ k: 'user', text: String(o.text || '').slice(0, 20000), nimg: o.nimg || (o.images || []).length || 0, ts: o.ts ? Date.parse(o.ts) || 0 : 0, imgs: (o.images || []).map(appUImgPut).filter(Boolean).slice(0, 8) }); break; // heure d'envoi (23/11), vignettes (24/11)
+        out.push({ k: 'user', text: String(o.text || '').slice(0, 20000), nimg: o.nimg || (o.images || []).length || 0, ts: o.ts ? Date.parse(o.ts) || 0 : 0, imgs: (o.images || []).map(appUImgPut).filter(Boolean).slice(0, 8), uuid: o.uuid || '' }); break; // heure d'envoi (23/11), vignettes (24/11)
+      case 'user_uuid': if (o.uuid) out.push({ k: 'uuid', uuid: String(o.uuid) }); break; // uuid du dernier message envoye (retour en arriere, 12/12)
       // message d'une AUTRE session (23/11) : carte « en attente » puis « lu » (meme cle), comme la page
       case 'peer': out.push({ k: 'peer', key: String(o.key || ''), from: String(o.from || ''), text: String(o.text || '').slice(0, 6000), state: o.state === 'lu' ? 'lu' : 'attente', ts: o.ts ? Date.parse(o.ts) || 0 : 0 }); break;
       case 'perm': {

@@ -73,6 +73,7 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
     var adding by remember { mutableStateOf<Svc?>(null) }
     var actionsFor by remember { mutableStateOf<Pair<Svc, JSONObject>?>(null) }
     var detailFor by remember { mutableStateOf<Pair<Svc, String>?>(null) }
+    var files by remember { mutableStateOf(false) }
     suspend fun load() {
         try { acc = Net.getJson("/api/accounts", 45000); err = "" }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -124,6 +125,7 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
             SetLine("$", "Coûts", "Ce que coûtent les sessions", onClick = costs)
             SetLine("⏱", "Tâches planifiées", "Ce qui se lance tout seul", onClick = tasks)
             SetLine("◎", "SUPERCHROME", "Le Chrome du serveur, à distance", onClick = superchrome)
+            SetLine("📁", "Fichiers", "Parcourir les dossiers du serveur, ouvrir un fichier", onClick = { files = true })
         }
     }
 
@@ -163,6 +165,7 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
             use = { op(JSONObject().put("op", svc.opUse).put("alias", al)) }, reload = { scope.launch { load() } }, close = { detailFor = null })
     }
     adding?.let { svc -> AddAccount(svc, onDone = { adding = null; scope.launch { load() } }) }
+    if (files) FilesBrowser { files = false }
 }
 
 @Composable private fun Title(t: String) = Text(t.uppercase(), fontSize = 11.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp))

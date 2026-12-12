@@ -201,6 +201,7 @@ object Sessions {
     suspend fun createCodex(): String = Net.post("/api/new", JSONObject().put("engine", "codex")).optString("id")
     suspend fun create(preset: String?, model: String?): String {
         val b = JSONObject(); if (preset != null) b.put("preset", preset); if (model != null) b.put("model", model)
+        if (Store.newCwd.isNotBlank()) b.put("cwd", Store.newCwd) // 12/12 : dossier de depart choisi dans l'appli
         return Net.post("/api/new", b).optString("id")
     }
     suspend fun op(path: String, id: String, extra: JSONObject = JSONObject()) = Net.post(path, extra.put("id", id))

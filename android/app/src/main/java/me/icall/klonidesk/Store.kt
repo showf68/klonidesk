@@ -137,6 +137,10 @@ object Store {
     var last: String?
         get() = p.getString("last", null)
         set(v) { p.edit().putString("last", v).apply() }
+    /** 12/12 : dossier de depart des nouvelles sessions (vide = celui du serveur) */
+    var newCwd: String
+        get() = p.getString("newCwd." + server, "") ?: ""
+        set(v) { p.edit().putString("newCwd." + server, v).apply() }
     /** Brouillon par session (comme la page) */
     fun draft(id: String): String = p.getString("draft.$id", "") ?: ""
     fun setDraft(id: String, v: String) { p.edit().putString("draft.$id", v).apply() }

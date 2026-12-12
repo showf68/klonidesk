@@ -352,12 +352,13 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 val slugs = if (cm == null) emptyList() else (0 until cm.length()).map { cm.getJSONObject(it).optString("slug") }.filter { Regex("-$fam$", RegexOption.IGNORE_CASE).containsMatchIn(it) }
                 val slug = slugs.maxByOrNull { Regex("(\\d+(?:\\.\\d+)?)").find(it)?.value?.toDoubleOrNull() ?: 0.0 }
                 val b = JSONObject().put("engine", "codex"); if (slug != null) b.put("model", slug)
+                if (Store.newCwd.isNotBlank()) b.put("cwd", Store.newCwd)
                 open(Net.post("/api/new", b).optString("id"))
             } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
         }
         fun google(model: String) = scope.launch {
             try {
-                open(Net.post("/api/new", JSONObject().put("engine", "agy").put("model", model)).optString("id"))
+                open(Net.post("/api/new", JSONObject().put("engine", "agy").put("model", model).apply { if (Store.newCwd.isNotBlank()) put("cwd", Store.newCwd) }).optString("id"))
             } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
         }
         // 08/12 : modeles d'acces rapide personnalisables (partages avec Mails) + menu « ⋯ » (tous les autres modeles + « ✎ Modifier »)
@@ -381,6 +382,15 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             }
         }
         val rows = if (pinned.isEmpty()) listOf(emptyList()) else if (pinned.size <= 3) listOf(pinned) else pinned.chunked(4)
+        // 12/12 : dossier ou se lancent les nouvelles sessions (comme « Dossier de depart » de la page)
+        var cwdPick by remember { mutableStateOf(false) }
+        var cwdNow by remember { mutableStateOf(Store.newCwd) }
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp).clip(RoundedCornerShape(8.dp)).clickable { cwdPick = true }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("📁 ", fontSize = 12.sp)
+            Text(if (cwdNow.isBlank()) "Dossier : par défaut" else "Dossier : " + cwdNow.trimEnd('/').substringAfterLast('/'), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (cwdNow.isBlank()) Kc.mute else Kc.clay, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("changer ▾", fontSize = 11.sp, color = Kc.mute)
+        }
+        if (cwdPick) DirPicker(cwdNow, onPick = { d -> Store.newCwd = d; cwdNow = d; cwdPick = false }, onDismiss = { cwdPick = false })
         for ((ri, row) in rows.withIndex()) {
             val isFirst = ri == 0
             Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = if (isFirst) 4.dp else 2.dp, bottom = if (ri == rows.lastIndex) 4.dp else 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {

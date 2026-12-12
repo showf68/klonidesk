@@ -17,7 +17,7 @@ import org.json.JSONObject
 /** Un element de la conversation, deja mis en forme par le serveur (src/19-appli-android.js, appItems). */
 sealed class Item(val key: String) {
     /** ts = heure d'envoi (ms, 0 = inconnue) affichee sous la bulle, comme la page (23/11) */
-    class User(key: String, val text: String, val nimg: Int, val ts: Long = 0, val imgs: List<String> = emptyList()) : Item(key)
+    class User(key: String, val text: String, val nimg: Int, val ts: Long = 0, val imgs: List<String> = emptyList(), val uuid: String = "") : Item(key)
     /** Message d'une AUTRE session (outil SendMessage) : « en attente » dans sa file puis « lu » (meme pkey), 23/11 */
     class Peer(key: String, val pkey: String, val from: String, val text: String, val lu: Boolean, val ts: Long) : Item(key)
     class Ai(key: String, val text: String) : Item(key)
@@ -181,10 +181,14 @@ class Chat(val id: String, private val scope: CoroutineScope) {
             "sep" -> items.add(Item.Sep(k()))
             "more" -> items.add(Item.More(k()))
             "user" -> {
-                val txt = o.optString("text"); val u = Item.User(k(), txt, o.optInt("nimg"), o.optLong("ts"), strs(o, "imgs"))
+                val txt = o.optString("text"); val u = Item.User(k(), txt, o.optInt("nimg"), o.optLong("ts"), strs(o, "imgs"), o.optString("uuid"))
                 val loc = if (!replaying) items.indexOfLast { it is Item.User && it.key.startsWith("local-") && it.text.trim() == txt.trim() } else -1
                 if (loc >= 0) items[loc] = u else items.add(u)
                 canClose = false; clearFin(); if (!replaying) { working = true; status = "Envoi a $ai…"; lastActAt = System.currentTimeMillis() }
+            }
+            "uuid" -> { // uuid du dernier message envoye : sert au retour en arriere (12/12)
+                val i = items.indexOfLast { it is Item.User }
+                if (i >= 0) (items[i] as Item.User).let { if (it.uuid.isEmpty()) items[i] = Item.User(it.key, it.text, it.nimg, it.ts, it.imgs, o.optString("uuid")) }
             }
             "peer" -> {
                 val pk = o.optString("key"); val i = items.indexOfLast { it is Item.Peer && it.pkey == pk }

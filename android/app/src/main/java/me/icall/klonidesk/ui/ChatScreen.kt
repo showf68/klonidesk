@@ -138,7 +138,7 @@ private fun rows(items: List<Item>): List<Row0> {
 }
 
 @Composable
-fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> Unit, back: () -> Unit, info: () -> Unit, menu: () -> Unit = back) {
+fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> Unit, back: () -> Unit, info: () -> Unit, menu: () -> Unit = back, sharedFile: Uri? = null) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     // la conversation de CETTE session (memoire par session) : changer de session change toujours ce qui est affiche
@@ -233,22 +233,21 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         if (!t.isNullOrBlank()) { text = if (text.isBlank()) t else text.trimEnd() + " " + t; Store.setDraft(id, text) }
     }
     // n'importe quel fichier (PDF, document...) : depose sur le serveur, son chemin est ajoute au message (Claude le lira)
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) scope.launch {
-            try {
-                val (name, bytes) = withContext(Dispatchers.IO) {
-                    var n = "fichier"
-                    ctx.contentResolver.query(uri, null, null, null, null)?.use { c -> val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME); if (i >= 0 && c.moveToFirst()) n = c.getString(i) ?: n }
-                    n to (ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0))
-                }
-                if (bytes.size > 20_000_000) { Toast.makeText(ctx, "Fichier trop gros (20 Mo au plus)", Toast.LENGTH_LONG).show(); return@launch }
-                Toast.makeText(ctx, "Envoi de " + name + "\u2026", Toast.LENGTH_SHORT).show()
-                val r = Sessions.op("/api/upload", id, JSONObject().put("name", name).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
-                val pth = r.optString("path")
-                if (pth.isNotEmpty()) { text = (if (text.isBlank()) "" else text.trimEnd() + "\n") + "[Fichier joint : " + pth + "]"; Store.setDraft(id, text) }
-            } catch (e: Exception) { Toast.makeText(ctx, "Envoi impossible : " + e.message, Toast.LENGTH_LONG).show() }
-        }
+    // 12/12 : envoi PAR MORCEAUX (plus de plafond de 20 Mo, jamais tout en memoire), progression affichee ; aussi pour un fichier PARTAGE vers l'appli
+    var upPct by remember { mutableStateOf(-1) }
+    var upName by remember { mutableStateOf("") }
+    fun uploadUri(uri: Uri) = scope.launch {
+        if (upPct >= 0) { Toast.makeText(ctx, "Un envoi est déjà en cours", Toast.LENGTH_SHORT).show(); return@launch }
+        upName = me.icall.klonidesk.Upload.nameOf(ctx, uri).first; upPct = 0
+        try {
+            val pth = me.icall.klonidesk.Upload.send(ctx, uri) { p -> upPct = p }
+            text = (if (text.isBlank()) "" else text.trimEnd() + "\n") + "[Fichier joint : " + pth + "]"; Store.setDraft(id, text)
+            Toast.makeText(ctx, "✓ $upName envoyé : écris ta demande puis envoie", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) { Toast.makeText(ctx, "⛔ Envoi impossible : " + e.message, Toast.LENGTH_LONG).show() }
+        upPct = -1
     }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) uploadUri(uri) }
+    LaunchedEffect(sharedFile) { if (sharedFile != null) { val u = sharedFile; onShared(); uploadUri(u) } }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         scope.launch { for (u in uris.take(6)) loadImage(ctx, u)?.let { attach.add(it) } }
     }
@@ -332,15 +331,15 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 if (!chat.replaying && chat.items.isEmpty()) item { Text("Nouvelle conversation. Ecris ton premier message en bas.", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(16.dp)) }
                 items(display, key = { it.key }) { r ->
                     when (r) {
-                        is Row0.Tools -> ToolGroup(r.list)
+                        is Row0.Tools -> ToolGroup(r.list, id)
                         is Row0.Media -> MediaBlock(r.imgs, r.files)
                         is Row0.One -> when (val it = r.it) {
-                            is Item.User -> UserBubble(it, size)
+                            is Item.User -> UserBubble(it, size, id)
                             is Item.Ai -> AiBlock(it, size, id) { path ->
                                 if (viewable(path)) viewFile = path
                                 else scope.launch { me.icall.klonidesk.Files.open(ctx, path) }
                             }
-                            is Item.Tool -> ToolLine(it)
+                            is Item.Tool -> ToolLine(it, id)
                             is Item.Note -> Text(it.text, fontSize = 11.sp, color = when (it.lvl) { "err" -> Kc.err; "warn" -> Kc.warn; else -> Kc.mute }, modifier = Modifier.padding(horizontal = 6.dp))
                             is Item.Perm -> PermCard(it, chat, size)
                             is Item.Peer -> PeerCard(it, size)
@@ -450,6 +449,10 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 }.padding(horizontal = 9.dp, vertical = 2.dp))
         }
         // --- images jointes ---
+        if (upPct >= 0) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spinner(12, Kc.clay); Spacer(Modifier.width(8.dp))
+            Text("Envoi de $upName… $upPct %", fontSize = 12.sp, color = Kc.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        }
         if (attach.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (a in attach.toList()) Box {
                 Image(a.thumb.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp).background(Kc.code, RoundedCornerShape(8.dp)))
@@ -530,7 +533,7 @@ internal fun slashMatches(text: String, all: List<me.icall.klonidesk.Slash>): Li
 }
 
 @Composable
-private fun UserBubble(it: Item.User, size: Int) {
+private fun UserBubble(it: Item.User, size: Int, sid: String) {
     val ctx = LocalContext.current
     Column(Modifier.fillMaxWidth()) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -549,7 +552,37 @@ private fun UserBubble(it: Item.User, size: Int) {
     }
     // heure d'envoi sous la bulle (23/11, comme la page) : « 19:42 », « hier 19:42 », « 21/11 19:42 »
     val tm = remember(it.ts) { msgTime(it.ts) }
-    if (tm.isNotEmpty()) Text(tm, fontSize = 10.5.sp, color = Kc.mute.copy(alpha = 0.8f), modifier = Modifier.fillMaxWidth().padding(top = 2.dp, end = 4.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    Row(Modifier.fillMaxWidth().padding(top = 2.dp, end = 4.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+        if (it.uuid.isNotEmpty()) RewindLink(it.uuid, sid)
+        if (tm.isNotEmpty()) Text(tm, fontSize = 10.5.sp, color = Kc.mute.copy(alpha = 0.8f))
+    }
+    }
+}
+
+/** « ↶ » sous un message : remettre les FICHIERS comme avant ce message (/api/rewind, essai a blanc d'abord, comme le menu de la page) */
+@Composable
+private fun RewindLink(uuid: String, sid: String) {
+    val scope = rememberCoroutineScope()
+    var ask by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    Text("↶ revenir ici", fontSize = 10.5.sp, color = Kc.mute, modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(999.dp)).clickable(enabled = !busy) {
+        busy = true
+        scope.launch {
+            ask = try {
+                val r = Sessions.op("/api/rewind", sid, JSONObject().put("uuid", uuid).put("dry", true))
+                val n = r.optJSONArray("filesChanged")?.length() ?: -1
+                if (r.optString("error").isNotEmpty()) "⛔ " + r.optString("error")
+                else if (!r.optBoolean("canRewind", true)) "Aucun point de sauvegarde pour ce message."
+                else "Remettre les fichiers comme avant ce message" + (if (n > 0) " ($n fichier(s)" + (if (r.has("insertions")) ", +" + r.optInt("insertions") + " / −" + r.optInt("deletions") else "") + ")" else "") + " ?\n\nLa conversation, elle, continue."
+            } catch (e: Exception) { "⛔ " + (e.message ?: "erreur") }
+            busy = false
+        }
+    }.padding(horizontal = 6.dp, vertical = 2.dp))
+    ask?.let { msg ->
+        val ok = !msg.startsWith("⛔") && !msg.startsWith("Aucun")
+        AlertDialog(onDismissRequest = { ask = null }, text = { Text(msg, fontSize = 14.sp) },
+            confirmButton = { if (ok) TextButton(onClick = { ask = null; scope.launch { try { Sessions.op("/api/rewind", sid, JSONObject().put("uuid", uuid)) } catch (e: Exception) { } } }) { Text("Remettre") } },
+            dismissButton = { TextButton(onClick = { ask = null }) { Text(if (ok) "Annuler" else "OK") } })
     }
 }
 
@@ -615,7 +648,7 @@ private fun toolMark(t: Item.Tool) = if (!t.done) "…" else if (t.err) "✗" el
 @Composable private fun toolColor(t: Item.Tool) = if (t.err) Kc.err else if (t.done) Kc.ok else Kc.warn
 
 @Composable
-private fun ToolLine(it: Item.Tool) {
+private fun ToolLine(it: Item.Tool, sid: String) {
     var open by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Kc.tool).border(1.dp, Kc.line, RoundedCornerShape(8.dp)).clickable { open = !open }.padding(horizontal = 9.dp, vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { // comme .tool de la page
@@ -629,12 +662,33 @@ private fun ToolLine(it: Item.Tool) {
             if (it.out.isNotEmpty()) Text(it.out, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Kc.ink,
                 modifier = Modifier.fillMaxWidth().padding(top = 5.dp).clip(RoundedCornerShape(6.dp)).background(Kc.code).padding(7.dp))
         }
+        if (it.err && it.out.contains("auto mode classifier")) AllowRetry(it, sid)
+    }
+}
+
+/** Action refusee par le classifieur du mode auto : raison + « Autoriser et refaire » (/api/allow-retry, comme la carte de la page) */
+@Composable
+private fun AllowRetry(t: Item.Tool, sid: String) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var state by remember(t.id) { mutableStateOf("") }
+    val why = remember(t.out) { Regex("""Reason:\s*\[?([^\].]+)\]?""").find(t.out)?.groupValues?.get(1)?.trim() ?: "" }
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).background(Kc.claySoft).padding(8.dp)) {
+        Text("⛔ Refusé par le mode auto" + if (why.isNotEmpty()) " : $why" else "", fontSize = 11.5.sp, color = Kc.ink)
+        if (state == "ok") Text("✅ Autorisé, Claude refait l'action.", fontSize = 11.5.sp, color = Kc.ok, modifier = Modifier.padding(top = 4.dp))
+        else TextButton(enabled = state != "busy", onClick = {
+            state = "busy"
+            scope.launch {
+                state = try { val r = Sessions.op("/api/allow-retry", sid, JSONObject().put("toolUseId", t.id)); if (r.optBoolean("ok")) "ok" else { Toast.makeText(ctx, r.optString("error", "refusé"), Toast.LENGTH_LONG).show(); "" } }
+                catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show(); "" }
+            }
+        }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text(if (state == "busy") "…" else "Autoriser et refaire", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.clay) }
     }
 }
 
 /** Suite d'outils : une ligne « 6 actions · Bash ×3 · Read ×2 », la derniere visible ; un appui deplie. */
 @Composable
-private fun ToolGroup(list: List<Item.Tool>) {
+private fun ToolGroup(list: List<Item.Tool>, sid: String) {
     var open by remember { mutableStateOf(false) }
     val running = list.any { !it.done }
     val errs = list.count { it.err }
@@ -648,7 +702,7 @@ private fun ToolGroup(list: List<Item.Tool>) {
             Text(if (open) counts else counts + "  —  " + list.last().sum, fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text(if (open) "▴" else "▾", fontSize = 11.sp, color = Kc.mute)
         }
-        if (open) Column(Modifier.padding(horizontal = 6.dp, vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { for (t in list) ToolLine(t) }
+        if (open) Column(Modifier.padding(horizontal = 6.dp, vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { for (t in list) ToolLine(t, sid) }
     }
 }
 
