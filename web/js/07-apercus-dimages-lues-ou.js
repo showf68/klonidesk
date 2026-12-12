@@ -138,7 +138,7 @@ function onEv(o) {
         const rr = st.replayResult; st.replayResult = null; // dernier resultat relu : barre de reponses une seule fois, seulement si le tour est fini et rien n'a suivi
         const idle = o.status !== 'working' && o.status !== 'starting' && o.status !== 'waiting';
         if (cur && idle) {
-          if (o.fin) setFinOf(cur, { pick: o.fin.pick || '', close: o.fin.close, go: o.fin.go ? { send: o.fin.go, label: goLabel(o.fin.go), store: !!o.fin.store, ici: !!o.fin.ici, amp: !!o.fin.amp } : null });
+          if (o.fin && (o.fin.close || o.fin.go || o.fin.pick || !(last && last.classList.contains('msg-ai')))) setFinOf(cur, { pick: o.fin.pick || '', close: o.fin.close, go: o.fin.go ? { send: o.fin.go, label: goLabel(o.fin.go), store: !!o.fin.store, ici: !!o.fin.ici, amp: !!o.fin.amp } : null });
           else if (last && last.classList.contains('msg-ai')) setFinOf(cur, finDeTour(last.innerText || last.textContent || ''));
           else setFinOf(cur, null); // 10/12 (revue Codex) : l'historique finit par TON message => l'ancien GO/Fermer garde en memoire est consomme
         } else if (cur) setFinOf(cur, null);

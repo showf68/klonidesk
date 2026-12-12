@@ -115,6 +115,8 @@ function renderInfo() {
   }
   if (files.size) h += '<section><h5 class="click" id="infochg" title="Voir ce que la session a change, fichier par fichier">Fichiers modifies <span>' + files.size + ' \u00b7 voir le detail</span></h5>' + [...files.keys()].slice(-40).map(f => { const p = f.replace(/\\/g, '/'), k = p.lastIndexOf('/'); return '<div class="file" data-p="' + esc(p) + '" title="' + esc(p) + '">' + esc(p.slice(k + 1)) + ' <span>' + esc(p.slice(0, k).split('/').slice(-2).join('/')) + '</span></div>'; }).join('') + '</section>';
   if (steps.length) h += '<section class="cs" data-k="ask"><h5 class="tg">Demande initiale</h5><div class="iask" id="infoask" dir="auto">' + esc(steps[0].text.slice(0, 3000)) + '</div></section>';
+  // 12/12 : les MCP « plugin:* » jamais autorises (plugin Anthropic « data » synchronise depuis claude.ai : snowflake, databricks...) ne servent a rien et restaient rouges : masques
+  if (d.mcp) d.mcp = d.mcp.filter(x => x.ok || !/^plugin:/.test(x.name || ''));
   if (d.mcp && d.mcp.length) h += '<section class="cs" data-k="mcp"><h5 class="tg">Outils connectés (MCP)</h5><div class="mcp">' + d.mcp.map(x => '<span title="' + esc(x.status) + '"><i class="' + (x.ok ? '' : 'ko') + '"></i>' + esc(x.name) + '</span>').join('') + '</div></section>';
   const keepScroll = box.scrollTop, openAsk = $('#infoask') && $('#infoask').classList.contains('open');
   box.innerHTML = h; if (infoGrip) box.prepend(infoGrip); box.scrollTop = keepScroll;

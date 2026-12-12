@@ -56,7 +56,18 @@ function sendMode() {
   if (st && (st.status === 'working' || document.body.classList.contains('working'))) return 'send';
   const me = typeof sessions !== 'undefined' && sessions.find(x => x.id === cur);
   if (me && me.bg && !goAsk.has(cur)) return 'send'; // un agent travaille encore : pas « Fermer » (ca le tuerait)
-  return goAsk.has(cur) ? 'go' : pickAsk.has(cur) ? 'pick' : canClose.has(cur) ? 'close' : 'send';
+  return goAsk.has(cur) ? 'go' : pickAsk.has(cur) ? 'pick' : (canClose.has(cur) || domSaysClose()) ? 'close' : 'send';
+}
+// 12/12 : filet quand l'etat du serveur dit « pas fermable » alors que la derniere reponse AFFICHEE dit « tu peux fermer »
+// (session Google / Codex, session rouverte depuis « Recentes » : le serveur n'avait plus l'etat). Meme regle que partout (finDeTour).
+function domSaysClose() {
+  try {
+    const last = [...conv.querySelectorAll('.msg-ai, .msg-user')].pop();
+    if (!last || !last.classList.contains('msg-ai')) return false;
+    const txt = last.innerText || last.textContent || '';
+    if (last.__finLen !== txt.length) { last.__finLen = txt.length; last.__finRes = finDeTour(txt); }
+    const r = last.__finRes; return !!(r && r.close && !r.go);
+  } catch (e) { return false; }
 }
 function updateSendBtn() {
   const b = $('#sendbtn'), m = sendMode(), pk = m === 'pick' ? pickAsk.get(cur) : '', g = m === 'go' ? goAsk.get(cur) : (pk ? { send: pk, label: pk.length > 14 ? pk.slice(0, 13) + '…' : pk } : null);
