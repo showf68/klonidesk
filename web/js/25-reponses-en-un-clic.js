@@ -62,7 +62,7 @@ function sendMode() {
 // (session Google / Codex, session rouverte depuis « Recentes » : le serveur n'avait plus l'etat). Meme regle que partout (finDeTour).
 function domSaysClose() {
   try {
-    const last = [...conv.querySelectorAll('.msg-ai, .msg-user')].pop();
+    let last = null; for (let n = conv.lastElementChild, k = 0; n && k < 40; n = n.previousElementSibling, k++) { if (n.classList.contains('msg-ai') || n.classList.contains('msg-user')) { last = n; break; } } // du bas vers le haut : pas de balayage de toute la conversation
     if (!last || !last.classList.contains('msg-ai')) return false;
     const txt = last.innerText || last.textContent || '';
     if (last.__finLen !== txt.length) { last.__finLen = txt.length; last.__finRes = finDeTour(txt); }
@@ -114,3 +114,7 @@ async function sendQueuedNow() {
   return false;
 }
 function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 260) + 'px'; }
+
+// 12/12 : le bouton rond n'etait mis a jour qu'a certains evenements ; apres le rendu de la derniere reponse (session Google / Codex / rouverte)
+// la croix « Fermer » n'apparaissait pas alors que sendMode() disait « close ». Rafraichi chaque seconde (bon marche : rien ne change = rien ne se redessine).
+setInterval(() => { if (cur && !document.hidden && typeof updateSendBtn === 'function') updateSendBtn(); }, 1000);
