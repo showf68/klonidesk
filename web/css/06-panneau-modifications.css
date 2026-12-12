@@ -129,3 +129,4 @@
 #regov .rgbox { height: min(820px, 100%); }
 #regov .rgbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 #regov header, #regov footer { flex: none; }
+#regov .rgbox { height: min(780px, calc(100vh - 90px)); }
