@@ -89,7 +89,11 @@ async function fcmToken(sa) {
 }
 // Message DATA seulement (l'appli fabrique elle-meme la notification et ses boutons), priorite haute (reveille le telephone)
 async function fcmSend(msg) {
-  const devs = (typeof appDevices !== 'undefined' ? appDevices : []).filter(d => d.fcm);
+  // 12/12 : un MEME jeton sur deux fiches (appareil re-appaire) = chaque message recu DEUX fois (mesure : deux mises a jour lancees en meme temps,
+  // la 2e abandonnait la 1re) => un envoi par jeton, la fiche vue le plus recemment
+  const byTok = new Map();
+  for (const d of (typeof appDevices !== 'undefined' ? appDevices : [])) if (d.fcm) { const o = byTok.get(d.fcm); if (!o || (d.seen || d.at || 0) > (o.seen || o.at || 0)) byTok.set(d.fcm, d); }
+  const devs = [...byTok.values()];
   const sa = devs.length && fcmAccount(); if (!sa) return 0;
   const data = {}; for (const [k, v] of Object.entries(msg)) if (v != null) data[k] = typeof v === 'string' ? v : JSON.stringify(v);
   let ok = 0;
@@ -110,6 +114,7 @@ async function fcmSend(msg) {
 function appFcmSet(dev, token) {
   if (!dev || !/^[\w:-]{20,400}$/.test(String(token || ''))) return false;
   if (dev.fcm !== token) { dev.fcm = token; saveAppDevices(); log('fcm', 'jeton recu', dev.name); }
+  for (const o of appDevices) if (o !== dev && o.fcm === token) { o.fcm = null; saveAppDevices(); log('fcm', 'jeton en double retire de', o.name, o.id); } // 12/12 : un jeton = une fiche
   return true;
 }
 // Battement Google toutes les 3 h : l'appli tient Firebase pour « vivant » seulement si un message est arrive dans les 8 h,
