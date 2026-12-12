@@ -106,7 +106,7 @@ async function appLatest() {
   const m = /^(\d+)\s+(\S+)/.exec((await appGit(['show', 'origin/klonidesk-apk:VERSION'])) || '');
   appUpd.v = m ? { code: +m[1], name: m[2].slice(0, 20) } : null;
   // nouvelle version jamais annoncee : demande d'autorisation sur le telephone (notification Firebase), une seule fois par version
-  if (appUpd.v && appUpd.v.code > appPushedCode && typeof fcmSend === 'function') { const c = appUpd.v.code; appPushedCode = c; try { fs.writeFileSync(path.join(DATA_DIR, 'app-update-pushed.txt'), String(c)); } catch (e) { /* disque */ } fcmSend({ kind: 'update', code: String(c), name: appUpd.v.name, tag: 'kloni-update' }).then(n => log('appli : nouvelle version ' + appUpd.v.name + ' annoncee a ' + n + ' appareil(s)')); }
+  if (appUpd.v && appUpd.v.code > appPushedCode && typeof fcmSend === 'function') { const c = appUpd.v.code; appPushedCode = c; try { fs.writeFileSync(path.join(DATA_DIR, 'app-update-pushed.txt'), String(c)); } catch (e) { /* disque */ } for (const d of appDevices) appUpdAsked.set(d.id, Date.now()); /* 12/12 : la notification VAUT proposition (avant : jeton refuse « aucune mise a jour proposee » => repli adb qui exige le Wi-Fi) */ fcmSend({ kind: 'update', code: String(c), name: appUpd.v.name, tag: 'kloni-update' }).then(n => log('appli : nouvelle version ' + appUpd.v.name + ' annoncee a ' + n + ' appareil(s)')); }
   return appUpd.v;
 }
 async function appUpdateView(code, dev) {
