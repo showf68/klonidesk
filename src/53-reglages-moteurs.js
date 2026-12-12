@@ -41,7 +41,11 @@ function reglagesSet(engine, text) {
   if (E.kind === 'json') { try { const o = JSON.parse(text || '{}'); if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('un objet JSON est attendu'); } catch (e) { return { error: 'JSON invalide : ' + e.message }; } }
   try {
     fs.mkdirSync(path.dirname(E.file), { recursive: true });
-    if (fs.existsSync(E.file)) fs.copyFileSync(E.file, E.file + '.kloni-bak');
+    if (fs.existsSync(E.file)) { // une copie DATEE avant chaque ecriture, les 5 dernieres gardees (une seule copie ecrasee = original perdu au 2e enregistrement)
+      const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14); fs.copyFileSync(E.file, E.file + '.kloni-bak-' + stamp);
+      const dir = path.dirname(E.file), base = path.basename(E.file) + '.kloni-bak-';
+      const baks = fs.readdirSync(dir).filter(f => f.startsWith(base)).sort(); for (const f of baks.slice(0, Math.max(0, baks.length - 5))) { try { fs.unlinkSync(path.join(dir, f)); } catch (e) { /* tant pis */ } }
+    }
     fs.writeFileSync(E.file + '.tmp', text, { mode: 0o600 }); fs.renameSync(E.file + '.tmp', E.file);
     return { ok: true };
   } catch (e) { return { error: e.message }; }

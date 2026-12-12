@@ -58,10 +58,12 @@ function regSet(o, path, v) {
 // TOML : seulement les cles du niveau racine (avant la premiere [table])
 function tomlGet(text, key) { const head = text.split(/^\s*\[/m)[0]; const m = head.match(new RegExp('^\\s*' + key + '\\s*=\\s*(.+?)\\s*$', 'm')); if (!m) return undefined; return m[1].replace(/^"(.*)"$/, '$1'); }
 function tomlSet(text, key, v) {
-  const parts = text.split(/^(?=\s*\[)/m), head = parts.shift() || '', re = new RegExp('^\\s*' + key + '\\s*=.*$\\n?', 'm');
-  let h = head.replace(re, '');
-  if (v !== undefined && v !== '') h = (h && !h.endsWith('\n') ? h + '\n' : h) + key + ' = "' + String(v).replace(/["\\]/g, '') + '"\n';
-  return h + parts.join('');
+  const idx = text.search(/^[ \t]*\[/m), head = idx < 0 ? text : text.slice(0, idx), rest = idx < 0 ? '' : text.slice(idx); // cle de NIVEAU RACINE : avant la 1re [table] (meme si le fichier commence par une table)
+  let h = head.replace(new RegExp('^[ \\t]*' + key + '[ \\t]*=.*(\\r?\\n|$)', 'm'), '');
+  const had = h.trim().length > 0; if (!had) h = '';
+  if (v !== undefined && v !== '') { h = (h && !h.endsWith('\n') ? h + '\n' : h) + key + ' = "' + String(v).replace(/["\\]/g, '') + '"\n'; if (!had && rest) h += '\n'; }
+  else if (!had && head.trim() === '' ) h = head;
+  return h + rest;
 }
 async function openEngineSettings(engine) {
   const old = document.getElementById('regov'); if (old) old.remove();
@@ -73,7 +75,7 @@ async function openEngineSettings(engine) {
   const body = ov.querySelector('.rgbody'), msg = ov.querySelector('.rgmsg');
   if (!d || !d.ok) { body.textContent = 'Impossible de lire les réglages : ' + ((d && d.error) || '?'); return; }
   ov.querySelector('.rgt').textContent = 'Réglages de ' + d.name; ov.querySelector('.rgf').textContent = d.file + (d.exists ? '' : ' (pas encore créé)');
-  const isJson = d.kind === 'json'; let obj = isJson ? (d.data || {}) : null, text = d.text || '';
+  const isJson = d.kind === 'json'; let obj = isJson ? (d.data || {}) : null, text = d.text || '', badJson = isJson && d.data === null;
   if (isJson && d.data === null) { body.innerHTML = '<p class="rgwarn">Le fichier n’est pas un JSON valide : modifiez-le dans l’éditeur ci-dessous.</p>'; }
   const cat = REG_CAT[engine] || [];
   let h = '';
@@ -97,7 +99,7 @@ async function openEngineSettings(engine) {
     for (const p of d.extras.plugins) h += '<div class="rgplug"><b>' + esc(p.name) + '</b>' + (p.author ? ' <em>' + esc(p.author) + '</em>' : '') + '<p>' + esc(p.description || '') + '</p>' + (p.mcp && p.mcp.length ? '<p class="rgmcp">Outils : ' + p.mcp.map(esc).join(', ') + '</p>' : '') + (p.synced ? '<p class="rgnote">Synchronisé depuis votre compte claude.ai : il se désactive dans les réglages de claude.ai (Connecteurs / Plugins), pas ici.</p>' : '') + '</div>';
     h += '</section>';
   }
-  h += '<section class="rgsec"><h4>Avancé : fichier complet</h4><p class="rgnote">Le contenu exact du fichier de réglages. Une copie est gardée (.kloni-bak) avant chaque enregistrement.</p><textarea class="rgraw" rows="12" spellcheck="false">' + esc(isJson ? JSON.stringify(obj, null, 2) : text) + '</textarea></section>';
+  h += '<section class="rgsec"><h4>Avancé : fichier complet</h4><p class="rgnote">Le contenu exact du fichier de réglages. Une copie est gardée (.kloni-bak) avant chaque enregistrement.</p><textarea class="rgraw" rows="12" spellcheck="false">' + esc(isJson && !badJson ? JSON.stringify(obj, null, 2) : text) + '</textarea></section>';
   body.innerHTML = (d.data === null && isJson ? body.innerHTML : '') + h;
   const raw = body.querySelector('.rgraw');
   // Seuls les champs que VOUS avez modifies dans le formulaire sont appliques (sinon le formulaire ecraserait vos edits de l'editeur complet)

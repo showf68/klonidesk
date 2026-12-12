@@ -21,13 +21,14 @@ function oauthToken() {
 const DICT_DEFAUT = { keyterms: ['ICALL', 'KloniDesk', 'Klonimus', 'Vmail', 'CLOK', 'Asterisk', 'Metikout'], fixes: { 'haiku': 'ICALL', 'i-call': 'ICALL', 'icall': 'ICALL', 'i call': 'ICALL', 'aïe call': 'ICALL' } };
 function dictVocab() {
   let u = {}; try { u = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'dictee-mots.json'), 'utf8')); } catch (e) { /* pas de fichier : defauts */ }
-  return { keyterms: [].concat(DICT_DEFAUT.keyterms, Array.isArray(u.keyterms) ? u.keyterms : []).filter(x => typeof x === 'string' && x).slice(0, 50), fixes: Object.assign({}, DICT_DEFAUT.fixes, u.fixes && typeof u.fixes === 'object' ? u.fixes : {}) };
+  return { keyterms: [].concat(DICT_DEFAUT.keyterms, Array.isArray(u.keyterms) ? u.keyterms : []).filter(x => typeof x === 'string' && x.trim()).slice(0, 50), fixes: Object.assign({}, DICT_DEFAUT.fixes, u.fixes && typeof u.fixes === 'object' ? u.fixes : {}) };
 }
 // « haiku » = presque toujours ICALL dans la bouche de l'utilisateur, SAUF quand il parle du modele Claude Haiku (modele, Claude, Sonnet, Opus,
 // un numero de version derriere) : la, on ne touche a rien (12/12 : « je dis Haiku, tu ecris ICALL »).
 const HAIKU_MODELE_AVANT = /(mod[eè]le|model|claude|sonnet|opus|anthropic|tier|petit|rapide)\s+(?:de\s+|d'|du\s+|le\s+|the\s+)?(?:\S+\s+)?$/i;
 function dictFix(t, fixes) {
   for (const k of Object.keys(fixes)) {
+    if (!k.trim()) continue;
     const re = new RegExp('(^|[^\\p{L}\\p{N}])' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'giu');
     t = t.replace(re, (m, a, off, whole) => {
       if (k.toLowerCase() === 'haiku') {
@@ -60,7 +61,7 @@ function voiceStart(lang) {
   ws.onerror = e => { log('dictee', id, 'erreur ws', (e && (e.message || (e.error && e.error.message))) || ''); send({ type: 'error', text: 'Connexion au service vocal impossible' }); };
   ws.onclose = e => { log('dictee', id, 'fin code', e && e.code, 'morceaux', v.nChunks || 0, 'octets', v.nBytes || 0, 'texte', (v.done + v.text).length); clearInterval(v.keep); clearTimeout(v.max); v.closed = true; send({ type: 'end', text: (v.done + (v.text ? ' ' + v.text : '')).trim() }); setTimeout(() => voices.delete(id), 30000); };
   v.keep = setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'KeepAlive' })); }, 8000);
-  v.max = setTimeout(() => voiceStop(v), 5 * 60 * 1000); // coupe-circuit serveur a 5 min : la page rouvre alors une nouvelle dictee toute seule (12/12), sinon le micro restait « allume » dans le vide
+  v.max = setTimeout(() => voiceStop(v), 30 * 60 * 1000); // coupe-circuit serveur a 30 min (12/12 : etait 5 min = coupure au milieu d'une longue dictee) : la page rouvre alors une nouvelle dictee toute seule (12/12), sinon le micro restait « allume » dans le vide
   voices.set(id, v);
   return v;
 }
@@ -75,11 +76,12 @@ function voiceStop(v) {
   clearInterval(v.keep);
   const fin = () => {
     try { v.ws.send(JSON.stringify({ type: 'CloseStream' })); } catch (e) { /* ferme */ }
-    // 12/12 : plus de fermeture rapide « tout est finalise » (250 ms) : les DERNIERS mots n'etaient pas encore transcrits et etaient perdus (« tres important » coupe).
-    // On attend le TranscriptEndpoint (ws.onmessage ferme 120 ms apres) ; garde-fou ci-dessous.
+    // 12/12 : on attend le TranscriptEndpoint (les derniers mots arrivent APRES CloseStream). Rien de provisoire en attente = 1,2 s suffisent ;
+    // un texte provisoire en cours = jusqu'a 3 s. (L'ancienne fermeture a 250 ms perdait les derniers mots.)
+    setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, v.text ? 3000 : 1200);
   };
   setTimeout(() => { if (v.ws.readyState === 1) fin(); else v.ws.addEventListener('open', fin); }, 220);
-  setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 4000);
+  setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 3600);
 }
 
 // Apercu d'une image pour la bulle : l'image elle-meme si legere, sinon la miniature envoyee par la page (12/12)

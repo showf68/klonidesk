@@ -6,9 +6,10 @@ async function openNouveautes() {
   ov = document.createElement('div'); ov.id = 'nouvov';
   ov.innerHTML = '<div class="nvbox"><header><b>Nouveautés de Claude Code</b><button type="button" class="nvx" aria-label="Fermer">\u2715</button></header><div class="nvbody">Chargement\u2026</div></div>';
   document.body.appendChild(ov);
-  const close = () => ov.remove();
+  const esc2 = e => { if (e.key === 'Escape') close(); };
+  const close = () => { document.removeEventListener('keydown', esc2); ov.remove(); };
   ov.querySelector('.nvx').onclick = close; ov.onclick = e => { if (e.target === ov) close(); };
-  document.addEventListener('keydown', function esc2(e) { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', esc2); } });
+  document.addEventListener('keydown', esc2);
   let d; try { d = await api('/api/nouveautes'); } catch (e) { d = { ok: false, error: e.message }; }
   const body = ov.querySelector('.nvbody');
   if (!d || !d.ok) { body.textContent = 'Impossible de charger les nouveautés : ' + ((d && d.error) || '?'); return; }
@@ -21,7 +22,7 @@ let newsData = null;
 async function showNewsCard() {
   if (!cur || conv.querySelector('#newscard')) return;
   const sid = cur;
-  if (!newsData) { try { newsData = await api('/api/nouveautes'); } catch (e) { newsData = { ok: false }; } }
+  if (!newsData || !newsData.ok) { try { newsData = await api('/api/nouveautes'); } catch (e) { newsData = { ok: false }; } }
   if (cur !== sid || conv.children.length || !newsData || !newsData.ok) return; // un message est deja la : pas de carte
   const r = newsData.releases[0], card = document.createElement('div'); card.id = 'newscard';
   const fmt = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');

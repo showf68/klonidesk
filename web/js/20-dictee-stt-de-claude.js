@@ -4,7 +4,7 @@ let sendSeq = 0; // incremente a chaque envoi de message (26-longs-textes-colle-
 const LANGS = ['fr', 'he', 'en'];
 let voiceLang = 'fr'; try { voiceLang = localStorage.getItem('kloni.lang') || 'fr'; } catch (e) { /* rien */ }
 
-let rec = null, recStarting = false;
+let rec = null, recStarting = false, dictBusy = false;
 function b64(u8) { let s2 = ''; for (let i = 0; i < u8.length; i += 0x8000) s2 += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s2); }
 // Fait defiler la saisie pour montrer TOUJOURS la fin de ce qui se dit (12/12)
 function dictScrollEnd() { try { input.scrollTop = input.scrollHeight; input.selectionStart = input.selectionEnd = input.value.length; } catch (e) { /* rien */ } }
@@ -34,17 +34,26 @@ async function voiceOpenStream(R) {
     if (o.type === 'end') {
       esv.close();
       if (R.onEnd) R.onEnd();
-      if (rec === R && R.vid === r.vid) { // fin NON voulue : le micro tourne encore
-        R.vid = null;
-        if (Date.now() - t0 < 4000 || (R.fails = (R.fails || 0) + 1) > 6) { toast('Dictee interrompue'); voiceOff(); return; }
-        voiceReopen(R);
-      } else {
+      if (rec === R && R.vid === r.vid) lost();
+      else {
         if (cur === mySid) input.focus();
         if (R.sendAfter && !R.sentAlready && sendSeq === mySeq) { R.sentAlready = true; dictSendTo(mySid, (lastOut || '').trim()); }
         dictFabUpdate();
       }
     }
   };
+  // flux PERDU sans evenement « end » (serveur relance = liste des dictees vide : 404 sur les evenements et sur les morceaux de voix) :
+  // meme traitement qu'une fin non voulue (12/12, revue)
+  const lost = () => {
+    esv.close(); if (R.onEnd) R.onEnd();
+    if (!(rec === R && R.vid === r.vid)) return; // deja traite / micro coupe
+    R.vid = null;
+    if (Date.now() - t0 > 60000) R.fails = 0; // un flux qui a vecu 1 min compte comme sain
+    if (Date.now() - t0 < 4000 || (R.fails = (R.fails || 0) + 1) > 6) { toast('Dictee interrompue'); voiceOff(); return; }
+    voiceReopen(R);
+  };
+  esv.onerror = () => { if (esv.readyState === 2) lost(); }; // 404 : l'EventSource se ferme tout seul
+  R.lostFn = R.lostFn || {}; R.lostFn[r.vid] = lost;
   if (rec === R) R.vid = r.vid; else api('/api/voice/stop', { vid: r.vid }); // micro deja coupe entre-temps
   return r;
 }
@@ -76,7 +85,7 @@ async function voiceOn() {
       const vid = R.vid, len = chunks.reduce((a, c) => a + c.length, 0), all = new Int16Array(len); let o = 0;
       for (const c of chunks) { all.set(c, o); o += c.length; }
       chunks = [];
-      sending = api('/api/voice/chunk', { vid, data: b64(new Uint8Array(all.buffer)) }).catch(() => null).then(() => { sending = null; if (chunks.length) return flush(); });
+      sending = api('/api/voice/chunk', { vid, data: b64(new Uint8Array(all.buffer)) }).catch(() => null).then(res => { sending = null; if (res && res.error === 'dictee terminee' && R.lostFn && R.lostFn[vid]) R.lostFn[vid](); if (chunks.length) return flush(); });
       return sending;
     };
     R.flush = flush; R.timer = setInterval(flush, 150);

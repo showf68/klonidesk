@@ -7,7 +7,7 @@ function claudeNouveautes() {
     const fail = e => resolve(nouvCache ? nouvCache.data : { ok: false, error: String(e && e.message || e) });
     try {
       require('https').get('https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md', { timeout: 10000, headers: { 'User-Agent': 'KloniDesk' } }, r => {
-        let d = ''; r.setEncoding('utf8'); r.on('data', c => { d += c; if (d.length > 3e6) r.destroy(); });
+        let d = ''; r.setEncoding('utf8'); r.on('data', c => { d += c; if (d.length > 3e6) { r.destroy(); fail('trop gros'); } });
         r.on('end', () => {
           if (r.statusCode !== 200) return fail('HTTP ' + r.statusCode);
           const rel = []; let curr = null;
