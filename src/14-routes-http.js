@@ -130,7 +130,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (u.pathname === '/api/ping') return json(res, 200, { ok: true, pid: process.pid });
     if (u.pathname === '/api/reglages/get') return json(res, 200, reglagesGet(u.searchParams.get('engine') || ''));
-    if (u.pathname === '/api/nouveautes') return json(res, 200, await claudeNouveautes(u.searchParams.get('engine') || '')); // 12/12 : « quoi de neuf » de Claude Code, affiche joliment
+    if (u.pathname === '/api/maj') return json(res, 200, await newsFeed()); // 12/12 : mises a jour de tous les programmes, avec « lu »
     if (u.pathname === '/api/health') return json(res, 200, healthView());
     // Bouton « Recharger » : la page compare sa version a celle du disque ; le serveur compare le code qui tourne au disque
     if (u.pathname === '/api/version') return json(res, 200, { page: pageVer(), server: SERVER_VER, serverDisk: serverVer(), pid: process.pid });
@@ -537,6 +537,7 @@ const server = http.createServer(async (req, res) => {
         if (typeof b.data === 'string') voiceChunk(v, Buffer.from(b.data, 'base64'));
         return json(res, 200, { ok: true });
       }
+      if (u.pathname === '/api/maj/lu') return json(res, 200, newsMark(Array.isArray(b.ids) ? b.ids : (b.id ? [b.id] : []), !!b.all));
       if (u.pathname === '/api/reglages/set') { const r = reglagesSet(b.engine, b.text); return json(res, r.ok ? 200 : 400, r); }
       if (u.pathname === '/api/voice/stop') { const v = voices.get(b.vid); if (v) voiceStop(v); return json(res, 200, { ok: true }); }
       if (u.pathname === '/api/sc/tab') { try { return json(res, 200, { ok: true, id: await scTabOp(b) }); } catch (e) { return json(res, 503, { error: e.message }); } }

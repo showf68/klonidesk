@@ -130,3 +130,20 @@
 #regov .rgbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 #regov header, #regov footer { flex: none; }
 #regov .rgbox { height: min(780px, calc(100vh - 90px)); }
+
+/* 12/12 : mises a jour de tous les programmes (couleur par programme, « lu ») */
+#newscard { max-width: 780px; margin: 22px auto; padding: 14px 16px 10px; background: #fff; border: 1px solid #ece9e4; border-radius: 18px; box-shadow: 0 6px 24px rgba(0,0,0,.07); max-height: 62vh; overflow: auto; }
+#newscard .nchd { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; position: sticky; top: -14px; background: #fff; padding: 6px 0; z-index: 1; }
+#newscard .ncn { font-style: normal; font-size: 11px; background: #fde8e1; color: #b0452c; border-radius: 99px; padding: 2px 9px; }
+#newscard .ncall, #nouvov .nvall { margin-left: auto; border: 1px solid #e0ddd8; background: #fff; border-radius: 99px; padding: 4px 13px; cursor: pointer; font-size: 12px; } #nouvov .nvall { margin-right: 10px; }
+.nw { --c: #c2553a; --c2: #fdf0ec; background: var(--c2); border-left: 4px solid var(--c); border-radius: 12px; padding: 9px 14px 8px; margin: 8px 0; font-size: 13px; line-height: 1.5; }
+.nw-codex { --c: #0f9d7a; --c2: #e8f7f2; } .nw-google { --c: #3b6fe0; --c2: #ecf2fe; } .nw-opencode { --c: #7c3aed; --c2: #f3ecfe; }
+.nw.read { opacity: .6; filter: grayscale(.4); }
+.nw .nwh { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nw .nwtag { font-weight: 700; color: var(--c); font-size: 13.5px; } .nw .nwd { color: #78716c; font-size: 11.5px; }
+.nw .nwtr { font-size: 10.5px; color: #a16207; background: #fef3c7; border-radius: 99px; padding: 1px 8px; }
+.nw .nwv { margin-left: auto; border: 1px solid var(--c); color: var(--c); background: #fff; border-radius: 99px; padding: 2px 12px; font-weight: 700; cursor: pointer; font-size: 12px; transition: background .12s, color .12s; } .nw .nwv:hover { background: var(--c); color: #fff; }
+.nw .nwok { margin-left: auto; color: #15803d; font-size: 11.5px; }
+.nw .nwt { font-weight: 600; margin: 4px 0 2px; color: #292524; } .nw ul { margin: 4px 0 2px; padding-left: 18px; } .nw li { margin: 2px 0; } .nw code { background: rgba(255,255,255,.8); border-radius: 4px; padding: 0 4px; font-size: 11.5px; }
+.nw .nwmore { border: 0; background: transparent; color: var(--c); cursor: pointer; font-size: 12px; padding: 2px 0; text-decoration: underline; }
+#nouvov .nvnone { color: #15803d; padding: 10px 0; } #nouvov .nvh { margin: 18px 0 4px; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: #78716c; }
