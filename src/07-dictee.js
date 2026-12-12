@@ -23,8 +23,20 @@ function dictVocab() {
   let u = {}; try { u = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'dictee-mots.json'), 'utf8')); } catch (e) { /* pas de fichier : defauts */ }
   return { keyterms: [].concat(DICT_DEFAUT.keyterms, Array.isArray(u.keyterms) ? u.keyterms : []).filter(x => typeof x === 'string' && x).slice(0, 50), fixes: Object.assign({}, DICT_DEFAUT.fixes, u.fixes && typeof u.fixes === 'object' ? u.fixes : {}) };
 }
+// « haiku » = presque toujours ICALL dans la bouche de l'utilisateur, SAUF quand il parle du modele Claude Haiku (modele, Claude, Sonnet, Opus,
+// un numero de version derriere) : la, on ne touche a rien (12/12 : « je dis Haiku, tu ecris ICALL »).
+const HAIKU_MODELE_AVANT = /(mod[eè]le|model|claude|sonnet|opus|anthropic|tier|petit|rapide)\s+(?:de\s+|d'|du\s+|le\s+|the\s+)?(?:\S+\s+)?$/i;
 function dictFix(t, fixes) {
-  for (const k of Object.keys(fixes)) { const re = new RegExp('(^|[^\\p{L}\\p{N}])' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'giu'); t = t.replace(re, (m, a) => a + fixes[k]); }
+  for (const k of Object.keys(fixes)) {
+    const re = new RegExp('(^|[^\\p{L}\\p{N}])' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'giu');
+    t = t.replace(re, (m, a, off, whole) => {
+      if (k.toLowerCase() === 'haiku') {
+        const before = whole.slice(Math.max(0, off - 40), off + a.length), after = whole.slice(off + m.length, off + m.length + 8);
+        if (HAIKU_MODELE_AVANT.test(before) || /^\s*(\d|4|5|v\d)/.test(after)) return m;
+      }
+      return a + fixes[k];
+    });
+  }
   return t;
 }
 function voiceStart(lang) {
@@ -63,11 +75,11 @@ function voiceStop(v) {
   clearInterval(v.keep);
   const fin = () => {
     try { v.ws.send(JSON.stringify({ type: 'CloseStream' })); } catch (e) { /* ferme */ }
-    // 08/12 : si tout le texte est deja finalise (v.text vide et v.done non vide), on ferme vite (~250 ms) au lieu d'attendre 6 s
-    if (!v.text && v.done) setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 250);
+    // 12/12 : plus de fermeture rapide « tout est finalise » (250 ms) : les DERNIERS mots n'etaient pas encore transcrits et etaient perdus (« tres important » coupe).
+    // On attend le TranscriptEndpoint (ws.onmessage ferme 120 ms apres) ; garde-fou ci-dessous.
   };
   setTimeout(() => { if (v.ws.readyState === 1) fin(); else v.ws.addEventListener('open', fin); }, 220);
-  setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 1800);
+  setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 4000);
 }
 
 // Apercu d'une image pour la bulle : l'image elle-meme si legere, sinon la miniature envoyee par la page (12/12)

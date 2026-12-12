@@ -33,6 +33,7 @@ async function voiceOpenStream(R) {
     if (o.type === 'error') toast('Dictee : ' + o.text);
     if (o.type === 'end') {
       esv.close();
+      if (R.onEnd) R.onEnd();
       if (rec === R && R.vid === r.vid) { // fin NON voulue : le micro tourne encore
         R.vid = null;
         if (Date.now() - t0 < 4000 || (R.fails = (R.fails || 0) + 1) > 6) { toast('Dictee interrompue'); voiceOff(); return; }
@@ -151,3 +152,13 @@ function dictFabUpdate() {
   dictFabEl.style.display = 'flex';
 }
 setInterval(dictFabUpdate, 500);
+
+// Envoi PENDANT la dictee (bouton, Entree, clic droit) : on coupe le micro puis on ATTEND la fin de la transcription (jusqu'a 3,5 s),
+// sinon les derniers mots dits n'etaient pas encore dans le champ et le message partait coupe (12/12).
+async function dictFinish() {
+  const R = rec; if (!R) return;
+  const done = new Promise(res => { R.onEnd = res; });
+  voiceOff();
+  if (!R.vid) return; // aucun flux ouvert : rien a attendre
+  await Promise.race([done, new Promise(res => setTimeout(res, 3500))]);
+}

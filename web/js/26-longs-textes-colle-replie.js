@@ -146,6 +146,7 @@ if (typeof onEv === 'function') {
   };
 }
 async function sendMsg() {
+  if (typeof rec !== 'undefined' && rec && typeof dictFinish === 'function') await dictFinish(); // 12/12 : derniers mots de la dictee
   if (atts.some(a => a.kind === 'file' && a.state === 'up')) { toast('Un fichier est encore en cours d\u2019envoi, une seconde…'); return; }
   const raw = input.value.trim(), ftags = atts.filter(a => a.kind === 'file' && a.state === 'ok').map(a => '[Fichier joint : ' + a.path + ']').join(' '), text = (expandPastes(raw) + (ftags ? (raw ? '\n' : '') + ftags : '')).trim();
   for (const tag of [...pastes.keys()]) if (raw.includes(tag)) pastes.delete(tag); // les brouillons des autres sessions gardent les leurs
