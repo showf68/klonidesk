@@ -152,11 +152,13 @@ function transcriptLine(l, out) {
     else if (Array.isArray(c)) {
       const texts = c.filter(x => x.type === 'text').map(x => cleanText(x.text)).filter(Boolean);
       const nImg = c.filter(x => x.type === 'image').length;
-      if (nImg) texts.unshift('[' + nImg + (nImg > 1 ? ' images]' : ' image]'));
+      // 12/12 : les images du journal (base64) reviennent en apercu apres un redemarrage (les trop lourdes restent « [n image(s)] »)
+      const imgs = c.filter(x => x.type === 'image' && x.source && x.source.type === 'base64' && /^image\/(png|jpeg|gif|webp)$/.test(x.source.media_type || '') && typeof x.source.data === 'string' && x.source.data.length < 600000)
+        .slice(0, 4).map(x => 'data:' + x.source.media_type + ';base64,' + x.source.data);
       const results = c.filter(x => x.type === 'tool_result');
       if (results.length) out.push(trimEvent({ type: 'user', message: { role: 'user', content: results } }));
       if (texts.length && texts.every(x => /^\[Request interrupted/.test(x))) out.push({ type: 'kloni', subtype: 'notice', text: 'Interrompu.' });
-      else if (texts.length) out.push({ type: 'kloni', subtype: 'user', text: texts.join('\n'), uuid: o.uuid, ts: o.timestamp });
+      else if (texts.length || nImg) out.push(Object.assign({ type: 'kloni', subtype: 'user', text: texts.join('\n'), uuid: o.uuid, ts: o.timestamp }, nImg ? { images: imgs, nimg: nImg } : {}));
     }
   } else if (o.type === 'assistant') {
     out.push(trimEvent({ type: 'assistant', message: o.message, parent_tool_use_id: null, uuid: o.uuid })); // 29/11 : sans signature de reflexion ni usage complet (02-sessions.js trimEvent)
