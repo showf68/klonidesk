@@ -172,6 +172,8 @@ function stopIdle(s) {
 }
 
 function closeSession(s) {
+  // 12/12 : journal de TOUTES les fermetures (moteur, a-t-elle un journal/fil a rouvrir ?) : « une session a disparu de Recentes » devient verifiable
+  try { fs.appendFileSync(path.join(DATA_DIR, 'closed-log.jsonl'), JSON.stringify({ at: new Date().toISOString(), id: s.id, engine: s.engine || 'claude', title: (s.title || '').slice(0, 80), cwd: s.cwd, status: s.status, claudeSession: s.claudeSession || null, codexThread: s.codexThread || null, agy: !!s.agy, opencode: !!s.opencode, reopenable: !!(s.claudeSession || s.codexThread) }) + '\n'); } catch (e) { /* journal facultatif */ }
   if (typeof closedEngRemember === 'function') { try { closedEngRemember(s); } catch (e) { /* jamais bloquant */ } } // Codex / Google : reste dans « Recentes » (08-historique.js)
   if (typeof extSessionClosed === 'function') { try { extSessionClosed(s); } catch (e) { /* jamais bloquant */ } } // ses onglets Chrome partent aussi (47-extension-chrome.js)
   if (s.proc) { try { s.proc.stdin.end(); } catch (e) { /* deja ferme */ } const p = s.proc; setTimeout(() => killTree(p), 3000); }

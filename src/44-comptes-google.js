@@ -47,6 +47,17 @@ function agyRamInit(accId) {
   if (agyRamReady(accId)) return;
   try { execFileSync('python3', [GG_RAM_SYNC, 'init', GG_DIR, GG_RAM_DIR].concat(accId ? [accId] : []), { stdio: 'ignore', timeout: 120000 }); } catch (e) { log('google ram init', e.message); }
 }
+// 12/12 : version NON bloquante pour les sessions (agyEnsureAcp). execFileSync figeait TOUT le serveur jusqu'a 120 s quand python3
+// attendait le verrou d'une synchro en cours (18:18 UTC : « serveur fige 120663 ms », page 502, sessions « perdues »).
+function agyRamInitAsync(accId) {
+  if (!GG_RAM_DIR || !fs.existsSync(GG_RAM_SYNC)) return Promise.resolve();
+  try { fs.mkdirSync(path.join(path.dirname(GG_RAM_DIR), 'chromium-cache-kdr'), { recursive: true }); } catch (e) { /* best effort */ }
+  if (agyRamReady(accId)) return Promise.resolve();
+  return new Promise(resolve => {
+    try { require('child_process').execFile('python3', [GG_RAM_SYNC, 'init', GG_DIR, GG_RAM_DIR].concat(accId ? [accId] : []), { timeout: 120000 }, err => { if (err) log('google ram init', err.message); resolve(); }); }
+    catch (e) { log('google ram init', e.message); resolve(); }
+  });
+}
 function agyRamSyncNow(blocking) {
   if (!GG_RAM_DIR || !fs.existsSync(GG_RAM_SYNC)) return;
   try {
@@ -776,7 +787,7 @@ async function agyEnsureAcp(s, acc) {
   if (s.acpStarting) return s.acpStarting;
   s.acpStarting = (async () => {
     const home = ggHome(acc);
-    agyRamInit(acc.id);
+    await agyRamInitAsync(acc.id);
     try {
       const sf = path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
       let sj = {}; try { sj = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') sj = null; }
