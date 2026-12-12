@@ -71,9 +71,15 @@ document.addEventListener('selectionchange', () => pSnap(false));
 input.addEventListener('mouseup', () => pSnap(true)); input.addEventListener('keyup', () => pSnap(true));
 // Copier / couper une selection qui contient une pastille = le texte ENTIER dans le presse-papiers
 for (const t of ['copy', 'cut']) input.addEventListener(t, e => {
-  const sel = input.value.slice(input.selectionStart, input.selectionEnd); if (!pasteRanges(sel).length) return;
+  // 12/12 : la pastille est TOUJOURS copiee en texte entier : selection qui en touche meme un bout = on etend a la pastille entiere ;
+  // pas de selection (Ctrl+C sans rien selectionner) = tout le champ, pastilles depliees
+  const v = input.value, rs = pasteRanges(v); if (!rs.length) return;
+  let a = input.selectionStart, b = input.selectionEnd;
+  if (a === b) { if (t === 'cut') return; a = 0; b = v.length; }
+  else for (const [x, y] of rs) if (x < b && y > a) { a = Math.min(a, x); b = Math.max(b, y); }
+  const sel = v.slice(a, b); if (!pasteRanges(sel).length) return;
   e.preventDefault(); e.clipboardData.setData('text/plain', expandPastes(sel));
-  if (t === 'cut' && !document.execCommand('delete')) { input.setRangeText('', input.selectionStart, input.selectionEnd, 'end'); input.dispatchEvent(new Event('input')); }
+  if (t === 'cut') { input.setSelectionRange(a, b); if (!document.execCommand('delete')) { input.setRangeText('', a, b, 'end'); input.dispatchEvent(new Event('input')); } }
 });
 // 12/12 : un CLIC sur la pastille la deplie en texte normal (tout le message visible et modifiable)
 input.addEventListener('click', e => {
