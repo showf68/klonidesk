@@ -62,7 +62,7 @@ function sendMode() {
 // (session Google / Codex, session rouverte depuis « Recentes » : le serveur n'avait plus l'etat). Meme regle que partout (finDeTour).
 function domSaysClose() {
   try {
-    let last = null; for (let n = conv.lastElementChild, k = 0; n && k < 40; n = n.previousElementSibling, k++) { if (n.classList.contains('msg-ai') || n.classList.contains('msg-user')) { last = n; break; } } // du bas vers le haut : pas de balayage de toute la conversation
+    let last = null; for (let n = conv.lastElementChild, k = 0; n && k < 40; n = n.previousElementSibling, k++) { const c = n.matches('.msg-ai, .msg-user') ? n : [...n.querySelectorAll('.msg-ai, .msg-user')].pop(); if (c) { last = c; break; } } // du bas vers le haut : pas de balayage de toute la conversation
     if (!last || !last.classList.contains('msg-ai')) return false;
     const txt = last.innerText || last.textContent || '';
     if (last.__finLen !== txt.length) { last.__finLen = txt.length; last.__finRes = finDeTour(txt); }
