@@ -70,8 +70,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -184,7 +186,7 @@ private fun openInGmail(ctx: android.content.Context, account: String, id: Strin
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun MailsPane(active: Boolean, openSession: (String) -> Unit) {
+fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> Unit = {}, toHome: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("kloni", android.content.Context.MODE_PRIVATE) }
@@ -211,6 +213,10 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit) {
     var actionsFor by remember { mutableStateOf<MailItem?>(null) }
     var aiFor by remember { mutableStateOf<MailItem?>(null) }
     var launching by remember { mutableStateOf(false) }
+    // 12/12 : lancer l'IA sur un mail = on RESTE dans les mails ; un bandeau dit si la session est vraiment ouverte (verifiee dans la liste du serveur)
+    var aiNote by remember { mutableStateOf<AiNote?>(null) }
+    LaunchedEffect(aiNote) { val a = aiNote; if (a != null && !a.busy) { delay(if (a.ok) 6000 else 9000); if (aiNote === a) aiNote = null } }
+    var searchOpen by remember { mutableStateOf(false) }
     LaunchedEffect(undo) { if (undo != null) { delay(8000); undo = null } }
     val pull = rememberPullToRefreshState()
     // 25/11 : la position dans la liste est gardee quand on ouvre un mail, qu'on l'envoie a l'IA et qu'on revient
@@ -245,12 +251,13 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit) {
         mails = mails.filter { it.id != id }; undo = id to subj
         scope.launch { try { Net.post("/api/mail/label", JSONObject().put("id", id).put("done", true).put("label", label)) } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show(); tick++ } }
     }
-    fun launchAi(id: String, to: String, note: String = "") {
+    fun launchAi(id: String, to: String, note: String = "", subject: String = "") {
         if (launching) return
         launching = true
+        val model = quickModelCatalog().firstOrNull { it.key == to }?.short ?: to
+        aiNote = AiNote(true, false, "Ouverture de la session $model…", "")
         scope.launch {
-            try { val r = Net.post("/api/mail/ai", JSONObject().put("id", id).put("to", to).put("note", note)); val sid = r.optString("id"); if (sid.isNotEmpty()) openSession(sid) else Toast.makeText(ctx, "Session non créée", Toast.LENGTH_SHORT).show() }
-            catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() }
+            aiNote = launchMailAi(id, to, note, model, subject)
             launching = false
         }
     }
@@ -259,34 +266,40 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit) {
         BackHandler(enabled = active) { openId = "" } // seulement quand ce panneau est celui qu'on voit
         val vis = mails.filter { !onlyUnread || it.unread }; val at = vis.indexOfFirst { it.id == openId }
         val nxt = if (at >= 0) vis.getOrNull(at + 1) else null
-        MailDetail(openId, openSubject, if (sysLabel) "" else label, labelName, account, back = { openId = "" }, openSession = openSession,
-            onDone = { id, subj -> openId = ""; markDone(id, subj) }, next = if (nxt == null) null else ({ openSubject = nxt.subject; openId = nxt.id }), place = if (at >= 0) (at + 1).toString() + " / " + vis.size else "")
+        val prv = if (at > 0) vis.getOrNull(at - 1) else null
+        Box(Modifier.fillMaxSize()) {
+            MailDetail(openId, openSubject, if (sysLabel) "" else label, labelName, account, back = { openId = "" }, launch = { to, note, subj -> launchAi(openId, to, note, subj) }, sending = launching,
+                onDone = { id, subj -> openId = ""; markDone(id, subj) }, next = if (nxt == null) null else ({ openSubject = nxt.subject; openId = nxt.id }),
+                prev = if (prv == null) null else ({ openSubject = prv.subject; openId = prv.id }), place = if (at >= 0) (at + 1).toString() + " / " + vis.size else "")
+            AiBanner(aiNote, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp), open = { sid -> aiNote = null; openSession(sid) }, dismiss = { aiNote = null })
+        }
         return
     }
 
     val q = query.trim().lowercase()
     val shown = mails.filter { (!onlyUnread || it.unread) && (q.isEmpty() || globalQ.isNotEmpty() || (it.from + " " + it.who + " " + it.subject + " " + it.snippet).lowercase().contains(q)) }
     val unreadN = mails.count { it.unread }
-    val groups = shown.groupBy { section(it.date) }.toList()
 
     Box(Modifier.fillMaxSize().background(Kc.bg)) {
         Column(Modifier.fillMaxSize()) {
-            // --- 25/11, facon Gmail : UNE barre de recherche en haut (actualiser dedans), plus de grand titre ---
-            Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 12.dp).height(44.dp).clip(RoundedCornerShape(22.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Search, null, tint = Kc.mute, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                BasicTextField(query, { query = it; if (globalQ.isNotEmpty() && it.trim() != globalQ) { globalQ = ""; mails = saved(label) } }, Modifier.weight(1f), singleLine = true, textStyle = TextStyle(fontSize = 14.sp, color = Kc.ink, textDirection = dirOf(query)), cursorBrush = SolidColor(Kc.clay),
-                    decorationBox = { inner -> Box { if (query.isEmpty()) Text("Rechercher dans les mails", fontSize = 14.sp, color = Kc.mute, maxLines = 1); inner() } })
-                if (query.isEmpty()) { if (loading && !refreshing) Spinner(14, Kc.clay) else Icon(Icons.Default.Refresh, "Actualiser", tint = Kc.mute, modifier = Modifier.size(20.dp).clip(CircleShape).clickable { fresh = true; tick++ }) }
-                if (query.isNotEmpty()) Icon(Icons.Default.Close, "Effacer", tint = Kc.mute, modifier = Modifier.size(18.dp).clip(CircleShape).clickable { query = ""; if (globalQ.isNotEmpty()) { globalQ = ""; mails = saved(label) } })
-            }
-            // --- label + filtres ---
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box {
-                    Row(Modifier.height(28.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ink).clickable { labelMenu = true }.padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(labelName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Kc.bg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp))
-                        if (mails.isNotEmpty()) Text("  " + mails.size + if (more) "+" else "", fontSize = 12.sp, color = Kc.bg.copy(alpha = 0.65f))
+            // --- 12/12 (l’utilisateur) : UNE ligne en haut = loupe (s'elargit au toucher) · label (traiting par defaut) · rond des non lus ---
+            Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 4.dp).height(40.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!searchOpen) Box(Modifier.size(40.dp).clip(CircleShape).background(Kc.card).border(1.dp, Kc.line, CircleShape).clickable { searchOpen = true }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Search, "Rechercher", tint = Kc.ink, modifier = Modifier.size(20.dp))
+                } else {
+                    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                    LaunchedEffect(Unit) { try { focus.requestFocus() } catch (e: Exception) { } }
+                    Row(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(20.dp)).background(Kc.card).border(1.dp, Kc.clay.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Search, null, tint = Kc.mute, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        BasicTextField(query, { query = it; if (globalQ.isNotEmpty() && it.trim() != globalQ) { globalQ = ""; mails = saved(label) } }, Modifier.weight(1f).focusRequester(focus), singleLine = true, textStyle = TextStyle(fontSize = 14.sp, color = Kc.ink, textDirection = dirOf(query)), cursorBrush = SolidColor(Kc.clay),
+                            decorationBox = { inner -> Box { if (query.isEmpty()) Text("Rechercher", fontSize = 14.sp, color = Kc.mute, maxLines = 1); inner() } })
+                        Icon(Icons.Default.Close, "Fermer la recherche", tint = Kc.mute, modifier = Modifier.size(18.dp).clip(CircleShape).clickable { query = ""; searchOpen = false; if (globalQ.isNotEmpty()) { globalQ = ""; mails = saved(label) } })
+                    }
+                }
+                Box(if (searchOpen) Modifier else Modifier.weight(1f, fill = false)) {
+                    Row(Modifier.height(36.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ink).clickable { labelMenu = true }.padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(labelName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Kc.bg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = if (searchOpen) 90.dp else 170.dp))
                         Text("  ▾", fontSize = 11.sp, color = Kc.bg.copy(alpha = 0.8f))
                     }
                     DropdownMenu(expanded = labelMenu, onDismissRequest = { labelMenu = false }) {
@@ -295,12 +308,17 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit) {
                             onClick = { labelMenu = false; if (lid != label) { label = lid; labelName = lname; mails = saved(lid); n = 30; query = ""; prefs.edit().putString("mailLabel", lid).apply() } })
                     }
                 }
-                Chip(if (unreadN > 0) "Non lus · $unreadN" else "Non lus", onlyUnread) { onlyUnread = !onlyUnread }
+                // rond = nombre de non lus ; le toucher n'affiche que les non lus (rempli quand le filtre est mis)
+                if (unreadN > 0 || onlyUnread) Box(Modifier.size(36.dp).clip(CircleShape).background(if (onlyUnread) Kc.clay else Kc.claySoft).border(1.5.dp, Kc.clay, CircleShape).clickable { onlyUnread = !onlyUnread }, contentAlignment = Alignment.Center) {
+                    Text(if (unreadN > 99) "99+" else unreadN.toString(), fontSize = if (unreadN > 99) 11.sp else 13.5.sp, fontWeight = FontWeight.ExtraBold, color = if (onlyUnread) Color.White else Kc.clay)
+                }
+                if (!searchOpen) Spacer(Modifier.weight(1f))
+                if (!searchOpen && loading && !refreshing) Spinner(14, Kc.clay)
             }
             if (error.isNotEmpty()) Text("⚠ " + error, color = Kc.err, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { refreshing = true }, modifier = Modifier.weight(1f).fillMaxWidth(), state = pull,
                 indicator = { PullToRefreshDefaults.Indicator(state = pull, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter), containerColor = Kc.card, color = Kc.clay) }) {
-                LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 90.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 110.dp)) {
                     if (query.trim().length >= 2 && globalQ != query.trim()) item(key = "gq") {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(14.dp)).background(Kc.claySoft).clickable { globalQ = query.trim(); mails = emptyList(); n = 30 }.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Search, null, tint = Kc.clay, modifier = Modifier.size(18.dp))
@@ -316,10 +334,9 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit) {
                             Text(if (q.isNotEmpty()) "Essaie un autre mot." else "Tout est traité.", fontSize = 13.sp, color = Kc.mute, modifier = Modifier.padding(top = 2.dp))
                         }
                     }
-                    for ((sec, list) in groups) {
-                        // 04/12 : titres de jour collants (on sait toujours de quel jour on lit)
-                        stickyHeader(key = "h:$sec") { Text(sec.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.mute, letterSpacing = 0.8.sp, modifier = Modifier.fillMaxWidth().background(Kc.bg).padding(start = 14.dp, top = 9.dp, bottom = 4.dp)) }
-                        itemsIndexed(list, key = { _, m -> m.id }) { i, m ->
+                    // 12/12 : plus de titres de jour (« Aujourd'hui »...) : la liste directement
+                    run {
+                        itemsIndexed(shown, key = { _, m -> m.id }) { i, m ->
                             val first = i == 0
                             // 04/12 : balayer vers la droite = « Traité » (avec ANNULER en bas), vers la gauche = lancer une discussion avec l'IA
                             val sw = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
@@ -352,7 +369,7 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit) {
         }
         // --- « Traité » avec annulation, en bas comme un vrai toast ---
         undo?.let { (uid, usubj) ->
-            Row(Modifier.align(Alignment.BottomCenter).padding(14.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.ink).padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.align(Alignment.BottomCenter).padding(start = 14.dp, end = 14.dp, bottom = 74.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.ink).padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("✓ Traité · " + usubj, color = Kc.bg, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text("ANNULER", color = Kc.clay, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
                     undo = null
@@ -360,7 +377,12 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit) {
                 }.padding(horizontal = 12.dp, vertical = 10.dp))
             }
         }
-        if (launching) Box(Modifier.align(Alignment.Center).clip(RoundedCornerShape(16.dp)).background(Kc.ink.copy(alpha = 0.85f)).padding(18.dp)) { Spinner(22, Color.White) }
+        // 12/12 : deux boutons flottants en bas (glisser sur la liste attrape un mail au lieu de changer d'ecran)
+        Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FloatBtn("☰", "Sessions", onClick = toSessions)
+            FloatBtn("⌂", "Accueil", onClick = toHome)
+        }
+        AiBanner(aiNote, Modifier.align(Alignment.BottomCenter).padding(bottom = if (undo != null) 128.dp else 74.dp), open = { sid -> aiNote = null; openSession(sid) }, dismiss = { aiNote = null })
     }
 
     // --- appui long sur un mail : actions rapides ---
@@ -377,7 +399,7 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit) {
             }
         }
     }
-    aiFor?.let { m -> AiPicker(m.subject, onPick = { to, note -> aiFor = null; launchAi(m.id, to, note) }, onDismiss = { aiFor = null }) }
+    aiFor?.let { m -> AiPicker(m.subject, onPick = { to, note -> aiFor = null; launchAi(m.id, to, note, m.subject) }, onDismiss = { aiFor = null }) }
     // --- deplacer vers un autre label (25/11) ---
     moveFor?.let { m ->
         val st = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -461,7 +483,7 @@ private fun linkify(t: String): AnnotatedString = buildAnnotatedString {
 /** Un fil ouvert : messages dans l'ordre (le dernier ouvert, deja a l'ecran), anciens replies, barre d'actions en bas */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MailDetail(id: String, subject: String, doneLabel: String, labelName: String, account: String, back: () -> Unit, openSession: (String) -> Unit, onDone: (String, String) -> Unit, next: (() -> Unit)? = null, place: String = "") {
+private fun MailDetail(id: String, subject: String, doneLabel: String, labelName: String, account: String, back: () -> Unit, launch: (String, String, String) -> Unit, sending: Boolean, onDone: (String, String) -> Unit, next: (() -> Unit)? = null, prev: (() -> Unit)? = null, place: String = "") {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val mem = MailMem.threads[id]
@@ -470,7 +492,6 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
     var loading by remember(id) { mutableStateOf(true) }
     var error by remember(id) { mutableStateOf("") }
     var picker by remember { mutableStateOf(false) }
-    var sending by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var open by remember(id) { mutableStateOf(if (msgs.isEmpty()) setOf() else setOf(msgs.size - 1)) }
     var showOld by remember(id) { mutableStateOf(false) }
@@ -492,25 +513,14 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
         loading = false
     }
 
-    fun toAi(to: String, note: String = "") {
-        if (sending) return
-        sending = true
-        scope.launch {
-            try {
-                val r = Net.post("/api/mail/ai", JSONObject().put("id", id).put("to", to).put("note", note))
-                val sid = r.optString("id")
-                if (sid.isNotEmpty()) openSession(sid) else Toast.makeText(ctx, "Session non creee", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() }
-            sending = false
-        }
-    }
+    fun toAi(to: String, note: String = "") { if (!sending) launch(to, note, title) } // 12/12 : on reste sur le mail, le bandeau dit si la session est ouverte
 
     // Lignes a afficher : fil long = 1er message, « N messages plus anciens », puis les 3 derniers (comme Gmail)
     val idx: List<Int> = if (showOld || msgs.size <= 5) msgs.indices.toList() else listOf(0, -1) + (msgs.size - 3 until msgs.size).toList()
     val people = remember(msgs) { msgs.map { if (it.me) "moi" else it.from.split(' ').first() }.distinct().takeLast(4).joinToString(", ") }
     LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) lazy.scrollToItem(maxOf(0, idx.size - 1)) } // le dernier message est deja a l'ecran
 
-    // 25/11 (l’utilisateur) : mail ouvert, glisser vers la GAUCHE = retour a la liste, vers la DROITE = mail suivant. Le glissement est pris ici
+    // 12/12 (l’utilisateur) : mail ouvert, glisser vers la GAUCHE = mail suivant, vers la DROITE = mail precedent (plus de retour a la liste par glissement). Le glissement est pris ici
     // (sinon il ferait tourner les panneaux de l'appli). L'ecran suit le doigt ; un mot dit ce qui va se passer.
     var dragX by remember(id) { mutableStateOf(0f) }
     val limit = with(androidx.compose.ui.platform.LocalDensity.current) { 84.dp.toPx() }
@@ -523,10 +533,10 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
         } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() }
     }
     Box(Modifier.fillMaxSize().background(Kc.bg)) {
-    if (kotlin.math.abs(dragX) > 12f) Text(if (dragX < 0) "‹ Liste des mails" else if (next != null) "Mail suivant ›" else "Dernier mail", fontSize = 13.sp, fontWeight = FontWeight.Bold,
-        color = if (kotlin.math.abs(dragX) >= limit && (dragX < 0 || next != null)) Kc.clay else Kc.mute, modifier = Modifier.align(if (dragX < 0) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 14.dp))
+    if (kotlin.math.abs(dragX) > 12f) Text(if (dragX < 0) (if (next != null) "Mail suivant ›" else "Dernier mail") else (if (prev != null) "‹ Mail précédent" else "Premier mail"), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+        color = if (kotlin.math.abs(dragX) >= limit && ((dragX < 0 && next != null) || (dragX > 0 && prev != null))) Kc.clay else Kc.mute, modifier = Modifier.align(if (dragX < 0) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 14.dp))
     Column(Modifier.fillMaxSize().graphicsLayer { translationX = dragX * 0.6f }.background(Kc.bg)
-        .pointerInput(id, next != null) { detectHorizontalDragGestures(onDragEnd = { val d = dragX; dragX = 0f; if (d <= -limit) back() else if (d >= limit) next?.invoke() }, onDragCancel = { dragX = 0f }) { ch, d -> ch.consume(); dragX = (dragX + d).coerceIn(-limit * 1.6f, limit * 1.6f) } }) {
+        .pointerInput(id, next != null, prev != null) { detectHorizontalDragGestures(onDragEnd = { val d = dragX; dragX = 0f; if (d <= -limit) next?.invoke() else if (d >= limit) prev?.invoke() }, onDragCancel = { dragX = 0f }) { ch, d -> ch.consume(); dragX = (dragX + d).coerceIn(-limit * 1.6f, limit * 1.6f) } }) {
         // --- barre du haut (serree) ---
         Row(Modifier.fillMaxWidth().background(Kc.card).padding(start = 2.dp, end = 2.dp, top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour a la liste", tint = Kc.ink) }
@@ -706,4 +716,46 @@ private fun AiPicker(subject: String, onPick: (String, String) -> Unit, onDismis
         }
     }
     if (editQuick) QuickModelsSheet(all, onDismiss = { editQuick = false })
+}
+
+/** Bandeau du lancement de l'IA sur un mail (12/12) : en cours, ouverte (avec « Ouvrir »), ou erreur */
+private class AiNote(val busy: Boolean, val ok: Boolean, val text: String, val sid: String)
+
+/** Lance l'IA sur un fil SANS quitter les mails, puis verifie que la session est bien dans la liste du serveur (10 s max) */
+private suspend fun launchMailAi(id: String, to: String, note: String, model: String, subject: String): AiNote = try {
+    val r = Net.post("/api/mail/ai", JSONObject().put("id", id).put("to", to).put("note", note))
+    val sid = r.optString("id")
+    if (sid.isEmpty()) AiNote(false, false, "⛔ Session NON ouverte : le serveur n'a rien créé", "")
+    else {
+        var seen = false
+        for (i in 0 until 20) { if (Sessions.list.value.any { it.id == sid }) { seen = true; break }; delay(500) }
+        if (!seen) seen = try { Net.getJson("/api/status?id=$sid").optString("model").isNotBlank() || Sessions.list.value.any { it.id == sid } } catch (e: Exception) { false }
+        if (seen) AiNote(false, true, "✓ Session $model ouverte" + if (subject.isNotBlank()) " · " + subject else "", sid)
+        else AiNote(false, false, "⚠️ Session $model créée mais pas encore visible : vérifie dans Sessions", sid)
+    }
+} catch (e: ReloginException) { Sessions.relogin.value = true; AiNote(false, false, "⛔ Session NON ouverte : reconnexion nécessaire", "")
+} catch (e: kotlinx.coroutines.CancellationException) { throw e
+} catch (e: Exception) { AiNote(false, false, "⛔ Session NON ouverte : " + (e.message ?: "erreur"), "") }
+
+@Composable
+private fun AiBanner(n: AiNote?, modifier: Modifier, open: (String) -> Unit, dismiss: () -> Unit) {
+    if (n == null) return
+    val bg = if (n.busy) Kc.ink else if (n.ok) Kc.ok else Kc.err
+    Row(modifier.padding(horizontal = 14.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg).clickable(enabled = !n.busy) { dismiss() }.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 44.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (n.busy) { Spinner(14, Color.White); Spacer(Modifier.width(10.dp)) }
+        Text(n.text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (!n.busy && n.sid.isNotEmpty()) Text("OUVRIR", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { open(n.sid) }.padding(horizontal = 12.dp, vertical = 10.dp))
+    }
+}
+
+/** Bouton flottant des mails (12/12) : aller aux Sessions / a l'Accueil sans glisser */
+@Composable
+private fun FloatBtn(icon: String, label: String, onClick: () -> Unit) {
+    Row(Modifier.height(44.dp).shadow(8.dp, RoundedCornerShape(999.dp)).clip(RoundedCornerShape(999.dp)).background(Kc.ink).clickable(onClick = onClick).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(icon, color = Kc.bg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = Kc.bg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    }
 }

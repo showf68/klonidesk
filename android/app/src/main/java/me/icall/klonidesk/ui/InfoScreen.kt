@@ -378,7 +378,7 @@ fun resetInSec(sec: Long): String = if (sec <= 0) "" else resetIn(java.time.Inst
 
 /** Carte de compte compacte : nom + detail a gauche, « actif » / « Utiliser », deux petites jauges a droite */
 @Composable
-private fun AccRow(x: JSONObject, on: Boolean, color: androidx.compose.ui.graphics.Color, detail: String, codex: Boolean, open: () -> Unit = {}, use: () -> Unit) {
+internal fun AccRow(x: JSONObject, on: Boolean, color: androidx.compose.ui.graphics.Color, detail: String, codex: Boolean, open: () -> Unit = {}, use: () -> Unit) {
     val h5 = x.optJSONObject("h5"); val d7 = x.optJSONObject("d7")
     // 04/12 : ligne compacte (nom, detail, barre fine + « 34 % · dans 6 j ») au lieu de deux grosses jauges rondes : moins brouillon
     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(if (on) color.copy(alpha = 0.10f) else Kc.bg)
@@ -411,7 +411,7 @@ private fun AccRow(x: JSONObject, on: Boolean, color: androidx.compose.ui.graphi
 
 /** Carte de compte Google (Gemini + Claude/GPT, 5 h et 7 j) */
 @Composable
-private fun GoogleAccRow(x: JSONObject, on: Boolean, use: () -> Unit) {
+internal fun GoogleAccRow(x: JSONObject, on: Boolean, use: () -> Unit) {
     val col = Kc.gNeon
     val detail = listOf(x.optString("plan"), x.optString("email")).filter { it.isNotBlank() }.joinToString(" · ")
     val gem = x.optJSONObject("gem"); val cl = x.optJSONObject("cl")
