@@ -48,6 +48,12 @@ const REG_CAT = {
     ]]
   ]
 };
+const REG_INTRO = {
+  claude: 'Comment Claude Code se comporte : modèle, autorisations, plugins et outils connectés. S’applique aux nouvelles sessions.',
+  codex: 'Comment Codex (ChatGPT) travaille : modèle, effort de réflexion, autorisations et accès aux fichiers.',
+  google: 'Réglages d’Antigravity (Gemini) : accès aux fichiers, relecture des fichiers produits, messages en cours de travail.',
+  opencode: 'Réglages d’OpenCode : modèles, thème, mises à jour et partage des conversations.'
+};
 const REG_LOGO = { claude: '✳️', codex: '◎', google: '✦', opencode: '⌘' };
 function regGet(o, path) { let x = o; for (const k of path.split('.')) { if (x == null || typeof x !== 'object') return undefined; x = x[k]; } return x; }
 function regSet(o, path, v) {
@@ -68,13 +74,13 @@ function tomlSet(text, key, v) {
 async function openEngineSettings(engine) {
   const old = document.getElementById('regov'); if (old) old.remove();
   const ov = document.createElement('div'); ov.id = 'regov';
-  ov.innerHTML = '<div class="rgbox"><header><span class="rglogo">' + (REG_LOGO[engine] || '⚙') + '</span><div><b class="rgt">Réglages</b><small class="rgf"></small></div><button type="button" class="rgx" aria-label="Fermer">\u2715</button></header><div class="rgbody">Chargement…</div><footer><span class="rgmsg"></span><button type="button" class="rgsave">Enregistrer</button></footer></div>';
+  ov.innerHTML = '<div class="rgbox eng-' + engine + '"><header><span class="rglogo">' + (REG_LOGO[engine] || '⚙') + '</span><div><b class="rgt">Réglages</b><small class="rgi"></small><small class="rgf"></small></div><button type="button" class="rgx" aria-label="Fermer">\u2715</button></header><div class="rgbody">Chargement…</div><footer><span class="rgmsg"></span><button type="button" class="rgcancel">Fermer</button><button type="button" class="rgsave">Enregistrer</button></footer></div>';
   document.body.appendChild(ov);
-  const close = () => ov.remove(); ov.querySelector('.rgx').onclick = close; ov.onclick = e => { if (e.target === ov) close(); };
+  const close = () => ov.remove(); ov.querySelector('.rgx').onclick = close; ov.querySelector('.rgcancel').onclick = close; ov.onclick = e => { if (e.target === ov) close(); };
   let d; try { d = await api('/api/reglages/get?engine=' + encodeURIComponent(engine)); } catch (e) { d = { error: e.message }; }
   const body = ov.querySelector('.rgbody'), msg = ov.querySelector('.rgmsg');
   if (!d || !d.ok) { body.textContent = 'Impossible de lire les réglages : ' + ((d && d.error) || '?'); return; }
-  ov.querySelector('.rgt').textContent = 'Réglages de ' + d.name; ov.querySelector('.rgf').textContent = d.file + (d.exists ? '' : ' (pas encore créé)');
+  ov.querySelector('.rgt').textContent = 'Réglages de ' + d.name; ov.querySelector('.rgi').textContent = REG_INTRO[engine] || ''; ov.querySelector('.rgf').textContent = 'Fichier : ' + d.file + (d.exists ? '' : ' (pas encore créé)');
   const isJson = d.kind === 'json'; let obj = isJson ? (d.data || {}) : null, text = d.text || '', badJson = isJson && d.data === null;
   if (isJson && d.data === null) { body.innerHTML = '<p class="rgwarn">Le fichier n’est pas un JSON valide : modifiez-le dans l’éditeur ci-dessous.</p>'; }
   const cat = REG_CAT[engine] || [];

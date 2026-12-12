@@ -278,7 +278,7 @@ function bgBanner() {
     bar.classList.add('on'); bar.classList.remove('wait');
     if (!topStatus || bgShown) { setStatus(esc(t) + ' en cours\u2026', true); bgShown = true; }
   } else if (wl) {
-    const key = 'w:' + wl; if (bar.dataset.k !== key) { bar.dataset.k = key; bar.innerHTML = '<span class="wico">\u23f3</span><span><b>En attente</b> \u2014 ' + esc(wl) + '<small>' + esc(aiName()) + ' ne travaille pas en ce moment : il attend cela, puis tu me le dis (ou je vérifie à ta prochaine visite).</small></span>'; }
+    const key = 'w:' + wl; if (bar.dataset.k !== key) { bar.dataset.k = key; bar.innerHTML = '<span class="wico">\u23f3</span><span><b>En attente</b> \u2014 ' + esc(wl) + '<small>' + esc(aiName()) + ' ne travaille pas en ce moment : il attend cela. Pour qu\u2019il v\u00e9rifie, clique sur \u00ab O\u00f9 \u00e7a en est \u00bb.</small></span>'; }
     bar.classList.add('on', 'wait');
     if (!topStatus || bgShown) { setStatus('\u23f3 En attente : ' + esc(wl.slice(0, 70)), false); bgShown = true; }
   } else {
