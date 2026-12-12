@@ -23,6 +23,12 @@ import java.security.MessageDigest
 object SelfUpdate {
     @Volatile var step: String = ""
 
+    /** 12/12 : chaque etape / echec est ecrit dans le journal du SERVEUR (/api/app/update-log) : sans adb (reseau mobile, voyage), c'est le seul moyen
+     *  de savoir ce qui bloque. Jamais bloquant. */
+    fun report(msg: String) {
+        Thread { try { kotlinx.coroutines.runBlocking { Net.post("/api/app/update-log", org.json.JSONObject().put("msg", "v" + BuildConfig.VERSION_NAME + " : " + msg)) } } catch (e: Exception) { } }.start()
+    }
+
     /** Rend une phrase d'etat pour l'ecran ; leve une exception si l'appelant doit se rabattre sur la voie du serveur. */
     suspend fun run(ctx: Context, apkCode: Int = 0): String = withContext(Dispatchers.IO) {
         val app = ctx.applicationContext
@@ -32,12 +38,14 @@ object SelfUpdate {
         val armed = AtelierLock.present(app)
         if (armed && apkCode > 0) {
             step = "Autorisation d'installation…"
-            val err = AtelierLock.open(app, apkCode)
-            if (err != null) throw IllegalStateException(err)
-            AtelierLock.markRelock(app)
+            // 12/12 : un refus ici n'arrete plus tout (avant : exception => voie adb, qui exige le Wi-Fi) ; on le note et on essaie quand meme
+            // l'installation : si les verrous sont vraiment poses, Android refusera et InstallResult le dira (puis repli serveur)
+            val err = try { AtelierLock.open(app, apkCode) } catch (e: Exception) { e.message ?: "erreur" }
+            if (err != null) report("Le verrou n'a pas ouvert l'installation : $err (on essaie quand meme)") else AtelierLock.markRelock(app)
         }
         if (!app.packageManager.canRequestPackageInstalls()) {
             val i = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            report("autorisation « applis inconnues » absente : reglage ouvert")
             app.startActivity(i)
             return@withContext "Autorise « Installer des applis inconnues » pour KloniDesk, puis rappuie sur Mettre à jour"
         }
@@ -53,9 +61,10 @@ object SelfUpdate {
             } }
         } finally { c.disconnect() }
         val got = md.digest().joinToString("") { "%02x".format(it) }
-        if (want.isBlank() || want != got) { f.delete(); throw IllegalStateException("empreinte differente : mise a jour refusee") }
+        if (want.isBlank() || want != got) { f.delete(); report("empreinte differente"); throw IllegalStateException("empreinte differente : mise a jour refusee") }
         step = "Installation…"
-        install(app, f)
+        try { install(app, f) } catch (e: Exception) { report("installation refusee au depart : " + e.message); throw e }
+        report("APK " + (f.length() / 1024) + " Ko telecharge, installation envoyee a Android")
         "Installation lancée : l'appli va se rouvrir à jour"
     }
 
@@ -86,10 +95,28 @@ class InstallResult : BroadcastReceiver() {
         when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val a: Intent? = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else i.getParcelableExtra(Intent.EXTRA_INTENT)
-                if (a != null) { a.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); try { c.startActivity(a) } catch (e: Exception) { SelfUpdate.step = "Appui sur Installer impossible : " + e.message } }
+                if (a != null) {
+                    a.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // 12/12 : depuis l'arriere-plan Android bloque souvent l'ouverture directe de la fenetre « Installer » (sans erreur) :
+                    // on pose AUSSI une notification qui l'ouvre d'un appui
+                    try { c.startActivity(a) } catch (e: Exception) { SelfUpdate.step = "Appui sur Installer impossible : " + e.message }
+                    try {
+                        val pi = PendingIntent.getActivity(c, 7010, a, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                        val n = androidx.core.app.NotificationCompat.Builder(c, KloniApp.CH_ALERT).setSmallIcon(R.drawable.ic_notif)
+                            .setContentTitle("Mise à jour de KloniDesk prête").setContentText("Appuie ici puis sur « Installer »")
+                            .setContentIntent(pi).setAutoCancel(true).setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH).build()
+                        c.getSystemService(android.app.NotificationManager::class.java).notify(7010, n)
+                    } catch (e: Exception) { }
+                    SelfUpdate.report("Android demande un appui sur « Installer » (notification posee)")
+                }
             }
-            PackageInstaller.STATUS_SUCCESS -> SelfUpdate.step = "Installée"
-            else -> SelfUpdate.step = "Échec : " + (i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "?")
+            PackageInstaller.STATUS_SUCCESS -> { SelfUpdate.step = "Installée"; SelfUpdate.report("installee") }
+            else -> {
+                val m = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "?"
+                SelfUpdate.step = "Échec : $m"
+                SelfUpdate.report("Android a refuse l'installation (statut " + i.getIntExtra(PackageInstaller.EXTRA_STATUS, -1) + ") : $m ; repli par le serveur")
+                Thread { try { kotlinx.coroutines.runBlocking { Net.post("/api/app/update", org.json.JSONObject().put("why", "installation refusee : $m")) } } catch (e: Exception) { } }.start()
+            }
         }
     }
 }

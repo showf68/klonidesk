@@ -320,7 +320,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                     // 03/12 : d'abord par l'appli elle-meme (marche meme apres un redemarrage du telephone, sans adb) ; refus (telephone arme, ROM) => voie du serveur (adb)
                     try { Toast.makeText(ctx, SelfUpdate.run(ctx, u.optJSONObject("latest")?.optInt("code") ?: 0), Toast.LENGTH_LONG).show() }
                     catch (e0: Exception) {
-                        try { Net.post("/api/app/update", JSONObject()); Toast.makeText(ctx, "Mise à jour lancée par le serveur : l'appli va se fermer puis se rouvrir", Toast.LENGTH_LONG).show() }
+                        try { Net.post("/api/app/update", JSONObject().put("why", e0.message ?: e0.toString())); Toast.makeText(ctx, "Mise à jour lancée par le serveur : l'appli va se fermer puis se rouvrir", Toast.LENGTH_LONG).show() }
                         catch (e: Exception) { Toast.makeText(ctx, e.message ?: e0.message ?: "erreur", Toast.LENGTH_LONG).show() }
                     }
                     updTick++ } }
