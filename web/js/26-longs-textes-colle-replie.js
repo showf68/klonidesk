@@ -75,6 +75,17 @@ for (const t of ['copy', 'cut']) input.addEventListener(t, e => {
   e.preventDefault(); e.clipboardData.setData('text/plain', expandPastes(sel));
   if (t === 'cut' && !document.execCommand('delete')) { input.setRangeText('', input.selectionStart, input.selectionEnd, 'end'); input.dispatchEvent(new Event('input')); }
 });
+// 12/12 : un CLIC sur la pastille la deplie en texte normal (tout le message visible et modifiable)
+input.addEventListener('click', e => {
+  if (!pWrap.classList.contains('on') || input.selectionStart !== input.selectionEnd) return;
+  const chips = [...pMir.querySelectorAll('.pchip')], rs = pasteRanges(input.value);
+  for (let i = 0; i < chips.length && i < rs.length; i++) {
+    if (![...chips[i].getClientRects()].some(r => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) continue;
+    const [x, y] = rs[i], full = pastes.get(input.value.slice(x, y)); if (full == null) return;
+    input.setRangeText(full, x, y, 'end'); input.dispatchEvent(new Event('input')); draftDirty = true; autosize(); input.focus();
+    return;
+  }
+});
 function expandPastes(s) { for (const [tag, full] of pastes) s = s.split(tag).join(full); return s; }
 // Message envoye : 3 lignes visibles puis « Deplier » (18/11, l’auteur). Mesure reelle (largeur de la bulle) :
 // le bouton n'apparait que si le texte deborde vraiment ; re-mesure quand la bulle change de taille (onglet cache, fenetre).

@@ -534,6 +534,7 @@ function bindWelcomeEngines(root) {
       if (typeof accPanel !== 'undefined') { accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc(); if (target === 'opencode' && typeof ocForm === 'function') ocForm(); else if (typeof accChooser === 'function') accChooser(); }
     };
   });
+  root.querySelectorAll('[data-wnews]').forEach(b => { b.onclick = () => { if (typeof openNouveautes === 'function') openNouveautes(); }; });
   root.querySelectorAll('[data-wupd]').forEach(upd => { upd.onclick = () => { if (typeof openUpdatesPanel === 'function') openUpdatesPanel(); }; });
   root.querySelectorAll('[data-wset]').forEach(b => { b.onclick = () => { if (typeof openSettings === 'function') openSettings(b.dataset.wset || ''); }; });
   root.querySelectorAll('[data-wcosts]').forEach(b => { b.onclick = () => { if (typeof openCosts === 'function') openCosts(false); }; });
@@ -613,6 +614,7 @@ function showWelcome() {
     + '</div>'
     + '<div class="whead-r">'
     + '<button type="button" class="wtbtn" data-wtasks="1">' + icoTask + '<span>Tâches</span></button>'
+    + '<button type="button" class="wtbtn" data-wnews="1">' + icoUpd + '<span>Nouveautés</span></button>'
     + '<button type="button" class="wtbtn" data-wupd="1">' + icoUpd + '<span>Outils</span></button>'
     + '</div>'
     + '</div>'

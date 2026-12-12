@@ -76,3 +76,12 @@
   #updmodal .uitem .utop { flex-wrap: wrap; }
   #updmodal .uact { width: 100%; text-align: center; }
 }
+
+/* 12/12 : fenetre des nouveautes de Claude Code */
+#nouvov { position: fixed; inset: 0; z-index: 9500; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; padding: 20px; }
+#nouvov .nvbox { background: #fff; border-radius: 16px; width: min(760px, 100%); max-height: 86vh; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.3); overflow: hidden; }
+#nouvov header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid #eee; font-size: 16px; }
+#nouvov .nvx { border: 0; background: transparent; font-size: 18px; cursor: pointer; }
+#nouvov .nvbody { overflow: auto; padding: 6px 20px 18px; font-size: 13.5px; line-height: 1.5; }
+#nouvov h4 { margin: 16px 0 6px; font-size: 14px; color: #c2553a; } #nouvov h4 em { font-style: normal; font-size: 11px; background: #fde8e1; color: #b0452c; border-radius: 99px; padding: 2px 8px; margin-left: 6px; }
+#nouvov ul { margin: 0; padding-left: 18px; } #nouvov li { margin: 4px 0; } #nouvov code { background: #f3f4f6; border-radius: 4px; padding: 0 4px; font-size: 12px; }

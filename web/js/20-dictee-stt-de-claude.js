@@ -37,7 +37,7 @@ async function voiceOpenStream(R) {
       if (rec === R && R.vid === r.vid) { // fin NON voulue : le micro tourne encore
         R.vid = null;
         if (Date.now() - t0 < 4000 || (R.fails = (R.fails || 0) + 1) > 6) { toast('Dictee interrompue'); voiceOff(); return; }
-        voiceOpenStream(R).then(n => { if (!n.vid) { toast('Dictee impossible : ' + (n.error || '?')); voiceOff(); } }, () => voiceOff());
+        voiceReopen(R);
       } else {
         if (cur === mySid) input.focus();
         if (R.sendAfter && !R.sentAlready && sendSeq === mySeq) { R.sentAlready = true; dictSendTo(mySid, (lastOut || '').trim()); }
@@ -161,4 +161,16 @@ async function dictFinish() {
   voiceOff();
   if (!R.vid) return; // aucun flux ouvert : rien a attendre
   await Promise.race([done, new Promise(res => setTimeout(res, 3500))]);
+}
+
+// Rouvre un flux apres une coupure NON voulue (serveur qui redemarre = 502, reseau...) : on reessaie pendant ~25 s, le micro continue
+// d'enregistrer et le son attend (rien de perdu). Avant : un seul essai puis « Dictee impossible » et la dictee s'arretait (12/12).
+async function voiceReopen(R, n) {
+  n = n || 0;
+  if (rec !== R) return;
+  let ok = false;
+  try { const r = await voiceOpenStream(R); ok = !!r.vid; } catch (e) { ok = false; }
+  if (ok || rec !== R) return;
+  if (n >= 12) { toast('Dictee interrompue (serveur injoignable)'); voiceOff(); return; }
+  setTimeout(() => voiceReopen(R, n + 1), 2000);
 }

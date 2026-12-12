@@ -129,6 +129,7 @@ const server = http.createServer(async (req, res) => {
   lastActivity = Date.now();
   try {
     if (u.pathname === '/api/ping') return json(res, 200, { ok: true, pid: process.pid });
+    if (u.pathname === '/api/nouveautes') return json(res, 200, await claudeNouveautes()); // 12/12 : « quoi de neuf » de Claude Code, affiche joliment
     if (u.pathname === '/api/health') return json(res, 200, healthView());
     // Bouton « Recharger » : la page compare sa version a celle du disque ; le serveur compare le code qui tourne au disque
     if (u.pathname === '/api/version') return json(res, 200, { page: pageVer(), server: SERVER_VER, serverDisk: serverVer(), pid: process.pid });
