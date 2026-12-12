@@ -61,3 +61,40 @@
 #dictfab button { border: 1px solid #d4d4d8; background: #fafafa; border-radius: 999px; padding: 4px 11px; cursor: pointer; font-size: 12.5px; }
 #dictfab button.dfsend { background: #c2553a; color: #fff; border-color: #c2553a; }
 @keyframes dfpulse { 0%,100% { opacity: 1 } 50% { opacity: .3 } }
+
+/* 12/12 : fenetre des nouveautes de Claude Code */
+#nouvov { position: fixed; inset: 0; z-index: 9500; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; padding: 20px; }
+#nouvov .nvbox { background: #fff; border-radius: 16px; width: min(760px, 100%); max-height: 86vh; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.3); overflow: hidden; }
+#nouvov header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid #eee; font-size: 16px; }
+#nouvov .nvx { border: 0; background: transparent; font-size: 18px; cursor: pointer; }
+#nouvov .nvbody { overflow: auto; padding: 6px 20px 18px; font-size: 13.5px; line-height: 1.5; }
+#nouvov h4 { margin: 16px 0 6px; font-size: 14px; color: #c2553a; } #nouvov h4 em { font-style: normal; font-size: 11px; background: #fde8e1; color: #b0452c; border-radius: 99px; padding: 2px 8px; margin-left: 6px; }
+#nouvov ul { margin: 0; padding-left: 18px; } #nouvov li { margin: 4px 0; } #nouvov code { background: #f3f4f6; border-radius: 4px; padding: 0 4px; font-size: 12px; }
+
+/* 12/12 : ecran de reglages par moteur */
+#regov { position: fixed; inset: 0; z-index: 9600; background: rgba(15,23,42,.5); display: flex; align-items: center; justify-content: center; padding: 18px; }
+#regov .rgbox { background: #fff; border-radius: 18px; width: min(820px, 100%); max-height: 90vh; display: flex; flex-direction: column; box-shadow: 0 24px 70px rgba(0,0,0,.35); overflow: hidden; }
+#regov header { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #eee; background: linear-gradient(180deg, #fafaf9, #fff); }
+#regov .rglogo { font-size: 26px; } #regov .rgt { font-size: 17px; display: block; } #regov .rgf { color: #78716c; font-size: 11.5px; word-break: break-all; }
+#regov .rgx { margin-left: auto; border: 0; background: transparent; font-size: 18px; cursor: pointer; }
+#regov .rgbody { overflow: auto; padding: 4px 20px 16px; }
+#regov .rgsec { margin-top: 18px; } #regov .rgsec h4 { margin: 0 0 8px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: #c2553a; }
+#regov .rgrow { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #f1f1ef; }
+#regov .rgl { flex: 1 1 52%; } #regov .rgl label { font-weight: 600; font-size: 13.5px; } #regov .rgl small { display: block; color: #78716c; font-size: 11.5px; margin-top: 2px; }
+#regov .rgc { flex: 0 0 44%; display: flex; justify-content: flex-end; } #regov .rgc input[type=text], #regov .rgc input[type=number], #regov .rgc select, #regov .rgc textarea { width: 100%; border: 1px solid #d6d3d1; border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 13px; }
+#regov .rgsw { position: relative; width: 44px; height: 24px; } #regov .rgsw input { opacity: 0; position: absolute; inset: 0; margin: 0; cursor: pointer; z-index: 2; }
+#regov .rgsw i { position: absolute; inset: 0; background: #d6d3d1; border-radius: 99px; transition: background .15s; } #regov .rgsw i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+#regov .rgsw input:checked + i { background: #16a34a; } #regov .rgsw input:checked + i::after { transform: translateX(20px); }
+#regov .rgraw { width: 100%; border: 1px solid #d6d3d1; border-radius: 10px; padding: 10px; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+#regov .rgplug { background: #fafaf9; border: 1px solid #eee; border-radius: 12px; padding: 10px 14px; margin: 8px 0; } #regov .rgplug p { margin: 4px 0 0; font-size: 12.5px; color: #44403c; } #regov .rgplug em { font-style: normal; color: #78716c; font-size: 11.5px; }
+#regov .rgnote { font-size: 12px; color: #78716c; } #regov .rgwarn { color: #b91c1c; }
+#regov footer { display: flex; align-items: center; gap: 12px; justify-content: flex-end; padding: 12px 20px; border-top: 1px solid #eee; }
+#regov .rgmsg { font-size: 12.5px; margin-right: auto; } #regov .rgmsg.ok { color: #15803d; } #regov .rgmsg.ko { color: #b91c1c; }
+#regov .rgsave { background: #c2553a; color: #fff; border: 0; border-radius: 999px; padding: 9px 22px; font-weight: 600; cursor: pointer; }
+.wrgbtn { margin-left: auto; border: 1px solid #e7e5e4; background: #fff; border-radius: 999px; width: 28px; height: 28px; cursor: pointer; font-size: 14px; }
+
+/* 12/12 : carte des nouveautes dans une session vide */
+#newscard { max-width: 760px; margin: 28px auto; background: linear-gradient(180deg, #fff7f4, #fff); border: 1px solid #f3d6cc; border-radius: 16px; padding: 14px 18px; font-size: 13px; line-height: 1.5; box-shadow: 0 4px 18px rgba(194,85,58,.08); }
+#newscard .nchd { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; } #newscard .nchd em { font-style: normal; font-size: 11px; background: #fde8e1; color: #b0452c; border-radius: 99px; padding: 2px 9px; }
+#newscard .ncall { margin-left: auto; border: 1px solid #e7c3b8; background: #fff; border-radius: 99px; padding: 3px 12px; cursor: pointer; font-size: 12px; }
+#newscard ul { margin: 0; padding-left: 18px; } #newscard li { margin: 3px 0; } #newscard code { background: #f3f4f6; border-radius: 4px; padding: 0 4px; font-size: 11.5px; }
