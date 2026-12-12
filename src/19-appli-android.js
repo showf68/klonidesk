@@ -109,6 +109,8 @@ async function appLatest() {
   if (appUpd.v && appUpd.v.code > appPushedCode && typeof fcmSend === 'function') { const c = appUpd.v.code; appPushedCode = c; try { fs.writeFileSync(path.join(DATA_DIR, 'app-update-pushed.txt'), String(c)); } catch (e) { /* disque */ } for (const d of appDevices) appUpdAsked.set(d.id, Date.now()); /* 12/12 : la notification VAUT proposition (avant : jeton refuse « aucune mise a jour proposee » => repli adb qui exige le Wi-Fi) */ fcmSend({ kind: 'update', code: String(c), name: appUpd.v.name, tag: 'kloni-update' }).then(n => log('appli : nouvelle version ' + appUpd.v.name + ' annoncee a ' + n + ' appareil(s)')); }
   return appUpd.v;
 }
+// 12/12 : verifier SEUL toutes les 10 min (avant : seulement quand une appli ouverte interrogeait => appli fermee = nouvelle version jamais annoncee)
+if (typeof setInterval === 'function' && !process.env.KLONI_TEST) setTimeout(() => { appLatest().catch(() => {}); setInterval(() => appLatest().catch(() => {}), 10 * 60000).unref(); }, 60000).unref();
 async function appUpdateView(code, dev) {
   const possible = appUpdTools(), L = await appLatest(); // 03/12 : la derniere version est connue MEME sans outils adb (mise a jour par l'appli elle-meme, /api/app/apk)
   let step = '';
