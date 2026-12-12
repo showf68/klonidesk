@@ -16,14 +16,27 @@ function oauthToken() {
   if (CONFIG.claudeToken !== true) return null; // 06/12 : version publique, voir accCreds (src/03)
   try { return JSON.parse(fs.readFileSync(path.join(HOME, '.claude', '.credentials.json'), 'utf8')).claudeAiOauth.accessToken; } catch (e) { return process.env.CLAUDE_CODE_OAUTH_TOKEN || null; } // serveur (serveur) : jeton setup-token dans l'environnement
 }
+// 12/12 : vocabulaire de la dictee. `keyterms` = mots que le STT doit reconnaitre ; `fixes` = corrections apres coup (mot mal entendu -> bon mot).
+// Modifiable sans toucher au code : DATA_DIR/dictee-mots.json  { "keyterms": [...], "fixes": { "haiku": "ICALL" } }
+const DICT_DEFAUT = { keyterms: ['ICALL', 'KloniDesk', 'Klonimus', 'Vmail', 'CLOK', 'Asterisk', 'Metikout'], fixes: { 'haiku': 'ICALL', 'i-call': 'ICALL', 'icall': 'ICALL', 'i call': 'ICALL', 'aïe call': 'ICALL' } };
+function dictVocab() {
+  let u = {}; try { u = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'dictee-mots.json'), 'utf8')); } catch (e) { /* pas de fichier : defauts */ }
+  return { keyterms: [].concat(DICT_DEFAUT.keyterms, Array.isArray(u.keyterms) ? u.keyterms : []).filter(x => typeof x === 'string' && x).slice(0, 50), fixes: Object.assign({}, DICT_DEFAUT.fixes, u.fixes && typeof u.fixes === 'object' ? u.fixes : {}) };
+}
+function dictFix(t, fixes) {
+  for (const k of Object.keys(fixes)) { const re = new RegExp('(^|[^\\p{L}\\p{N}])' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'giu'); t = t.replace(re, (m, a) => a + fixes[k]); }
+  return t;
+}
 function voiceStart(lang) {
   const tok = oauthToken();
   if (!tok) throw new Error('Pas de connexion Claude sur ce PC');
   const id = crypto.randomBytes(8).toString('hex');
   const q = new URLSearchParams({ encoding: 'linear16', sample_rate: '16000', channels: '1', endpointing_ms: '300', utterance_end_ms: '1000', language: lang || 'fr', use_conversation_engine: 'true' });
+  const vocab = dictVocab();
+  for (const t of vocab.keyterms) q.append('keyterms', t);
   const ws = new WebSocket('wss://api.anthropic.com/api/ws/speech_to_text/voice_stream?' + q, { headers: { Authorization: 'Bearer ' + tok, 'User-Agent': 'claude-cli/KloniDesk (external, cli)', 'x-app': 'cli' } });
   const v = { id, ws, clients: new Set(), queue: [], text: '', done: '', closed: false, t: Date.now() };
-  const send = ev => { const line = 'data: ' + JSON.stringify(ev) + '\n\n'; for (const r of v.clients) { try { r.write(line); } catch (e) { /* parti */ } } v.queue.push(line); if (v.queue.length > 200) v.queue.splice(0, v.queue.length - 50); };
+  const send = ev => { if (typeof ev.text === 'string') ev.text = dictFix(ev.text, vocab.fixes); const line = 'data: ' + JSON.stringify(ev) + '\n\n'; for (const r of v.clients) { try { r.write(line); } catch (e) { /* parti */ } } v.queue.push(line); if (v.queue.length > 200) v.queue.splice(0, v.queue.length - 50); };
   ws.onopen = () => { for (const c of v.pending || []) ws.send(c); v.pending = null; };
   v.pending = [];
   ws.onmessage = m => {
@@ -35,7 +48,7 @@ function voiceStart(lang) {
   ws.onerror = e => { log('dictee', id, 'erreur ws', (e && (e.message || (e.error && e.error.message))) || ''); send({ type: 'error', text: 'Connexion au service vocal impossible' }); };
   ws.onclose = e => { log('dictee', id, 'fin code', e && e.code, 'morceaux', v.nChunks || 0, 'octets', v.nBytes || 0, 'texte', (v.done + v.text).length); clearInterval(v.keep); clearTimeout(v.max); v.closed = true; send({ type: 'end', text: (v.done + (v.text ? ' ' + v.text : '')).trim() }); setTimeout(() => voices.delete(id), 30000); };
   v.keep = setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'KeepAlive' })); }, 8000);
-  v.max = setTimeout(() => voiceStop(v), 5 * 60 * 1000); // dictee oubliee (fenetre fermee) : coupee au bout de 5 min
+  v.max = setTimeout(() => voiceStop(v), 5 * 60 * 1000); // coupe-circuit serveur a 5 min : la page rouvre alors une nouvelle dictee toute seule (12/12), sinon le micro restait « allume » dans le vide
   voices.set(id, v);
   return v;
 }

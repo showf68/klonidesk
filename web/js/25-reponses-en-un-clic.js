@@ -29,6 +29,11 @@ function showReplies(text) {
     };
     bar.appendChild(b);
   }
+  if (canClose.has(cur) && bar.querySelector('.reply')) { // 12/12 : session finissable ET un choix a faire : bouton « Fermer la session » a cote des choix (jamais le bouton par defaut)
+    const sid = cur, fb = el('button', 'reply'); fb.type = 'button'; fb.textContent = 'Fermer la session'; fb.title = 'Fermer la session (5 s pour annuler)';
+    fb.onclick = () => { bar.remove(); closeLater([sid]); };
+    bar.appendChild(fb);
+  }
   if (bar.querySelector('.reply')) stick(() => conv.appendChild(bar));
 }
 const SEND_ICO = { send: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 2.5L10.6 13.4"/><path d="M21.5 2.5l-6.9 19-4-8.1-8.1-4z"/></svg>', close: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>' };
@@ -40,7 +45,7 @@ function setFinOf(id, f) {
   if (!id) return;
   if (f && f.close) canClose.add(id); else canClose.delete(id);
   if (f && f.go) goAsk.set(id, f.go); else goAsk.delete(id);
-  if (f && f.pick && !f.go && !f.close) pickAsk.set(id, f.pick); else pickAsk.delete(id);
+  if (f && f.pick && !f.go) pickAsk.set(id, f.pick); else pickAsk.delete(id);
   if (id === cur) updateSendBtn();
 }
 function clearFin(id) { setFinOf(id, null); }

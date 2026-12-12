@@ -109,9 +109,11 @@ async function listHistoryAsync(cwd, limit) {
       try { const st = await fs.promises.stat(p); statCache.set(p, { mtime: st.mtimeMs, size: st.size, at: now }); rows.push({ id: f.slice(0, -6), mtime: st.mtimeMs, size: st.size, p }); } catch (e) { /* disparu */ }
     }));
   }
-  const top = rows.filter(x => x.size > 2000).sort((a, b) => b.mtime - a.mtime).slice(0, Math.max(1, Math.min(300, Number(limit) || 40)));
+  // 12/12 : une session fermee tres vite (alerte collee, 1 echange court) pesait < 2000 octets et disparaissait de « Recentes ».
+  // On garde maintenant tout journal > 300 octets qui a un VRAI titre (= au moins un message de l'utilisateur) ; les vides (« sans titre ») restent masques.
+  const top = rows.filter(x => x.size > 300).sort((a, b) => b.mtime - a.mtime).slice(0, Math.max(1, Math.min(300, Number(limit) || 40)) + 30);
   const out = [];
-  for (const x of top) out.push({ id: x.id, mtime: x.mtime, size: x.size, title: await sessionTitleAsync(x.p, x.size) });
+  for (const x of top) { const title = await sessionTitleAsync(x.p, x.size); if (x.size <= 2000 && /^\(sans titre\)$/.test(title)) continue; out.push({ id: x.id, mtime: x.mtime, size: x.size, title }); }
   if (typeof closedEngRows === 'function') return out.concat(closedEngRows()).sort((a, b) => b.mtime - a.mtime).slice(0, Math.max(1, Math.min(300, Number(limit) || 40)));
   return out;
 }

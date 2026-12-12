@@ -117,15 +117,12 @@ setInterval(() => { if (!document.hidden) loadAcc(); }, 60000); setTimeout(loadA
 // Le nom est facultatif : « claude 2 » / « codex 2 » puis, une fois connecte, le debut de l'e-mail (renomme par le serveur).
 // Le lien s'ouvre TOUT SEUL dans un nouvel onglet ; le code colle est valide tout seul (plus de bouton « Valider »).
 function openAccountsHub(focusProv) {
-  accPanel.classList.remove('on');
-  if (typeof kloniLazy === 'function') {
-    kloniLazy('login-gate', true).then(() => {
-      if (typeof window._loginGateOpenManage === 'function') window._loginGateOpenManage(focusProv);
-      else accChooser();
-    }).catch(() => accChooser());
-  } else {
-    accChooser();
-  }
+  // 12/12 : plus de fenetre « Gerer mes comptes » en double de Accueil > Comptes. Le « + » ouvre directement l'ajout de compte
+  // (le gestionnaire complet = l'onglet Comptes de l'Accueil, qu'on affiche si on est sur l'Accueil).
+  if (!cur && typeof switchHomeTab === 'function') { try { switchHomeTab('accounts'); } catch (e) { /* rien */ } }
+  accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc();
+  if (focusProv === 'opencode' && typeof ocForm === 'function') { ocForm(); return; }
+  accChooser();
 }
 function accChooser() {
   const f = $('#accform');
