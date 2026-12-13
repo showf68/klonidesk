@@ -11,3 +11,5 @@ android/local.properties
 *.keystore
 keystore.properties
 app.properties
+__pycache__/
+*.pyc

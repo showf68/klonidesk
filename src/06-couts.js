@@ -9,18 +9,21 @@ const CCUSAGE_VER = CCUSAGE.split('@')[1] || '';
 // (chaque relance du serveur et chaque test e2e en laissait), la carte SD de serveur a 31 Mo/s en lecture, 41 processus bloques,
 // une session mettait ~1 min a s'ouvrir. Maintenant : UN SEUL ccusage a la fois pour toute la machine (verrou /tmp, file d'attente
 // locale), priorite la plus basse (nice 19 + ionice idle), tue a la sortie du serveur.
-// 13/12 : durcissement apres nouvel empilement (6 orphelins PPID=1 sur serveur charge) :
+// 13/12 : durcissement apres nouvel empilement (6 orphelins PPID=1 sur serveur charge) + audit :
 //  - binaire natif en cache ~/.npm/_npx verifie sur la version FIGEE (evite 2 min de demarrage npm exec + 3 processus intermediaires)
-//  - timeout OS (-k 10 150) : garantit la fin meme si le serveur meurt par SIGKILL
-//  - verrou enrichi avec le PID enfant + scan /proc Linux avant lancement (bloque tout doublon reel et fauche les orphelins > 3 min).
-const CC_LOCK = path.join(os.tmpdir(), 'klonidesk-ccusage.lock');
+//  - filtrage async CLAUDE_CONFIG_DIR par hardlinks (mtime >= --since - 48 h) : evite de relire 5+ Go d'anciens journaux
+//  - timeout OS (-k 10 150) + stdio stderr ignore (evite blocage 64 Ko) + backoff 5 min apres timeout
+//  - verrou atomique (wx, 0o600 dans ~/.cache) avec PID enfant valide (> 1 + controle /proc) + scan /proc strict sur exe/argv.
+const CC_CACHE_DIR = (() => { const d = path.join(os.homedir(), '.cache'); try { fs.mkdirSync(d, { recursive: true }); return d; } catch (e) { return os.tmpdir(); } })();
+const CC_LOCK = path.join(CC_CACHE_DIR, 'klonidesk-ccusage.lock');
 const CC_TIMEOUT_S = 150;
-let ccQueue = Promise.resolve(), ccChild = null, ccChildDirect = false, ccBinCache = null;
+let ccQueue = Promise.resolve(), ccChild = null, ccChildDirect = false, ccChildTmp = null, ccBinCache = null, ccBackoffUntil = 0;
 function ccKillProc(p, force) {
-  if (!p || !p.pid) return;
+  if (!p || !p.pid || p.pid <= 1) return;
   try { process.kill(-p.pid, force ? 'SIGKILL' : 'SIGTERM'); } catch (e) { try { p.kill(force ? 'SIGKILL' : 'SIGTERM'); } catch (e2) { /* fini */ } }
 }
-function ccKillChild() { ccKillProc(ccChild, ccChildDirect); }
+function ccCleanTmp(dir) { if (!dir) return; try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* deja */ } }
+function ccKillChild() { ccKillProc(ccChild, ccChildDirect); ccCleanTmp(ccChildTmp); ccChildTmp = null; }
 process.on('exit', ccKillChild);
 function ccFindCachedBin(npxDir) {
   if (IS_WIN || process.platform !== 'linux') return null;
@@ -37,32 +40,56 @@ function ccFindCachedBin(npxDir) {
   } catch (e) { /* pas de cache npx */ }
   return null;
 }
+function ccIsCcusageArgv(argv, exe) {
+  if (exe && /@ccusage\/ccusage-[^/]+\/bin\/ccusage$/.test(exe)) return true;
+  if (!argv || !argv.length) return false;
+  const a0 = argv[0] || '', a1 = argv[1] || '';
+  if (a0.startsWith('npm exec ccusage@')) return true;
+  if (/(?:^|\/)node$/.test(a0) && /\/node_modules\/\.bin\/ccusage$/.test(a1)) return true;
+  if (/(?:^|\/)timeout$/.test(a0) && argv.some(x => x && !x.startsWith('-') && (/(?:@ccusage\/ccusage-|\/bin\/ccusage$)/.test(x) || x.startsWith('ccusage@')))) return true;
+  return false;
+}
+function ccIsCcusagePid(pid) {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  let raw = ''; try { raw = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8'); } catch (e) { return false; }
+  const argv = raw.split('\0').filter(Boolean);
+  let exe = ''; try { exe = fs.readlinkSync('/proc/' + pid + '/exe'); } catch (e) { /* optionnel */ }
+  return ccIsCcusageArgv(argv, exe);
+}
 function ccScanLinux(maxOrphanSec) {
   if (IS_WIN || process.platform !== 'linux') return false;
   const limit = maxOrphanSec != null ? maxOrphanSec : 180;
   let up = 0; try { up = parseFloat(fs.readFileSync('/proc/uptime', 'utf8')); } catch (e) { return false; }
   const myPid = ccChild && ccChild.pid || 0;
   let ents; try { ents = fs.readdirSync('/proc'); } catch (e) { return false; }
-  const found = [];
+  const found = [], pgMembers = new Map();
   for (const e of ents) {
     if (!/^\d+$/.test(e)) continue;
     const pid = Number(e);
-    if (pid === process.pid || pid === myPid) continue;
-    let cmd = ''; try { cmd = fs.readFileSync('/proc/' + e + '/cmdline', 'utf8').replace(/\0/g, ' ').trim(); } catch (x) { continue; }
-    if (!/(?:npm exec ccusage@|@ccusage\/ccusage-|node_modules\/\.bin\/ccusage\b)/.test(cmd)) continue;
+    if (pid <= 1 || pid === process.pid || pid === myPid) continue;
     let st = ''; try { st = fs.readFileSync('/proc/' + e + '/stat', 'utf8'); } catch (x) { continue; }
     const idx = st.lastIndexOf(')'); if (idx < 0) continue;
     const f = st.slice(idx + 2).split(' ');
     const ppid = Number(f[1]), pgid = Number(f[2]), start = Number(f[19]);
+    let raw = ''; try { raw = fs.readFileSync('/proc/' + e + '/cmdline', 'utf8'); } catch (x) { continue; }
+    const argv = raw.split('\0').filter(Boolean);
+    let exe = ''; try { exe = fs.readlinkSync('/proc/' + e + '/exe'); } catch (x) { /* optionnel */ }
+    const isCc = ccIsCcusageArgv(argv, exe);
+    const isWrap = isCc || /(?:^|\/)(?:sh|node|npm|npx|timeout|nice|ionice)$/.test(argv[0] || '') || (argv[0] || '').startsWith('npm exec ');
+    if (pgid > 1) { const m = pgMembers.get(pgid) || { ok: true }; if (!isWrap) m.ok = false; pgMembers.set(pgid, m); }
+    if (!isCc) continue;
     if (myPid && (ppid === myPid || pgid === myPid)) continue;
     found.push({ pid, ppid, pgid, age: up - start / 100 });
   }
   const killedPg = new Set(), killedPid = new Set();
   for (const r of found) {
     if (r.ppid === 1 && r.age > limit) {
-      try { process.kill(r.pgid === r.pid ? -r.pgid : r.pid, 'SIGKILL'); } catch (x) { /* deja parti */ }
-      if (r.pgid === r.pid) killedPg.add(r.pgid); else killedPid.add(r.pid);
-      if (typeof log === 'function') log('couts', 'ccusage orphelin tue', r.pid, Math.round(r.age) + 's');
+      const canGroup = r.pgid > 1 && r.pgid === r.pid && (pgMembers.get(r.pgid) || {}).ok === true;
+      try {
+        process.kill(canGroup ? -r.pgid : r.pid, 'SIGKILL');
+        if (canGroup) killedPg.add(r.pgid); else killedPid.add(r.pid);
+        if (typeof log === 'function') log('couts', 'ccusage orphelin tue', r.pid, Math.round(r.age) + 's');
+      } catch (x) { /* EPERM ou deja parti */ }
     }
   }
   return found.some(r => !killedPid.has(r.pid) && !killedPg.has(r.pgid));
@@ -71,40 +98,106 @@ function ccLockedByOther() {
   try {
     const [pid, at, cpid] = fs.readFileSync(CC_LOCK, 'utf8').trim().split(/\s+/).map(Number);
     const fresh = at && Date.now() - at < 180000;
-    if (cpid && alive(cpid)) {
+    if (Number.isInteger(cpid) && cpid > 1 && cpid !== process.pid && alive(cpid)) {
       if (fresh) return true;
-      try { process.kill(-cpid, 'SIGKILL'); } catch (e) { try { process.kill(cpid, 'SIGKILL'); } catch (e2) { /* fini */ } }
+      if (process.platform !== 'linux' || ccIsCcusagePid(cpid)) {
+        try { process.kill(-cpid, 'SIGKILL'); } catch (e) { try { process.kill(cpid, 'SIGKILL'); } catch (e2) { /* fini */ } }
+      }
     }
-    if (pid && pid !== process.pid && fresh && alive(pid)) return true;
+    if (Number.isInteger(pid) && pid > 1 && pid !== process.pid && fresh && alive(pid)) return true;
   } catch (e) { /* pas de verrou */ }
   return ccScanLinux();
 }
-function runCcusage(args) {
-  const job = ccQueue.then(() => new Promise(resolve => {
-    if (!IS_WIN && ccLockedByOther()) return resolve(null); // un autre KloniDesk (ou un ccusage encore vivant) calcule deja : on garde l'ancienne valeur
-    const now = Date.now();
-    try { fs.writeFileSync(CC_LOCK, process.pid + ' ' + now + ' 0'); } catch (e) { /* tant pis */ }
-    // arguments internes (dates, options fixes) : une seule ligne de commande, sans donnee venue de la page
-    let p, direct = false;
-    if (IS_WIN) {
-      p = spawn('npx -y ' + CCUSAGE + ' ' + args.join(' '), { windowsHide: true, shell: true });
-    } else {
-      const bin = ccFindCachedBin();
-      direct = !!bin;
-      const hasTo = fs.existsSync('/usr/bin/timeout');
-      const cmd = bin
-        ? (hasTo ? ['timeout', '--foreground', '-k', '10', String(CC_TIMEOUT_S), bin] : [bin]).concat(args)
-        : (hasTo ? ['timeout', '-k', '10', String(CC_TIMEOUT_S), 'npx', '-y', CCUSAGE] : ['npx', '-y', CCUSAGE]).concat(args);
-      p = spawn('nice', ['-n', '19', 'ionice', '-c3'].concat(cmd), { windowsHide: true, detached: true });
-      if (p.pid) try { fs.writeFileSync(CC_LOCK, process.pid + ' ' + now + ' ' + p.pid); } catch (e) { /* tant pis */ }
+function ccAcquireLock(now) {
+  const body = process.pid + ' ' + now + ' 0';
+  for (let i = 0; i < 2; i++) {
+    try { const fd = fs.openSync(CC_LOCK, 'wx', 0o600); fs.writeSync(fd, body); fs.closeSync(fd); return true; } catch (e) {
+      if (e.code !== 'EEXIST') return true;
+      if (ccLockedByOther()) return false;
+      try { fs.unlinkSync(CC_LOCK); } catch (e2) { /* course */ }
     }
-    ccChild = p; ccChildDirect = direct;
-    let out = '', tk = null; p.stdout.on('data', d => out += d);
-    const done = v => { clearTimeout(t); clearTimeout(tk); if (ccChild === p) { ccChild = null; ccChildDirect = false; } try { if (fs.readFileSync(CC_LOCK, 'utf8').startsWith(process.pid + ' ')) fs.unlinkSync(CC_LOCK); } catch (e) { /* deja */ } resolve(v); };
-    const t = setTimeout(() => { ccKillProc(p, false); tk = setTimeout(() => ccKillProc(p, true), 3000); }, CC_TIMEOUT_S * 1000); // 05/12 : 60 s ne suffisait pas quand serveur est charge
-    p.on('close', () => { try { done(JSON.parse(out)); } catch (e) { done(null); } });
-    p.on('error', () => done(null));
-  }));
+  }
+  return false;
+}
+async function ccPrepareFilteredDir(args) {
+  if (IS_WIN || process.platform !== 'linux' || typeof PROJECTS_DIR !== 'string') return null;
+  const idx = args.indexOf('--since');
+  if (idx < 0 || !/^\d{8}$/.test(args[idx + 1] || '')) return null;
+  const s = args[idx + 1];
+  const sinceMs = Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8));
+  if (!Number.isFinite(sinceMs)) return null;
+  const cutoff = sinceMs - 48 * 3600 * 1000; // marge 48 h (fuseaux horaires)
+  let tmp = null;
+  try {
+    tmp = await fs.promises.mkdtemp(path.join(CC_CACHE_DIR, 'kloni-cc-'));
+    const dstProj = path.join(tmp, 'projects');
+    await fs.promises.mkdir(dstProj, { recursive: true });
+    const queue = [''];
+    while (queue.length) {
+      const rel = queue.pop();
+      const dir = rel ? path.join(PROJECTS_DIR, rel) : PROJECTS_DIR;
+      let ents; try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { continue; }
+      const files = [];
+      for (const ent of ents) {
+        const r = rel ? path.join(rel, ent.name) : ent.name;
+        if (ent.isDirectory()) queue.push(r);
+        else if (ent.isFile() && ent.name.endsWith('.jsonl')) files.push(r);
+      }
+      for (let i = 0; i < files.length; i += 64) {
+        await Promise.all(files.slice(i, i + 64).map(async r => {
+          const full = path.join(PROJECTS_DIR, r);
+          let st; try { st = await fs.promises.stat(full); } catch (e) { return; }
+          if (st.mtimeMs < cutoff) return;
+          const dst = path.join(dstProj, r);
+          await fs.promises.mkdir(path.dirname(dst), { recursive: true });
+          await fs.promises.link(full, dst);
+        }));
+      }
+    }
+    return tmp;
+  } catch (e) { ccCleanTmp(tmp); return null; } // ex. EXDEV (autre systeme de fichiers) -> repli sans filtre
+}
+function runCcusage(args) {
+  const job = ccQueue.then(async () => {
+    if (!IS_WIN && Date.now() < ccBackoffUntil) return null; // backoff 5 min apres un timeout
+    if (!IS_WIN && ccLockedByOther()) return null;
+    const now = Date.now();
+    if (!IS_WIN && !ccAcquireLock(now)) return null;
+    const filterDir = await ccPrepareFilteredDir(args);
+    return new Promise(resolve => {
+      // arguments internes (dates, options fixes) : une seule ligne de commande, sans donnee venue de la page
+      let p, direct = false;
+      const env = filterDir ? Object.assign({}, process.env, { CLAUDE_CONFIG_DIR: filterDir }) : process.env;
+      if (IS_WIN) {
+        p = spawn('npx -y ' + CCUSAGE + ' ' + args.join(' '), { windowsHide: true, shell: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      } else {
+        const bin = ccFindCachedBin();
+        direct = !!bin;
+        const hasTo = fs.existsSync('/usr/bin/timeout');
+        const cmd = bin
+          ? (hasTo ? ['timeout', '--foreground', '-k', '10', String(CC_TIMEOUT_S), bin] : [bin]).concat(args)
+          : (hasTo ? ['timeout', '-k', '10', String(CC_TIMEOUT_S), 'npx', '-y', CCUSAGE] : ['npx', '-y', CCUSAGE]).concat(args);
+        p = spawn('nice', ['-n', '19', 'ionice', '-c3'].concat(cmd), { windowsHide: true, detached: true, stdio: ['ignore', 'pipe', 'ignore'], env });
+        if (p.pid) try { fs.writeFileSync(CC_LOCK, process.pid + ' ' + now + ' ' + p.pid, { mode: 0o600 }); } catch (e) { /* tant pis */ }
+      }
+      ccChild = p; ccChildDirect = direct; ccChildTmp = filterDir;
+      let out = '', tk = null, timedOut = false, finished = false;
+      p.stdout.on('data', d => out += d);
+      const done = v => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(t); clearTimeout(tk);
+        if (ccChild === p) { ccChild = null; ccChildDirect = false; ccChildTmp = null; }
+        ccCleanTmp(filterDir);
+        if (timedOut) ccBackoffUntil = Date.now() + 5 * 60 * 1000;
+        try { if (fs.readFileSync(CC_LOCK, 'utf8').startsWith(process.pid + ' ')) fs.unlinkSync(CC_LOCK); } catch (e) { /* deja */ }
+        resolve(v);
+      };
+      const t = setTimeout(() => { timedOut = true; ccKillProc(p, false); tk = setTimeout(() => ccKillProc(p, true), 3000); }, CC_TIMEOUT_S * 1000); // 05/12 : 60 s ne suffisait pas quand serveur est charge
+      p.on('close', code => { if (code === 124 || code === 137) timedOut = true; try { done(JSON.parse(out)); } catch (e) { done(null); } });
+      p.on('error', () => done(null));
+    });
+  });
   ccQueue = job.then(() => {}, () => {});
   return job;
 }
