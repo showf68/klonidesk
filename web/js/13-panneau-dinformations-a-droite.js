@@ -30,6 +30,29 @@ function limBlock(label, w, span, extra) {
 }
 // meme regle que le bouton « Fermer » de la ligne de session a gauche (10-sessions-vivantes) : fini ou vide, et pas en travail
 function closeReady(s) { if (!s) return false; const empty = !!s.empty && s.status !== 'working' && s.status !== 'waiting'; return (!!s.canClose || empty) && s.status !== 'working'; }
+function infoModelLabel(s, d, isCx, fam) {
+  const raw = String((d && (d.ocmodel || d.gmodel || d.model)) || (s && s.model) || '').trim();
+  if (isCx && s && s.opencode) {
+    const clean = raw.replace(/^[^/]+\//, '').replace(/-(low|medium|high|xhigh)$/i, '');
+    const map = { 'gemini-4-neon': 'Neon', 'gemini-4-carbon': 'Carbon', 'gemini-4-hydrogen': 'Hydrogen', 'big-pickle': 'Big Pickle' };
+    const nice = map[clean.toLowerCase()] || clean.replace(/^OpenCode\s*·\s*/i, '');
+    return nice ? 'OpenCode · ' + nice : 'OpenCode';
+  }
+  if (isCx && s && s.agy) {
+    const clean = raw.replace(/^Google\s*·\s*/i, '').replace(/-(low|medium|high|xhigh)$/i, '');
+    const map = { 'gemini-4-neon': 'Neon', 'gemini-4-carbon': 'Carbon', 'gemini-4-hydrogen': 'Hydrogen', 'claude-opus-5-5': 'Opus', 'claude-sonnet-5-5': 'Sonnet', 'orchestrator': 'Orchestrator' };
+    const nice = map[clean.toLowerCase()] || clean;
+    return nice ? 'Google · ' + nice : 'Google';
+  }
+  if (isCx) {
+    const lo = raw.toLowerCase();
+    const nice = /astra/.test(lo) ? 'Astra' : /sol/.test(lo) ? 'Sol' : /terra/.test(lo) ? 'Terra' : /luna/.test(lo) ? 'Luna' : raw.replace(/^Codex\s*·\s*/i, '');
+    return nice ? 'Codex · ' + nice : 'Codex';
+  }
+  const mapCl = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
+  const nice = (fam && mapCl[fam]) || (raw ? raw.replace(/^claude-/i, '').replace(/-\d{8}$/, '') : '');
+  return nice ? 'Claude · ' + nice : 'Claude';
+}
 function renderInfo() {
   if (!document.body.classList.contains('info-on') && !document.body.classList.contains('info-open')) return;
   if (typeof fpActive === 'function' && fpActive()) return; // un fichier est ouvert dans le panneau (59-explorateur-fichiers-droite.js)
@@ -40,10 +63,10 @@ function renderInfo() {
   // En-tete : titre, etat en clair (pastille de couleur), moteur, dossier et branche
   const st = !s ? null : s.status === 'waiting' ? ['wait', 'attend ta réponse'] : (s.status === 'working' || s.status === 'starting') ? ['work', 'travaille'] : s.bg ? ['work', bgText(s.bg).toLowerCase()] : s.askGo ? ['wait', 'attend ton ' + goLabel(s.askGo)] : s.canClose ? ['done', 'fini : tu peux fermer'] : s.later ? ['later', 'plus tard'] : ['idle', s.status === 'stopped' ? 'en pause' : 'au repos'];
   const fam = isCx ? (s.opencode ? 'opencode' : s.agy ? 'google' : 'codex') : famOf(d.model || (s && s.model) || '');
-  const mdlTxt = d.model && !isCx ? d.model : isCx ? (/^(Google|OpenCode|Codex)\b/.test(d.model || '') ? d.model : (s.opencode ? 'OpenCode' : s.agy ? 'Google' : 'Codex') + (d.model ? ' · ' + d.model : '')) : (fam ? fam[0].toUpperCase() + fam.slice(1) : '');
-  const mdlTip = d.ocmodel || d.gmodel || d.model || '';
+  const mdlTxt = infoModelLabel(s, d, isCx, fam);
+  const mdlTip = d.ocmodel || d.gmodel || d.model || (s && s.model) || '';
   let h = '<div class="ih"><b dir="auto" title="' + esc((d.cwd || '') + (d.git && d.git.branch ? ' · ' + d.git.branch : '')) + '">' + esc(s ? s.title : liveSid ? 'Session du terminal' : 'Aucune session') + '</b>'
-    + (st ? '<div class="ist"><span class="pill ' + st[0] + '"><i></i>' + esc(st[1]) + '</span>' + (fam ? '<span class="mb ' + fam + '" title="' + esc(mdlTip) + '">' + esc(mdlTxt) + '</span>' : '') + (!isCx ? '<span class="irc' + (s.rc ? ' on' : '') + '" title="Remote Control : piloter cette session depuis claude.ai ou le téléphone">RC ' + (s.rc ? 'actif' : s.status === 'stopped' ? 'en pause' : 'coupe') + '</span>' : '') + (s.quotaAt > Date.now() ? '<span class="pill quota">quota plein : reprend ' + esc(new Date(s.quotaAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })) + '</span>' : '') + '</div>' : '')
+    + (st ? '<div class="ist"><span class="pill ' + st[0] + '"><i></i>' + esc(st[1]) + '</span>' + (fam ? '<span class="mb ' + fam + '" title="' + esc(mdlTip) + '">' + esc(mdlTxt) + '</span>' : '') + (!isCx && s.rc ? '<button type="button" class="irc on" id="inforc" title="Remote Control actif : clic = ouvrir sur claude.ai, 2e clic = couper"><i></i>RC actif</button>' : '') + (s.quotaAt > Date.now() ? '<span class="pill quota">quota plein : reprend ' + esc(new Date(s.quotaAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })) + '</span>' : '') + '</div>' : '')
     + '';
   // Gestes rapides sur la session
   // Gestes sur la session (19/11 : sans Stop, deja a cote de la saisie ; sans « Modifs », remplace par la section Fichiers modifies)
@@ -148,6 +171,7 @@ function renderInfo() {
     else if (a === 'close') closeLater([cur]);
   });
   const ia = $('#infoacc'); if (ia) ia.onclick = () => $('#accbtn').click();
+  const irc = $('#inforc'); if (irc) irc.onclick = () => { const b = $('#rcbtn'); if (b) b.click(); };
   const ic = $('#infochg'); if (ic) ic.onclick = () => openChanges();
   box.querySelectorAll('.file[data-p]').forEach(f => { f.style.cursor = 'pointer'; f.onclick = () => openFilePane(f.dataset.p); }); // fichier modifie : s'ouvre ici, dans le panneau
   const mf = box.querySelector('.memfree'); if (mf) mf.onclick = () => { const b2 = $('#memlater'); if (b2) b2.click(); else memFree(); };

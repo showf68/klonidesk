@@ -393,7 +393,7 @@ function updateTop(info) {
       }
     ));
   }
-  { const mb0 = $('#modebtn'), rcb0 = $('#rcbtn'); if (mb0) mb0.style.visibility = (isCx && !isGg && !isOc) ? 'hidden' : ''; if (rcb0) rcb0.style.visibility = isCx ? 'hidden' : ''; }
+  { const mb0 = $('#modebtn'); if (mb0) mb0.style.visibility = (isCx && !isGg && !isOc) ? 'hidden' : ''; }
   if (cur && !isCx) {
     const curModel = (s.model || (initInfo && initInfo.model) || '').toLowerCase();
     const order = { fable: 0, opus: 1, sonnet: 2, haiku: 3 }; // du plus fort a gauche au plus leger a droite
@@ -499,13 +499,18 @@ function updateTop(info) {
   const mb = $('#modebtn');
   mb.style.display = cur ? '' : 'none';
   if (cur) { const m = (initInfo && initInfo.permissionMode) || s.mode || 'bypassPermissions'; mb.dataset.m = m; mb.textContent = MODE_SHORT[m] || m; mb.title = 'Permissions : ' + modeLabel(m) + ' \u2014 clic : choisir le mode (Maj+Tab = mode suivant)'; }
-  // Remote Control
+  // Remote Control : bouton direct a gauche de la barre du haut, uniquement pour Claude, desactive par defaut
   const rcb = $('#rcbtn');
-  rcb.style.display = cur || live ? '' : 'none';
-  const rcOn = cur ? !!s.rc : !!(info && info.rcLive);
-  rcb.classList.toggle('on', rcOn);
-  rcb.disabled = !cur;
-  rcb.title = cur ? (rcOn ? 'Remote Control actif : clic = ouvrir sur claude.ai, 2e clic = couper' : 'Activer Remote Control (piloter depuis claude.ai / le téléphone)') : (rcOn ? 'Remote Control actif dans le terminal' : 'Remote Control inactif dans le terminal');
+  if (rcb) {
+    const showRc = (cur && !isCx) || (!cur && !!live);
+    rcb.style.display = showRc ? '' : 'none';
+    rcb.style.visibility = '';
+    const rcOn = cur ? !!s.rc : !!(info && info.rcLive);
+    rcb.classList.toggle('on', rcOn);
+    if (rcb.setAttribute) rcb.setAttribute('aria-pressed', rcOn ? 'true' : 'false');
+    rcb.disabled = !cur;
+    rcb.title = cur ? (rcOn ? 'Remote Control actif : clic = ouvrir sur claude.ai, 2e clic = couper' : 'Activer Remote Control (piloter depuis claude.ai / le téléphone)') : (rcOn ? 'Remote Control actif dans le terminal' : 'Remote Control inactif dans le terminal');
+  }
 }
 
 // Renommer la session : double-clic sur le titre, Entree pour valider, Echap pour annuler

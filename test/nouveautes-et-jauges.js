@@ -17,17 +17,23 @@ const check = (ok, what, detail) => {
 };
 
 const CSS_FILES = [
-  '01-base.css', '03-panneau-dinformations-a-droite.css', '04-zone-principale.css',
-  '06-panneau-modifications.css', '15-panneau-droite-v3.css',
+  '01-base.css', '02-barre-laterale.css', '03-panneau-dinformations-a-droite.css', '04-zone-principale.css',
+  '06-panneau-modifications.css', '10-barre-du-haut.css', '15-panneau-droite-v3.css',
 ];
 
 function buildHtml() {
   const css = CSS_FILES.map(f => fs.readFileSync(path.join(ROOT, 'web/css', f), 'utf8')).join('\n');
   const js72 = fs.readFileSync(path.join(ROOT, 'web/js/72-nouveautes-claude-code.js'), 'utf8');
+  const js13 = fs.readFileSync(path.join(ROOT, 'web/js/13-panneau-dinformations-a-droite.js'), 'utf8');
+  const mFn = js13.match(/function infoModelLabel[\s\S]*?\n\}/);
+  const idxHtml = fs.readFileSync(path.join(ROOT, 'web/index.html'), 'utf8');
+  const topMatch = idxHtml.match(/<div id="top">[\s\S]*?<div id="membar"/);
+  const topHtml = topMatch ? topMatch[0].replace(/<div id="membar"$/, '') : '';
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><style>${css}
 body { margin: 0; padding: 12px; display: block; overflow: auto; }
 #info { display: block !important; overflow-x: hidden; }
 </style></head><body>
+${topHtml}
 <div id="conv"></div>
 <aside id="info"></aside>
 <script>
@@ -36,6 +42,7 @@ const conv = document.getElementById('conv');
 let cur = 's1';
 async function api() { return { ok: true }; }
 ${js72}
+${mFn ? mFn[0] : ''}
 function mkRing(lbl, pct, sub) {
   const RING = 2 * Math.PI * 44;
   return '<div class="ring"><div class="rw"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="44"/><circle class="in" cx="50" cy="50" r="37"/><circle class="pg low" cx="50" cy="50" r="44" stroke-dasharray="' + RING.toFixed(2) + '" stroke-dashoffset="' + (RING * (1 - pct / 100)).toFixed(2) + '"/></svg><div class="ct"><b class="low">' + pct + '%</b><small>' + esc(lbl) + '</small></div></div><div class="lb">' + esc(sub) + '</div></div>';
@@ -129,6 +136,38 @@ window.__runTests = function () {
   out.g4_340 = measure(340, rings4Html);
   out.g4_420 = measure(420, rings4Html);
   out.g3_260 = measure(260, rings3Html);
+
+  // 5. Bouton Remote Control en haut a gauche (#gSess) + desactive par defaut
+  const rcb = document.getElementById('rcbtn');
+  out.rc = {
+    inLeftSess: !!(rcb && rcb.closest('#sessL #gSess')),
+    inMoreMenu: !!(rcb && rcb.closest('#morepop')),
+    defaultOff: !!(rcb && !rcb.classList.contains('on') && rcb.getAttribute('aria-pressed') === 'false'),
+    hiddenInitially: !!(rcb && rcb.style.display === 'none'),
+  };
+
+  // 6. Badges sous le titre dans le panneau droit (300px) : meme hauteur 22px, meme rayon capsule, 1 ligne, noms propres
+  out.mdlLabels = {
+    gg: infoModelLabel({ engine: 'codex', agy: true, model: 'gemini-4-neon-high' }, { gmodel: 'gemini-4-neon-high' }, true, 'google'),
+    cl: infoModelLabel({ engine: 'claude', model: 'claude-opus-4-6' }, { model: 'claude-opus-4-6' }, false, 'opus'),
+    cx: infoModelLabel({ engine: 'codex', model: 'gpt-6.3-astra' }, { model: 'gpt-6.3-astra' }, true, 'codex'),
+    oc: infoModelLabel({ engine: 'codex', opencode: true, model: 'google-ai-plan/gemini-4-neon' }, { ocmodel: 'google-ai-plan/gemini-4-neon' }, true, 'opencode'),
+  };
+  info.style.width = '300px';
+  info.innerHTML = '<div class="ih"><b>Problème Affichage Étoiles Klonidesk</b><div class="ist"><span class="pill done"><i></i>fini : tu peux fermer</span><span class="mb google">' + esc(out.mdlLabels.gg) + '</span></div></div>';
+  const ih = info.querySelector('.ih');
+  const pill = info.querySelector('.ist .pill');
+  const mb = info.querySelector('.ist .mb');
+  const pr = pill.getBoundingClientRect(), mr = mb.getBoundingClientRect(), ihr = ih.getBoundingClientRect();
+  const ps = getComputedStyle(pill), ms = getComputedStyle(mb);
+  out.badges = {
+    pillH: Math.round(pr.height),
+    mbH: Math.round(mr.height),
+    sameRow: Math.abs(pr.top - mr.top) <= 1,
+    pillRadius: ps.borderRadius,
+    mbRadius: ms.borderRadius,
+    fitsInHeader: Math.max(pr.right, mr.right) <= ihr.right + 0.5,
+  };
   return out;
 };
 </script></body></html>`;
@@ -200,12 +239,15 @@ async function run() {
     }
     check(res.g4_420.overflowPx <= 0.5 && res.g4_420.leftUnderflowPx <= 0.5 && res.g4_420.scrollOverflow <= 0 && res.g4_420.rows === 1, 'panneau droit 4 jauges @420px : 1 ligne sans debordement', JSON.stringify(res.g4_420));
     check(res.g3_260.overflowPx <= 0.5 && res.g3_260.leftUnderflowPx <= 0.5 && res.g3_260.scrollOverflow <= 0 && res.g3_260.rows === 1, 'panneau droit 3 jauges @260px : 1 ligne sans debordement', JSON.stringify(res.g3_260));
+    check(res.rc.inLeftSess && !res.rc.inMoreMenu && res.rc.defaultOff && res.rc.hiddenInitially, 'bouton RC en haut a gauche (#sessL #gSess), hors menu, eteint par defaut', JSON.stringify(res.rc));
+    check(res.mdlLabels.gg === 'Google · Neon' && res.mdlLabels.cl === 'Claude · Opus' && res.mdlLabels.cx === 'Codex · Astra' && res.mdlLabels.oc === 'OpenCode · Neon', 'noms de modeles propres dans le badge du panneau droit', JSON.stringify(res.mdlLabels));
+    check(res.badges.pillH === 22 && res.badges.mbH === 22 && res.badges.sameRow && res.badges.fitsInHeader && res.badges.pillRadius === res.badges.mbRadius, 'badges sous le titre : 22px harmonises, meme rayon, 1 ligne a 300px', JSON.stringify(res.badges));
   } finally {
     try { chrome.kill('SIGKILL'); } catch (e) { /* fini */ }
     srv.close();
     try { fs.rmSync(userDir, { recursive: true, force: true }); } catch (e) { /* fini */ }
   }
-  console.log(fails ? `\nECHEC : ${fails} verification(s)` : '\nTOUT EST VERT (17/17)');
+  console.log(fails ? `\nECHEC : ${fails} verification(s)` : '\nTOUT EST VERT (20/20)');
   process.exit(fails ? 1 : 0);
 }
 run().catch(e => { console.error(e); process.exit(1); });
