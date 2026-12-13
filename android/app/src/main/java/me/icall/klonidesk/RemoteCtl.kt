@@ -154,11 +154,18 @@ object RemoteCtl {
         val step = if (pts.size > 1) ms / (pts.size - 1) else ms
         fun ev(action: Int, p: Pair<Float, Float>, t: Long) = MotionEvent.obtain(down, t, action, p.first + dx, p.second + dy, 0).apply { source = android.view.InputDevice.SOURCE_TOUCHSCREEN }
         fun send(action: Int, p: Pair<Float, Float>, t: Long) { val e = ev(action, p, t); try { target.dispatchTouchEvent(e) } finally { e.recycle() } }
-        withContext(Dispatchers.Main) { send(MotionEvent.ACTION_DOWN, p0, down) }
-        var t = down
-        for (p in pts.drop(1)) { delay(step); t += step; withContext(Dispatchers.Main) { send(MotionEvent.ACTION_MOVE, p, t) } }
-        if (pts.size == 1) { delay(ms); t += ms }
-        withContext(Dispatchers.Main) { send(MotionEvent.ACTION_UP, pts.last(), t) }
+        var downSent = false
+        try {
+            withContext(Dispatchers.Main) { send(MotionEvent.ACTION_DOWN, p0, down) }
+            downSent = true
+            var t = down
+            for (p in pts.drop(1)) { delay(step); t += step; withContext(Dispatchers.Main) { send(MotionEvent.ACTION_MOVE, p, t) } }
+            if (pts.size == 1) { delay(ms); t += ms }
+            withContext(Dispatchers.Main) { send(MotionEvent.ACTION_UP, pts.last(), t) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            if (downSent) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { send(MotionEvent.ACTION_CANCEL, pts.last(), SystemClock.uptimeMillis()) }
+            throw e
+        }
     }
 
     private suspend fun key(a: Activity, code: Int) = withContext(Dispatchers.Main) {

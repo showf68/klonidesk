@@ -305,7 +305,7 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                     Spacer(Modifier.height(9.dp))
                     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Kc.claySoft).border(1.dp, Kc.clay.copy(alpha = 0.45f), RoundedCornerShape(10.dp)).clickable {
                         scope.launch {
-                            val idle = list.filter { !it.later && it.status != "working" && it.status != "waiting" && it.engine != "codex" && it.ramMB > 0 }
+                            val idle = list.filter { !it.later && it.status != "working" && it.status != "waiting" && (it.engine != "codex" || it.agy || it.opencode) && it.ramMB > 0 }
                             if (idle.isEmpty()) Toast.makeText(ctx, "Aucune session inactive avec un processus ouvert", Toast.LENGTH_SHORT).show()
                             else { var n = 0; for (x in idle) try { Sessions.op("/api/nap", x.id); n++ } catch (e: Exception) { }; Toast.makeText(ctx, "$n session(s) au repos (toujours dans « En cours »)", Toast.LENGTH_SHORT).show(); load() }
                         }

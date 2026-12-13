@@ -83,6 +83,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -497,7 +501,15 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             // => curseur pose a la FIN : le champ defile tout seul jusqu'aux derniers mots.
             var tfv by remember(id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))) }
             if (tfv.text != text) tfv = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
-            androidx.compose.foundation.text.BasicTextField(tfv, { tfv = it; if (it.text != text) { text = it.text; Store.setDraft(id, it.text) } }, Modifier.weight(1f).heightIn(min = 44.dp, max = if (dictating) 220.dp else 160.dp).padding(vertical = 12.dp),
+            androidx.compose.foundation.text.BasicTextField(tfv, { tfv = it; if (it.text != text) { text = it.text; Store.setDraft(id, it.text) } },
+                Modifier.weight(1f).heightIn(min = 44.dp, max = if (dictating) 220.dp else 160.dp).padding(vertical = 12.dp)
+                    .onPreviewKeyEvent { e ->
+                        if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.isCtrlPressed &&
+                            (e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter) &&
+                            (text.isNotBlank() || attach.isNotEmpty())) {
+                            send(text, chat.working && !isAcp, true); true
+                        } else false
+                    },
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, color = Kc.ink, textDirection = dirOf(text)),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Kc.clay),
                 decorationBox = { inner -> Box { if (text.isEmpty()) Text(when { chat.working && isOc -> "Envoyer à OpenCode en cours de route\u2026"; chat.working && isAgy -> "Envoyer à Google en cours de route\u2026"; chat.working -> "Sera envoyé à la fin du tour\u2026"; else -> "Écrire à ${chat.ai}\u2026" }, fontSize = 15.sp, color = Kc.mute); inner() } })

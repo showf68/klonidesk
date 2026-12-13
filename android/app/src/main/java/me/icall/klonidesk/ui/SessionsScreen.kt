@@ -293,14 +293,37 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 }
             }
         }
-        // 03/12 : part du quota Claude prise aujourd'hui (mesuree par le serveur : /api/quota-share)
-        val qsToday by androidx.compose.runtime.produceState<Double?>(null) {
+        // 03/12 + 13/12 : part du quota Claude du jour + jauge mensuelle OpenCode Ultra sur une ligne compacte
+        val quotaLine by androidx.compose.runtime.produceState<String?>(null) {
             while (true) {
-                value = try { val t = Net.getJson("/api/quota-share").optJSONObject("today"); if (t == null || t.isNull("pct")) null else t.optDouble("pct") } catch (e: Exception) { null }
+                val cl = try { val t = Net.getJson("/api/quota-share").optJSONObject("today"); if (t == null || t.isNull("pct")) null else t.optDouble("pct") } catch (e: Exception) { null }
+                val oc = try { val q = Net.getJson("/api/accounts").optJSONObject("opencode")?.optJSONObject("quota"); if (q == null || q.isNull("pct")) null else q.optInt("pct") } catch (e: Exception) { null }
+                val parts = buildList {
+                    if (cl != null) add("Claude ≈ " + (if (cl < 0.1) "< 0,1" else if (cl < 10) String.format("%.1f", cl).replace('.', ',') else cl.toInt().toString()) + " %")
+                    if (oc != null) add("Ultra $oc %")
+                }
+                value = if (parts.isEmpty()) null else "Aujourd'hui · " + parts.joinToString("  ·  ")
                 kotlinx.coroutines.delay(60_000)
             }
         }
-        qsToday?.let { p -> Text("Aujourd'hui ≈ " + (if (p < 0.1) "< 0,1" else if (p < 10) String.format("%.1f", p).replace('.', ',') else p.toInt().toString()) + " % du quota Claude", fontSize = 11.sp, color = Kc.mute, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp)) }
+        quotaLine?.let { Text(it, fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp, end = 12.dp, bottom = 4.dp)) }
+        // 13/12 : bandeau « Ce qui t'attend » (1 appui saute sur la prochaine session qui attend ta reponse ou ton GO)
+        val waitList = active.filter { it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy) }
+        if (waitList.isNotEmpty()) {
+            val hasErr = waitList.any { it.status == "waiting" }
+            val wc = if (hasErr) Kc.err else Kc.ok
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(wc.copy(alpha = 0.12f)).border(1.dp, wc.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                .clickable {
+                    val idxCur = waitList.indexOfFirst { it.id == selected }
+                    val target = if (idxCur >= 0 && waitList.size > 1) waitList[(idxCur + 1) % waitList.size] else waitList.first()
+                    open(target.id)
+                }.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(wc, CircleShape))
+                Spacer(Modifier.width(8.dp))
+                Text(if (waitList.size == 1) "1 session t'attend" else "${waitList.size} sessions t'attendent", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = wc, modifier = Modifier.weight(1f))
+                Text("Voir ›", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = wc)
+            }
+        }
         // 25/11 (l’utilisateur : « un bouton en haut pour mettre a jour, comme sur l'ordinateur ») : une version plus recente existe => un appui
         // et le serveur fait tout (debogage, verrous leves, installation, verrous reposes) ; l'appli se ferme puis se rouvre a jour.
         var upd by remember { mutableStateOf<JSONObject?>(null) }

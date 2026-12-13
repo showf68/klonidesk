@@ -1,6 +1,11 @@
 package me.icall.klonidesk.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -14,11 +19,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -155,17 +164,40 @@ fun Markdown(md: String, size: Int, modifier: Modifier = Modifier, onFile: ((Str
                     else { val c = when (hl) { 1 -> Kc.ok; 2 -> Kc.warn; 3 -> Kc.err; else -> Kc.sonnet }
                         Text(b.t, style = style.copy(textDirection = dirOf(b.t)), modifier = Modifier.padding(vertical = 3.dp).fillMaxWidth().background(c.copy(alpha = 0.10f), RoundedCornerShape(10.dp)).border(1.dp, c.copy(alpha = 0.24f), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 7.dp)) }
                 }
-                // 08/12 : bloc ```draft en vraie carte de brouillon ; brouillon HEBREU en texte lisible RTL
-                is Blk.Code -> if (b.lang == "draft") {
-                    Column(Modifier.padding(vertical = 4.dp).fillMaxWidth().background(Kc.card, RoundedCornerShape(12.dp)).border(1.dp, Kc.clay.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).padding(12.dp)) {
-                        Text("BROUILLON", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = Kc.clay, modifier = Modifier.padding(bottom = 5.dp))
-                        Text(b.t, style = style.copy(textDirection = dirOf(b.t)))
+                // 08/12 + 13/12 : bloc ```draft et blocs de code avec en-tete discret + bouton Copier en 1 clic
+                is Blk.Code -> {
+                    val ctx = LocalContext.current
+                    @Composable fun CopyChip(raw: String) = DisableSelection {
+                        Text("Copier", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.mute,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(6.dp))
+                                .clickable {
+                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("KloniDesk", raw))
+                                    Toast.makeText(ctx, "Copié", Toast.LENGTH_SHORT).show()
+                                }.padding(horizontal = 8.dp, vertical = 2.dp))
                     }
-                } else if (dirOf(b.t) == TextDirection.Rtl) Text(b.t, style = style.copy(textDirection = TextDirection.Rtl),
-                    modifier = Modifier.padding(vertical = 3.dp).fillMaxWidth().background(Kc.code, RoundedCornerShape(10.dp)).border(1.dp, Kc.line, RoundedCornerShape(10.dp)).padding(10.dp))
-                else Text(b.t, style = style.copy(fontFamily = FontFamily.Monospace, fontSize = (size - 2).sp, textDirection = TextDirection.Ltr),
-                    softWrap = false,
-                    modifier = Modifier.padding(vertical = 3.dp).fillMaxWidth().background(Kc.code, RoundedCornerShape(10.dp)).border(1.dp, Kc.line, RoundedCornerShape(10.dp)).horizontalScroll(rememberScrollState()).padding(10.dp))
+                    if (b.lang == "draft") {
+                        Column(Modifier.padding(vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.clay.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).padding(12.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("BROUILLON", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = Kc.clay, modifier = Modifier.weight(1f))
+                                CopyChip(b.t)
+                            }
+                            Text(b.t, style = style.copy(textDirection = dirOf(b.t)))
+                        }
+                    } else {
+                        val isRtl = dirOf(b.t) == TextDirection.Rtl
+                        Column(Modifier.padding(vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Kc.code).border(1.dp, Kc.line, RoundedCornerShape(11.dp))) {
+                            Row(Modifier.fillMaxWidth().background(Kc.card.copy(alpha = 0.55f)).padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(b.lang.ifBlank { "code" }.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = Kc.mute, modifier = Modifier.weight(1f))
+                                CopyChip(b.t)
+                            }
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Kc.line.copy(alpha = 0.65f)))
+                            if (isRtl) Text(b.t, style = style.copy(textDirection = TextDirection.Rtl), modifier = Modifier.fillMaxWidth().padding(10.dp))
+                            else Text(b.t, style = style.copy(fontFamily = FontFamily.Monospace, fontSize = (size - 2).sp, textDirection = TextDirection.Ltr),
+                                softWrap = false, modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(10.dp))
+                        }
+                    }
+                }
                 is Blk.Quote -> Row(Modifier.padding(vertical = 4.dp).height(IntrinsicSize.Min)) {
                     Box(Modifier.width(3.dp).fillMaxHeight().background(Kc.clay, RoundedCornerShape(2.dp)))
                     Text(b.t, style = style.copy(color = Kc.mute, textDirection = dirOf(b.t)), modifier = Modifier.padding(start = 10.dp))
