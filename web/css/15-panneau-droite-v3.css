@@ -36,6 +36,12 @@
 #info .iact { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 12px; }
 #info .iact button { justify-content: center; padding: 5px 2px; font-size: 11px; gap: 4px; min-width: 0; white-space: nowrap; }
 #info .iact button span { overflow: hidden; text-overflow: ellipsis; }
+#info .iact button.rc i { color: var(--muted); }
+#info .iact button.rc:hover, #info .iact button.rc:hover i { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); color: var(--ok); }
+#info .iact button.rc.on { background: color-mix(in srgb, var(--ok) 15%, var(--panel)); border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); color: var(--ok); }
+#info .iact button.rc.on i { color: var(--ok); }
+#info .iact button.rc.on:hover { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 22%, var(--panel)); }
+@container iact (max-width: 300px) { #info .iact button.rc i svg { width: 15px; height: 15px; } }
 
 #info section { margin: 8px 10px 0; padding: 11px 13px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 #info section:last-of-type { margin-bottom: 12px; }

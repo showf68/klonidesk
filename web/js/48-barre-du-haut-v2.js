@@ -49,8 +49,8 @@ if (!EMBED) {
   $('#scbtn').addEventListener('click', () => {
     if (document.body.classList.contains('split') && !(typeof scView !== 'undefined' && scView.classList.contains('on'))) { splitClose(); toast('Côte à côte fermé pour SuperChrome'); }
   }, true);
-  // menu ⋯ : « Modifs » vise la moitie active (Remote Control est maintenant directement dans #sessL de chaque moitie)
-  for (const id of ['chgbtn']) {
+  // menu ⋯ : « Modifs » et « Remote Control » visent la moitie active
+  for (const id of ['chgbtn', 'rcbtn']) {
     $('#' + id).addEventListener('click', e => {
       if (!document.body.classList.contains('pane-r')) return;
       const w = frameWin(); if (!w) return;
@@ -247,7 +247,7 @@ if (!EMBED) {
   });
   menu.replaceChildren(
     sec('Page', ['pgreload', 'srvreload', updb]),
-    sec('Session', ['splitbtn', 'chgbtn', shareb, 'mcpid', 'mcptxt']), // sharebtn : 56-partage-lecture.js (29/11)
+    sec('Session', ['splitbtn', 'chgbtn', shareb, 'rcbtn', 'mcpid', 'mcptxt']), // sharebtn : 56-partage-lecture.js (29/11)
     sec('Vue', ['kanbtn', tachb]),
     sec('Machine', [machRow, srvRow, adbpb, adbpk, phscrb, dbgb, santeb]), // 29/11 : telephone relie (44), ecran du telephone (57), sante (55) ; ⛔ toute entree non listee ici DISPARAIT du menu
     sec('', ['gearbtn', 'logoutbtn'], 'mfoot'));

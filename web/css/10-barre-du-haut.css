@@ -23,13 +23,8 @@ body.split #infobtn { display: none; } /* le panneau d'informations est ferme en
 /* dossier plus affiche sous le titre (il est dans l'infobulle du titre) ; la ligne ne reste que pour un etat : travail en cours, terminal en lecture seule */
 #top .sub:not(.busy):not(.ro) { display: none; }
 #top .sub.busy, #top .sub.ro { font-family: var(--sans); }
-#top #mdlbtn, #top #modebtn, #top #rcbtn { border-color: var(--line); background: var(--panel); }
-#top #mdlbtn:hover, #top #modebtn:hover, #top #rcbtn:hover { border-color: color-mix(in srgb, var(--text) 22%, var(--line)); }
-#top #rcbtn { padding: 0 9px; gap: 5px; font-size: 12px; color: var(--muted); }
-#top #rcbtn.on { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); background: color-mix(in srgb, var(--ok) 11%, var(--panel)); color: var(--ok); }
-#top #rcbtn.on:hover { background: color-mix(in srgb, var(--ok) 16%, var(--panel)); border-color: var(--ok); color: var(--ok); }
-#top #rcbtn.on::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
-#top #rcbtn:disabled { opacity: .55; cursor: default; }
+#top #mdlbtn, #top #modebtn { border-color: var(--line); background: var(--panel); }
+#top #mdlbtn:hover, #top #modebtn:hover { border-color: color-mix(in srgb, var(--text) 22%, var(--line)); }
 #top #mdlbtn { font-weight: 700; }
 #top #mdlbtn #effname { font-weight: 500; }
 /* 10/12 : le point devant le nom du modele est retire (prenait de la place pour rien) */
@@ -171,8 +166,8 @@ html.embed #top #mdlpop #seg { display: flex !important; }
 #info .iact { container-type: inline-size; container-name: iact; }
 @container iact (max-width: 300px) { #info .iact button span { display: none; } #info .iact button i { font-size: 16px; } #info .iact button { justify-content: center; padding: 8px 0; } }
 /* replis selon la place reelle (48-barre-du-haut-v2.js ajoute fit1..fit4 tant que ca deborde) */
-#top.fit1 #scbtn span, #top.fit1 #accbtn span, #top.fit1 #rcbtn span, #top.fit1 #daychip .dlbl, #top.fit1 #mdlbtn #effname { display: none; }
-#top.fit1 #scbtn, #top.fit1 #accbtn, #top.fit1 #rcbtn { width: 30px; justify-content: center; padding: 0 !important; }
+#top.fit1 #scbtn span, #top.fit1 #accbtn span, #top.fit1 #daychip .dlbl, #top.fit1 #mdlbtn #effname { display: none; }
+#top.fit1 #scbtn, #top.fit1 #accbtn { width: 30px; justify-content: center; padding: 0 !important; }
 #top.fit2 #reloadbtn { font-size: 0 !important; width: 32px; justify-content: center; padding: 0 !important; }
 #top.fit2 #reloadbtn::before { content: '\27F3'; font-size: 16px; line-height: 1; }
 #top.fit2 .cpgrp { display: none !important; } html:not(.embed) #top.fit2 .tmenu .phonly { display: block; }

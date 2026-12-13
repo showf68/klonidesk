@@ -69,8 +69,10 @@ function renderInfo() {
     + (st ? '<div class="ist"><span class="pill ' + st[0] + '"><i></i>' + esc(st[1]) + '</span>' + (fam ? '<span class="mb ' + fam + '" title="' + esc(mdlTip) + '">' + esc(mdlTxt) + '</span>' : '') + (!isCx && s.rc ? '<button type="button" class="irc on" id="inforc" title="Remote Control actif : clic = ouvrir sur claude.ai, 2e clic = couper"><i></i>RC actif</button>' : '') + (s.quotaAt > Date.now() ? '<span class="pill quota">quota plein : reprend ' + esc(new Date(s.quotaAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })) + '</span>' : '') + '</div>' : '')
     + '';
   // Gestes rapides sur la session
-  // Gestes sur la session (19/11 : sans Stop, deja a cote de la saisie ; sans « Modifs », remplace par la section Fichiers modifies)
+const RC_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>';
+// Gestes sur la session (19/11 : sans Stop, deja a cote de la saisie ; sans « Modifs », remplace par la section Fichiers modifies)
   if (s) h += '<div class="iact">'
+    + (!isCx ? '<button data-act="rc" class="rc' + (s.rc ? ' on' : '') + '" aria-pressed="' + (!!s.rc) + '" title="' + (s.rc ? 'Remote Control actif : clic = ouvrir sur claude.ai, 2e clic = couper' : 'Activer Remote Control (piloter depuis claude.ai / le téléphone)') + '"><i>' + RC_ICO + '</i><span>Remote</span></button>' : '')
     + (() => { const fav = pins.has(s.claudeSession || s.id); return '<button data-act="fav" class="fav' + (fav ? ' on' : '') + '" aria-pressed="' + fav + '" title="' + (fav ? 'Favori : clic pour retirer' : 'Mettre en favori (epinglee en haut de la liste)') + '"><i>' + (fav ? '&#9733;' : '&#9734;') + '</i><span>Favori</span></button>'; })() // 23/11 : favori = epinglee (meme liste partagee page / appli)
     + '<button data-act="rename" title="Renommer la session (ou double-clic sur le titre)"><i>&#9998;</i><span>Renommer</span></button>'
     + '<button data-act="later" title="Mettre de côté en bas : éteinte, sans mémoire, reprise au prochain message"><i>' + LATER_ICO + '</i><span>Plus tard</span></button>'
@@ -165,7 +167,8 @@ function renderInfo() {
   box.querySelectorAll('.iact button').forEach(btn => btn.onclick = async () => {
     if (!cur) return;
     const a = btn.dataset.act;
-    if (a === 'fav') { const s0 = sessions.find(x => x.id === cur); if (!s0) return; const k = s0.claudeSession || s0.id; pins.has(k) ? pins.delete(k) : pins.add(k); savePins(); sigOpen = ''; renderLive(); renderInfo(); toast(pins.has(k) ? 'Session en favori' : 'Favori retiré'); }
+    if (a === 'rc') { const b = $('#rcbtn'); if (b) b.click(); }
+    else if (a === 'fav') { const s0 = sessions.find(x => x.id === cur); if (!s0) return; const k = s0.claudeSession || s0.id; pins.has(k) ? pins.delete(k) : pins.add(k); savePins(); sigOpen = ''; renderLive(); renderInfo(); toast(pins.has(k) ? 'Session en favori' : 'Favori retiré'); }
     else if (a === 'rename') $('#ttl').dispatchEvent(new MouseEvent('dblclick'));
     else if (a === 'later') setLater(cur, true);
     else if (a === 'close') closeLater([cur]);

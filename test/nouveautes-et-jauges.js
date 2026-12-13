@@ -137,13 +137,25 @@ window.__runTests = function () {
   out.g4_420 = measure(420, rings4Html);
   out.g3_260 = measure(260, rings3Html);
 
-  // 5. Bouton Remote Control en haut a gauche (#gSess) + desactive par defaut
-  const rcb = document.getElementById('rcbtn');
+  // 5. Bouton Remote Control en 1re position a gauche dans #info .iact (Claude seulement, 5 boutons sans debordement)
+  info.style.width = '300px';
+  info.innerHTML = '<div class="ih"><b>Session Claude</b><div class="ist"><span class="pill idle"><i></i>au repos</span><span class="mb opus">Claude · Opus</span></div>'
+    + '<div class="iact">'
+    + '<button data-act="rc" class="rc" aria-pressed="false"><i><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg></i><span>Remote</span></button>'
+    + '<button data-act="fav" class="fav"><i>&#9734;</i><span>Favori</span></button>'
+    + '<button data-act="rename"><i>&#9998;</i><span>Renommer</span></button>'
+    + '<button data-act="later"><i>&#9719;</i><span>Plus tard</span></button>'
+    + '<button data-act="close" class="cl ready"><i>&#10005;</i><span>Fermer</span></button>'
+    + '</div></div>';
+  const iact = info.querySelector('.iact');
+  const btns = [...iact.querySelectorAll('button')];
+  const ir = iact.getBoundingClientRect();
   out.rc = {
-    inLeftSess: !!(rcb && rcb.closest('#sessL #gSess')),
-    inMoreMenu: !!(rcb && rcb.closest('#morepop')),
-    defaultOff: !!(rcb && !rcb.classList.contains('on') && rcb.getAttribute('aria-pressed') === 'false'),
-    hiddenInitially: !!(rcb && rcb.style.display === 'none'),
+    firstIsRc: btns[0] && btns[0].dataset.act === 'rc',
+    count: btns.length,
+    defaultOff: !!(btns[0] && !btns[0].classList.contains('on') && btns[0].getAttribute('aria-pressed') === 'false'),
+    sameRow: btns.every(b => Math.abs(b.getBoundingClientRect().top - btns[0].getBoundingClientRect().top) <= 1),
+    noOverflow: iact.scrollWidth <= iact.clientWidth && Math.max(...btns.map(b => b.getBoundingClientRect().right)) <= ir.right + 0.5,
   };
 
   // 6. Badges sous le titre dans le panneau droit (300px) : meme hauteur 22px, meme rayon capsule, 1 ligne, noms propres
@@ -239,7 +251,7 @@ async function run() {
     }
     check(res.g4_420.overflowPx <= 0.5 && res.g4_420.leftUnderflowPx <= 0.5 && res.g4_420.scrollOverflow <= 0 && res.g4_420.rows === 1, 'panneau droit 4 jauges @420px : 1 ligne sans debordement', JSON.stringify(res.g4_420));
     check(res.g3_260.overflowPx <= 0.5 && res.g3_260.leftUnderflowPx <= 0.5 && res.g3_260.scrollOverflow <= 0 && res.g3_260.rows === 1, 'panneau droit 3 jauges @260px : 1 ligne sans debordement', JSON.stringify(res.g3_260));
-    check(res.rc.inLeftSess && !res.rc.inMoreMenu && res.rc.defaultOff && res.rc.hiddenInitially, 'bouton RC en haut a gauche (#sessL #gSess), hors menu, eteint par defaut', JSON.stringify(res.rc));
+    check(res.rc.firstIsRc && res.rc.count === 5 && res.rc.defaultOff && res.rc.sameRow && res.rc.noOverflow, 'bouton RC 1er a gauche dans #info .iact (Claude, 5 boutons sur 1 ligne sans debordement)', JSON.stringify(res.rc));
     check(res.mdlLabels.gg === 'Google · Neon' && res.mdlLabels.cl === 'Claude · Opus' && res.mdlLabels.cx === 'Codex · Astra' && res.mdlLabels.oc === 'OpenCode · Neon', 'noms de modeles propres dans le badge du panneau droit', JSON.stringify(res.mdlLabels));
     check(res.badges.pillH === 22 && res.badges.mbH === 22 && res.badges.sameRow && res.badges.fitsInHeader && res.badges.pillRadius === res.badges.mbRadius, 'badges sous le titre : 22px harmonises, meme rayon, 1 ligne a 300px', JSON.stringify(res.badges));
   } finally {
