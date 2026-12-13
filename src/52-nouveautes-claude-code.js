@@ -38,7 +38,8 @@ function parseAntigravity(html) {
 async function newsCollect() {
   const ups = [], errs = [];
   const frDate = d => { const t = Date.parse(d); return t ? new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : String(d || ''); };
-  const add = (engine, v, date, title, items) => { if (v && items.length) ups.push({ id: engine + '@' + v, engine, label: NEWS_LABEL[engine], v, date: date ? frDate(date) : '', title: title || '', items: items.map(x => String(x).replace(/\s+/g, ' ').slice(0, 320)).slice(0, 8), more: Math.max(0, items.length - 8) }); };
+  const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); if (s.length <= n) return s; const k = s.lastIndexOf(' ', n); return (k > n * 0.6 ? s.slice(0, k) : s.slice(0, n)).replace(/[,;:\s]+$/, '') + '…'; };
+  const add = (engine, v, date, title, items, url) => { if (v && items.length) ups.push({ id: engine + '@' + v, engine, label: NEWS_LABEL[engine], v, date: date ? frDate(date) : '', title: clip(title, 260), items: items.map(x => clip(x, 800)).slice(0, 10), more: Math.max(0, items.length - 10), url: url || '' }); };
   await Promise.all([
     (async () => { // Claude Code : CHANGELOG.md
       let curr = null; const rel = [];
@@ -46,24 +47,24 @@ async function newsCollect() {
         const h = l.match(/^## (\S+)/); if (h) { if (rel.length >= 2) break; curr = { v: h[1], items: [] }; rel.push(curr); continue; }
         const it = l.match(/^- (.+)/); if (it && curr) curr.items.push(it[1]);
       }
-      for (const r of rel) add('claude', r.v, '', '', r.items);
+      for (const r of rel) add('claude', r.v, '', '', r.items, 'https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md');
     })().catch(e => errs.push('claude : ' + e.message)),
     (async () => { // Codex : derniere version stable
       const r = JSON.parse(await nouvGet('https://api.github.com/repos/openai/codex/releases/latest'));
       const items = String(r.body || '').split('\n').map(l => l.match(/^\s*[-*] (.+)/)).filter(Boolean).map(m => m[1].replace(/\s*\(?\[?#\d+\]?.*$/, '')).filter(x => x.length > 3);
-      add('codex', String(r.tag_name || '').replace(/^rust-v|^v/, ''), (r.published_at || '').slice(0, 10), '', items);
+      add('codex', String(r.tag_name || '').replace(/^rust-v|^v/, ''), (r.published_at || '').slice(0, 10), '', items, r.html_url || 'https://github.com/openai/codex/releases');
     })().catch(e => errs.push('codex : ' + e.message)),
     (async () => { // OpenCode : 2 dernieres versions stables
       const js = JSON.parse(await nouvGet('https://api.github.com/repositories/975734319/releases?per_page=12')); let n = 0;
       for (const r of js) {
         if (r.prerelease || r.draft || n >= 2) continue;
         const items = String(r.body || '').split('\n').map(l => l.match(/^\s*[-*] (.+)/)).filter(Boolean).map(m => m[1].replace(/\s*\(?\[?#\d+\]?.*$/, '')).filter(x => x.length > 3);
-        if (!items.length) continue; n++; add('opencode', String(r.tag_name || '').replace(/^v/, ''), (r.published_at || '').slice(0, 10), '', items);
+        if (!items.length) continue; n++; add('opencode', String(r.tag_name || '').replace(/^v/, ''), (r.published_at || '').slice(0, 10), '', items, r.html_url || 'https://github.com/anomalyco/opencode/releases');
       }
     })().catch(e => errs.push('opencode : ' + e.message)),
     (async () => { // Gemini = Antigravity CLI : journal officiel
       const cli = parseAntigravity(await nouvGet('https://antigravity.google/changelog')).filter(x => x.sec === 'Antigravity CLI').slice(0, 2);
-      for (const r of cli) add('google', r.v, r.date, r.title, r.items);
+      for (const r of cli) add('google', r.v, r.date, r.title, r.items, 'https://antigravity.google/changelog');
     })().catch(e => errs.push('gemini : ' + e.message))
   ]);
   return { ups, errs };
@@ -89,7 +90,7 @@ async function newsTranslateQueue(ups) {
       });
       try {
         const txt = String(JSON.parse(out).result || ''), o = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]);
-        if (Array.isArray(o.items) && o.items.length === u.items.length) { newsFr[u.id] = { title: String(o.title || '').slice(0, 300), items: o.items.map(x => String(x).slice(0, 400)) }; writeLater(NEWS_FR_FILE, JSON.stringify(newsFr)); }
+        if (Array.isArray(o.items) && o.items.length === u.items.length) { newsFr[u.id] = { title: String(o.title || '').slice(0, 350), items: o.items.map(x => String(x).slice(0, 1000)) }; writeLater(NEWS_FR_FILE, JSON.stringify(newsFr)); }
       } catch (e) { /* on reessaiera */ }
     }
   } finally { newsTrBusy = false; }

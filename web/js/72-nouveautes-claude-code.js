@@ -7,17 +7,30 @@ async function majLoad(force) {
   if (!majData || force || !majData.ok) { try { majData = await api('/api/maj'); } catch (e) { majData = { ok: false, updates: [], unread: 0 }; } }
   return majData;
 }
+function majFmt(t) {
+  const code = [];
+  let s = esc(String(t || '')).replace(/`([^`\n]+)`/g, (_, c) => { code.push('<code>' + c + '</code>'); return '\x00C' + (code.length - 1) + '\x00'; });
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)<>]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  s = s.replace(/\*\*((?:(?!\*\*).)+?)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[\s(\[«'—–-])\*([^*\s][^*\n]*?[^*\s]|[^*\s])\*(?=[\s.,;:!?)\]»'—–-]|$)/g, '$1<em>$2</em>');
+  return s.replace(/\x00C(\d+)\x00/g, (_, i) => code[+i]);
+}
 function majRow(u, opts) {
   const row = document.createElement('div'); row.className = 'nw nw-' + u.engine + (u.read ? ' read' : '');
-  const fmt = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
-  const show = (opts && opts.n) || 3, rest = u.items.length - show;
+  const show = (opts && opts.n) || 3, rest = Math.max(0, u.items.length - show), extra = u.more > 0 ? u.more : 0;
+  const extHtml = extra ? (u.url
+    ? '<a class="nwext" href="' + esc(u.url) + '" target="_blank" rel="noopener noreferrer">et ' + extra + ' autre' + (extra > 1 ? 's' : '') + ' sur la note complète \u2197</a>'
+    : '<span class="nwext">et ' + extra + ' autre' + (extra > 1 ? 's' : '') + ' dans le journal complet</span>') : '';
   row.innerHTML = '<div class="nwh"><span class="nwtag">' + esc(u.label) + '\u00a0:</span><b>' + esc(u.v) + '</b>' + (u.date ? '<span class="nwd">' + esc(u.date) + '</span>' : '')
     + (u.fr ? '' : '<span class="nwtr" title="Traduction en cours">traduction\u2026</span>')
     + (u.read ? '<span class="nwok">lu \u2713</span>' : '<button type="button" class="nwv" title="Marquer comme lu : ne plus afficher">\u2713 lu</button>') + '</div>'
-    + (u.title ? '<div class="nwt">' + fmt(u.title) + '</div>' : '')
-    + '<ul>' + u.items.map((x, i) => '<li' + (i >= show ? ' class="nwx" hidden' : '') + '>' + fmt(x) + '</li>').join('') + '</ul>'
-    + (rest > 0 || u.more ? '<button type="button" class="nwmore">voir les ' + (rest > 0 ? rest : 0) + (u.more ? ' + ' + u.more : '') + ' autres</button>' : '');
-  const mb = row.querySelector('.nwmore'); if (mb) mb.onclick = () => { row.querySelectorAll('.nwx').forEach(li => li.hidden = false); mb.remove(); };
+    + (u.title ? '<div class="nwt">' + majFmt(u.title) + '</div>' : '')
+    + '<ul>' + u.items.map((x, i) => '<li' + (i >= show ? ' class="nwx" hidden' : '') + '>' + majFmt(x) + '</li>').join('') + '</ul>'
+    + (rest > 0 || extra ? '<div class="nwf">'
+      + (rest > 0 ? '<button type="button" class="nwmore">voir ' + (rest > 1 ? 'les ' + rest + ' autres' : '1 autre') + '</button>' : '')
+      + (extra ? '<span class="nwextw"' + (rest > 0 ? ' hidden' : '') + '>' + extHtml + '</span>' : '')
+      + '</div>' : '');
+  const mb = row.querySelector('.nwmore'); if (mb) mb.onclick = () => { row.querySelectorAll('.nwx').forEach(li => li.hidden = false); const ew = row.querySelector('.nwextw'); if (ew) ew.hidden = false; mb.remove(); };
   const vb = row.querySelector('.nwv'); if (vb) vb.onclick = async () => { vb.disabled = true; try { await api('/api/maj/lu', { id: u.id }); } catch (e) { vb.disabled = false; return; } u.read = true; if (majData) majData.unread = Math.max(0, majData.updates.filter(x => !x.read).length); row.remove(); if (opts && opts.onRead) opts.onRead(u); };
   return row;
 }

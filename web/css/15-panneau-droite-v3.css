@@ -56,14 +56,17 @@
 #atts .att.file.err, .msg-user .att.file.err { border-color: var(--err); } #atts .att.file.err small { color: var(--err); }
 #atts .att.file > button, .msg-user .att.file > button { top: -7px; right: -7px; }
 
-/* ---- Jauges (anneaux sur une ligne) ---- */
-#info section.gauges { --sc: var(--ok); }
-#info .rings { display: grid; gap: 4px; }
-#info .rings1 { grid-template-columns: 1fr; } #info .rings2 { grid-template-columns: repeat(2, 1fr); } #info .rings3 { grid-template-columns: repeat(3, 1fr); } #info .rings4 { grid-template-columns: repeat(4, 1fr); }
-#info .gauges .ring .rw { width: 74px; height: 74px; }
+/* ---- Jauges (anneaux adaptatifs : 2x2 pour 4 jauges, 4 colonnes si le panneau est large) ---- */
+#info section.gauges { --sc: var(--ok); container-type: inline-size; }
+#info .rings { display: grid; gap: 4px; justify-items: center; }
+#info .rings1 { grid-template-columns: 1fr; } #info .rings2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 6px; } #info .rings3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } #info .rings4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 8px; }
+#info .gauges .ring { min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: center; }
+#info .gauges .ring .rw { width: 74px; height: 74px; max-width: 100%; }
 #info .gauges .ring .ct b { font-size: 16.5px; }
 #info .gauges .ring .ct small { font-size: 8.5px; }
-#info .gauges .ring .lb { font-size: 10px; color: var(--muted); margin-top: 3px; text-align: center; line-height: 1.25; }
+#info .gauges .ring .lb { font-size: 10px; color: var(--muted); margin-top: 3px; text-align: center; line-height: 1.25; max-width: 100%; overflow-wrap: anywhere; }
+@container (min-width: 340px) { #info .rings4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; } }
+@container (max-width: 245px) { #info .rings3 .ring .rw { width: 64px; height: 64px; } #info .rings3 .ring .ct b { font-size: 14.5px; } #info .rings3 .ring .ct small { font-size: 8px; } }
 #info .gauges .gacc { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 0; padding: 9px 2px 0; border-top: 1px dashed var(--line); font: 700 11.5px var(--sans); color: var(--muted); text-align: start; }
 #info .gauges .gacc i { font-style: normal; font-size: 15px; }
 #info .gauges .note2 { text-align: start; margin-top: 6px; font-size: 11px; }
@@ -91,8 +94,9 @@
 #info .enote { margin: 0; padding: 7px 11px 8px; font-size: 11px; color: var(--muted); line-height: 1.4; border-top: 1px solid var(--line); background: var(--panel); }
 
 /* ---- Ressources : compte a droite du titre ---- */
-#info section.gauges h5 { align-items: center; gap: 8px; }
-#info section.gauges h5 .gacc { margin: 0 0 0 auto; padding: 0; border: 0; display: inline-flex; align-items: center; gap: 5px; font: 650 12px var(--sans); color: var(--text); text-transform: none; letter-spacing: 0; cursor: pointer; }
+#info section.gauges h5 { align-items: center; gap: 8px; min-width: 0; }
+#info section.gauges h5 .gacc { margin: 0 0 0 auto; padding: 0; border: 0; display: inline-flex; align-items: center; gap: 5px; font: 650 12px var(--sans); color: var(--text); text-transform: none; letter-spacing: 0; cursor: pointer; min-width: 0; max-width: 65%; }
+#info section.gauges h5 .gacc b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #info section.gauges h5 .gacc i { font-style: normal; font-size: 13px; }
 #info section.gauges h5 .gacc:hover b { color: var(--accent); }
 #info section.gauges h5 .memfree { margin: 0; border: 1px solid var(--warn); background: none; color: var(--warn); border-radius: 6px; padding: 0 6px; font: 600 10.5px var(--sans); cursor: pointer; text-transform: none; letter-spacing: 0; }

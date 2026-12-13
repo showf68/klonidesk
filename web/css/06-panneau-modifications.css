@@ -144,8 +144,10 @@
 .nw .nwtr { font-size: 10.5px; color: #a16207; background: #fef3c7; border-radius: 99px; padding: 1px 8px; }
 .nw .nwv { margin-left: auto; border: 1px solid var(--c); color: var(--c); background: #fff; border-radius: 99px; padding: 2px 12px; font-weight: 700; cursor: pointer; font-size: 12px; transition: background .12s, color .12s; } .nw .nwv:hover { background: var(--c); color: #fff; }
 .nw .nwok { margin-left: auto; color: #15803d; font-size: 11.5px; }
-.nw .nwt { font-weight: 600; margin: 4px 0 2px; color: #292524; } .nw ul { margin: 4px 0 2px; padding-left: 18px; } .nw li { margin: 2px 0; } .nw code { background: rgba(255,255,255,.8); border-radius: 4px; padding: 0 4px; font-size: 11.5px; }
+.nw .nwt { font-weight: 600; margin: 4px 0 2px; color: #292524; } .nw ul { margin: 4px 0 2px; padding-left: 18px; } .nw li { margin: 2px 0; } .nw strong { font-weight: 650; color: #1c1917; } .nw a { color: var(--c); text-decoration: underline; } .nw code { background: rgba(255,255,255,.8); border-radius: 4px; padding: 0 4px; font-size: 11.5px; }
+.nw .nwf { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 2px; }
 .nw .nwmore { border: 0; background: transparent; color: var(--c); cursor: pointer; font-size: 12px; padding: 2px 0; text-decoration: underline; }
+.nw .nwext { font-size: 11.5px; color: #78716c; text-decoration: none; } .nw a.nwext:hover { color: var(--c); text-decoration: underline; }
 #nouvov .nvnone { color: #15803d; padding: 10px 0; } #nouvov .nvh { margin: 18px 0 4px; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: #78716c; }
 
 /* 12/12 reglages : astuce, recherche, lignes modifiees, accent KloniDesk */
