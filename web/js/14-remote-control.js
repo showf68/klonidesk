@@ -19,7 +19,7 @@ function notifyChanges() {
     const was = prevStatus[s.id];
     if (on && (document.hidden || s.id !== cur) && was && was !== s.status) {
       if (s.status === 'waiting') new Notification('Accord demande', { body: s.title, tag: 'kloni-' + s.id }).onclick = () => { focus(); openSession(s.id); };
-      else if (was === 'working' && s.status === 'idle') new Notification((s.engine === 'codex' ? 'Codex' : 'Claude') + ' a fini', { body: s.title, tag: 'kloni-' + s.id }).onclick = () => { focus(); openSession(s.id); };
+      else if (was === 'working' && s.status === 'idle') new Notification((s.opencode ? 'OpenCode' : s.agy ? 'Google' : s.engine === 'codex' ? 'Codex' : 'Claude') + ' a fini', { body: s.title, tag: 'kloni-' + s.id }).onclick = () => { focus(); openSession(s.id); };
     }
     prevStatus[s.id] = s.status;
   }

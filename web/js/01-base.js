@@ -103,8 +103,8 @@ function kSource(url) {
 const conv = $('#conv'), scrollEl = $('#scroll'), input = $('#input');
 let meta = { repos: [], defaultCwd: '' };
 let sessions = [];
-// nom du moteur d'une session (par defaut la session ouverte) pour les textes d'etat : Claude ou Codex
-function aiName(id) { const s = sessions.find(x => x.id === (id || cur)); return s && s.engine === 'codex' ? (s.agy ? 'Google' : 'Codex') : 'Claude'; }
+// nom du moteur d'une session (par defaut la session ouverte) pour les textes d'etat : Claude, Codex, Google ou OpenCode
+function aiName(id) { const s = sessions.find(x => x.id === (id || cur)); return s && s.engine === 'codex' ? (s.opencode ? 'OpenCode' : s.agy ? 'Google' : 'Codex') : 'Claude'; }
 let cur = null;          // id de la session affichee
 let es = null;           // EventSource de la session affichee
 let st = null;           // etat de rendu de la session affichee

@@ -288,13 +288,22 @@ const server = http.createServer(async (req, res) => {
       if (inp && inp.compacted && !(s && s.lastUsage)) { sd.compacted = true; if (sd.ctx) sd.ctx.used = 0; } // apres /compact : plus l'ancien %
       // session Codex / Google / OpenCode : modele, compte, contexte, cout, MCP et quotas propres au moteur
       if (s && s.engine === 'codex' && sd && typeof sd === 'object') {
-        sd.model = (s.opencode ? 'OpenCode' : s.agy ? 'Google' : 'Codex') + (s.model && s.model !== 'codex' ? ' · ' + s.model : '');
-        sd.account = s.account || (s.opencode ? 'OpenCode' : s.agy ? (typeof ggActive === 'function' && ggActive() || {}).alias : CX.active);
+        const ocLbl = s.opencode && typeof ocModelLabel === 'function' ? ocModelLabel(s.model) : (s.model || '');
+        sd.model = s.opencode
+          ? ('OpenCode' + (ocLbl ? ' · ' + ocLbl : ''))
+          : ((s.agy ? 'Google' : 'Codex') + (s.model && s.model !== 'codex' ? ' · ' + s.model : ''));
+        sd.account = s.opencode
+          ? ((typeof ocState !== 'undefined' && ocState.email) || s.account || 'OpenCode')
+          : (s.account || (s.agy ? (typeof ggActive === 'function' && ggActive() || {}).alias : CX.active));
         sd.ctx = ctxOf(s) || sd.ctx; sd.engine = 'codex';
         if (s.opencode) {
           sd.opencode = true; sd.ocmodel = s.model || ''; sd.cost = s.cost || 0;
+          sd.ocUltra = /^google-ai-plan\//i.test(s.model || '');
+          sd.ocFree = /-free$/i.test(s.model || '') || s.model === 'opencode/big-pickle';
           if ((!sd.mcp || !sd.mcp.length) && typeof agyMcpConfig === 'function') {
-            sd.mcp = agyMcpConfig(HOME, s).initMcp.map(x => ({ name: x.name, ok: x.status === 'connected', status: x.status }));
+            const rawMcp = agyMcpConfig(HOME, s);
+            const fm = typeof ocFilterMcp === 'function' ? ocFilterMcp(rawMcp) : rawMcp;
+            sd.mcp = fm.initMcp.map(x => ({ name: x.name, ok: x.status === 'connected', status: x.status }));
           }
         } else if (s.agy) {
           sd.agy = true; sd.gmodel = s.model || ''; sd.cost = s.cost || 0;
@@ -460,6 +469,8 @@ const server = http.createServer(async (req, res) => {
           const oMode = lockBypass() ? 'bypassPermissions' : (typeof b.mode === 'string' && b.mode) || (p0 && p0.mode) || 'bypassPermissions';
           const s = createSession({ cwd, model: oModel, mode: oMode, engine: 'codex', opencode: true, title: b.title || '', autoTitle: !b.title });
           s.permissionMode = oMode;
+          if (typeof b.effort === 'string' && b.effort && b.effort !== 'auto' && b.effort !== 'default') s.effort = b.effort;
+          if (typeof ocWarmup === 'function') ocWarmup(s); // pre-chauffage immediat pendant que l'utilisateur tape son 1er message
           return newDone({ id: s.id, ids: [s.id] });
         }
         if (b.engine === 'agy') { // modeles Google de l'abonnement (44-comptes-google.js, agy acp)
@@ -806,7 +817,8 @@ const server = http.createServer(async (req, res) => {
       if (s.engine === 'codex' && u.pathname === '/api/control') {
         if (s.opencode && typeof ocControl === 'function') {
           if (b.mode && lockBypass() && b.mode !== 'bypassPermissions') return json(res, 409, { error: 'mode verrouille sur « tout autoriser » (Parametres > Sessions)' });
-          ocControl(s, { model: b.model, mode: b.mode });
+          if (b.effort !== undefined) { const v = String(b.effort || ''); if (v && v !== 'auto' && v !== 'default' && !EFFORTS.includes(v)) return json(res, 400, { error: 'reflexion invalide' }); }
+          ocControl(s, { model: b.model, effort: b.effort, mode: b.mode });
           return json(res, 200, { ok: true });
         }
         if (s.agy && typeof agyControl === 'function') {

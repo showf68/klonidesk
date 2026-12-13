@@ -104,7 +104,7 @@ function ocDefaultModel() {
   return (neon || ms[0] || { id: 'opencode/deepseek-v4.1-flash-free' }).id;
 }
 
-// Compteur local de tokens OpenCode (`opencode stats --models`, cache 60 s non bloquant)
+// Compteur local de tokens OpenCode (`opencode stats --models`, cache 10 min non bloquant — rafraichi apres un tour OpenCode, jamais en boucle toutes les 60 s sur disque)
 let ocStatsCache = { at: 0, busy: false, ultraTokens: 0, freeTokens: 0, totalTokens: 0, ultraSteps: 0, freeSteps: 0 };
 function ocParseTok(s) {
   const m = String(s || '').trim().match(/^([\d.,]+)\s*([kmb])?$/i);
@@ -114,12 +114,12 @@ function ocParseTok(s) {
   return Math.round(v * (u === 'b' ? 1e9 : u === 'm' ? 1e6 : u === 'k' ? 1e3 : 1));
 }
 function ocRefreshStats(force) {
-  if (!ocInstalled() || ocStatsCache.busy || (!force && Date.now() - ocStatsCache.at < 60000)) return;
+  if (!ocInstalled() || ocStatsCache.busy || (!force && Date.now() - ocStatsCache.at < 600000)) return;
   ocStatsCache.busy = true;
   const { execFile } = require('child_process');
   execFile(OC, ['stats', '--models'], { encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', env: Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' }), windowsHide: true }, (err, out) => {
     ocStatsCache.busy = false;
-    if (err || !out) { ocStatsCache.at = Date.now() - 50000; return; }
+    if (err || !out) { ocStatsCache.at = Date.now() - 540000; return; }
     ocStatsCache.at = Date.now();
     let ultraTokens = 0, freeTokens = 0, ultraSteps = 0, freeSteps = 0;
     for (const line of String(out).split(/\r?\n/)) {
@@ -136,7 +136,7 @@ function ocRefreshStats(force) {
     ocStatsCache.freeSteps = freeSteps;
   });
 }
-if (OC) setTimeout(() => ocRefreshStats(true), 2000);
+if (OC) setTimeout(() => ocRefreshStats(true), 8000);
 
 function ocReadAuthEmail() {
   try {
@@ -206,7 +206,7 @@ function ocView() {
   const auth = inst ? ocReadAuth() : { ultra: false, email: '' };
   const hasGoogleModels = (ocState.models || []).some(m => /gemini|google/i.test(String(m.value || m.id || '')));
   const br = ocExtPick();
-  if (inst) ocRefreshStats();
+  if (inst && !ocStatsCache.at) ocRefreshStats();
   return {
     available: inst,
     ultra: !!(auth.ultra || hasGoogleModels),
@@ -508,20 +508,63 @@ function ocEnsureStream(s, kind) {
   return st;
 }
 
+// Filtre les MCP HTTP distants sans en-tete d'authentification (ex. connecteurs OAuth propres a Claude Code dans ~/.claude.json :
+// ils renvoient systematiquement HTTP 401 dans OpenCode et ralentissent chaque session/new).
+function ocFilterMcp(mcp) {
+  if (!mcp) return { acpServers: [], initMcp: [] };
+  const drop = new Set();
+  const acpServers = (mcp.acpServers || []).filter(sv => {
+    if (sv && sv.type === 'http' && sv.url && !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(sv.url) && (!sv.headers || !sv.headers.length)) {
+      drop.add(sv.name);
+      return false;
+    }
+    return true;
+  });
+  const initMcp = (mcp.initMcp || []).filter(m => !drop.has(m.name));
+  return { acpServers, initMcp };
+}
+
+function ocModelLabel(id) {
+  const raw = String(id || '').trim();
+  if (!raw || raw === 'opencode' || raw === 'codex') return '';
+  const hit = (ocState.models || []).find(m => (m.value || m.id) === raw);
+  const f = ocFormatModel(hit || { id: raw, name: raw });
+  return f.label || raw;
+}
+
+const OC_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'default']);
+function ocNormEffort(eff) {
+  const v = String(eff || '').trim().toLowerCase();
+  if (!v || v === 'auto' || v === 'default') return 'default';
+  if (v === 'max' || v === 'ultra') return 'xhigh';
+  return OC_EFFORTS.has(v) ? v : 'default';
+}
+
 async function ocApplyConfig(s) {
   if (!s.acpReady || !s.codexThread) return;
-  const wantModel = s.model && s.model !== 'opencode' ? s.model : ocDefaultModel();
+  const wantModel = s.model && s.model !== 'opencode' && s.model !== 'codex' ? s.model : ocDefaultModel();
   const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
   s.mode = mode; s.permissionMode = mode;
   const ocMode = mode === 'plan' ? 'plan' : 'build';
-  try {
-    if (wantModel && s.acpAppliedModel !== wantModel) {
-      await ocReq(s, 'session/set_config_option', { sessionId: s.codexThread, configId: 'model', value: wantModel });
+  const wantEffort = ocNormEffort(s.effort);
+  const jobs = [];
+  if (wantModel && s.acpAppliedModel !== wantModel) {
+    jobs.push(ocReq(s, 'session/set_config_option', { sessionId: s.codexThread, configId: 'model', value: wantModel }).then(res => {
       s.acpAppliedModel = wantModel;
-    }
-    if (s.acpAppliedMode !== ocMode) {
-      await ocReq(s, 'session/set_config_option', { sessionId: s.codexThread, configId: 'mode', value: ocMode });
-      s.acpAppliedMode = ocMode;
+      // Changer de modele peut reinitialiser effort cote OpenCode : lire la valeur reelle retournee si presente
+      const eOpt = ((res && res.configOptions) || []).find(c => c.id === 'effort');
+      if (eOpt && eOpt.currentValue) s.acpAppliedEffort = String(eOpt.currentValue);
+      else if (s.acpAppliedEffort && s.acpAppliedEffort !== 'default') s.acpAppliedEffort = '';
+    }));
+  }
+  if (s.acpAppliedMode !== ocMode) {
+    jobs.push(ocReq(s, 'session/set_config_option', { sessionId: s.codexThread, configId: 'mode', value: ocMode }).then(() => { s.acpAppliedMode = ocMode; }));
+  }
+  try {
+    if (jobs.length) await Promise.all(jobs);
+    if (s.acpHasEffort !== false && wantEffort && s.acpAppliedEffort !== wantEffort) {
+      await ocReq(s, 'session/set_config_option', { sessionId: s.codexThread, configId: 'effort', value: wantEffort });
+      s.acpAppliedEffort = wantEffort;
     }
   } catch (e) { log('opencode acp config', s.id, e.message); }
 }
@@ -529,7 +572,12 @@ async function ocApplyConfig(s) {
 function ocControl(s, changes) {
   if (changes.model !== undefined && changes.model) {
     s.model = String(changes.model);
-    emit(s, { type: 'kloni', subtype: 'notice', text: 'Modèle OpenCode : ' + s.model });
+    emit(s, { type: 'kloni', subtype: 'notice', text: 'Modèle OpenCode : ' + (ocModelLabel(s.model) || s.model) });
+  }
+  if (changes.effort !== undefined) {
+    const v = String(changes.effort || '');
+    s.effort = v === 'auto' || v === 'default' ? '' : v;
+    emit(s, { type: 'kloni', subtype: 'notice', text: 'Réflexion OpenCode : ' + (s.effort || 'auto') });
   }
   if (changes.mode !== undefined) {
     s.mode = changes.mode; s.permissionMode = changes.mode;
@@ -727,14 +775,16 @@ async function ocEnsureAcp(s) {
   if (s.acpStarting) return s.acpStarting;
   s.acpStarting = (async () => {
     const ocEnv = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' });
-    const mcp = typeof agyMcpConfig === 'function' ? agyMcpConfig(HOME, s) : { acpServers: [], initMcp: [] };
+    const rawMcp = typeof agyMcpConfig === 'function' ? agyMcpConfig(HOME, s) : { acpServers: [], initMcp: [] };
+    const mcp = ocFilterMcp(rawMcp);
     const p = typeof relayOn === 'function' && relayOn()
       ? relaySpawn(s, OC, ['acp'], ocEnv)
       : spawn(OC, ['acp'], { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: ocEnv, stdio: ['pipe', 'pipe', 'pipe'] });
     s.proc = p; s.acpProc = p; s.acpReady = false; s.acpSeq = 0; s.acpWait = new Map();
-    s.acpAppliedModel = ''; s.acpAppliedMode = '';
+    s.acpAppliedModel = ''; s.acpAppliedMode = ''; s.acpAppliedEffort = ''; s.acpHasEffort = true;
     ocWireProc(s, p);
     await ocReq(s, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
+    if (sessions.get(s.id) !== s) { try { killTree(p); } catch (e) { /* deja ferme */ } return; }
     let res;
     if (s.codexThread) {
       try {
@@ -746,14 +796,26 @@ async function ocEnsureAcp(s) {
     } else {
       res = await ocReq(s, 'session/new', { cwd: s.cwd, mcpServers: mcp.acpServers });
     }
-    if (res && res.sessionId && s.codexThread !== res.sessionId) { s.codexThread = res.sessionId; saveOpen(); }
-    // Profite du handshake pour rafraichir le catalogue reel de modeles OpenCode (0 appel en plus)
-    const opts = (((res && res.configOptions) || []).find(c => c.id === 'model') || {}).options;
+    if (sessions.get(s.id) !== s) { try { killTree(p); } catch (e) { /* deja ferme */ } return; }
+    if (res && res.sessionId && s.codexThread !== res.sessionId) { s.codexThread = res.sessionId; if (s._ocHadTurn) saveOpen(); }
+    // Lit les valeurs courantes retournees par session/new (evite les round-trips set_config_option redondants)
+    const cfg = (res && res.configOptions) || [];
+    const mOpt = cfg.find(c => c.id === 'model');
+    const modeOpt = cfg.find(c => c.id === 'mode');
+    const effOpt = cfg.find(c => c.id === 'effort');
+    if (mOpt && mOpt.currentValue) s.acpAppliedModel = String(mOpt.currentValue);
+    if (modeOpt && modeOpt.currentValue) s.acpAppliedMode = String(modeOpt.currentValue);
+    if (effOpt) { s.acpHasEffort = true; if (effOpt.currentValue) s.acpAppliedEffort = String(effOpt.currentValue); }
+    else s.acpHasEffort = false;
+    // Profite du handshake pour rafraichir le catalogue reel de modeles OpenCode (sans ecrire sur disque si inchange)
+    const opts = mOpt && mOpt.options;
     if (Array.isArray(opts) && opts.length) {
+      const nextUltra = ocReadAuth().ultra || opts.some(m => /gemini|google/i.test(String(m.value || m.id || '')));
+      const changed = nextUltra !== !!ocState.ultra || JSON.stringify(opts) !== JSON.stringify(ocState.models || []);
       ocState.models = opts;
-      ocState.ultra = ocReadAuth().ultra || opts.some(m => /gemini|google/i.test(String(m.value || m.id || '')));
+      ocState.ultra = nextUltra;
       ocState.checkedAt = Date.now();
-      ocSaveState();
+      if (changed) ocSaveState();
     }
     s.acpReady = true;
     const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
@@ -763,6 +825,15 @@ async function ocEnsureAcp(s) {
     await ocApplyConfig(s);
   })();
   try { await s.acpStarting; } finally { s.acpStarting = null; }
+}
+
+// Pre-chauffage non bloquant des l'ouverture d'une session OpenCode (/api/new) :
+// pendant que l'utilisateur tape son 1er message, `opencode acp` + `session/new` + `set_config_option` terminent en arriere-plan -> 0 s de boot a l'envoi.
+function ocWarmup(s) {
+  if (!s || !s.opencode || !ocInstalled() || s.later || s.napped) return;
+  if (typeof memHold === 'function' && memHold()) return;
+  if (s.acpProc || s.acpStarting) return;
+  ocEnsureAcp(s).catch(e => log('opencode warmup', s.id, e.message));
 }
 
 function ocInterrupt(s) {
@@ -785,15 +856,17 @@ async function ocSend(s, text, images) {
     return;
   }
   if (!s.model || s.model === 'opencode' || s.model === 'codex') s.model = ocDefaultModel();
-  s.account = 'OpenCode';
+  const isFirst = !s._ocHadTurn && !s.hist;
+  s._ocHadTurn = true;
+  s.account = ocState.email || 'OpenCode';
   s.cxTurn = (s.cxTurn || 0) + 1; s.acpMsgSeq = 0; s.acpTools = new Map(); s.acpStream = null;
   s.cxLast = ''; s.cxEnded = false; s.cxAborted = false; s.acpBusy = true; s.acpOrphanPrompt = false;
   const myGen = (s.acpTurnGen = (s.acpTurnGen || 0) + 1);
-  log('opencode', s.id, s.cwd, s.model, s.codexThread ? 'resume ' + s.codexThread : 'nouveau');
+  log('opencode', s.id, s.cwd, s.model, s.acpReady ? 'chaud ' + s.codexThread : (s.codexThread ? 'resume ' + s.codexThread : 'nouveau'));
   try {
-    const isFirst = !s.codexThread;
     await ocEnsureAcp(s);
     await ocApplyConfig(s);
+    if (s.codexThread) saveOpen();
     s.cxLive = s.acpProc;
     const prompt = [];
     for (const im of images || []) {
@@ -815,6 +888,7 @@ async function ocSend(s, text, images) {
       const aborted = s.cxAborted || (r && r.stopReason === 'cancelled');
       cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
     }
+    setTimeout(() => ocRefreshStats(true), 2000);
   } catch (e) {
     if (s.acpTurnGen !== myGen) return;
     if (ocPromptsInFlight(s) > 0) return;

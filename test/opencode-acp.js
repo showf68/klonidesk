@@ -48,13 +48,19 @@ fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ lockBypass: 
       check(!!oc.ok, 'oc-cancel ferme proprement la tentative OAuth');
     }
 
-    // 3. Creation d'une session OpenCode ACP + SSE + tour reel avec outil Bash
-    const ns = await api('/api/new', { engine: 'opencode', model: 'opencode/big-pickle', mode: 'bypassPermissions', cwd: ROOT, title: 'Test OpenCode ACP' });
+    // 3. Creation d'une session OpenCode ACP : pre-chauffage immediat (empty reste true avant 1er message) + statut propre + pas de pally 401
+    const tCreate = Date.now();
+    const ns = await api('/api/new', { engine: 'opencode', model: 'google-ai-plan/gemini-4-hydrogen', mode: 'bypassPermissions', cwd: ROOT, title: 'Test OpenCode ACP' });
     check(!!ns.id, 'session OpenCode creee (' + ns.id + ')', JSON.stringify(ns));
     const sid = ns.id;
+    // Attend 3.5 s comme pendant que l'utilisateur tape son 1er message (le pre-chauffage tourne en arriere-plan)
+    await sleep(3500);
+    const st0 = await api('/api/status?id=' + sid);
+    check(st0.opencode === true && st0.model === 'OpenCode · Hydrogen' && st0.ocUltra === true, '/api/status libelle propre "OpenCode · Hydrogen" + ocUltra=true', JSON.stringify(st0));
+    check(!(st0.mcp || []).some(m => m.name === 'pally'), 'MCP HTTP sans auth (pally) filtre d OpenCode (0 erreur 401)', JSON.stringify(st0.mcp));
 
     const evs = [];
-    let turnResults = 0;
+    let turnResults = 0, resetInfo = null;
     ac = new AbortController();
     const sse = (async () => {
       try {
@@ -72,18 +78,26 @@ fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ lockBypass: 
             try {
               const o = JSON.parse(l.slice(6));
               evs.push(o);
+              if (o.type === 'kloni' && o.subtype === 'reset' && o.info) resetInfo = o.info;
               if (o.type === 'result') turnResults++;
             } catch (e) { /* ignore */ }
           }
         }
       } catch (e) { /* coupe */ }
     })();
-    await sleep(300);
+    for (let i = 0; i < 30 && !resetInfo; i++) await sleep(100);
+    check(!!(resetInfo && resetInfo.opencode === true && resetInfo.empty === true), 'avant 1er message : opencode=true et empty=true (malgre pre-chauffage)', JSON.stringify(resetInfo));
 
+    // Changement d'effort a chaud avant le 1er tour
+    const ce = await api('/api/control', { id: sid, effort: 'low' });
+    check(!!ce.ok, 'changement effort=low accepte');
+
+    const tSend1 = Date.now();
     const r1 = await api('/api/send', { id: sid, text: 'Lance la commande shell `echo opencode_kd_ok` et reponds uniquement OK.' });
-    check(!!r1.ok, 'tour 1 OpenCode envoye');
-    for (let i = 0; i < 120 && turnResults < 1; i++) await sleep(500);
-    check(turnResults >= 1, 'tour 1 OpenCode termine');
+    check(!!r1.ok, 'tour 1 OpenCode envoye (Google AI Ultra Hydrogen)');
+    for (let i = 0; i < 160 && turnResults < 1; i++) await sleep(500);
+    const dt1 = ((Date.now() - tSend1) / 1000).toFixed(1);
+    check(turnResults >= 1, 'tour 1 OpenCode termine en ' + dt1 + 's (pre-chauffe ' + ((tSend1 - tCreate) / 1000).toFixed(1) + 's avant)');
 
     const hasStreamText = evs.some(e => e.type === 'stream_event' && e.event && e.event.delta && e.event.delta.type === 'text_delta');
     check(hasStreamText, 'streaming texte en direct (text_delta)');
@@ -92,11 +106,28 @@ fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ lockBypass: 
     const bashRes = evs.flatMap(e => (e.type === 'user' && e.message && e.message.content) || []).find(c => c.type === 'tool_result' && bashUse && c.tool_use_id === bashUse.id);
     check(!!(bashRes && /opencode_kd_ok/.test(String(bashRes.content || ''))), 'sortie Bash contient le vrai stdout (pas rawOutput.metadata)', JSON.stringify(bashRes));
 
-    // 4. Statut + changement a chaud de modele
+    // 4. Statut + changement a chaud vers Neon + 2e tour rapide (session chaude)
     const st1 = await api('/api/status?id=' + sid);
     check(st1.opencode === true && st1.ctx && st1.ctx.used > 0, '/api/status opencode=true + ctx.used > 0 (' + JSON.stringify(st1.ctx) + ')', JSON.stringify(st1));
-    const ctl = await api('/api/control', { id: sid, model: 'opencode/deepseek-v4.1-flash-free', mode: 'plan' });
-    check(!!ctl.ok, 'changement a chaud model + mode=plan');
+    const ctl = await api('/api/control', { id: sid, model: 'google-ai-plan/gemini-4-neon', effort: 'low', mode: 'plan' });
+    check(!!ctl.ok, 'changement a chaud model=Neon + effort=low + mode=plan');
+    const st2 = await api('/api/status?id=' + sid);
+    check(st2.model === 'OpenCode · Neon' && st2.ocUltra === true, '/api/status apres switch = "OpenCode · Neon"', JSON.stringify(st2));
+
+    const tSend2 = Date.now();
+    const r2 = await api('/api/send', { id: sid, text: 'Reponds juste NEON_OK sans lancer d outil.' });
+    check(!!r2.ok, 'tour 2 OpenCode envoye (Google AI Ultra Neon)');
+    for (let i = 0; i < 160 && turnResults < 2; i++) await sleep(500);
+    const dt2 = ((Date.now() - tSend2) / 1000).toFixed(1);
+    check(turnResults >= 2, 'tour 2 OpenCode (Neon) termine en ' + dt2 + 's');
+
+    // 5. Verification statique des libelles UI (aucun "Codex" sur OpenCode)
+    const baseJs = fs.readFileSync(path.join(ROOT, 'web/js/01-base.js'), 'utf8');
+    const infoJs = fs.readFileSync(path.join(ROOT, 'web/js/13-panneau-dinformations-a-droite.js'), 'utf8');
+    const quotaJs = fs.readFileSync(path.join(ROOT, 'web/js/61-part-du-quota.js'), 'utf8');
+    check(/s\.opencode\s*\?\s*'OpenCode'/.test(baseJs), 'UI 01-base.js aiName() retourne "OpenCode"');
+    check(/\(Google\|OpenCode\|Codex\)/.test(infoJs) && /d\.opencode \|\| \(s && s\.opencode\)/.test(infoJs), 'UI 13-panneau-droit gere OpenCode (badge + Contexte + compte)');
+    check(/Bonus Ultra/.test(quotaJs), 'UI 61-part-du-quota.js affiche Bonus Ultra / Gratuit pour OpenCode');
 
     ac.abort();
     await sse;

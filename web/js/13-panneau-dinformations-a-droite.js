@@ -39,9 +39,11 @@ function renderInfo() {
   const isCx = !!(s && s.engine === 'codex');
   // En-tete : titre, etat en clair (pastille de couleur), moteur, dossier et branche
   const st = !s ? null : s.status === 'waiting' ? ['wait', 'attend ta réponse'] : (s.status === 'working' || s.status === 'starting') ? ['work', 'travaille'] : s.bg ? ['work', bgText(s.bg).toLowerCase()] : s.askGo ? ['wait', 'attend ton ' + goLabel(s.askGo)] : s.canClose ? ['done', 'fini : tu peux fermer'] : s.later ? ['later', 'plus tard'] : ['idle', s.status === 'stopped' ? 'en pause' : 'au repos'];
-  const fam = isCx ? 'codex' : famOf(d.model || (s && s.model) || '');
+  const fam = isCx ? (s.opencode ? 'opencode' : s.agy ? 'google' : 'codex') : famOf(d.model || (s && s.model) || '');
+  const mdlTxt = d.model && !isCx ? d.model : isCx ? (/^(Google|OpenCode|Codex)\b/.test(d.model || '') ? d.model : (s.opencode ? 'OpenCode' : s.agy ? 'Google' : 'Codex') + (d.model ? ' · ' + d.model : '')) : (fam ? fam[0].toUpperCase() + fam.slice(1) : '');
+  const mdlTip = d.ocmodel || d.gmodel || d.model || '';
   let h = '<div class="ih"><b dir="auto" title="' + esc((d.cwd || '') + (d.git && d.git.branch ? ' · ' + d.git.branch : '')) + '">' + esc(s ? s.title : liveSid ? 'Session du terminal' : 'Aucune session') + '</b>'
-    + (st ? '<div class="ist"><span class="pill ' + st[0] + '"><i></i>' + esc(st[1]) + '</span>' + (fam ? '<span class="mb ' + fam + '" title="' + esc(d.model || '') + '">' + esc(d.model && !isCx ? d.model : isCx ? (/^Google/.test(d.model || '') ? d.model : 'Codex' + (d.model ? ' ' + d.model : '')) : fam[0].toUpperCase() + fam.slice(1)) + '</span>' : '') + (!isCx ? '<span class="irc' + (s.rc ? ' on' : '') + '" title="Remote Control : piloter cette session depuis claude.ai ou le téléphone">RC ' + (s.rc ? 'actif' : s.status === 'stopped' ? 'en pause' : 'coupe') + '</span>' : '') + (s.quotaAt > Date.now() ? '<span class="pill quota">quota plein : reprend ' + esc(new Date(s.quotaAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })) + '</span>' : '') + '</div>' : '')
+    + (st ? '<div class="ist"><span class="pill ' + st[0] + '"><i></i>' + esc(st[1]) + '</span>' + (fam ? '<span class="mb ' + fam + '" title="' + esc(mdlTip) + '">' + esc(mdlTxt) + '</span>' : '') + (!isCx ? '<span class="irc' + (s.rc ? ' on' : '') + '" title="Remote Control : piloter cette session depuis claude.ai ou le téléphone">RC ' + (s.rc ? 'actif' : s.status === 'stopped' ? 'en pause' : 'coupe') + '</span>' : '') + (s.quotaAt > Date.now() ? '<span class="pill quota">quota plein : reprend ' + esc(new Date(s.quotaAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })) + '</span>' : '') + '</div>' : '')
     + '';
   // Gestes rapides sur la session
   // Gestes sur la session (19/11 : sans Stop, deja a cote de la saisie ; sans « Modifs », remplace par la section Fichiers modifies)
@@ -59,7 +61,14 @@ function renderInfo() {
     const rg = [];
     let acct = '';
     const wh = w => w && w.resetsAt ? accWhen(w.resetsAt).replace(/^reinit\. /, '') : '';
-    if (isCx && d.agy) {
+    if (isCx && (d.opencode || (s && s.opencode))) {
+      const ctx = d.ctx && d.ctx.win && d.ctx.used ? { pct: Math.round(100 * d.ctx.used / d.ctx.win) } : null;
+      if (ctx) rg.push(accRing('Contexte', ctx, Math.round(d.ctx.used / 1000) + 'k / ' + Math.round(d.ctx.win / 1000) + 'k', 50, 75));
+      else if (s) rg.push(accRing('Contexte', { pct: 0 }, 'nouvelle session', 50, 75));
+      const oc = accData && accData.opencode;
+      const ocWho = (oc && oc.email) || (d.account && d.account !== 'OpenCode' ? d.account : '') || 'OpenCode';
+      acct = 'Compte OpenCode ' + ocWho + (d.ocUltra || /^google-ai-plan\//i.test((s && s.model) || '') ? ' · Google AI Ultra' : '');
+    } else if (isCx && d.agy) {
       const ctx = d.ctx && d.ctx.win && d.ctx.used ? { pct: Math.round(100 * d.ctx.used / d.ctx.win) } : null;
       if (ctx) rg.push(accRing('Contexte', ctx, Math.round(d.ctx.used / 1000) + 'k / ' + Math.round(d.ctx.win / 1000) + 'k', 50, 75));
       else if (s) rg.push(accRing('Contexte', { pct: 0 }, 'nouvelle session', 50, 75));
@@ -79,7 +88,7 @@ function renderInfo() {
     const ramRing = m && m.totalMB ? accRing('RAM', { pct: m.pct }, ((m.totalMB - m.availMB) / 1024).toFixed(1).replace('.', ',') + ' / ' + Math.round(m.totalMB / 1024) + ' Go', m.warn || 70, m.hold || 85) : accRing('RAM', null, 'mesure\u2026');
     rg.unshift(ramRing); // ordre voulu (03/12) : RAM, contexte, puis quota
     // 03/12 : le compte passe a droite du titre (bonhomme + nom, clic = panneau Comptes) ; plus de lignes en dessous
-    const who = acct.replace(/^Compte (Google |Codex )?/, '');
+    const who = acct.replace(/^Compte (Google |Codex |OpenCode )?/, '');
     const hi = m && m.pct >= (m.warn || 70);
     h += '<section class="gauges res"><h5>Ressources' + (hi ? ' <button class="memfree" title="Met AU REPOS les sessions inactives qui gardent un processus : elles restent dans \u00ab En cours \u00bb et repartent au prochain message">Lib\u00e9rer la RAM</button>' : '')
       + (who ? '<span class="gacc click" id="infoacc" title="' + esc(acct + ' : quotas, changer de compte') + '"><i>\uD83D\uDC64</i><b data-noi18n>' + esc(who) + '</b></span>' : '') + '</h5>'

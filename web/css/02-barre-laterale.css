@@ -60,7 +60,7 @@ body.dragging-sess .sect.laters, body.dragging-sess .sect[data-k="open"] { outli
 .item .tt { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item .s { font-size: 11px; color: var(--muted); display: flex; gap: 5px; align-items: center; margin-top: 2px; white-space: nowrap; overflow: hidden; }
 .mb { font-size: 10px; font-weight: 600; padding: 0 5px; border-radius: 4px; color: #fff; flex: none; }
-.mb.codex { background: var(--codex); } .mb.fable { background: var(--fable, #8a5cc2); } .mb.opus { background: var(--opus); } .mb.sonnet { background: var(--sonnet); } .mb.haiku { background: #7a7a7a; }
+.mb.codex { background: var(--codex); } .mb.google { background: #4285f4; } .mb.opencode { background: #7c3aed; } .mb.fable { background: var(--fable, #8a5cc2); } .mb.opus { background: var(--opus); } .mb.sonnet { background: var(--sonnet); } .mb.haiku { background: #7a7a7a; }
 .tag { font-size: 10px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); flex: none; }
 .rcb { font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 4px; border: 1px solid var(--ok); color: var(--ok); flex: none; }
 .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--muted); }
@@ -217,7 +217,7 @@ body.shift-held #open .item:hover { grid-template-columns: 9px minmax(0, 1fr) mi
 #open .item.drop-after, #open .item.sel.drop-after { box-shadow: 0 2px 0 0 var(--accent) !important; }
 /* 30/11 : boutons des modeles Google (abonnement, agy) : meme habillage que les autres (pastille de couleur sur fond du panneau) */
 .launch .lbtn.gg-neon { --c: #4285f4; } .launch .lbtn.gg-carbon { --c: #7c3aed; } .launch .lbtn.gg-orch { --c: #f59e0b; } .launch .lbtn.gg-hydrogen { --c: #1ea362; } .launch .lbtn.gg-opus { --c: #d97757; } .launch .lbtn.gg-sonnet { --c: #b9824f; }
-#open .item .s .mdl.google { color: #4285f4; }
+#open .item .s .mdl.google { color: #4285f4; } #open .item .s .mdl.opencode { color: #7c3aed; }
 
 /* Palier de puissance (05/12) : meme couleur pour le meme palier dans toutes les familles, boutons du haut et accueil compris */
 .launch .lbtn.t1 { --c: var(--t1); } .launch .lbtn.t2 { --c: var(--t2); } .launch .lbtn.t3 { --c: var(--t3); }

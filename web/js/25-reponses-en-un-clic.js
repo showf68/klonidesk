@@ -109,7 +109,7 @@ async function sendQueuedNow() {
   if (!known && !busy) return false;
   let r = null; try { r = await api('/api/queue', { id: cur, op: 'now' }); } catch (e) { r = { error: e.message }; }
   if (r && r.sent) { toast('Envoyé tout de suite'); return true; }
-  if (r && r.interrupted) { toast((s0 && s0.agy ? 'Google' : 'Codex') + ' ne peut pas recevoir un message en plein tour : tour interrompu, ton message part dans un instant'); return true; }
+  if (r && r.interrupted) { toast((s0 && s0.opencode ? 'OpenCode' : s0 && s0.agy ? 'Google' : 'Codex') + ' ne peut pas recevoir un message en plein tour : tour interrompu, ton message part dans un instant'); return true; }
   if (r && r.error) { toast('Non envoyé : ' + r.error); return true; }
   return false;
 }

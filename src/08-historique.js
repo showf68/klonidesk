@@ -363,6 +363,7 @@ let closedEng = []; try { closedEng = JSON.parse(fs.readFileSync(CLOSED_ENG_FILE
 function closedEngSave() { try { fs.writeFileSync(CLOSED_ENG_FILE + '.tmp', JSON.stringify(closedEng)); fs.renameSync(CLOSED_ENG_FILE + '.tmp', CLOSED_ENG_FILE); } catch (e) { console.error('[recentes] closed-engines.json non ecrit : ' + e.message); } } // synchrone : deux fermetures simultanees ne se croisent plus dans le meme .tmp (relecture /brain 10/12)
 function closedEngRemember(s) {
   if (s.engine !== 'codex' || !s.codexThread) return;
+  if (s.opencode && !s._ocHadTurn && !s.lastUserText && !s.hist) return; // pre-chauffee mais jamais utilisee
   closedEng = closedEng.filter(x => x.thread !== s.codexThread);
   closedEng.unshift({ sid: s.id, thread: s.codexThread, agy: !!s.agy, opencode: !!s.opencode, cwd: s.cwd, title: s.title || '', model: s.model || '', effort: s.effort || '', mode: s.permissionMode || s.mode || '', account: s.cxAccount || null, mtime: Date.now() });
   closedEng = closedEng.slice(0, 300); closedEngSave();

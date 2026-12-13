@@ -16,7 +16,8 @@ function renderLater() {
   box.innerHTML = list.length ? '' : '<div class="lempty">Glissez une session ici, ou bouton horloge sur sa ligne</div>';
   for (const s of list) {
     const ago = s.laterAt ? Math.round((Date.now() - s.laterAt) / 3600e3) : 0;
-    const it = itemEl({ title: s.title, metaHtml: badge(modelOf(s) || (s.engine === 'codex' ? 'codex' : '')) + '<span>éteinte' + (s.laterAt ? ' · ' + (ago < 1 ? 'a l’instant' : ago < 24 ? 'il y a ' + ago + ' h' : 'il y a ' + Math.round(ago / 24) + ' j') : '') + '</span>', dot: 'later', sel: false,
+    const mb = s.opencode ? '<span class="mb opencode">OpenCode</span>' : s.agy ? '<span class="mb google">Google</span>' : badge(modelOf(s) || (s.engine === 'codex' ? 'codex' : ''));
+    const it = itemEl({ title: s.title, metaHtml: mb + '<span>éteinte' + (s.laterAt ? ' · ' + (ago < 1 ? 'a l’instant' : ago < 24 ? 'il y a ' + ago + ' h' : 'il y a ' + Math.round(ago / 24) + ' j') : '') + '</span>', dot: 'later', sel: false,
       onclick: () => setLater(s.id, false), extra: '<button class="rea" title="Reactiver (relance Claude et ouvre la session)">Reactiver</button><button class="x" title="Fermer la session">✕</button>' });
     it.classList.add('st-later'); it.dataset.id = s.id; it.title = s.title + '\nClic : reactiver';
     it.querySelector('.x').onclick = ev => { ev.stopPropagation(); const x = ev.currentTarget; if (!x.classList.contains('armed')) { x.classList.add('armed'); x.textContent = 'Fermer ?'; setTimeout(() => { x.classList.remove('armed'); x.textContent = '✕'; }, 3000); return; } closeLater([s.id]); };
@@ -66,7 +67,7 @@ function renderHist() {
   for (const h of list) {
     const b = band(h.mtime);
     if (!q && b !== last) { box.appendChild(el('div', 'dsep', esc(b))); last = b; }
-    box.appendChild(itemEl({ title: h.title, metaHtml: '<span>' + esc(ago(h.mtime)) + ' \u00b7 ' + (h.engine ? (h.engine === 'agy' ? 'Google' : 'Codex') : Math.round(h.size / 1024) + ' Ko') + '</span>', dot: 'hist', onclick: () => resume(h, meta.defaultCwd) }));
+    box.appendChild(itemEl({ title: h.title, metaHtml: '<span>' + esc(ago(h.mtime)) + ' \u00b7 ' + (h.engine ? (h.engine === 'opencode' ? 'OpenCode' : h.engine === 'agy' ? 'Google' : 'Codex') : Math.round(h.size / 1024) + ' Ko') + '</span>', dot: 'hist', onclick: () => resume(h, meta.defaultCwd) }));
   }
   if (!q && byTitle.length > histLimit) { const m = el('button', 'histmore', 'Afficher plus (' + (byTitle.length - histLimit) + ')'); m.type = 'button'; m.onclick = () => { histLimit += 40; renderHist(); }; box.appendChild(m); }
   if (inside.length) {

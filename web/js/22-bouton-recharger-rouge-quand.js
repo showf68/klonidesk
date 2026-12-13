@@ -96,7 +96,7 @@ async function reloadServer(force) {
       } // revenu (nouvelle version, ou meme version apres une coupure)
       if (down) rlCloseBtn(rlBanner('Redemarrage du serveur KloniDesk…', true));
       else if (r.busy && !force && typeof sessions !== 'undefined' && Array.isArray(sessions)) {
-        const curBusy = sessions.filter(s => s.status === 'working' && s.engine === 'codex' && !s.agy).length;
+        const curBusy = sessions.filter(s => s.status === 'working' && s.engine === 'codex' && !s.agy && !s.opencode).length;
         const bEl = $('#rlbanner');
         if (bEl && bEl.classList.contains('on')) {
           const sp = bEl.querySelector('span:not(.rlspin)');

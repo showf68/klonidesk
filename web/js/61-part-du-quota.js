@@ -16,6 +16,16 @@ function qsPaintDay() {
 }
 function costTileHtml(s, d, isCx) {
   if (!s) return '';
+  if (s.opencode || d.opencode) {
+    const isUltra = !!(d.ocUltra || /^google-ai-plan\//i.test(s.model || d.ocmodel || ''));
+    const isFree = !!(d.ocFree || /-free$/i.test(s.model || d.ocmodel || '') || (s.model || d.ocmodel) === 'opencode/big-pickle');
+    const leftVal = isUltra ? 'Bonus Ultra' : isFree ? '0,00 $' : 'OpenCode';
+    const rightVal = isUltra ? 'Inclus' : isFree ? 'Gratuit' : '—';
+    const leftTip = isUltra ? 'Modèle Google AI Ultra via OpenCode (quota mensuel bonus séparé d’Antigravity)' : isFree ? 'Modèle gratuit OpenCode' : 'Session pilotée via OpenCode CLI';
+    const rightSub = isUltra ? 'quota Google AI Ultra' : 'tarif OpenCode';
+    return '<section class="cst"><div title="' + esc(leftTip) + '"><span>Cette session</span><b>' + esc(leftVal) + '</b></div>'
+      + '<div title="' + esc(leftTip) + '"><span>' + esc(rightSub) + '</span><b>' + esc(rightVal) + '</b></div></section>';
+  }
   const fmt = v => v >= 100 ? Math.round(v) + ' $' : v > 0 && v < 0.01 ? '< 0,01 $' : (v || 0).toFixed(2).replace('.', ',') + ' $';
   const q = qsData && qsData.sessions && qsData.sessions[s.id];
   const pv = s.agy ? 'Google' : isCx ? 'Codex' : 'Claude';

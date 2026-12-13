@@ -417,25 +417,27 @@ function updateTop(info) {
       }
     ));
   }
-  // reflexion de la session : CURSEUR adapte au moteur (Claude, Codex, Google)
+  // reflexion de la session : CURSEUR adapte au moteur (Claude, Codex, Google, OpenCode)
   { const er = $('#effrow'), es = $('#effseg');
     const ggOrch = isGg && /orchestrator/i.test(s.model || '');
-    er.style.display = cur && !isOc ? '' : 'none';
+    er.style.display = cur ? '' : 'none';
     if (cur && ggOrch) {
       es.innerHTML = '<div class="effwarn">Orchestrator choisit automatiquement la réflexion du planificateur et de l’exécuteur.</div>';
       $('#effname').textContent = '';
     } else if (cur && !es.classList.contains('drag')) {
       const ggNoX = isGg && /carbon|claude/i.test(s.model || '');
-      const cxNoUltra = isCx && !isGg && /luna/i.test(s.model || '');
-      const LV = isGg
+      const cxNoUltra = isCx && !isGg && !isOc && /luna/i.test(s.model || '');
+      const LV = isOc
+        ? [['auto', 'Auto', 'Réglage par défaut d’OpenCode', '#7a8794'], ['low', 'Basse', 'répond vite, réfléchit peu', '#4f8fd6'], ['medium', 'Moyenne', 'équilibre vitesse / réflexion', '#2a9d8f'], ['high', 'Haute', 'réfléchit bien avant d’agir', '#d9a21b'], ['xhigh', 'Très haute', 'réflexion maximale, plus lent', '#e07a2e']]
+        : isGg
         ? [['low', 'Basse', 'répond vite, réfléchit peu', '#4f8fd6'], ['medium', 'Moyenne', 'équilibre vitesse / réflexion', '#2a9d8f'], ['high', 'Haute', 'réfléchit bien avant d’agir', '#d9a21b']].concat(ggNoX ? [] : [['xhigh', 'Très haute', 'réflexion maximale (Extra)', '#e07a2e']])
         : [['auto', 'Auto', 'Décide seul quand réfléchir', '#7a8794'], ['low', 'Basse', 'répond vite, réfléchit peu', '#4f8fd6'], ['medium', 'Moyenne', 'équilibre vitesse / réflexion', '#2a9d8f'], ['high', 'Haute', 'réfléchit bien avant d’agir', '#d9a21b'], ['xhigh', 'Très haute', 'réfléchit longtemps', '#e07a2e'], ['max', 'Max', 'réflexion maximale, plus lent', '#d64545']].concat(isCx && !cxNoUltra ? [['ultra', 'Ultra', 'Codex : réflexion la plus poussée, très lent', '#9b2c8f']] : []);
       const ggBase = isGg ? String(s.model || 'gemini-4-neon-high').replace(/-(low|medium|high|xhigh)$/, '') : '';
-      const cxFam = (isCx && !isGg) ? (/astra/i.test(s.model || '') ? 'astra' : /sol/i.test(s.model || '') ? 'sol' : /terra/i.test(s.model || '') ? 'terra' : /luna/i.test(s.model || '') ? 'luna' : 'sol') : '';
+      const cxFam = (isCx && !isGg && !isOc) ? (/astra/i.test(s.model || '') ? 'astra' : /sol/i.test(s.model || '') ? 'sol' : /terra/i.test(s.model || '') ? 'terra' : /luna/i.test(s.model || '') ? 'luna' : 'sol') : '';
       const ggEffNow = isGg ? ((s.effort && s.effort !== 'auto' ? s.effort : ((s.model || '').match(/-(low|medium|high|xhigh)$/) || [])[1]) || (/hydrogen/i.test(s.model || '') ? 'medium' : 'high')) : (s.effort || 'auto');
       const ix = v => { const k = LV.findIndex(x => x[0] === v); return k >= 0 ? k : (isGg ? LV.length - 1 : 0); };
       const fam = famOf(s.model || (initInfo && initInfo.model) || '') || '';
-      const famName = isGg
+      const famName = isOc ? 'OpenCode' : isGg
         ? ({ 'gemini-4-neon': 'Neon', 'gemini-4-carbon': 'Carbon', 'gemini-4-hydrogen': 'Hydrogen', 'claude-opus-5-5': 'Opus G', 'claude-sonnet-5-5': 'Sonnet G' }[ggBase] || 'ce modèle')
         : (isCx ? ({ astra: 'Astra', sol: 'Sol', terra: 'Terra', luna: 'Luna' }[cxFam] || 'Codex')
           : ({ fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }[fam] || 'ce modèle'));
@@ -443,9 +445,9 @@ function updateTop(info) {
       es.innerHTML = '<div class="effhd"><div class="effnow"><b></b><small></small></div><button class="effdef" title="Les nouvelles sessions ' + esc(famName) + ' démarreront avec ce niveau"></button></div>'
         + '<input type="range" class="effr" min="0" max="' + (LV.length - 1) + '" step="1">'
         + '<div class="efflab">' + LV.map((x, i) => '<span data-i="' + i + '">' + x[1] + '</span>').join('') + '</div>'
-        + '<div class="effwarn">' + (isGg ? 'Appliqué immédiatement à cette session.' : isCx ? 'Pris en compte au prochain message.' : 'Changer en cours de session recalcule le cache (un peu plus cher sur le message suivant).') + '</div>';
+        + '<div class="effwarn">' + (isGg || isOc ? 'Appliqué immédiatement à cette session.' : isCx ? 'Pris en compte au prochain message.' : 'Changer en cours de session recalcule le cache (un peu plus cher sur le message suivant).') + '</div>';
       const r = es.querySelector('.effr'), now = es.querySelector('.effnow'), db = es.querySelector('.effdef');
-      es.classList.remove('cx-hide-def');
+      es.classList.toggle('cx-hide-def', !!isOc);
       const paint = i => {
         const x = LV[i];
         es.style.setProperty('--ec', x[3]); es.style.setProperty('--ep', (100 * i / Math.max(1, LV.length - 1)) + '%');

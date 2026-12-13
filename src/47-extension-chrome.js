@@ -322,7 +322,7 @@ async function extRoute(req, res, u) {
   // popup de l'extension : sessions disponibles, et onglet CONFIE a une session (08/12 puis 10/12)
   if (op === 'sessions') {
     const list = [...sessions.values()].sort((a, c) => (c.lastTurnAt || c.created || 0) - (a.lastTurnAt || a.created || 0)).slice(0, 25)
-      .map(s => ({ id: s.id, title: String(s.title || s.id).slice(0, 70), engine: s.agy ? 'google' : s.engine === 'codex' ? 'codex' : 'claude', status: s.status }));
+      .map(s => ({ id: s.id, title: String(s.title || s.id).slice(0, 70), engine: s.opencode ? 'opencode' : s.agy ? 'google' : s.engine === 'codex' ? 'codex' : 'claude', status: s.status }));
     json(res, 200, { sessions: list }); return true;
   }
   if (op === 'lend') {

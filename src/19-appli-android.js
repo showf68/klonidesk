@@ -284,7 +284,7 @@ function appItems(o, st) {
 // SSE de l'appli : meme source que /api/events (historique + tampon + direct), elements allegés
 function appEvents(req, res, s, full) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
-  const st = { streamed: new Set(), cur: null, ai: s.agy ? 'Google' : s.engine === 'codex' ? 'Codex' : 'Claude' };
+  const st = { streamed: new Set(), cur: null, ai: s.opencode ? 'OpenCode' : s.agy ? 'Google' : s.engine === 'codex' ? 'Codex' : 'Claude' };
   const put = o => { let c = ''; for (const it of appItems(o, st)) c += 'data: ' + JSON.stringify(it) + '\n\n'; return c; };
   const head = put({ type: 'kloni', subtype: 'reset', info: sessionInfo(s), slash: slashView(s) });
   const parts = [];
