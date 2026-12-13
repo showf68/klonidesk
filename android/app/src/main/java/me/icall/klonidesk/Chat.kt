@@ -35,6 +35,43 @@ class Question(val question: String, val multi: Boolean, val options: List<Pair<
 /** Commande « / » proposee pendant la saisie (25/11) : nom, description, t = seulement dans le terminal (serveur : 36-commandes-slash.js) */
 class Slash(val n: String, val d: String, val term: Boolean)
 
+/** Une etape du travail d'un sous-agent (13/12 : meme modele que 05-sous-agents-outil-agent.js sur le site) */
+data class AgentStep(val kind: String, val text: String, val name: String = "", val err: Boolean = false) // "text" | "tool" | "res" | "launch" | "final"
+/** Un sous-agent lance dans la session (Agent / Task / subagent) : suivi en direct + fiche detaillee */
+data class AgentInfo(
+    val id: String,
+    val desc: String,
+    val type: String = "",
+    val prompt: String = "",
+    val status: String = "run", // "run" | "bg" | "ok" | "err" | "stop" | "unk"
+    val tools: Int = 0,
+    val ms: Long = 0,
+    val msAt: Long = 0,
+    val startedAt: Long = System.currentTimeMillis(),
+    val lastTool: String = "",
+    val summary: String = "",
+    val seenTask: Boolean = false,
+    val live: Boolean = false,
+    val steps: List<AgentStep> = emptyList(),
+) {
+    val busy get() = status == "run" || status == "bg"
+    val toolCount get() = maxOf(tools, steps.count { it.kind == "tool" })
+    fun durationLabel(nowMs: Long = System.currentTimeMillis()): String {
+        val dur = when {
+            busy && msAt > 0 -> ms + maxOf(0L, nowMs - msAt)
+            busy && live -> maxOf(ms, nowMs - startedAt)
+            else -> ms
+        }
+        if (dur < 1000L) return ""
+        val s = (dur / 1000L).toInt()
+        return when {
+            s < 60 -> "$s s"
+            s < 3600 -> "${s / 60} min ${(s % 60).toString().padStart(2, '0')}"
+            else -> "${s / 3600} h ${((s % 3600) / 60).toString().padStart(2, '0')}"
+        }
+    }
+}
+
 /** Conversation d'une session : flux /api/app/events, reconnexion automatique, etat pret pour Compose. */
 /**
  * Conversations gardees en memoire (les 8 dernieres) : revenir sur une session affiche AUSSITOT son dernier etat connu,
@@ -52,6 +89,8 @@ object Chats {
 
 class Chat(val id: String, private val scope: CoroutineScope) {
     val items = mutableStateListOf<Item>()
+    /** Sous-agents de la session (Agent / Task / subagent) : barre en direct + vue detaillee (13/12) */
+    val agents = mutableStateListOf<AgentInfo>()
     /** dernier etat connu, affiche pendant la relecture qui suit une reconnexion (plus d'ecran vide ni d'ancienne session) */
     var cached by mutableStateOf<List<Item>>(emptyList())
     var status by mutableStateOf("")
@@ -80,6 +119,7 @@ class Chat(val id: String, private val scope: CoroutineScope) {
     private var full = false
     /** liste que apply() remplit : `items` en direct, une liste a part pendant une relecture (appliquee d'un coup a la fin) */
     private var tgt: MutableList<Item> = items
+    private var tgtAgents: MutableList<AgentInfo> = agents
 
     fun start() { job?.cancel(); job = scope.launch { loop() } }
     fun stop() { job?.cancel(); saveDisk() }
@@ -148,13 +188,23 @@ class Chat(val id: String, private val scope: CoroutineScope) {
 
     private fun k() = "i" + (seq++)
     private fun indexOfTool(tid: String) = tgt.indexOfLast { it is Item.Tool && it.id == tid }
+    private fun indexOfAgent(aid: String) = tgtAgents.indexOfLast { it.id == aid }
+    private fun upsertAgent(aid: String, transform: (AgentInfo?) -> AgentInfo) {
+        if (aid.isBlank()) return
+        val i = indexOfAgent(aid)
+        val next = transform(if (i >= 0) tgtAgents[i] else null)
+        if (i >= 0) tgtAgents[i] = next else tgtAgents.add(next)
+    }
 
     /** tout l'historique d'un coup : une seule mise a jour de l'ecran */
     private fun applyBatch(batch: List<JSONObject>) {
         val tmp = ArrayList<Item>(batch.size)
+        val tmpAg = ArrayList<AgentInfo>()
         tgt = tmp
-        try { for (o in batch) if (o.optString("k") != "replay_end") apply(o) } finally { tgt = items }
+        tgtAgents = tmpAg
+        try { for (o in batch) if (o.optString("k") != "replay_end") apply(o) } finally { tgt = items; tgtAgents = agents }
         items.clear(); items.addAll(tmp)
+        agents.clear(); agents.addAll(tmpAg)
         batch.lastOrNull()?.let { apply(it) } // replay_end : fin de tour, etat, plus de copie
     }
 
@@ -176,8 +226,14 @@ class Chat(val id: String, private val scope: CoroutineScope) {
         val items = tgt
         if (aiPend.isNotEmpty() && !(o.optString("k") == "ai" && o.has("add") && o.optString("key") == aiPendKey)) flushAi()
         when (o.optString("k")) {
-            "reset" -> { clearFin(); val inf = o.optJSONObject("info"); ai = if (inf?.optBoolean("opencode") == true) "OpenCode" else if (inf?.optBoolean("agy") == true) "Google" else if (inf?.optString("engine") == "codex") "Codex" else "Claude"; if (this.items.isNotEmpty()) cached = this.items.toList(); items.clear(); replaying = true; canClose = false; status = "" }
-            "replay_end" -> { applyFin(o.optJSONObject("fin")); replaying = false; cached = emptyList(); working = o.optString("status").let { it == "working" || it == "starting" }; if (working) { status = "$ai travaille…"; lastActAt = System.currentTimeMillis() } }
+            "reset" -> { clearFin(); val inf = o.optJSONObject("info"); ai = if (inf?.optBoolean("opencode") == true) "OpenCode" else if (inf?.optBoolean("agy") == true) "Google" else if (inf?.optString("engine") == "codex") "Codex" else "Claude"; if (this.items.isNotEmpty()) cached = this.items.toList(); items.clear(); tgtAgents.clear(); replaying = true; canClose = false; status = "" }
+            "replay_end" -> {
+                applyFin(o.optJSONObject("fin")); replaying = false; cached = emptyList()
+                working = o.optString("status").let { it == "working" || it == "starting" }
+                if (working) { status = "$ai travaille…"; lastActAt = System.currentTimeMillis() }
+                // meme regle que 05-sous-agents-outil-agent.js : un agent bg relu sans evenement task_* = fin inconnue
+                for (i in agents.indices) { val a = agents[i]; if (a.status == "bg" && !a.seenTask && !a.live) agents[i] = a.copy(status = "unk") }
+            }
             "sep" -> items.add(Item.Sep(k()))
             "more" -> items.add(Item.More(k()))
             "user" -> {
@@ -207,19 +263,106 @@ class Chat(val id: String, private val scope: CoroutineScope) {
             }
             "tool" -> {
                 if (!replaying) lastActAt = System.currentTimeMillis()
-                val tid = o.optString("id"); val i = indexOfTool(tid)
-                if (i >= 0) { val t = items[i] as Item.Tool; if (o.optString("sum").isNotEmpty()) items[i] = Item.Tool(t.key, tid, t.name, o.optString("sum"), t.out, t.err, t.done, t.subs, (t.imgs + strs(o, "imgs")).distinct(), (t.files + strs(o, "files")).distinct()) }
-                else items.add(Item.Tool(k(), tid, o.optString("name"), o.optString("sum"), imgs = strs(o, "imgs"), files = strs(o, "files")))
+                val tid = o.optString("id"); val name = o.optString("name"); val sum = o.optString("sum")
+                val i = indexOfTool(tid)
+                if (i >= 0) { val t = items[i] as Item.Tool; if (sum.isNotEmpty()) items[i] = Item.Tool(t.key, tid, t.name, sum, t.out, t.err, t.done, t.subs, (t.imgs + strs(o, "imgs")).distinct(), (t.files + strs(o, "files")).distinct()) }
+                else items.add(Item.Tool(k(), tid, name, sum, imgs = strs(o, "imgs"), files = strs(o, "files")))
+                if (o.optBoolean("agent") || name == "Agent" || name == "Task" || name == "subagent") {
+                    val desc = o.optString("desc").ifBlank { sum.take(80) }.ifBlank { "Sous-agent" }
+                    val atype = o.optString("atype")
+                    val prompt = o.optString("prompt")
+                    upsertAgent(tid) { cur ->
+                        (cur ?: AgentInfo(tid, desc, live = !replaying)).copy(
+                            desc = desc.ifBlank { cur?.desc ?: "Sous-agent" },
+                            type = atype.ifBlank { cur?.type ?: "" },
+                            prompt = prompt.ifBlank { cur?.prompt ?: "" },
+                        )
+                    }
+                }
             }
             "tres" -> {
                 if (!replaying) lastActAt = System.currentTimeMillis()
-                val i = indexOfTool(o.optString("id"))
-                if (i >= 0) { val t = items[i] as Item.Tool; items[i] = Item.Tool(t.key, t.id, t.name, t.sum, o.optString("out") + if (o.optBoolean("more")) "\n[…]" else "", o.optBoolean("err"), true, t.subs, if (o.optBoolean("err")) emptyList() else (t.imgs + strs(o, "imgs")).distinct().take(12), t.files) }
+                val tid = o.optString("id"); val outTxt = o.optString("out") + if (o.optBoolean("more")) "\n[…]" else ""; val isErr = o.optBoolean("err")
+                val i = indexOfTool(tid)
+                if (i >= 0) { val t = items[i] as Item.Tool; items[i] = Item.Tool(t.key, t.id, t.name, t.sum, outTxt, isErr, true, t.subs, if (isErr) emptyList() else (t.imgs + strs(o, "imgs")).distinct().take(12), t.files) }
+                val aiIdx = indexOfAgent(tid)
+                if (aiIdx >= 0) {
+                    val cur = tgtAgents[aiIdx]
+                    val isBgLaunch = !isErr && Regex("Async agent launched|running in the background|backgrounded|run_in_background", RegexOption.IGNORE_CASE).containsMatchIn(outTxt)
+                    val nextStatus = when {
+                        isErr -> "err"
+                        isBgLaunch -> if (cur.status == "ok" || cur.status == "err" || cur.status == "stop") cur.status else "bg"
+                        cur.status == "bg" -> cur.status
+                        else -> "ok"
+                    }
+                    val step = if (outTxt.isNotBlank()) AgentStep(if (isBgLaunch) "launch" else "final", outTxt, err = isErr) else null
+                    tgtAgents[aiIdx] = cur.copy(
+                        status = nextStatus,
+                        steps = if (step != null) (cur.steps + step).takeLast(60) else cur.steps,
+                    )
+                }
             }
             "sub" -> {
                 if (!replaying) lastActAt = System.currentTimeMillis()
-                val i = indexOfTool(o.optString("parent"))
-                if (i >= 0) { val t = items[i] as Item.Tool; items[i] = Item.Tool(t.key, t.id, t.name, t.sum, t.out, t.err, t.done, (t.subs + o.optString("text")).takeLast(30), t.imgs, t.files) }
+                val pid = o.optString("parent"); val txt = o.optString("text"); val nm = o.optString("name")
+                val i = indexOfTool(pid)
+                if (i >= 0) { val t = items[i] as Item.Tool; items[i] = Item.Tool(t.key, t.id, t.name, t.sum, t.out, t.err, t.done, (t.subs + txt).takeLast(30), t.imgs, t.files) }
+                val aiIdx = indexOfAgent(pid)
+                if (aiIdx >= 0) {
+                    val cur = tgtAgents[aiIdx]
+                    tgtAgents[aiIdx] = cur.copy(lastTool = nm.ifBlank { cur.lastTool }, steps = (cur.steps + AgentStep("tool", txt, nm)).takeLast(60))
+                }
+            }
+            "subtxt" -> {
+                if (!replaying) lastActAt = System.currentTimeMillis()
+                val pid = o.optString("parent"); val txt = o.optString("text")
+                val aiIdx = indexOfAgent(pid)
+                if (aiIdx >= 0 && txt.isNotBlank()) {
+                    val cur = tgtAgents[aiIdx]
+                    tgtAgents[aiIdx] = cur.copy(steps = (cur.steps + AgentStep("text", txt)).takeLast(60))
+                }
+            }
+            "subres" -> {
+                if (!replaying) lastActAt = System.currentTimeMillis()
+                val pid = o.optString("parent"); val txt = o.optString("text")
+                val aiIdx = indexOfAgent(pid)
+                if (aiIdx >= 0 && txt.isNotBlank()) {
+                    val cur = tgtAgents[aiIdx]
+                    tgtAgents[aiIdx] = cur.copy(steps = (cur.steps + AgentStep("res", txt, err = o.optBoolean("err"))).takeLast(60))
+                }
+            }
+            "agent" -> {
+                if (!replaying) lastActAt = System.currentTimeMillis()
+                val aid = o.optString("id"); val sub = o.optString("sub")
+                val known = indexOfAgent(aid) >= 0
+                if (known || o.optBoolean("isAgent") || o.optString("atype").isNotBlank()) {
+                    upsertAgent(aid) { cur ->
+                        val base = cur ?: AgentInfo(aid, o.optString("desc").ifBlank { "Sous-agent" }, o.optString("atype"), live = !replaying)
+                        val stIn = o.optString("status")
+                        val endedStatus = when (stIn) {
+                            "completed" -> "ok"; "failed" -> "err"; "killed", "stopped" -> "stop"; else -> null
+                        }
+                        val nextSt = when (sub) {
+                            "task_started" -> if (o.optBoolean("bg")) "bg" else if (base.busy) base.status else "run"
+                            "task_notification" -> endedStatus ?: "ok"
+                            "task_updated" -> endedStatus ?: if (o.optBoolean("bg")) "bg" else base.status
+                            else -> base.status
+                        }
+                        val newMs = o.optLong("ms").takeIf { it > 0 } ?: base.ms
+                        val newTools = maxOf(base.tools, o.optInt("tools"))
+                        base.copy(
+                            desc = o.optString("desc").ifBlank { base.desc },
+                            type = o.optString("atype").ifBlank { base.type },
+                            status = nextSt,
+                            tools = newTools,
+                            ms = newMs,
+                            msAt = if (sub == "task_progress" && o.optLong("ms") > 0) System.currentTimeMillis() else if (nextSt != "run" && nextSt != "bg") 0L else base.msAt,
+                            lastTool = o.optString("last").ifBlank { base.lastTool },
+                            summary = o.optString("summary").ifBlank { base.summary },
+                            seenTask = true,
+                        )
+                    }
+                }
             }
             "note" -> items.add(Item.Note(k(), o.optString("text"), o.optString("lvl")))
             "perm" -> {
@@ -240,7 +383,12 @@ class Chat(val id: String, private val scope: CoroutineScope) {
                 if (working && !replaying) status = "$ai travaille…"
             }
             "status" -> { if (!replaying) { working = o.optBoolean("working"); status = if (working) o.optString("text", "$ai travaille…") else ""; if (working) lastActAt = System.currentTimeMillis() } }
-            "result" -> { canClose = o.optBoolean("canClose"); if (o.has("fin")) applyFin(o.optJSONObject("fin")); for (i in items.indices) { val t = items[i]; if (t is Item.Tool && !t.done) items[i] = Item.Tool(t.key, t.id, t.name, t.sum, t.out, t.err, true, t.subs, t.imgs, t.files) } }
+            "result" -> {
+                canClose = o.optBoolean("canClose"); if (o.has("fin")) applyFin(o.optJSONObject("fin"))
+                for (i in items.indices) { val t = items[i]; if (t is Item.Tool && !t.done) items[i] = Item.Tool(t.key, t.id, t.name, t.sum, t.out, t.err, true, t.subs, t.imgs, t.files) }
+                // Un agent au premier plan ("run") finit avec le tour ; un agent de fond ("bg") continue de tourner
+                for (i in tgtAgents.indices) { val a = tgtAgents[i]; if (a.status == "run") tgtAgents[i] = a.copy(status = "ok", msAt = 0L) }
+            }
             "recap" -> recapTick++
             "slash" -> { val a = o.optJSONArray("list"); if (a != null) slash = List(a.length()) { val x = a.getJSONObject(it); Slash(x.optString("n"), x.optString("d"), x.optInt("t") == 1) }.filter { it.n.isNotBlank() } }
         }

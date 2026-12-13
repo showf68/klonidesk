@@ -10,11 +10,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,13 +39,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import me.icall.klonidesk.Sessions
+import me.icall.klonidesk.VoiceHub
 
 /**
  * Ecran principal, comme la page sur un telephone : cinq panneaux (tablette : cote a cote, voir layoutOf) cote a cote qu'on fait glisser du doigt.
@@ -153,6 +158,45 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         }
         // commande a autoriser / phrase d'un coffre demandees par le serveur (26/11, Approvals.kt)
         Approvals()
+        // Retour de dictee globale (erreurs / envoi depuis un autre ecran, 13/12)
+        LaunchedEffect(VoiceHub.errorEvent) { VoiceHub.errorEvent?.let { android.widget.Toast.makeText(ctx, "Dictée : " + it.second, android.widget.Toast.LENGTH_LONG).show() } }
+        LaunchedEffect(VoiceHub.sentEvent) { VoiceHub.sentEvent?.let { android.widget.Toast.makeText(ctx, it.second, android.widget.Toast.LENGTH_SHORT).show() } }
+        // Bandeau flottant de dictee persistante (13/12, comme #dictfab sur le site) : visible quand on dicte hors de la session d'origine
+        val dSid = VoiceHub.activeSid
+        val onOriginChat = dSid != null && logicalOf(pager.currentPage) == 1 && current == dSid
+        if ((VoiceHub.dictating || VoiceHub.finishing) && dSid != null && !onOriginChat) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 14.dp)
+                    .shadow(10.dp, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp)).background(Kc.card)
+                    .border(1.5.dp, Kc.err.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Box(Modifier.size(9.dp).background(Kc.err, CircleShape))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        (if (VoiceHub.finishing) "Envoi…" else "Dictée") + " · " + VoiceHub.activeTitle,
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    val prev = VoiceHub.liveText.trim().takeLast(52)
+                    if (prev.isNotBlank()) Text(prev, fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text("Retour", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.bg).border(1.dp, Kc.line, RoundedCornerShape(999.dp))
+                        .clickable { setCurrent(dSid); go(1) }.padding(horizontal = 10.dp, vertical = 5.dp))
+                if (VoiceHub.dictating) {
+                    val targetBusy = list.firstOrNull { it.id == dSid }?.busy == true
+                    Text("Envoyer", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.clay)
+                            .clickable { VoiceHub.stopAndSend(targetBusy) }.padding(horizontal = 11.dp, vertical = 5.dp))
+                    Text("■", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.err,
+                        modifier = Modifier.clip(CircleShape).background(Kc.errBg)
+                            .clickable { VoiceHub.stopAndKeep() }.padding(horizontal = 8.dp, vertical = 4.dp))
+                }
+            }
+        }
         // points discrets en haut (0 dp de hauteur perdue) : ou suis-je
         Row(Modifier.align(Alignment.TopCenter).padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             for (i in 0 until count) Box(Modifier.size(if (pager.currentPage == i) 14.dp else 5.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(if (pager.currentPage == i) Kc.clay else Kc.line).clickable { scope.launch { pager.animateScrollToPage(i) } })
