@@ -3,6 +3,8 @@ package me.icall.klonidesk.ui
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -128,7 +130,7 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
         Title("Serveur " + Store.serverName)
         ServerTools()
         Title("Réglages")
-        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(16.dp))) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(18.dp)).animateContentSize(tween(200))) {
             SetLine("⚙", "Paramètres", "Serveur, notifications, verrou, mises à jour", first = true, onClick = settings)
             SetLine("$", "Coûts", "Ce que coûtent les sessions", onClick = costs)
             SetLine("⏱", "Tâches planifiées", "Ce qui se lance tout seul", onClick = tasks)
@@ -184,7 +186,11 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
     if (engines) EngineSettings { engines = false }
 }
 
-@Composable private fun Title(t: String) = Text(t.uppercase(), fontSize = 11.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp))
+@Composable private fun Title(t: String) = Row(Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.width(3.dp).height(11.dp).clip(RoundedCornerShape(2.dp)).background(Kc.clay))
+    Spacer(Modifier.width(7.dp))
+    Text(t.uppercase(), fontSize = 10.5.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold, color = Kc.mute)
+}
 
 @Composable
 private fun Act(text: String, c: Color, onClick: () -> Unit) {
@@ -208,7 +214,7 @@ private fun SetLine(icon: String, title: String, sub: String, first: Boolean = f
 /** Une carte par service : pastille de couleur, nombre de comptes, « + Ajouter », puis les comptes avec leurs quotas */
 @Composable
 private fun ServiceCard(svc: Svc, list: List<JSONObject>, active: String, canAdd: Boolean, onAdd: () -> Unit, onTap: (JSONObject) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 11.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(18.dp)).animateContentSize(tween(200)).padding(horizontal = 13.dp, vertical = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(svc.color))
             Spacer(Modifier.width(8.dp))
@@ -329,7 +335,7 @@ private fun OpenCodeCard(oc: JSONObject, reload: () -> Unit) {
     val u = oc.optJSONObject("usage")
     val q = oc.optJSONObject("quota")
     val hasQ = q != null && !q.isNull("pct")
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 11.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(18.dp)).animateContentSize(tween(200)).padding(horizontal = 13.dp, vertical = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(col))
             Spacer(Modifier.width(8.dp))

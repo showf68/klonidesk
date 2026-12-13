@@ -1,6 +1,8 @@
 package me.icall.klonidesk.ui
 
 import android.widget.Toast
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -80,9 +82,9 @@ private fun H5(t: String, right: String = "", accent: Color = Kc.clay) {
             modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.6f), RoundedCornerShape(999.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }
-/** Une section = une carte arrondie soignee sur le fond de la page */
+/** Une section = une carte arrondie soignee avec transition douce sur les accordeons */
 @Composable private fun Sec(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 13.dp)) { content() }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(18.dp)).animateContentSize(tween(200)).padding(horizontal = 14.dp, vertical = 13.dp)) { content() }
 }
 
 /** Panneau de droite (comme le panneau d'infos de la page) : la session, les jauges rondes des comptes (en premier : visibles sans defiler), puis « ou on en est » (Haiku). */

@@ -484,13 +484,13 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
     if (searchMode != 0) SearchDialog(autoFocus = searchMode == 2, onDone = { id -> searchMode = 0; if (id != null) open(id) })
 }
 
-/** Lancer une session : pastille legere teintee + point de couleur (comme la barre laterale de la page, 18/11) */
+/** Lancer une session : surface sobre neutre + point de couleur du modele (13/12 : fini les 7 blocs pastel qui volent la vedette aux sessions) */
 @Composable
 private fun LaunchBtn(label: String, c: Color, m: Modifier, compact: Boolean = false, onClick: () -> Unit) {
-    Row(m.height(if (compact) 34.dp else 38.dp).clip(RoundedCornerShape(12.dp)).background(c.copy(alpha = 0.10f)).border(1.dp, c.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = if (compact) 3.dp else 6.dp),
+    Row(m.height(if (compact) 32.dp else 36.dp).clip(RoundedCornerShape(10.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.8f), RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = if (compact) 4.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-        Box(Modifier.size(if (compact) 6.dp else 8.dp).background(c, CircleShape)); Spacer(Modifier.width(if (compact) 3.dp else 7.dp))
-        Text(label, color = androidx.compose.ui.graphics.lerp(c, Kc.ink, 0.2f), fontWeight = FontWeight.SemiBold, fontSize = if (compact) 11.5.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.size(if (compact) 6.5.dp else 8.dp).background(c, CircleShape)); Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
+        Text(label, color = Kc.ink, fontWeight = FontWeight.SemiBold, fontSize = if (compact) 11.5.sp else 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -595,21 +595,26 @@ private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pin
     val waiting = s.status == "waiting"
     val stc = statusColor(s)
     Box {
-        // carte (18/11) : fond blanc arrondi, la session ouverte entouree de sa couleur d'etat, « attend » teinte
+        // 13/12 (design flagship) : lignes epurees sans cadre lourd ; seule la session ouverte a une carte + barre verticale d'accent 3 dp a gauche
         val selC = if (stc == Kc.mute) Kc.clay else stc
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (waiting) Kc.errBg else Kc.card)
-            .border(if (sel) 1.5.dp else 1.dp, if (sel) selC else Kc.line.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+        val rowBg = when { waiting -> Kc.errBg; sel -> Kc.card; else -> Color.Transparent }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(rowBg)
+            .then(if (sel || waiting) Modifier.border(1.dp, if (waiting) Kc.err.copy(alpha = 0.45f) else selC.copy(alpha = 0.42f), RoundedCornerShape(12.dp)) else Modifier)
             .clickable { open(s.id) } // appui long = tenir la ligne pour la ranger (SessionsPane) ; le menu reste sur ⋮
-            .padding(start = 12.dp),
+            .padding(start = if (sel) 0.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
+            if (sel) {
+                Box(Modifier.padding(vertical = 8.dp).width(3.dp).height(28.dp).clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)).background(selC))
+                Spacer(Modifier.width(7.dp))
+            }
             Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-                if (s.busy) Spinner(12) else if (s.bgN > 0) BgRing(13) else if (s.later) Box(Modifier.size(9.dp).border(1.5.dp, Kc.mute, CircleShape)) else Box(Modifier.size(9.dp).background(stc, CircleShape))
+                if (s.busy) Spinner(12) else if (s.bgN > 0) BgRing(13) else if (s.later) Box(Modifier.size(9.dp).border(1.5.dp, Kc.mute, CircleShape)) else Box(Modifier.size(8.5.dp).background(stc, CircleShape))
             }
             Spacer(Modifier.width(9.dp))
-            Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                Text(s.title, fontSize = 14.5.sp, fontWeight = if (sel || s.unread || waiting) FontWeight.Bold else FontWeight.Normal, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text(s.title, fontSize = 14.sp, fontWeight = if (sel || s.unread || waiting) FontWeight.Bold else FontWeight.Medium, color = if (sel || s.unread || waiting) Kc.ink else Kc.ink.copy(alpha = 0.88f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     ModelBadge(s.model, s.agy)
                     val ctxPct = if (s.ctxWin > 0 && s.ctxUsed > 0) (100 * s.ctxUsed / s.ctxWin).toInt() else -1

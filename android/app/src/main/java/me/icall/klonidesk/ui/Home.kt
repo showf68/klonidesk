@@ -2,6 +2,12 @@ package me.icall.klonidesk.ui
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -121,7 +127,9 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         }
     }
     @Composable fun Tablet(sessW: Int, withInfo: Boolean) = Row(Modifier.fillMaxSize()) {
-        if (!hideL) Box(Modifier.fillMaxHeight().width(sessW.dp)) { Sess() }
+        AnimatedVisibility(!hideL, enter = expandHorizontally(tween(200), expandFrom = Alignment.Start) + fadeIn(tween(160)), exit = shrinkHorizontally(tween(180), shrinkTowards = Alignment.Start) + fadeOut(tween(120))) {
+            Box(Modifier.fillMaxHeight().width(sessW.dp)) { Sess() }
+        }
         EdgeRail(if (hideL) "›" else "‹") { hideL = !hideL; uiPrefs.edit().putBoolean("hideL", hideL).apply() }
         Box(Modifier.fillMaxHeight().weight(1f)) {
             // 12/12 : sur tablette, ☰ et ⓘ de l'en-tete masquent / remontrent les panneaux (comme le site)
@@ -129,7 +137,9 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         }
         if (withInfo) {
             EdgeRail(if (hideR) "‹" else "›") { hideR = !hideR; uiPrefs.edit().putBoolean("hideR", hideR).apply() }
-            if (!hideR) Box(Modifier.fillMaxHeight().width(320.dp)) { Info() }
+            AnimatedVisibility(!hideR, enter = expandHorizontally(tween(200), expandFrom = Alignment.End) + fadeIn(tween(160)), exit = shrinkHorizontally(tween(180), shrinkTowards = Alignment.End) + fadeOut(tween(120))) {
+                Box(Modifier.fillMaxHeight().width(320.dp)) { Info() }
+            }
         }
     }
 

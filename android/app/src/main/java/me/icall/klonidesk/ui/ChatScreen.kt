@@ -82,6 +82,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
@@ -441,10 +442,14 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 var prevGroup = -1
                 for ((label, t) in quick.sortedBy { quickTheme(it.second).first }) {
                     val (grp, c) = quickTheme(t)
-                    if (prevGroup != -1 && grp != prevGroup) Box(Modifier.padding(horizontal = 3.dp).size(width = 1.dp, height = 18.dp).background(Kc.line))
+                    if (prevGroup != -1 && grp != prevGroup) Box(Modifier.padding(horizontal = 3.dp).size(width = 1.dp, height = 16.dp).background(Kc.line))
                     prevGroup = grp
-                    Text(quickName(label, t), fontSize = 12.5.sp, color = androidx.compose.ui.graphics.lerp(c, Kc.ink, 0.25f), fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.height(30.dp).clip(RoundedCornerShape(999.dp)).background(c.copy(alpha = 0.09f)).border(1.dp, c.copy(alpha = 0.25f), RoundedCornerShape(999.dp)).clickable { chat.clearFin(); send(t, chat.working) }.padding(horizontal = 12.dp, vertical = 5.dp))
+                    // 13/12 : boutons rapides neutres raffines + micro-point de groupe (seul le choix conseille ressort en terre cuite)
+                    Row(Modifier.height(30.dp).clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.85f), RoundedCornerShape(999.dp)).clickable { chat.clearFin(); send(t, chat.working) }.padding(horizontal = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(Modifier.size(5.dp).background(c.copy(alpha = 0.85f), CircleShape))
+                        Text(quickName(label, t), fontSize = 12.sp, color = Kc.ink.copy(alpha = 0.88f), fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
                 }
             }
         }
@@ -486,8 +491,13 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             }
         }
         // --- saisie ---
-        // saisie : carte arrondie comme #composer de la page
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 8.dp).shadow(6.dp, RoundedCornerShape(24.dp), ambientColor = Kc.ink.copy(alpha = 0.12f), spotColor = Kc.ink.copy(alpha = 0.12f)).clip(RoundedCornerShape(24.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(24.dp)), verticalAlignment = Alignment.Bottom) {
+        // saisie : carte flottante arrondie, bordure qui s'eclaire au focus ou a la saisie
+        var inputFocused by remember { mutableStateOf(false) }
+        val activeInput = inputFocused || text.isNotEmpty() || dictating
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 8.dp)
+            .shadow(if (activeInput) 8.dp else 4.dp, RoundedCornerShape(22.dp), ambientColor = Kc.ink.copy(alpha = 0.14f), spotColor = Kc.ink.copy(alpha = 0.14f))
+            .clip(RoundedCornerShape(22.dp)).background(Kc.card)
+            .border(if (activeInput) 1.5.dp else 1.dp, if (activeInput) Kc.clay.copy(alpha = 0.65f) else Kc.line.copy(alpha = 0.75f), RoundedCornerShape(22.dp)), verticalAlignment = Alignment.Bottom) {
             var attachMenu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { attachMenu = true }) { Icon(Icons.Default.AddPhotoAlternate, "Joindre", tint = Kc.mute) }
@@ -503,6 +513,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             if (tfv.text != text) tfv = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
             androidx.compose.foundation.text.BasicTextField(tfv, { tfv = it; if (it.text != text) { text = it.text; Store.setDraft(id, it.text) } },
                 Modifier.weight(1f).heightIn(min = 44.dp, max = if (dictating) 220.dp else 160.dp).padding(vertical = 12.dp)
+                    .onFocusChanged { inputFocused = it.isFocused }
                     .onPreviewKeyEvent { e ->
                         if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.isCtrlPressed &&
                             (e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter) &&

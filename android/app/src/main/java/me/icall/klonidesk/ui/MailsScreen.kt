@@ -473,7 +473,11 @@ private fun MailRow(m: MailItem, divider: Boolean, onOpen: () -> Unit, onLong: (
     val dir = if (rtl(m.subject + " " + m.snippet)) LayoutDirection.Rtl else LayoutDirection.Ltr
     CompositionLocalProvider(LocalLayoutDirection provides dir) {
         if (divider) HorizontalDivider(color = Kc.line.copy(alpha = 0.5f), modifier = Modifier.padding(start = 58.dp))
-        Row(Modifier.fillMaxWidth().background(if (selected) Kc.clay.copy(alpha = 0.16f) else androidx.compose.ui.graphics.Color.Transparent).combinedClickable(onClick = onOpen, onLongClick = onLong).padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 7.dp)) { // 12/12 : mail ouvert surligne (tablette)
+        Row(Modifier.fillMaxWidth().background(if (selected) Kc.clay.copy(alpha = 0.11f) else androidx.compose.ui.graphics.Color.Transparent).combinedClickable(onClick = onOpen, onLongClick = onLong).padding(start = if (selected) 0.dp else 12.dp, end = 12.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) { // 13/12 : barre d'accent 3 dp sur le mail ouvert (tablette)
+            if (selected) {
+                Box(Modifier.width(3.dp).height(44.dp).clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)).background(Kc.clay))
+                Spacer(Modifier.width(9.dp))
+            }
             Avatar(m.from, 36, strong = m.unread)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -623,6 +627,7 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
             }
         }
         // --- barre d'actions en bas, a portee du pouce ---
+        HorizontalDivider(color = Kc.line.copy(alpha = 0.75f))
         Row(Modifier.fillMaxWidth().background(Kc.card).padding(horizontal = 12.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(Kc.code).clickable(enabled = msgs.isNotEmpty()) { copyMail("") }.padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("⧉  Copier", color = Kc.ink, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)

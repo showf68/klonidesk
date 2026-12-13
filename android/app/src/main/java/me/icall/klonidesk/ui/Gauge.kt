@@ -61,10 +61,10 @@ fun RingGauge(pct: Int?, label: String, sub: String, size: Dp = 96.dp, accent: B
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (pct == null) "—" else "$p%", fontSize = (size.value * 0.23f).sp, fontWeight = FontWeight.ExtraBold, color = if (pct == null) Kc.mute else gaugeColor(p), letterSpacing = (-0.5).sp, lineHeight = (size.value * 0.25f).sp)
+                Text(if (pct == null) "—" else "$p%", fontSize = (size.value * 0.23f).sp, fontWeight = FontWeight.ExtraBold, color = if (pct == null) Kc.mute else gaugeColor(p), letterSpacing = (-0.5).sp, lineHeight = (size.value * 0.25f).sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                 Text(label.uppercase(), fontSize = (size.value * 0.098f).sp, fontWeight = FontWeight.SemiBold, color = Kc.mute, letterSpacing = 1.1.sp, lineHeight = (size.value * 0.12f).sp)
             }
         }
-        if (sub.isNotBlank()) Text(sub, fontSize = 10.5.sp, color = Kc.mute, maxLines = 1, textAlign = TextAlign.Center, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
+        if (sub.isNotBlank()) Text(sub, fontSize = 10.5.sp, color = Kc.mute, maxLines = 1, textAlign = TextAlign.Center, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"), modifier = Modifier.padding(top = 5.dp))
     }
 }
