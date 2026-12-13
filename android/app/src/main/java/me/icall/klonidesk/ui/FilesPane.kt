@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -18,8 +19,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,7 +64,7 @@ fun DirPicker(current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) 
                     if (parent.isNotBlank()) item { Line("↑", "Dossier parent", false) { p = parent } }
                     val a = v?.optJSONArray("dirs")
                     val ds = if (a == null) emptyList() else List(a.length()) { a.getJSONObject(it) }
-                    items(ds) { d -> Line(if (d.optBoolean("git")) "◆" else "📁", d.optString("name"), d.optBoolean("git")) { p = d.optString("path") } }
+                    items(ds) { d -> Line(if (d.optBoolean("git")) "◆" else "▸", d.optString("name"), d.optBoolean("git")) { p = d.optString("path") } }
                 }
             }
         },
@@ -91,6 +96,7 @@ fun FilesBrowser(start: String = "", onClose: () -> Unit) {
             else { view = Net.getJson("/api/dir?p=" + java.net.URLEncoder.encode(p, "UTF-8")); err = "" }
         } catch (e: Exception) { err = e.message ?: "erreur" }
     }
+    val twoPane = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 800
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(Kc.bg).statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().background(Kc.card).padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -106,23 +112,44 @@ fun FilesBrowser(start: String = "", onClose: () -> Unit) {
             if (err.isNotEmpty()) Text("⚠ $err", color = Kc.err, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
             val a = view?.optJSONArray("list")
             val items = if (a == null) emptyList() else List(a.length()) { a.getJSONObject(it) }.sortedWith(compareBy({ !it.optBoolean("d") }, { it.optString("n").lowercase() }))
-            if (view == null && err.isEmpty()) Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.clay); Spacer(Modifier.width(8.dp)); Text("Chargement…", color = Kc.mute, fontSize = 13.sp) }
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(items, key = { it.optString("n") }) { f ->
-                    val dir = f.optBoolean("d"); val full = p.trimEnd('/') + "/" + f.optString("n")
-                    Row(Modifier.fillMaxWidth().clickable { if (dir) p = full else openFile = full }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(if (dir) Kc.claySoft else Kc.code), contentAlignment = Alignment.Center) { Text(if (dir) "📁" else "📄", fontSize = 14.sp) }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(f.optString("n"), fontSize = 14.5.sp, color = Kc.ink, fontWeight = if (dir) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val m = f.optLong("m")
-                            Text((if (dir) "" else size(f.optLong("s")) + " · ") + (if (m > 0) java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.FRENCH).format(java.util.Date(m)) else ""), fontSize = 11.sp, color = Kc.mute)
+            val fileList = remember(items, p) { items.filter { !it.optBoolean("d") }.map { p.trimEnd('/') + "/" + it.optString("n") } }
+            @Composable fun ListCol(mod: Modifier) {
+                Column(mod) {
+                    if (view == null && err.isEmpty()) Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.clay); Spacer(Modifier.width(8.dp)); Text("Chargement…", color = Kc.mute, fontSize = 13.sp) }
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        items(items, key = { it.optString("n") }) { f ->
+                            val dir = f.optBoolean("d"); val full = p.trimEnd('/') + "/" + f.optString("n")
+                            val sel = twoPane && openFile == full
+                            Row(Modifier.fillMaxWidth().background(if (sel) Kc.clay.copy(alpha = 0.14f) else androidx.compose.ui.graphics.Color.Transparent).clickable { if (dir) p = full else openFile = full }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(if (dir) Kc.claySoft else Kc.code), contentAlignment = Alignment.Center) {
+                                    Icon(if (dir) Icons.Default.Folder else Icons.Default.Description, null, tint = if (dir) Kc.clay else Kc.mute, modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.optString("n"), fontSize = 14.sp, color = Kc.ink, fontWeight = if (dir || sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val m = f.optLong("m")
+                                    Text((if (dir) "" else size(f.optLong("s")) + " · ") + (if (m > 0) java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.FRENCH).format(java.util.Date(m)) else ""), fontSize = 11.sp, color = Kc.mute)
+                                }
+                            }
+                            HorizontalDivider(color = Kc.line.copy(alpha = 0.5f), modifier = Modifier.padding(start = 58.dp))
                         }
                     }
-                    HorizontalDivider(color = Kc.line.copy(alpha = 0.5f), modifier = Modifier.padding(start = 60.dp))
                 }
             }
+            if (twoPane) Row(Modifier.weight(1f).fillMaxWidth()) {
+                ListCol(Modifier.fillMaxHeight().width(340.dp))
+                Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line))
+                Box(Modifier.fillMaxHeight().weight(1f).background(Kc.bg)) {
+                    val f = openFile
+                    if (f != null) FileViewerBody(f, fileList, onChangePath = { openFile = it }, showClose = false, modifier = Modifier.fillMaxSize())
+                    else Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Box(Modifier.size(56.dp).clip(CircleShape).background(Kc.claySoft), contentAlignment = Alignment.Center) { Icon(Icons.Default.Description, null, tint = Kc.clay, modifier = Modifier.size(26.dp)) }
+                        Text("Sélectionne un fichier", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.padding(top = 14.dp))
+                        Text("Touche un dossier à gauche pour l'ouvrir, ou un fichier pour le lire ici.", fontSize = 13.sp, color = Kc.mute, modifier = Modifier.padding(top = 5.dp))
+                    }
+                }
+            } else ListCol(Modifier.weight(1f).fillMaxWidth())
         }
     }
-    openFile?.let { f -> FileViewer(f) { openFile = null } }
+    if (!twoPane) openFile?.let { f -> FileViewer(f) { openFile = null } }
 }

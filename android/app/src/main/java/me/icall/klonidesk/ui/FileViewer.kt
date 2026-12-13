@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -79,58 +80,69 @@ import me.icall.klonidesk.Net
 private fun kindOf(path: String) = when (path.substringAfterLast('.').lowercase()) {
     "pdf" -> "pdf"; "mp3", "wav", "m4a", "ogg", "opus" -> "audio"; "mp4", "webm", "mov" -> "video"
     "png", "jpg", "jpeg", "gif", "webp" -> "image"; "md" -> "md"; "html", "htm" -> "html"
-    "txt", "json", "csv", "log", "js", "py", "php", "sh", "xml", "yml", "yaml" -> "text"; else -> "doc"
+    "txt", "json", "csv", "log", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "php", "sh", "bash", "zsh",
+    "kt", "kts", "java", "css", "scss", "sql", "xml", "yml", "yaml", "toml", "ini", "conf", "cfg",
+    "gradle", "properties", "c", "h", "cpp", "hpp", "go", "rs", "rb", "pb", "pbi", "bat", "ps1", "cmd",
+    "env", "gitignore", "dockerfile" -> "text"
+    else -> "doc"
 }
 
 /** Peut-on le lire dans l'appli ? (sinon : « Ouvrir avec ») */
 fun viewable(path: String) = kindOf(path) != "doc"
 
 @Composable
-fun FileViewer(first: String, list: List<String> = emptyList(), onClose: () -> Unit) {
+fun FileViewerBody(path: String, list: List<String> = emptyList(), onChangePath: (String) -> Unit = {}, onClose: () -> Unit = {}, showClose: Boolean = true, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    // 25/11 : passer d'un fichier a l'autre (tous les fichiers lisibles de la conversation) sans refermer le lecteur
-    var path by remember(first) { mutableStateOf(first) }
     val at = list.indexOf(path)
     val kind = remember(path) { kindOf(path) }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        // 25/11 (« cliquer en dehors de la piece referme ») : le lecteur est une carte ; le bord sombre autour la referme d'un appui
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)).pointerInput(Unit) { detectTapGestures { onClose() } }) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 38.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF15151A)).pointerInput(Unit) { detectTapGestures { } }) {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(Files.name(path), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).clickable { onClose() }, contentAlignment = Alignment.Center) {
-                    Text("✕", color = Color.White, fontSize = 15.sp)
+    Column(modifier.background(Color(0xFF15151A))) {
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(Files.name(path), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (showClose) Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).clickable { onClose() }, contentAlignment = Alignment.Center) {
+                Text("✕", color = Color.White, fontSize = 15.sp)
+            }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (list.size > 1 && at >= 0) {
+                Pill("‹") { onChangePath(list[(at - 1 + list.size) % list.size]) }
+                Text((at + 1).toString() + " / " + list.size, color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
+                Pill("›") { onChangePath(list[(at + 1) % list.size]) }
+            }
+            Pill("⬇ Télécharger") {
+                scope.launch {
+                    val ok = try { Files.download(ctx, path) } catch (e: Exception) { false }
+                    Toast.makeText(ctx, if (ok) "Copié dans Téléchargements" else "Téléchargement impossible", Toast.LENGTH_SHORT).show()
                 }
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (list.size > 1 && at >= 0) {
-                    Pill("‹") { path = list[(at - 1 + list.size) % list.size] }
-                    Text((at + 1).toString() + " / " + list.size, color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
-                    Pill("›") { path = list[(at + 1) % list.size] }
-                }
-                Pill("⬇ Télécharger") {
-                    scope.launch {
-                        val ok = try { Files.download(ctx, path) } catch (e: Exception) { false }
-                        Toast.makeText(ctx, if (ok) "Copié dans Téléchargements" else "Téléchargement impossible", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                Pill("Ouvrir avec…") { scope.launch { Files.open(ctx, path) } }
-            }
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                androidx.compose.runtime.key(path) {
-                    when (kind) {
-                        "pdf" -> PdfPages(path)
-                        "image" -> ImageFile(path, onClose = onClose,
-                            onPrev = if (list.size > 1 && at >= 0) ({ path = list[(at - 1 + list.size) % list.size] }) else null,
-                            onNext = if (list.size > 1 && at >= 0) ({ path = list[(at + 1) % list.size] }) else null)
-                        "video" -> VideoStream(path)
-                        "audio" -> AudioStream(path)
-                        "md", "html", "text" -> TextFile(path, kind)
-                    }
+            Pill("Ouvrir avec…") { scope.launch { Files.open(ctx, path) } }
+        }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            androidx.compose.runtime.key(path) {
+                when (kind) {
+                    "pdf" -> PdfPages(path)
+                    "image" -> ImageFile(path, onClose = if (showClose) onClose else ({}),
+                        onPrev = if (list.size > 1 && at >= 0) ({ onChangePath(list[(at - 1 + list.size) % list.size]) }) else null,
+                        onNext = if (list.size > 1 && at >= 0) ({ onChangePath(list[(at + 1) % list.size]) }) else null)
+                    "video" -> VideoStream(path)
+                    "audio" -> AudioStream(path)
+                    "md", "html", "text" -> TextFile(path, kind)
+                    else -> Text("Aperçu indisponible pour ce format.\nUtilise « Télécharger » ou « Ouvrir avec… ».", color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp, modifier = Modifier.padding(24.dp))
                 }
             }
         }
+    }
+}
+
+@Composable
+fun FileViewer(first: String, list: List<String> = emptyList(), onClose: () -> Unit) {
+    // 25/11 : passer d'un fichier a l'autre (tous les fichiers lisibles de la conversation) sans refermer le lecteur
+    var path by remember(first) { mutableStateOf(first) }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        // 25/11 (« cliquer en dehors de la piece referme ») : le lecteur est une carte ; le bord sombre autour la referme d'un appui
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)).pointerInput(Unit) { detectTapGestures { onClose() } }, contentAlignment = Alignment.Center) {
+            FileViewerBody(path, list, onChangePath = { path = it }, onClose = onClose, showClose = true,
+                modifier = Modifier.widthIn(max = 1040.dp).fillMaxSize().padding(horizontal = 10.dp, vertical = 38.dp).clip(RoundedCornerShape(18.dp)).pointerInput(Unit) { detectTapGestures { } })
         }
     }
 }

@@ -81,9 +81,9 @@ import java.io.ByteArrayOutputStream
 /**
  * SUPERCHROME (le Chrome du serveur) en natif : image en direct (flux MJPEG /api/sc/stream), onglets, adresse,
  * toucher = clic, glisser = defiler, clavier = texte tape dans la page, Entree / Effacer / Copier.
- * La page est mise a la largeur d'un telephone (400 px, hauteur selon l'ecran) : un toucher tombe pile au bon endroit.
+ * 13/12 : largeur adaptee a l'ecran (400 px sur telephone, 760 px tablette portrait, 1100 px tablette paysage).
  */
-private const val PAGE_W = 400
+private fun scPageW(screenDp: Int): Int = when { screenDp >= 800 -> 1100; screenDp >= 600 -> 760; else -> 400 }
 
 private fun readLineBytes(i: BufferedInputStream): String? {
     val b = ByteArrayOutputStream()
@@ -118,17 +118,21 @@ fun SuperChromeScreen(back: () -> Unit) {
         } catch (e: Exception) { up = false }
     }
     LaunchedEffect(Unit) { while (true) { loadTabs(); delay(4000) } }
-    val pageH = if (view.width > 0) (PAGE_W * view.height / view.width).coerceIn(300, 1600) else 700
+    val cfgW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val pageW = scPageW(cfgW)
+    val pageH = if (view.width > 0) (pageW * view.height / view.width).coerceIn(300, 1600) else 700
+    val streamW = minOf(1440, pageW * 3 / 2)
+    val streamH = minOf(1600, pageH * 3 / 2)
     // taille de la page = celle de l'ecran (image sans bandes) ; rendue a la sortie
-    LaunchedEffect(tab, view) { if (tab != null && view.width > 0) try { Net.post("/api/sc/input", JSONObject().put("tab", tab).put("kind", "size").put("w", PAGE_W).put("h", pageH)) } catch (e: Exception) { } }
+    LaunchedEffect(tab, view, pageW) { if (tab != null && view.width > 0) try { Net.post("/api/sc/input", JSONObject().put("tab", tab).put("kind", "size").put("w", pageW).put("h", pageH)) } catch (e: Exception) { } }
     DisposableEffect(Unit) { onDispose { val t = tab; if (t != null) scope.launch { try { Net.post("/api/sc/input", JSONObject().put("tab", t).put("kind", "unsize")) } catch (e: Exception) { } } } }
-    // flux d'images : relu en continu, reconnecte apres coupure
-    LaunchedEffect(tab, streamKey) {
+    // flux d'images : relu en continu, reconnecte apres coupure ou changement d'orientation
+    LaunchedEffect(tab, streamKey, pageW) {
         val t = tab ?: return@LaunchedEffect
         withContext(Dispatchers.IO) {
             while (isActive) {
                 try {
-                    val c = Net.openRaw("/api/sc/stream?tab=$t&w=${PAGE_W * 3 / 2}&h=${pageH * 3 / 2}&pw=$PAGE_W&ph=$pageH&q=60")
+                    val c = Net.openRaw("/api/sc/stream?tab=$t&w=$streamW&h=$streamH&pw=$pageW&ph=$pageH&q=60")
                     try {
                         val i = BufferedInputStream(c.inputStream, 65536)
                         var len = -1; var pw = 0; var ph = 0
@@ -184,7 +188,7 @@ fun SuperChromeScreen(back: () -> Unit) {
             for ((id, title, u) in tabs) {
                 val on = id == tab
                 Row(Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) Kc.claySoft else Kc.code).clickable { tab = id; url = u; frame = null; page = IntSize.Zero; scope.launch { try { Net.post("/api/sc/tab", JSONObject().put("op", "activate").put("tab", id)) } catch (e: Exception) { } } }.padding(start = 9.dp, end = 2.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title.ifBlank { u }.take(22), fontSize = 11.5.sp, color = if (on) Kc.clay else Kc.ink, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title.ifBlank { u }.take(if (cfgW >= 600) 36 else 22), fontSize = 11.5.sp, color = if (on) Kc.clay else Kc.ink, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Icon(Icons.Default.Close, "Fermer l'onglet", tint = Kc.mute, modifier = Modifier.size(22.dp).padding(4.dp).clickable { scope.launch { try { Net.post("/api/sc/tab", JSONObject().put("op", "close").put("tab", id)); if (tab == id) tab = null; loadTabs() } catch (e: Exception) { } } })
                 }
             }
