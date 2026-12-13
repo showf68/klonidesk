@@ -1,7 +1,43 @@
 'use strict';
 // ---------- Centre de mises a jour & outils CLI (KloniDesk, Claude Code, Codex, Antigravity / agy) ----------
 // Menu ... > Page > « Mises a jour & outils » + raccourci dans Parametres + bouton direct depuis « Ajouter un compte ».
-let updData = null, updRunning = new Set(), updMsgs = {}, updChecking = false;
+let updData = null, updRunning = new Set(), updMsgs = {}, updChecking = false, updStale = false, updAnimated = false, updTick = null;
+const updStarted = {}; // cible -> heure de debut (chrono « Mise a jour… 1:23 »)
+const UPD_LS = 'kloni.upd.v2';
+const UPD_NOTES = { claude: 'https://github.com/anthropics/claude-code/releases', codex: 'https://github.com/openai/codex/releases', opencode: 'https://github.com/anomalyco/opencode/releases' };
+// Derniere mesure gardee dans le navigateur : la fenetre s'ouvre PLEINE tout de suite, la mesure fraiche se fait en fond
+function updLoadCached() {
+  try { const j = JSON.parse(localStorage.getItem(UPD_LS) || 'null'); if (j && j.tools && j.klonidesk) return j; } catch (e) { /* illisible */ }
+  return null;
+}
+function updSaveCached() { try { if (updData) localStorage.setItem(UPD_LS, JSON.stringify(updData)); } catch (e) { /* quota */ } }
+function updFmtDur(ms) { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+// Le lanceur (Astra 6.3...) lit `meta` charge au demarrage : quand le cache Codex change, il restait sur l'ancienne version
+function updSyncMeta() {
+  return api('/api/meta').then(mm => {
+    if (!mm || mm.error) return;
+    const changed = ['codexModels', 'opencodeModels', 'models', 'codex', 'opencode', 'google'].some(k => JSON.stringify(mm[k]) !== JSON.stringify(meta[k]));
+    if (!changed) return;
+    meta = mm;
+    if (typeof refreshLaunchBar === 'function') refreshLaunchBar();
+    if (typeof showWelcome === 'function' && !cur) showWelcome();
+    if (typeof updateTop === 'function') updateTop();
+  }).catch(() => {});
+}
+function updTickStart() {
+  if (updTick) return;
+  updTick = setInterval(() => {
+    document.querySelectorAll('#updmodal .uelapsed[data-t]').forEach(e => { const t0 = updStarted[e.dataset.t]; if (t0) e.textContent = updFmtDur(Date.now() - t0); });
+    const w = document.querySelector('#updmodal .usum small[data-at]');
+    if (w && !updChecking) w.textContent = 'Vérifié ' + ago(Number(w.dataset.at));
+    const m = document.getElementById('updmodal');
+    if (!updRunning.size && (!m || !m.classList.contains('on'))) { clearInterval(updTick); updTick = null; }
+  }, 1000);
+}
+window._updPrefetch = async function () {
+  if (!updData) { updData = updLoadCached(); if (updData) updStale = true; updPaintMenuBtn(); }
+  try { updData = await api('/api/updates'); updStale = false; updSaveCached(); updPaintMenuBtn(); updSyncMeta(); } catch (e) { /* hors ligne : on garde le cache */ }
+};
 
 function updCountIssues(d) {
   if (!d) return { total: 0, missing: 0, updates: 0 };
@@ -57,6 +93,15 @@ function updIconHtml(id) {
   return '<span class="uico">?</span>';
 }
 
+function updSkelCard(big) {
+  return '<div class="uitem uskel"><div class="utop"><span class="uico sk"></span><div class="uinfo"><div class="sk sk-l1"></div><div class="sk sk-l2"></div>' + (big ? '<div class="sk sk-l3"></div>' : '') + '</div><span class="sk sk-btn"></span></div></div>';
+}
+function updSkeleton() {
+  return updSkelCard(true)
+    + '<div class="ucol"><div class="usec">Outils CLI sur cette machine</div>' + updSkelCard(true) + updSkelCard(true) + updSkelCard(true) + updSkelCard(true) + '</div>'
+    + '<div class="ucol"><div class="usec">Modèles IA (dernières versions)</div>' + updSkelCard(false) + updSkelCard(false) + updSkelCard(false) + '</div>';
+}
+
 function updRenderModal() {
   const m = updEnsureModal();
   const body = m.querySelector('#updbody');
@@ -69,8 +114,8 @@ function updRenderModal() {
   if (!updData) {
     allBtn.disabled = true;
     sum.className = 'usum warn';
-    sum.innerHTML = '<span>Vérification de KloniDesk et des outils installés…</span>';
-    body.innerHTML = '';
+    sum.innerHTML = '<i class="uspin"></i><span>Vérification de KloniDesk et des outils installés…</span>';
+    body.innerHTML = updSkeleton();
     return;
   }
   const k = updData.klonidesk || {};
@@ -79,18 +124,20 @@ function updRenderModal() {
   const hasUpd = (k.canUpdate && (k.behind > 0 || k.serverPending)) || tools.some(t => t.installed && t.outdated && t.canUpdate) || !!(updData.models && updData.models.outdated > 0);
   allBtn.disabled = anyBusy || !hasUpd;
   allBtn.style.display = hasUpd || updRunning.has('all') ? '' : 'none';
-  allBtn.textContent = updRunning.has('all') ? 'Mise à jour…' : 'Tout mettre à jour';
+  allBtn.textContent = updRunning.has('all') ? 'Mise à jour…' : 'Tout mettre à jour' + (cnt.updates > 1 ? ' (' + cnt.updates + ')' : '');
 
-  const when = updData.at ? 'Vérifié ' + (typeof ago === 'function' ? ago(updData.at) : 'à l’instant') : '';
+  const whenTxt = updChecking ? 'Mesure en cours…' : (updData.at ? 'Vérifié ' + (typeof ago === 'function' ? ago(updData.at) : 'à l’instant') : '');
+  const when = '<small data-at="' + (updData.at || 0) + '">' + esc(whenTxt) + '</small>';
+  const spin = updChecking ? '<i class="uspin"></i>' : '';
   if (cnt.total === 0) {
     sum.className = 'usum';
-    sum.innerHTML = '<span>Tout est installé et à jour</span><small>' + esc(when) + '</small>';
+    sum.innerHTML = spin + '<span>Tout est installé et à jour</span>' + when;
   } else {
     const bits = [];
     if (cnt.updates) bits.push(cnt.updates + ' mise' + (cnt.updates > 1 ? 's' : '') + ' à jour disponible' + (cnt.updates > 1 ? 's' : ''));
     if (cnt.missing) bits.push(cnt.missing + ' outil' + (cnt.missing > 1 ? 's' : '') + ' manquant' + (cnt.missing > 1 ? 's' : ''));
     sum.className = 'usum ' + (cnt.missing && !cnt.updates ? 'miss' : 'warn');
-    sum.innerHTML = '<span>' + esc(bits.join(' · ')) + '</span><small>' + esc(when) + '</small>';
+    sum.innerHTML = spin + '<span>' + esc(bits.join(' · ')) + '</span>' + when;
   }
 
   const parts = [];
@@ -101,18 +148,19 @@ function updRenderModal() {
   if (k.frozen) { kPill = '<span class="upill warn">Ancien dossier</span>'; kAct = 'Dossier gelé'; }
   else if (k.behind > 0) { kPill = '<span class="upill upd">' + k.behind + ' mise' + (k.behind > 1 ? 's' : '') + ' à jour</span>'; kAct = 'Mettre à jour'; kPrim = true; }
   else if (k.serverPending) { kPill = '<span class="upill upd">Relance prête</span>'; kAct = 'Relancer'; kPrim = true; }
-  else { kAct = 'Mettre à jour'; kShowBtn = true; }
+  else { kAct = 'Rechercher'; kShowBtn = true; }
+  const kNeeds = !k.frozen && (k.behind > 0 || k.serverPending);
   const kVer = k.head
-    ? '<strong>' + esc(k.head) + '</strong>' + (k.headDate ? '<span>(' + esc(k.headDate) + ')</span>' : '') + (k.origin && k.origin !== k.head ? '<span>→</span><span class="unew">' + esc(k.origin) + '</span>' : '')
+    ? '<strong>' + esc(k.head) + '</strong>' + (k.headDate ? '<span>(' + esc(k.headDate) + ')</span>' : '') + (k.behind > 0 && k.origin && k.origin !== k.head ? '<span>→</span><span class="unew">' + esc(k.origin) + '</span>' : '')
     : '';
   const kMsg = updMsgs.klonidesk;
-  parts.push('<div class="uitem ukloni' + (kBusy ? ' busy' : '') + '"><div class="utop">'
+  parts.push('<div class="uitem ukloni' + (kNeeds ? ' needs' : '') + (kBusy ? ' busy' : '') + '"><div class="utop">'
     + updIconHtml('klonidesk')
     + '<div class="uinfo"><div class="uname"><b>KloniDesk</b>' + kPill + '</div>'
     + '<div class="udesc">Interface web et serveur local</div>'
     + (kVer ? '<div class="uver">' + kVer + '</div>' : '')
     + '</div>'
-    + (kShowBtn ? '<button type="button" class="uact' + (kPrim ? ' prim' : '') + '" data-t="klonidesk" data-a="update"' + (kBusy || !k.canUpdate ? ' disabled' : '') + '>' + (kBusy ? 'Mise à jour…' : kAct) + '</button>' : '')
+    + (kShowBtn ? '<button type="button" class="uact' + (kPrim ? ' prim' : '') + '" data-t="klonidesk" data-a="update"' + (kBusy || !k.canUpdate ? ' disabled' : '') + '>' + (kBusy ? 'Mise à jour…<span class="uelapsed" data-t="klonidesk"></span>' : kAct) + '</button>' : '')
     + '</div>'
     + (k.note ? '<div class="unote">' + esc(k.note) + '</div>' : '')
     + (kMsg ? '<div class="unote ' + (kMsg.ok ? 'ok' : 'err') + '">' + esc(kMsg.text) + '</div>' : '')
@@ -126,10 +174,10 @@ function updRenderModal() {
     let rightHtml = '';
     if (!t.installed) {
       pill = '<span class="upill miss">Manquant</span>';
-      rightHtml = '<button type="button" class="uact prim" data-t="' + esc(t.id) + '" data-a="install"' + (tBusy || !t.canInstall ? ' disabled' : '') + '>' + (tBusy ? 'Installation…' : 'Installer') + '</button>';
+      rightHtml = '<button type="button" class="uact prim" data-t="' + esc(t.id) + '" data-a="install"' + (tBusy || !t.canInstall ? ' disabled' : '') + '>' + (tBusy ? 'Installation…<span class="uelapsed" data-t="' + esc(t.id) + '"></span>' : 'Installer') + '</button>';
     } else if (t.outdated) {
       pill = '<span class="upill upd">Mise à jour</span>';
-      rightHtml = '<button type="button" class="uact prim" data-t="' + esc(t.id) + '" data-a="update"' + (tBusy || !t.canUpdate ? ' disabled' : '') + '>' + (tBusy ? 'Mise à jour…' : 'Mettre à jour') + '</button>';
+      rightHtml = '<button type="button" class="uact prim" data-t="' + esc(t.id) + '" data-a="update"' + (tBusy || !t.canUpdate ? ' disabled' : '') + '>' + (tBusy ? 'Mise à jour…<span class="uelapsed" data-t="' + esc(t.id) + '"></span>' : 'Mettre à jour') + '</button>';
     } else if (tBusy) {
       rightHtml = '<button type="button" class="uact" disabled>En cours…</button>';
     } else {
@@ -150,6 +198,11 @@ function updRenderModal() {
       + '<div class="udesc">' + esc(t.desc) + '</div>'
       + '<div class="uver">' + verLine + '</div>'
       + '</div>' + rightHtml + '</div>'
+      + (tBusy ? '<div class="unote slow">Les installations npm peuvent durer plusieurs minutes sur cette machine : tu peux fermer la fenêtre, ça continue.</div>' : '')
+      + ((t.installed && t.path) || UPD_NOTES[t.id] ? '<div class="ufoot">'
+        + (t.installed && t.path ? '<button type="button" class="umini" data-copy="' + esc(t.path) + '" title="Copier le chemin">' + esc(t.path.replace(/^\/home\/[^/]+/, '~')) + '</button>' : '')
+        + (UPD_NOTES[t.id] ? '<a class="umini" href="' + UPD_NOTES[t.id] + '" target="_blank" rel="noopener">Notes de version ↗</a>' : '')
+        + '</div>' : '')
       + (t.note ? '<div class="unote">' + esc(t.note) + '</div>' : '')
       + (tMsg ? '<div class="unote ' + (tMsg.ok ? 'ok' : 'err') + '"><span>' + esc(tMsg.text) + '</span>' + openAccBtn + '</div>' : '')
       + '</div>');
@@ -187,6 +240,9 @@ function updRenderModal() {
   if (updMsgs.all) parts.push('<div class="unote ' + (updMsgs.all.ok ? 'ok' : 'err') + '">' + esc(updMsgs.all.text) + '</div>');
 
   body.innerHTML = parts.join('');
+  if (!updAnimated) { updAnimated = true; body.classList.add('uenter'); setTimeout(() => body.classList.remove('uenter'), 700); }
+  body.querySelectorAll('.umini[data-copy]').forEach(b => { b.onclick = () => { try { navigator.clipboard.writeText(b.dataset.copy); if (typeof toast === 'function') toast('Chemin copié'); } catch (e) { /* presse-papiers refuse */ } }; });
+  if (updRunning.size || (updData && updData.busy)) updTickStart();
   body.querySelectorAll('.uact[data-t]').forEach(btn => {
     btn.onclick = () => updRunAction(btn.dataset.t, btn.dataset.a);
   });
@@ -201,20 +257,28 @@ function updRenderModal() {
 }
 
 async function updRefresh(fresh) {
+  if (updChecking) return;
   updChecking = true;
   const m0 = document.getElementById('updmodal');
+  const paint = () => { updPaintMenuBtn(); const m = document.getElementById('updmodal'); if (m && m.classList.contains('on')) updRenderModal(); };
   if (m0 && m0.classList.contains('on')) updRenderModal();
   try {
-    updData = await api('/api/updates' + (fresh ? '?fresh=1' : ''));
+    // 1) reponse immediate du serveur (cache) : la fenetre se remplit sans attendre le reseau
+    if (!updData || updStale) {
+      try { const q = await api('/api/updates'); if (q && q.tools) { updData = q; updStale = false; paint(); } } catch (e) { /* on tente la mesure fraiche */ }
+    }
+    // 2) mesure fraiche en fond
+    if (fresh) updData = await api('/api/updates?fresh=1');
+    updStale = false;
+    updSaveCached();
     if (updMsgs.all && updMsgs.all.refreshErr) delete updMsgs.all;
   } catch (e) {
     if ((!updData || fresh) && (!updMsgs.all || updMsgs.all.refreshErr)) updMsgs.all = { ok: false, refreshErr: true, text: 'Vérification impossible : ' + (e && e.message ? e.message : 'erreur réseau') };
   } finally {
     updChecking = false;
   }
-  updPaintMenuBtn();
-  const m = document.getElementById('updmodal');
-  if (m && m.classList.contains('on')) updRenderModal();
+  paint();
+  updSyncMeta();
 }
 
 async function updPollJob(jobId) {
@@ -237,8 +301,10 @@ async function updPollJob(jobId) {
 async function updRunAction(target, action) {
   if (updRunning.has(target)) return;
   updRunning.add(target);
+  updStarted[target] = Date.now();
   delete updMsgs[target];
   updRenderModal();
+  updTickStart();
   try {
     const start = await api('/api/updates', { target, action, async: true });
     const r = start && start.started && start.jobId ? await updPollJob(start.jobId) : start;
@@ -280,8 +346,13 @@ async function updRunAction(target, action) {
 }
 
 window._openUpdatesPanel = async function (autoInstallId) {
+  // la feuille de style charge en parallele du script : on l'attend (max 1,5 s) pour ne jamais montrer une fenetre nue
+  const lk = document.querySelector('link[href*="/web/mod/updates.css"]');
+  if (lk && !lk.sheet) await new Promise(r => { lk.addEventListener('load', r, { once: true }); lk.addEventListener('error', r, { once: true }); setTimeout(r, 1500); });
   const m = updEnsureModal();
+  if (!updData) { updData = updLoadCached(); if (updData) updStale = true; }
   m.classList.add('on');
+  updTickStart();
   updRenderModal();
   await updRefresh(true);
   if (autoInstallId && updData) {

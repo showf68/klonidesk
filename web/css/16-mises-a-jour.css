@@ -24,8 +24,9 @@
 #updmodal .ucol > .usec { min-height: 34px; display: flex; align-items: center; margin-top: 0; }
 #updmodal .ubody .uitem, #updmodal .ucol > * { flex-shrink: 0; }
 #updmodal .usec { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 4px 2px 0; }
-#updmodal .uitem { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 7px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); transition: border-color .15s; }
-#updmodal .uitem.ukloni { background: color-mix(in srgb, var(--accent-soft) 40%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
+#updmodal .uitem { box-shadow: 0 1px 0 rgba(0,0,0,.02); position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 7px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); transition: border-color .15s; }
+#updmodal .uitem.ukloni { background: linear-gradient(135deg, color-mix(in srgb, var(--ok) 7%, var(--panel)), var(--panel) 70%); border-color: color-mix(in srgb, var(--ok) 26%, var(--line)); }
+#updmodal .uitem.ukloni.needs { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, var(--panel)), var(--panel) 75%); border-color: color-mix(in srgb, var(--accent) 38%, var(--line)); box-shadow: 0 6px 22px color-mix(in srgb, var(--accent) 12%, transparent); }
 #updmodal .uitem.miss { border-color: color-mix(in srgb, var(--err) 30%, var(--line)); }
 #updmodal .uitem.busy::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 60% 100%; animation: updbar 1.1s linear infinite; }
 @keyframes updbar { 0% { background-position: -100% 0; } 100% { background-position: 200% 0; } }
@@ -77,3 +78,38 @@
   #updmodal .uact { width: 100%; text-align: center; }
 }
 
+
+/* ---- 13/12 : ouverture immediate (squelettes + derniere mesure), chrono, pied de carte, retouches ---- */
+#updmodal .ucard { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 3%, var(--panel)), var(--panel) 120px); }
+#updmodal .uhead { position: sticky; top: 0; z-index: 2; background: inherit; }
+#updmodal .usum { min-height: 42px; }
+#updmodal .uspin { width: 13px; height: 13px; flex-shrink: 0; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; animation: updspin .75s linear infinite; }
+@keyframes updspin { to { transform: rotate(360deg); } }
+#updmodal .usum.warn .uspin, #updmodal .usum .uspin { opacity: .9; }
+#updmodal .uitem { transition: border-color .15s, transform .15s, box-shadow .15s; }
+#updmodal .uitem:not(.uskel):hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0,0,0,.07); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
+#updmodal .uitem .uico.ic-opencode { background: linear-gradient(135deg, #7c3aed, #a855f7); }
+#updmodal .uact .uelapsed { margin-inline-start: 6px; font-family: var(--mono); font-size: 11px; font-weight: 600; opacity: .85; }
+#updmodal .unote.slow { font-size: 11.5px; padding: 6px 9px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); color: var(--muted); }
+#updmodal .ufoot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 1px; }
+#updmodal .umini { display: inline-flex; align-items: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 7px; padding: 2px 8px; font-family: var(--mono); font-size: 10.5px; text-decoration: none; cursor: pointer; transition: color .15s, border-color .15s; }
+#updmodal a.umini { font-family: var(--sans); font-size: 11px; font-weight: 600; }
+#updmodal .umini:hover { color: var(--accent); border-color: var(--accent); }
+#updmodal .uok-pulse { animation: updpulse .6s ease-out; }
+@keyframes updpulse { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 45%, transparent); } to { box-shadow: 0 0 0 10px transparent; } }
+/* squelettes : la fenetre a deja sa forme a la 1re image */
+#updmodal .sk { display: block; border-radius: 8px; background: linear-gradient(90deg, color-mix(in srgb, var(--line) 55%, transparent) 25%, color-mix(in srgb, var(--line) 25%, transparent) 50%, color-mix(in srgb, var(--line) 55%, transparent) 75%); background-size: 200% 100%; animation: updshim 1.3s ease-in-out infinite; }
+@keyframes updshim { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+#updmodal .uico.sk { background-color: transparent; box-shadow: none; }
+#updmodal .sk-l1 { height: 13px; width: 46%; }
+#updmodal .sk-l2 { height: 10px; width: 72%; margin-top: 8px; }
+#updmodal .sk-l3 { height: 10px; width: 34%; margin-top: 8px; }
+#updmodal .sk-btn { height: 31px; width: 96px; border-radius: 9px; flex-shrink: 0; }
+/* entree echelonnee : seulement a la 1re ouverture */
+#updmodal .ubody.uenter > * { animation: updrise .38s cubic-bezier(.2,.7,.2,1) both; }
+#updmodal .ubody.uenter > :nth-child(2) { animation-delay: .06s; }
+#updmodal .ubody.uenter > :nth-child(3) { animation-delay: .12s; }
+@keyframes updrise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  #updmodal *, #updmodal *::after { animation: none !important; transition: none !important; }
+}

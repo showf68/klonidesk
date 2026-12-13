@@ -1,6 +1,6 @@
 // Test du centre de mises a jour & outils CLI (src/48-mises-a-jour.js + web/js/69-mises-a-jour.js), 08/12/2026.
 // Verifie sur un serveur KloniDesk isole (cout nul, aucune session lancee) :
-//  1. GET /api/updates : etat git de KloniDesk + detection des 3 outils (claude, codex, agy)
+//  1. GET /api/updates : etat git de KloniDesk + detection des 4 outils (claude, codex, agy, opencode)
 //  2. TEMOIN ECHEC : POST /api/updates { target: 'inconnu' } -> HTTP 400 ok:false
 //  3. UI reelle dans Chromium sans ecran : #updbtn present dans le menu ..., clic ouvre #updmodal avec KloniDesk + 3 cartes CLI, 0 erreur console.
 'use strict';
@@ -52,7 +52,7 @@ async function run() {
     check('GET /api/updates HTTP 200', r1.status === 200, r1.status);
     check('klonidesk git detecte (head + branch)', !!(d1.klonidesk && d1.klonidesk.isGit && /^[0-9a-f]{7,}$/.test(d1.klonidesk.head) && d1.klonidesk.branch), d1.klonidesk);
     const ids = (d1.tools || []).map(t => t.id).sort().join(',');
-    check('3 outils CLI detectes (agy, claude, codex)', ids === 'agy,claude,codex', ids);
+    check('4 outils CLI detectes (agy, claude, codex, opencode)', ids === 'agy,claude,codex,opencode', ids);
     const cl = (d1.tools || []).find(t => t.id === 'claude');
     const ag = (d1.tools || []).find(t => t.id === 'agy');
     const cx = (d1.tools || []).find(t => t.id === 'codex');
@@ -109,9 +109,10 @@ async function run() {
     check('bouton #updbtn present dans le menu ...', await ev('!!document.querySelector("#morepop #updbtn")'));
     check('raccourci #openupd present dans Parametres', await ev('!!document.querySelector("#settings #openupd")'));
     await ev('openUpdatesPanel()');
-    for (let i = 0; i < 40; i++) { if (await ev('document.querySelectorAll("#updmodal .uitem").length === 4')) break; await sleep(250); }
+    for (let i = 0; i < 40; i++) { if (await ev('document.querySelectorAll("#updmodal .uname b").length >= 5')) break; await sleep(250); }
+    if (process.env.UPD_SHOT) { await sleep(900); const r = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(process.env.UPD_SHOT, Buffer.from(r.result.data, 'base64')); }
     const modalInfo = await ev('({ on: document.getElementById("updmodal").classList.contains("on"), items: document.querySelectorAll("#updmodal .uitem").length, titles: [...document.querySelectorAll("#updmodal .uname b")].map(x => x.textContent) })');
-    check('modale ouverte avec 4 cartes (KloniDesk + 3 CLI)', modalInfo && modalInfo.on && modalInfo.items === 4, modalInfo);
+    check('modale ouverte avec KloniDesk + 4 CLI (claude, codex, agy, opencode)', modalInfo && modalInfo.on && ['KloniDesk', 'Claude Code', 'Codex CLI', 'OpenCode'].every(n => modalInfo.titles.includes(n)) && modalInfo.titles.some(n => /Antigravity/.test(n)), modalInfo);
     // 4. Temoin reauth WS vs vrai 403 inconnu sur POST
     const reauthTest = await ev(`(async () => {
       const orig = apiWs;

@@ -195,12 +195,18 @@ async function updDetectCodex(fetchLatest) {
     if (prev) latest = prev.latest || '';
   }
   const outdated = !!(installed && current && latest && updCmp(latest, current) > 0);
+  // Plusieurs copies de codex (ex. ~/.local/bin ET /usr/local/bin) : celle lancee par KloniDesk est la 1re ; une copie plus ancienne ailleurs = piege deja paye (13/12)
+  let others = [];
+  if (!IS_WIN && installed) {
+    const cands = [path.join(HOME, '.local', 'bin', 'codex'), '/usr/local/bin/codex', '/usr/bin/codex'].filter(p => p !== binPath && fs.existsSync(p));
+    others = (await Promise.all(cands.map(async p => { const r = await updExec(p, ['--version'], { timeout: 10000 }); return { path: p, version: r.ok ? updVer(r.out + '\n' + r.err) : '' }; }))).filter(o => o.version && o.version !== current);
+  }
   return {
     id: 'codex', name: 'Codex CLI', desc: 'Sessions OpenAI / ChatGPT (Astra, Sol, Terra)',
     installed, path: binPath, method: installed ? 'npm' : 'absent', current, latest, outdated,
     canInstall: !installed, canUpdate: installed,
     busy: updBusy.has('codex'),
-    note: installed ? '' : 'Requis pour ajouter un compte ChatGPT et lancer Codex.'
+    note: installed ? (others.length ? 'Autre copie en ' + others.map(o => o.version + ' (' + o.path + ')').join(', ') + ' : KloniDesk lance celle-ci.' : '') : 'Requis pour ajouter un compte ChatGPT et lancer Codex.'
   };
 }
 
@@ -230,9 +236,34 @@ async function updDetectAgy(fetchLatest) {
   };
 }
 
+async function updDetectOpencode(fetchLatest) {
+  const bin = typeof findOpencode === 'function' ? findOpencode() : null;
+  let installed = false, current = '';
+  if (bin && fs.existsSync(bin)) {
+    installed = true;
+    const vRes = await updExec(bin, ['--version'], { timeout: 15000 });
+    if (vRes.ok) current = updVer(vRes.out + '\n' + vRes.err);
+  }
+  let latest = '';
+  if (fetchLatest || !updCache) {
+    const j = await updFetchJson('https://api.github.com/repos/anomalyco/opencode/releases/latest', 12000);
+    if (j && j.tag_name) latest = updVer(j.tag_name);
+  }
+  if (!latest) { const prev = updCache && (updCache.tools || []).find(t => t.id === 'opencode'); if (prev) latest = prev.latest || ''; }
+  const outdated = !!(installed && current && latest && updCmp(latest, current) > 0);
+  return {
+    id: 'opencode', name: 'OpenCode', desc: 'Google AI Ultra, DeepSeek, MiMo et modèles gratuits',
+    installed, path: bin || '', method: installed ? 'natif' : 'absent', current, latest, outdated,
+    canInstall: !installed && !IS_WIN, canUpdate: installed,
+    busy: updBusy.has('opencode'),
+    note: installed ? '' : 'Requis pour la colonne OpenCode (quota Google AI Ultra séparé, modèles gratuits).'
+  };
+}
+
 async function updView(fresh) {
   const now = Date.now();
-  if (!fresh && updCache && now - updCacheAt < UPD_TTL) {
+  if (!fresh && updCache && now - updCacheAt >= UPD_TTL && !updInflight) updView(true).catch(() => {}); // perime : on rend le cache TOUT DE SUITE, la mesure se refait en fond
+  if (!fresh && updCache) {
     // Mettre a jour les drapeaux busy / serverPending en direct sans refaire le reseau
     const kl = Object.assign({}, updCache.klonidesk, { busy: updBusy.has('klonidesk'), serverPending: SERVER_VER !== serverVer() });
     const tools = updCache.tools.map(t => Object.assign({}, t, { busy: updBusy.has(t.id) || (t.id === 'claude' && typeof ccuBusy !== 'undefined' && ccuBusy) }));
@@ -241,14 +272,15 @@ async function updView(fresh) {
   if (updInflight) return updInflight;
   updInflight = (async () => {
     try {
-      const [klonidesk, claude, codex, agy, models] = await Promise.all([
+      const [klonidesk, claude, codex, agy, opencode, models] = await Promise.all([
         updKloniStatus(!!fresh || !updCache),
         updDetectClaude(true),
         updDetectCodex(true),
         updDetectAgy(true),
+        updDetectOpencode(true),
         typeof modelsStatusAndUpdate === 'function' ? modelsStatusAndUpdate(false).catch(() => null) : Promise.resolve(null)
       ]);
-      updCache = { klonidesk, tools: [claude, codex, agy], models };
+      updCache = { klonidesk, tools: [claude, codex, agy, opencode], models };
       updCacheAt = Date.now();
       return { at: updCacheAt, busy: updBusy.size > 0, klonidesk, tools: updCache.tools, models };
     } finally { updInflight = null; }
@@ -401,6 +433,22 @@ async function updToolRun(id, action) {
       };
     }
 
+    if (id === 'opencode') {
+      const before = await updDetectOpencode(true);
+      log('maj outils', (before.installed ? 'mise a jour' : 'installation') + ' OpenCode');
+      let r;
+      if (before.installed) r = await updExec(before.path, ['upgrade'], { timeout: 8 * 60000 });
+      else r = await updExec('bash', ['-c', 'curl -fsSL https://opencode.ai/install | bash'], { timeout: 8 * 60000 });
+      updRefreshBins();
+      try { if (typeof findOpencode === 'function') OC = findOpencode(); } catch (e) { /* garde */ }
+      const after = await updDetectOpencode(true);
+      updCacheAt = 0;
+      if (!r.ok && !(after.current && before.current !== after.current)) return { ok: false, error: 'OpenCode : échec — ' + (r.err || r.out || r.msg).trim().slice(-200) };
+      if (!after.installed) return { ok: false, error: 'Installation terminée mais binaire opencode introuvable.' };
+      const changed = before.current && after.current && before.current !== after.current;
+      return { ok: true, from: before.current, to: after.current, installed: true, message: !before.installed ? 'OpenCode installé (' + after.current + ').' : changed ? 'OpenCode mis à jour : ' + before.current + ' -> ' + after.current + '.' : 'OpenCode déjà à jour (' + (after.current || '?') + ').' };
+    }
+
     return { ok: false, error: 'Outil inconnu : ' + id };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -444,7 +492,7 @@ async function updAll() {
 
 // ---- 4. Execution asynchrone par tache (evite les delais WS 15 s / wsReq 30 s / Cloudflare 100 s sur npm install) ----
 function updStartJob(target, action) {
-  if (!['klonidesk', 'claude', 'codex', 'agy', 'models', 'all'].includes(target)) return { ok: false, status: 400, error: 'cible inconnue' };
+  if (!['klonidesk', 'claude', 'codex', 'agy', 'opencode', 'models', 'all'].includes(target)) return { ok: false, status: 400, error: 'cible inconnue' };
   if (updBusy.has('all') || updBusy.has(target) || (target === 'all' && updBusy.size > 0)) {
     return { ok: false, status: 200, error: 'Une mise à jour est déjà en cours.' };
   }
@@ -483,3 +531,6 @@ function updJobView(id) {
   if (!j) return { ok: false, error: 'tache inconnue' };
   return { ok: true, id: j.id, target: j.target, action: j.action, status: j.status, startedAt: j.startedAt, doneAt: j.doneAt, result: j.result };
 }
+
+// Prechauffage : le cache est pret quand la fenetre s'ouvre (plus de modale vide qui se remplit apres coup)
+setTimeout(() => { updView(true).catch(() => {}); }, 8000).unref();

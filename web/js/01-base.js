@@ -274,6 +274,8 @@ async function openSettings(tab) {
 async function openTasks() { await kloniLazy('tasks', true); return window._openTasks(); }
 async function openKanban() { await kloniLazy('kanban'); return window._openKanban(); }
 async function openUpdatesPanel(id) { await kloniLazy('updates', true); return window._openUpdatesPanel(id); }
+// Prechauffage (module + feuille de style + derniere mesure) quelques secondes apres le demarrage : la fenetre « Mises a jour » s'ouvre deja pleine
+setTimeout(() => { kloniLazy('updates', true).then(() => window._updPrefetch && window._updPrefetch()).catch(() => {}); }, 4000);
 function fpActive() { return document.body.classList.contains('fp-on'); }
 async function openFilePane(raw, kind) { await kloniLazy('files'); return window._openFilePane(raw, kind); }
 function scClose() { if (window._scClose) return window._scClose(); }
