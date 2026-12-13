@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -98,12 +99,29 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared:
         }
     }
 
+    // 12/12 (tablette) : masquer / remontrer les panneaux de gauche (sessions) et de droite (infos), comme les boutons du site ; garde par appareil
+    val uiPrefs = remember { ctx.getSharedPreferences("kd_ui", 0) }
+    var hideL by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideL", false)) }
+    var hideR by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideR", false)) }
+    @Composable fun EdgeTab(txt: String, mod: Modifier, onClick: () -> Unit) = Box(mod.size(width = 20.dp, height = 52.dp).clip(RoundedCornerShape(10.dp)).background(Kc.ink.copy(alpha = 0.12f)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(txt, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink.copy(alpha = 0.7f))
+    }
+    @Composable fun Tablet(sessW: Int, withInfo: Boolean) = Row(Modifier.fillMaxSize()) {
+        if (!hideL) { Box(Modifier.fillMaxHeight().width(sessW.dp)) { Sess() }; Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line)) }
+        Box(Modifier.fillMaxHeight().weight(1f)) {
+            Chat()
+            EdgeTab(if (hideL) "›" else "‹", Modifier.align(Alignment.CenterStart).padding(start = 2.dp)) { hideL = !hideL; uiPrefs.edit().putBoolean("hideL", hideL).apply() }
+            if (withInfo) EdgeTab(if (hideR) "‹" else "›", Modifier.align(Alignment.CenterEnd).padding(end = 2.dp)) { hideR = !hideR; uiPrefs.edit().putBoolean("hideR", hideR).apply() }
+        }
+        if (withInfo && !hideR) { Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line)); Box(Modifier.fillMaxHeight().width(360.dp)) { Info() } }
+    }
+
     Box(Modifier.fillMaxSize()) {
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
             when (lay) {
                 Layout.PHONE -> when (page) { 0 -> Mails(); 1 -> Sess(); 2 -> Chat(); 3 -> Info(); else -> Home2() }
-                Layout.MID -> when (page) { 0 -> Mails(); 1 -> Split(320f to { Sess() }, 0f to { Chat() }); 2 -> Info(); else -> Home2() }
-                Layout.WIDE -> when (page) { 0 -> Mails(); 1 -> Split(330f to { Sess() }, 0f to { Chat() }, 360f to { Info() }); else -> Home2() }
+                Layout.MID -> when (page) { 0 -> Mails(); 1 -> Tablet(320, false); 2 -> Info(); else -> Home2() }
+                Layout.WIDE -> when (page) { 0 -> Mails(); 1 -> Tablet(330, true); else -> Home2() }
             }
         }
         // commande a autoriser / phrase d'un coffre demandees par le serveur (26/11, Approvals.kt)

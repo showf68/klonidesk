@@ -82,12 +82,23 @@ object SelfUpdate {
         try { val pi = app.packageManager.packageInstaller; for (si in pi.mySessions) { try { pi.abandonSession(si.sessionId) } catch (e: Exception) { } } } catch (e: Exception) { }
     }
 
-    private fun install(app: Context, f: File) {
+    @Volatile var loudTried = false
+    /** 12/12 : Xiaomi (HyperOS) refuse l'installation SILENCIEUSE (« Permission denied ») quand l'appli n'est pas l'installateur d'origine :
+     *  on reessaie la meme APK en demandant l'appui « Installer » (notification), au lieu d'abandonner */
+    fun retryLoud(c: Context): Boolean {
+        val app = c.applicationContext; val f = File(app.cacheDir, "update.apk")
+        if (loudTried || !f.exists()) return false
+        loudTried = true
+        return try { install(app, f, quiet = false); report("installation silencieuse refusee : nouvel essai avec appui « Installer »"); true } catch (e: Exception) { report("nouvel essai impossible : " + e.message); false }
+    }
+
+    private fun install(app: Context, f: File, quiet: Boolean = true) {
+        if (quiet) loudTried = false
         val pi = app.packageManager.packageInstaller
         abandonStale(app) // pas d'empilement : une seule installation en attente a la fois
         val p = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         p.setAppPackageName(app.packageName)
-        if (Build.VERSION.SDK_INT >= 31) p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        if (Build.VERSION.SDK_INT >= 31 && quiet) p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val id = pi.createSession(p)
         pi.openSession(id).use { s ->
             f.inputStream().use { inp -> s.openWrite("klonidesk.apk", 0, f.length()).use { out -> inp.copyTo(out); s.fsync(out) } }
@@ -122,6 +133,7 @@ class InstallResult : BroadcastReceiver() {
             PackageInstaller.STATUS_SUCCESS -> { SelfUpdate.step = "Installée"; SelfUpdate.report("installee") }
             else -> {
                 val m = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "?"
+                if (m.contains("Permission denied") && SelfUpdate.retryLoud(c)) return
                 if (m.contains("abandoned")) { SelfUpdate.report("ancienne demande d'installation abandonnee (normal)"); return } // remplacee par une plus recente : pas d'echec
                 SelfUpdate.step = "Échec : $m"
                 SelfUpdate.report("Android a refuse l'installation (statut " + i.getIntExtra(PackageInstaller.EXTRA_STATUS, -1) + ") : $m ; repli par le serveur")
