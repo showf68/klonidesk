@@ -89,10 +89,11 @@ function imgPreview(im) { if (im.data.length < 600000) return 'data:' + im.type 
 const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 function send(s, text, images) {
   if (s.quotaTimer) { clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0; } // on a ecrit : la reprise automatique est annulee
-  // Google (agy acp) ou OpenCode (opencode acp) en plein tour : injection directe sans interrompre (comme Claude Code)
-  if (s.engine === 'codex' && (s.agy || s.opencode) && s.acpBusy && s.acpReady && s.acpProc && s.codexThread) {
-    const flushFn = s.opencode ? (typeof ocFlushStream === 'function' && ocFlushStream) : (typeof agyFlushStream === 'function' && agyFlushStream);
-    const injFn = s.opencode ? (typeof ocInject === 'function' && ocInject) : (typeof agyInject === 'function' && agyInject);
+  // Google (agy acp) en plein tour : injection directe sans interrompre (comme Claude Code).
+  // 13/12 : OpenCode (opencode acp) refuse un 2e session/prompt concurrent (perte silencieuse prouvee dans opencode.db) -> passe par la file s.queue et part des la fin du tour (ou tout de suite sur « Envoyer maintenant » via session/cancel).
+  if (s.engine === 'codex' && s.agy && !s.opencode && s.acpBusy && s.acpReady && s.acpProc && s.codexThread) {
+    const flushFn = typeof agyFlushStream === 'function' && agyFlushStream;
+    const injFn = typeof agyInject === 'function' && agyInject;
     if (injFn) {
       if (flushFn) flushFn(s); // clore proprement le texte deja streame AVANT la bulle utilisateur
       images = (images || []).filter(im => im && IMG_TYPES.includes(im.type) && typeof im.data === 'string').slice(0, 10);

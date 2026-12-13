@@ -212,7 +212,12 @@ function appItems(o, st) {
       case 'history_end': out.push({ k: 'sep' }); break;
       case 'more': out.push({ k: 'more' }); break;
       case 'user':
-        if (/^\s*<task-notification>/.test(o.text || '')) { const m = String(o.text).match(/<summary>([\s\S]*?)<\/summary>/); out.push({ k: 'note', text: 'Tache de fond terminee : ' + (m ? m[1] : '').trim().slice(0, 300) }); break; }
+        if (/^\s*<task-notification>/.test(o.text || '')) {
+          const g = k => ((String(o.text).match(new RegExp('<' + k + '>([\\s\\S]*?)</' + k + '>')) || [])[1] || '').trim();
+          const tid = g('tool-use-id'), sum = g('summary'), st2 = g('status') || 'completed';
+          if (tid) out.push({ k: 'agent', id: tid, sub: 'task_notification', status: st2, summary: sum.slice(0, 1000) });
+          out.push({ k: 'note', text: 'Tache de fond terminee : ' + sum.slice(0, 300) }); break;
+        }
         out.push({ k: 'user', text: String(o.text || '').slice(0, 20000), nimg: o.nimg || (o.images || []).length || 0, ts: o.ts ? Date.parse(o.ts) || 0 : 0, imgs: (o.images || []).map(appUImgPut).filter(Boolean).slice(0, 8), uuid: o.uuid || '' }); break; // heure d'envoi (23/11), vignettes (24/11)
       case 'user_uuid': if (o.uuid) out.push({ k: 'uuid', uuid: String(o.uuid) }); break; // uuid du dernier message envoye (retour en arriere, 12/12)
       // message d'une AUTRE session (23/11) : carte « en attente » puis « lu » (meme cle), comme la page
@@ -247,7 +252,10 @@ function appItems(o, st) {
   }
   if (o.type === 'assistant' && o.message) {
     if (o.parent_tool_use_id) {
-      for (const c of (o.message.content || [])) if (c.type === 'tool_use') out.push({ k: 'sub', parent: o.parent_tool_use_id, text: appShort(c.name) + '  ' + appToolSum(c.name, c.input) });
+      for (const c of (o.message.content || [])) {
+        if (c.type === 'tool_use') out.push({ k: 'sub', parent: o.parent_tool_use_id, name: appShort(c.name), text: appShort(c.name) + '  ' + appToolSum(c.name, c.input) });
+        else if (c.type === 'text' && c.text && c.text.trim()) out.push({ k: 'subtxt', parent: o.parent_tool_use_id, text: c.text.trim().slice(0, 2000) });
+      }
       return out;
     }
     const live = st.streamed.has(o.message.id);
@@ -255,6 +263,13 @@ function appItems(o, st) {
       if (c.type === 'text' && !live && c.text.trim()) out.push({ k: 'ai', key: o.message.id + ':' + idx + ':' + c.text.length, text: c.text });
       else if (c.type === 'tool_use') {
         const t = { k: 'tool', id: c.id, name: appShort(c.name), sum: appToolSum(c.name, c.input) };
+        if (c.name === 'Agent' || c.name === 'Task' || c.name === 'subagent') {
+          const inp = c.input || {};
+          t.agent = true;
+          t.atype = String(inp.subagent_type || inp.agent || inp.name || '').slice(0, 60);
+          t.desc = String(inp.description || '').slice(0, 120);
+          if (inp.prompt) t.prompt = String(inp.prompt).slice(0, 4000);
+        }
         const im = appImgPaths(JSON.stringify(c.input || {})); if (im.length) t.imgs = im; // image lue / ecrite / capturee
         if (c.name === 'SendUserFile' && c.input && Array.isArray(c.input.files)) t.files = c.input.files.map(String).slice(0, 8); // fichier envoye
         out.push(t);
@@ -263,13 +278,28 @@ function appItems(o, st) {
     return out;
   }
   if (o.type === 'user' && o.message && Array.isArray(o.message.content)) {
-    if (o.parent_tool_use_id) return out;
+    if (o.parent_tool_use_id) {
+      for (const b of o.message.content) if (b.type === 'tool_result') { const t = appResText(b.content); if (t.trim()) out.push({ k: 'subres', parent: o.parent_tool_use_id, err: !!b.is_error, text: t.slice(0, 1200) }); }
+      return out;
+    }
     for (const b of o.message.content) if (b.type === 'tool_result') { const t = appResText(b.content); const r = { k: 'tres', id: b.tool_use_id, err: !!b.is_error, out: t.slice(0, 1500), more: t.length > 1500 }; const im = b.is_error ? [] : appImgPaths(t); if (im.length) r.imgs = im; out.push(r); }
     return out;
   }
   if (o.type === 'system') {
     if (o.subtype === 'compact_boundary') out.push({ k: 'note', text: 'Conversation compactee.' });
     else if (o.subtype === 'api_retry') out.push({ k: 'status', working: true, text: 'Nouvel essai API (' + o.attempt + '/' + o.max_retries + ')…' });
+    else if (/^task_(started|progress|notification|updated)$/.test(o.subtype || '') && (o.tool_use_id || o.task_id)) {
+      out.push({
+        k: 'agent', id: String(o.tool_use_id || o.task_id), sub: o.subtype,
+        desc: String(o.description || '').slice(0, 120), atype: String(o.subagent_type || '').slice(0, 60),
+        bg: !!(o.is_backgrounded || (o.patch && o.patch.is_backgrounded)),
+        status: String(o.status || (o.patch && o.patch.status) || ''),
+        tools: (o.usage && o.usage.tool_uses) || 0, ms: (o.usage && o.usage.duration_ms) || 0,
+        last: o.last_tool_name ? appShort(o.last_tool_name) : '',
+        summary: String(o.summary || '').slice(0, 1000),
+        isAgent: !!(o.subagent_type || o.task_type === 'local_agent'),
+      });
+    }
     return out;
   }
   if (o.type === 'result') {

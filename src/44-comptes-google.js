@@ -980,7 +980,12 @@ async function agyInject(s, text, images) {
   } catch (e) {
     if (s.acpTurnGen !== myGen) return;
     if (/waiting for a permission or question answer/i.test(String(e && e.message || e)) && agyRecoverBlockedPrompt(s, text, images)) return;
-    if (agyPromptsInFlight(s) > 0) { log('google inject erreur (autre prompt en cours)', s.id, String(e && e.message || e)); return; }
+    if (agyPromptsInFlight(s) > 0) {
+      log('google inject erreur (autre prompt en cours) -> remis en file', s.id, String(e && e.message || e));
+      (s.queue = s.queue || []).push({ text, images: images || [], direct: true, at: Date.now() });
+      broadcastList();
+      return;
+    }
     s._agyPermRecover = false;
     agyClearCancelTimer(s);
     agyFlushStream(s);

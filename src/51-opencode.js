@@ -827,11 +827,16 @@ function ocClearCancelTimer(s) {
 }
 function ocDrainQueue(s) {
   if (!s.acpBusy && s.status !== 'working' && s.done && s.queue && s.queue.length && sessions.get(s.id) === s) {
-    const m = s.queue.shift();
+    // 13/12 : si plusieurs messages se sont accumules en file, les regrouper en un tour coherent pour qu'OpenCode les lise tous ensemble
+    const items = s.queue.splice(0);
+    const direct = items.every(m => m.direct);
+    const text = items.map(m => m.text).filter(Boolean).join('\n\n');
+    const images = items.flatMap(m => m.images || []);
+    broadcastList();
     setTimeout(() => {
       if (sessions.get(s.id) !== s) return;
-      if (m.direct) { s.status = 'working'; s.done = false; broadcastList(); ocSend(s, m.text, m.images); }
-      else send(s, m.text, m.images);
+      if (direct) { s.status = 'working'; s.done = false; broadcastList(); ocSend(s, text, images); }
+      else send(s, text, images);
     }, 250);
   }
 }
@@ -1168,7 +1173,12 @@ async function ocInject(s, text, images) {
     }, 2000);
   } catch (e) {
     if (s.acpTurnGen !== myGen) return;
-    if (ocPromptsInFlight(s) > 0) return;
+    if (ocPromptsInFlight(s) > 0) {
+      log('opencode inject refuse (autre prompt en cours) -> remis en file', s.id, String(e && e.message || e));
+      (s.queue = s.queue || []).push({ text, images: images || [], direct: true, at: Date.now() });
+      broadcastList();
+      return;
+    }
     ocClearCancelTimer(s);
     ocFlushStream(s);
     s.acpBusy = false; s.cxLive = null;
