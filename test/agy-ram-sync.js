@@ -94,6 +94,31 @@ print(json.dumps([r[0] for r in con.execute('SELECT txt FROM msgs ORDER BY id').
   // 7) Status JSON
   const st = run(['status', homesDir, ramDir]);
   check(st.ok && st.homes.length === 1 && st.homes[0].inRam && st.homes[0].oauthOnSd, '7) status signale inRam=true et oauthOnSd=true');
+
+  // 8) Non-regression 13/12 : si agy remplace le symlink brain/ par un vrai dossier alors que conversations/
+  //    est deja vivant en RAM, init doit fusionner brain/ et reposer le symlink SANS jamais ecraser conversations/
+  execFileSync(PY, ['-c', `
+import sqlite3
+con = sqlite3.connect(${JSON.stringify(path.join(cdir, 'conversations', 'conv-1.db'))})
+con.execute("INSERT INTO msgs(txt) VALUES ('vivant_en_ram')")
+con.commit()
+con.close()
+`]);
+  fs.unlinkSync(path.join(cdir, 'brain'));
+  fs.mkdirSync(path.join(cdir, 'brain', 'conv-2'), { recursive: true });
+  fs.writeFileSync(path.join(cdir, 'brain', 'conv-2', 'note.txt'), 'nouveau_brain');
+  const iniRep = run(['init', homesDir, ramDir]);
+  check(iniRep.ok && iniRep.restored === 1, '8) init repare un symlink brain/ remplace par un vrai dossier');
+  check(fs.lstatSync(path.join(cdir, 'brain')).isSymbolicLink(), '8) brain/ est de nouveau un symlink vers RAM');
+  check(fs.readFileSync(path.join(cdir, 'brain', 'conv-2', 'note.txt'), 'utf8') === 'nouveau_brain', '8) nouveau fichier brain/ fusionne en RAM');
+  const rowsAfter = execFileSync(PY, ['-c', `
+import sqlite3, json
+con = sqlite3.connect(${JSON.stringify(path.join(cdir, 'conversations', 'conv-1.db'))})
+print(json.dumps([r[0] for r in con.execute('SELECT txt FROM msgs ORDER BY id').fetchall()]))
+`], { encoding: 'utf8' }).trim();
+  check(rowsAfter === '["avant_migration", "ecrit_en_ram", "vivant_en_ram"]', '8) conversations/ en RAM NON ecrase par SD (' + rowsAfter + ')');
+  const iniRep2 = run(['init', homesDir, ramDir]);
+  check(iniRep2.ok && iniRep2.restored === 0, '8) 2e init apres reparation = instantane (restored=0)');
 } finally {
   fs.rmSync(base, { recursive: true, force: true });
 }

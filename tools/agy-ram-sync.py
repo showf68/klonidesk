@@ -55,7 +55,7 @@ def atomic_sqlite_backup(src_db, dst_db):
     """Sauvegarde SQLite crash-consistent via l'API officielle Online Backup (compatible WAL actif)."""
     os.makedirs(os.path.dirname(dst_db), exist_ok=True)
     tmp = dst_db + f".tmp.{os.getpid()}"
-    for ext in ("", "-wal", "-shm"):
+    for ext in ("", "-wal", "-shm", "-journal"):
         p = tmp + ext
         if os.path.exists(p):
             try:
@@ -67,12 +67,18 @@ def atomic_sqlite_backup(src_db, dst_db):
     try:
         src_con = sqlite3.connect(src_db, timeout=15.0)
         dst_con = sqlite3.connect(tmp, timeout=15.0)
+        # Fichier temporaire isole (remplace atomiquement par os.replace apres fsync final) :
+        # eviter synchronous=FULL + journal rollback divise par >10 les stalls jbd2/fsync sur la carte SD.
+        dst_con.execute("PRAGMA journal_mode=OFF")
+        dst_con.execute("PRAGMA synchronous=OFF")
         src_con.backup(dst_con, pages=200, sleep=0.005)
         dst_con.commit()
         dst_con.close()
         dst_con = None
         src_con.close()
         src_con = None
+        with open(tmp, "rb") as tf:
+            os.fsync(tf.fileno())
         os.replace(tmp, dst_db)
         # Nettoyer d'eventuels vieux -wal/-shm sur la copie SD maintenant que le .db est autonome et propre
         for ext in ("-wal", "-shm"):
@@ -93,7 +99,7 @@ def atomic_sqlite_backup(src_db, dst_db):
                 src_con.close()
             except Exception:
                 pass
-        for ext in ("", "-wal", "-shm"):
+        for ext in ("", "-wal", "-shm", "-journal"):
             p = tmp + ext
             if os.path.exists(p):
                 try:
@@ -172,7 +178,7 @@ def prune_old_logs(ram_root, max_age_s=86400):
                 pass
 
 
-def copy_tree_sd_to_ram(sd_sub, ram_sub, is_conversations=False):
+def copy_tree_sd_to_ram(sd_sub, ram_sub, is_conversations=False, overwrite_existing=False):
     os.makedirs(ram_sub, exist_ok=True)
     if not os.path.isdir(sd_sub):
         return 0
@@ -190,7 +196,35 @@ def copy_tree_sd_to_ram(sd_sub, ram_sub, is_conversations=False):
                     continue
             src = os.path.join(root, fn)
             dst = os.path.join(dst_root, fn)
-            shutil.copy2(src, dst)
+            if not overwrite_existing and os.path.exists(dst):
+                continue
+            # Copie atomique : un kill/timeout au milieu ne peut jamais tronquer une .db en RAM
+            atomic_copy_file(src, dst)
+            n += 1
+    return n
+
+
+def merge_dir_into_ram(real_dir, ram_sub):
+    """Fusionne un dossier reel recree par agy (ex. brain/) vers ram_sub sans ecraser de fichier plus recent."""
+    os.makedirs(ram_sub, exist_ok=True)
+    n = 0
+    for root, dirs, files in os.walk(real_dir):
+        rel = os.path.relpath(root, real_dir)
+        dst_root = ram_sub if rel == "." else os.path.join(ram_sub, rel)
+        os.makedirs(dst_root, exist_ok=True)
+        for fn in files:
+            if ".tmp." in fn:
+                continue
+            src = os.path.join(root, fn)
+            if not os.path.isfile(src):
+                continue
+            dst = os.path.join(dst_root, fn)
+            try:
+                if os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
+                    continue
+            except OSError:
+                pass
+            atomic_copy_file(src, dst)
             n += 1
     return n
 
@@ -213,8 +247,11 @@ def cmd_init(homes_dir, ram_dir, only_name=None):
 
         ensure_log_symlink(cdir, ram_root)
 
-        if os.path.exists(ready_flag) and all(
-            os.path.isdir(os.path.join(ram_root, s)) and os.path.islink(os.path.join(cdir, s))
+        ram_ready = os.path.exists(ready_flag)
+        if ram_ready and all(
+            os.path.isdir(os.path.join(ram_root, s))
+            and os.path.islink(os.path.join(cdir, s))
+            and os.path.realpath(os.path.join(cdir, s)) == os.path.realpath(os.path.join(ram_root, s))
             for s in SYNC_SUBS
         ):
             continue
@@ -222,21 +259,42 @@ def cmd_init(homes_dir, ram_dir, only_name=None):
         t0 = time.monotonic()
         os.makedirs(ram_root, exist_ok=True)
         total_files = 0
+        repaired_links = 0
         for sub in SYNC_SUBS:
             ram_sub = os.path.join(ram_root, sub)
             sd_sub = os.path.join(sd_root, sub)
-            total_files += copy_tree_sd_to_ram(sd_sub, ram_sub, is_conversations=(sub == "conversations"))
+            # Ne JAMAIS ecraser un ram_sub deja pret (evite la boucle init 120s -> re-sync 710 dbs quand seul 1 symlink a saute)
+            if not (ram_ready and os.path.isdir(ram_sub)):
+                total_files += copy_tree_sd_to_ram(
+                    sd_sub, ram_sub, is_conversations=(sub == "conversations"), overwrite_existing=False
+                )
             link = os.path.join(cdir, sub)
             if os.path.islink(link):
-                if os.readlink(link) != ram_sub:
+                if os.path.realpath(link) != os.path.realpath(ram_sub):
                     os.unlink(link)
                     os.symlink(ram_sub, link)
+                    repaired_links += 1
+            elif os.path.isdir(link):
+                # agy a recree un vrai dossier (ex. brain/) : fusionner vers RAM puis reposer le symlink si aucun FD ouvert
+                if find_open_fds([link]):
+                    log(f"init {name}/{sub}: vrai dossier encore ouvert par un processus, re-symlink differe")
+                    continue
+                total_files += merge_dir_into_ram(link, ram_sub)
+                bak = link + ".relink-bak"
+                if os.path.exists(bak):
+                    shutil.rmtree(bak, ignore_errors=True)
+                os.rename(link, bak)
+                os.symlink(ram_sub, link)
+                shutil.rmtree(bak, ignore_errors=True)
+                repaired_links += 1
             elif not os.path.exists(link):
                 os.symlink(ram_sub, link)
-        with open(ready_flag, "w") as f:
-            f.write(str(int(time.time())))
+                repaired_links += 1
+        if not ram_ready:
+            with open(ready_flag, "w") as f:
+                f.write(str(int(time.time())))
         restored += 1
-        log(f"init {name}: {total_files} fichiers restaures SD -> {ram_root} en {(time.monotonic()-t0)*1000:.0f} ms")
+        log(f"init {name}: {total_files} fichiers restaures/fusionnes, {repaired_links} lien(s) repare(s) en {(time.monotonic()-t0)*1000:.0f} ms")
     return {"ok": True, "restored": restored}
 
 
