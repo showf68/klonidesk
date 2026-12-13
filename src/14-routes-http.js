@@ -513,7 +513,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (t === 'klonidesk') return json(res, 200, await updKloniRun());
         if (t === 'all') return json(res, 200, await updAll());
-        if (['claude', 'codex', 'agy'].includes(t)) return json(res, 200, await updToolRun(t, a === 'install' ? 'install' : 'update'));
+        if (['claude', 'codex', 'agy', 'opencode'].includes(t)) return json(res, 200, await updToolRun(t, a === 'install' ? 'install' : 'update'));
         return json(res, 400, { ok: false, error: 'cible inconnue' });
       }
       if (u.pathname === '/api/order') return json(res, 200, orderSet(b));

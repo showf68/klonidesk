@@ -231,7 +231,7 @@ if (!EMBED) {
     return b;
   };
   const closeMore = () => document.querySelectorAll('#top .tpop.open').forEach(p => p.classList.remove('open'));
-  const updb = mkBtn('updbtn', 'Mises à jour & outils', 'Mettre à jour KloniDesk et vérifier Claude Code, Codex et Antigravity', () => { closeMore(); openUpdatesPanel(); });
+  const updb = mkBtn('updbtn', 'Mises à jour & outils', 'Mettre à jour KloniDesk et vérifier Claude Code, Codex, Antigravity et OpenCode', () => { closeMore(); openUpdatesPanel(); });
   const tachb = mkBtn('tachbtn', 'Tâches planifiées', 'Les tâches qui se lancent toutes seules à une heure donnée, et où elles en sont', () => { closeMore(); openTasks(); });
   const shareb = mkBtn('sharebtn', 'Partager (lecture seule)', 'Télécharge une copie lisible de cette conversation, secrets masqués, à transmettre à quelqu’un', async () => { await kloniLazy('more-tools'); if (window._shareRun) window._shareRun(); });
   const adbpb = mkBtn('adbphonebtn', 'Téléphones reliés : éteint', 'Choisir quel téléphone peut être dépanné à distance (éteint par défaut)');

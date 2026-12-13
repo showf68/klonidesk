@@ -63,7 +63,7 @@ function updPaintMenuBtn() {
   if (c.total > 0) b.appendChild(el('span', 'updbadge', String(c.total)));
   b.title = c.total > 0
     ? (c.updates ? c.updates + ' mise(s) à jour' : '') + (c.updates && c.missing ? ' · ' : '') + (c.missing ? c.missing + ' outil(s) manquant(s)' : '')
-    : 'Mettre à jour KloniDesk et vérifier Claude Code, Codex et Antigravity';
+    : 'Mettre à jour KloniDesk et vérifier Claude Code, Codex, Antigravity et OpenCode';
 }
 
 function updEnsureModal() {
