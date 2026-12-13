@@ -66,6 +66,7 @@ object Authz {
     private fun execute(app: Context, r: AuthzReq) {
         when (r.kind) {
             "debug" -> AdbBridge.debug(app, true, r.minutes)
+            "remote" -> RemoteCtl.enable(if (r.minutes > 0) r.minutes else 30)
             "update" -> scope.launch {
                 try {
                     val m = SelfUpdate.run(app, r.code)

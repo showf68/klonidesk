@@ -92,7 +92,8 @@ async function fcmSend(msg) {
   // 12/12 : un MEME jeton sur deux fiches (appareil re-appaire) = chaque message recu DEUX fois (mesure : deux mises a jour lancees en meme temps,
   // la 2e abandonnait la 1re) => un envoi par jeton, la fiche vue le plus recemment
   const byTok = new Map();
-  for (const d of (typeof appDevices !== 'undefined' ? appDevices : [])) if (d.fcm) { const o = byTok.get(d.fcm); if (!o || (d.seen || d.at || 0) > (o.seen || o.at || 0)) byTok.set(d.fcm, d); }
+  const only = msg.only; delete msg.only; // un seul appareil (pilotage a distance)
+  for (const d of (typeof appDevices !== 'undefined' ? appDevices : [])) if (d.fcm && (!only || d.id === only)) { const o = byTok.get(d.fcm); if (!o || (d.seen || d.at || 0) > (o.seen || o.at || 0)) byTok.set(d.fcm, d); }
   const devs = [...byTok.values()];
   const sa = devs.length && fcmAccount(); if (!sa) return 0;
   const data = {}; for (const [k, v] of Object.entries(msg)) if (v != null) data[k] = typeof v === 'string' ? v : JSON.stringify(v);

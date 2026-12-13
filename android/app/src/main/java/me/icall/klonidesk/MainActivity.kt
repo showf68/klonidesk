@@ -10,6 +10,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -57,22 +65,32 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
             KloniTheme {
+              androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize()) {
+                // 12/12 : pilotage a distance en cours = bandeau rouge VISIBLE en permanence, « Arrêter » d'un appui
+                val rUntil by RemoteCtl.until.collectAsState()
+                if (rUntil > System.currentTimeMillis()) androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Color(0xFFB42318)).statusBarsPadding().padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    androidx.compose.material3.Text("🛰 Klonimus pilote l'appli (jusqu'à " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRENCH).format(java.util.Date(rUntil)) + ")", color = androidx.compose.ui.graphics.Color.White, fontSize = 12.sp, modifier = androidx.compose.ui.Modifier.weight(1f))
+                    androidx.compose.material3.Text("Arrêter", color = androidx.compose.ui.graphics.Color.White, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = androidx.compose.ui.Modifier.clickable { RemoteCtl.stop() }.padding(horizontal = 8.dp, vertical = 4.dp))
+                }
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) {
                 val relogin by Sessions.relogin.collectAsState()
                 if (relogin) { Sessions.relogin.value = false; logged = false }
-                if (!logged) LoginScreen(this) { logged = true; Sessions.relogin.value = false; WatchService.schedule(this); WatchService.sync(this); Push.start(this) }
+                if (!logged) LoginScreen(this@MainActivity) { logged = true; Sessions.relogin.value = false; WatchService.schedule(this@MainActivity); WatchService.sync(this@MainActivity); Push.start(this@MainActivity) }
                 else if (locked) me.icall.klonidesk.ui.LockScreen { askUnlock() }
                 else {
                     BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
                     when (screen) {
                         Screen.Home -> Home(current, page, setCurrent = { current = it; Store.last = it; page = 1 }, shared, sharedImage, onShared = { shared = null; sharedImage = null; sharedFile = null }, sharedFile = sharedFile,
                             settings = { screen = Screen.Settings }, superchrome = { screen = Screen.SuperChrome }, costs = { screen = Screen.Costs }, tasks = { screen = Screen.Tasks })
-                        Screen.Settings -> SettingsScreen(back = { screen = Screen.Home }, logout = { Store.logout(); WatchService.sync(this); logged = false })
+                        Screen.Settings -> SettingsScreen(back = { screen = Screen.Home }, logout = { Store.logout(); WatchService.sync(this@MainActivity); logged = false })
                         Screen.SuperChrome -> SuperChromeScreen(back = { screen = Screen.Home })
                         Screen.Tasks -> me.icall.klonidesk.ui.TasksScreen(back = { screen = Screen.Home }, open = { current = it; Store.last = it; page = 1; screen = Screen.Home })
                         Screen.Costs -> me.icall.klonidesk.ui.CostsScreen(back = { screen = Screen.Home }, open = { current = it; Store.last = it; page = 1; screen = Screen.Home })
                     }
                 }
             }
+              }
+              }
         }
     }
 
@@ -80,6 +98,8 @@ class MainActivity : ComponentActivity() {
         super.onStart(); Sessions.fg = true; Sessions.hold(this); Sessions.shown?.let { Sessions.clearNotif(it) }; WatchService.sync(this); Push.start(this)
         if (!locked && !asking && Store.lock && Store.token != null && leftAt > 0 && System.currentTimeMillis() - leftAt > 60_000L) { locked = true; askUnlock() }
     }
+    override fun onResume() { super.onResume(); RemoteCtl.resumed(this) }
+    override fun onPause() { RemoteCtl.paused(this); super.onPause() }
     override fun onStop() { Sessions.fg = false; if (!asking) leftAt = System.currentTimeMillis(); Sessions.release(); super.onStop() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
 

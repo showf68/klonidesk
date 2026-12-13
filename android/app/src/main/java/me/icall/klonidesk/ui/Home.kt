@@ -65,6 +65,9 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared:
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val list by Sessions.list.collectAsState()
     fun go(p: Int) = scope.launch { pager.animateScrollToPage(pageOf(p)) }
+    // 12/12 : ordre « page n » du pilotage a distance (-1 mails, 0 sessions, 1 discussion, 2 infos, 3 accueil)
+    val rPage by me.icall.klonidesk.RemoteCtl.page.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(rPage) { if (rPage != -99) { go(rPage); me.icall.klonidesk.RemoteCtl.page.value = -99 } }
     LaunchedEffect(startPage, lay) { if (pager.currentPage != pageOf(startPage)) pager.scrollToPage(pageOf(startPage)) }
     // 12/12 : retour = panneau de gauche ; 2e appui en moins de 0,6 s = fermer l'appli (tout a gauche : un petit mot le dit)
     var lastBack by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }

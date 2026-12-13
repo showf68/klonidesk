@@ -7,7 +7,7 @@ function sseLog(req, kind, id) { if (kind === 'list' && !req.headers['user-agent
 const newNonces = new Map(); // 06/12 : /api/new rejouable (nonce -> reponse, 2 min)
 const server = http.createServer(async (req, res) => {
   // 03/12 : requete LENTE = journal (« requetes qui bloquent » : on sait enfin laquelle). Le flux SSE / WebSocket dure par nature : exclus.
-  { const t0 = Date.now(), u0 = String(req.url || '').split('?')[0]; if (!/^\/api\/(events|list|voice\/events|ping|ext\/poll)/.test(u0) && !/^\/(web|icon)/.test(u0)) res.on('finish', () => { const ms = Date.now() - t0; if (ms >= 800) log('requete lente', req.method, u0, ms + ' ms'); }); }
+  { const t0 = Date.now(), u0 = String(req.url || '').split('?')[0]; if (!/^\/api\/(events|list|voice\/events|ping|ext\/poll|app\/remote-(next|wait))/.test(u0) && !/^\/(web|icon)/.test(u0)) res.on('finish', () => { const ms = Date.now() - t0; if (ms >= 800) log('requete lente', req.method, u0, ms + ' ms'); }); }
   const host = req.headers.host || '';
   const okHost = hostAllowed(host);
   const origin = req.headers.origin;
@@ -128,6 +128,7 @@ const server = http.createServer(async (req, res) => {
   }
   lastActivity = Date.now();
   try {
+    if (u.pathname.startsWith('/api/app/remote') && typeof remoteRoute === 'function' && await remoteRoute(req, res, u, appDev)) return; // 54-pilotage-appli.js
     if (u.pathname === '/api/ping') return json(res, 200, { ok: true, pid: process.pid });
     if (u.pathname === '/api/reglages/get') return json(res, 200, reglagesGet(u.searchParams.get('engine') || ''));
     if (u.pathname === '/api/maj') return json(res, 200, await newsFeed()); // 12/12 : mises a jour de tous les programmes, avec « lu »

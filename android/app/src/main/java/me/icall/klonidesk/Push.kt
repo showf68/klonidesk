@@ -30,6 +30,8 @@ class Push : FirebaseMessagingService() {
         if (!wasLive) WatchService.sync(this)
         when (d["kind"]) {
             "hello" -> {}
+            // 12/12 : Klonimus demande a piloter l'appli (tester un ecran) : meme petite demande que la mise a jour, rien sans « Autoriser »
+            "remote" -> if (Store.token != null) Authz.ask(this, AuthzReq("remote", d["minutes"]?.toIntOrNull() ?: 30, 0, "Pilotage à distance", "Klonimus veut voir et toucher KloniDesk (et rien d'autre) pendant " + (d["minutes"] ?: "30") + " min pour tester. " + d["why"].orEmpty() + " Autoriser ?"))
             "update" -> if (Store.token != null) Authz.ask(this, AuthzReq("update", 0, d["code"]?.toIntOrNull() ?: 0, "Nouvelle version de KloniDesk " + d["name"].orEmpty(), "Autoriser la mise à jour maintenant ? Elle se télécharge et s'installe toute seule (environ une minute)."))
             else -> if (Store.watch && Store.token != null) Sessions.pushed(this, d)
         }

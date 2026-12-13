@@ -130,6 +130,7 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
             SetLine("⏱", "Tâches planifiées", "Ce qui se lance tout seul", onClick = tasks)
             SetLine("◎", "SUPERCHROME", "Le Chrome du serveur, à distance", onClick = superchrome)
             SetLine("📁", "Fichiers", "Parcourir les dossiers du serveur, ouvrir un fichier", onClick = { files = true })
+            SetLine("🛰", "Pilotage à distance", "Klonimus voit et touche KloniDesk 30 min pour tester (bandeau rouge, « Arrêter »)", onClick = { if (me.icall.klonidesk.RemoteCtl.active()) me.icall.klonidesk.RemoteCtl.stop() else { me.icall.klonidesk.RemoteCtl.enable(30); Toast.makeText(ctx, "Pilotage autorisé 30 min", Toast.LENGTH_SHORT).show() } })
             SetLine("✎", "Réglages des moteurs", "Claude, Codex, Google, OpenCode : leur fichier de réglages", onClick = { engines = true })
         }
     }
