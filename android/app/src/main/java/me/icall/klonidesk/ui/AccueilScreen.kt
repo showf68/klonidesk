@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -326,6 +327,8 @@ private fun OpenCodeCard(oc: JSONObject, reload: () -> Unit) {
     val ultra = oc.optBoolean("ultra"); val email = oc.optString("email")
     val models = oc.optJSONArray("models")?.length() ?: 0
     val u = oc.optJSONObject("usage")
+    val q = oc.optJSONObject("quota")
+    val hasQ = q != null && !q.isNull("pct")
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 11.dp)) {
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(col))
@@ -337,13 +340,35 @@ private fun OpenCodeCard(oc: JSONObject, reload: () -> Unit) {
             Text(if (ultra) "Reconnecter" else "+ Connecter Ultra", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = col,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, col, RoundedCornerShape(999.dp)).clickable { login = true }.padding(horizontal = 11.dp, vertical = 4.dp))
         }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (ultra) col.copy(alpha = 0.10f) else Kc.bg).border(1.dp, if (ultra) col else Kc.line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (ultra) "Google AI Ultra connecté" else "Modèles gratuits seulement", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Kc.ink)
-                Text(listOf(email, "$models modèles").filter { it.isNotBlank() }.joinToString(" · "), fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (u != null && u.optLong("totalTokens") > 0) Text("Jetons : " + tok(u.optLong("ultraTokens")) + " Ultra · " + tok(u.optLong("freeTokens")) + " gratuits", fontSize = 11.sp, color = Kc.ink, modifier = Modifier.padding(top = 3.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (ultra) col.copy(alpha = 0.10f) else Kc.bg).border(if (ultra) 1.5.dp else 1.dp, if (ultra) col else Kc.line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (ultra) "Google AI Ultra connecté" else "Modèles gratuits seulement", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Kc.ink)
+                    Text(listOf(email, "$models modèles").filter { it.isNotBlank() }.joinToString(" · "), fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (ultra) Text("ACTIF", fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold, color = col)
             }
-            if (ultra) Text("ACTIF", fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold, color = col)
+            if (hasQ && q != null) {
+                val pct = q.optInt("pct").coerceIn(0, 100)
+                val exact = q.optDouble("pctExact", pct.toDouble())
+                val rem = q.optDouble("remainingPct", (100.0 - exact).coerceAtLeast(0.0))
+                val pctStr = String.format(java.util.Locale.FRENCH, "%.1f", exact).removeSuffix(",0") + " %"
+                val remStr = String.format(java.util.Locale.FRENCH, "%.1f", rem).removeSuffix(",0") + " % libre"
+                val rst = resetInSec(q.optLong("resetsAt"))
+                val stale = if (q.optBoolean("stale")) " (cache)" else ""
+                Row(Modifier.fillMaxWidth().padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Mois", fontSize = 10.sp, color = Kc.mute, modifier = Modifier.width(34.dp))
+                    Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Kc.line)) {
+                        Box(Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().background(if (pct >= 90) Kc.err else if (pct >= 70) Kc.warn else col))
+                    }
+                    Text("$pctStr · $remStr$stale", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, modifier = Modifier.padding(start = 8.dp))
+                }
+                val qm = q.optJSONArray("models")
+                val parts = if (qm != null) (0 until qm.length()).map { i -> val m = qm.getJSONObject(i); m.optString("label") + " " + String.format(java.util.Locale.FRENCH, "%.1f", m.optDouble("pct")).removeSuffix(",0") + " %" }.filter { it.isNotBlank() }.joinToString(" · ") else ""
+                val metaLine = listOf(if (rst.isNotBlank()) "Reset $rst" else "", parts).filter { it.isNotBlank() }.joinToString("  ·  ")
+                if (metaLine.isNotBlank()) Text(metaLine, fontSize = 10.5.sp, color = Kc.mute, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            }
+            if (u != null && u.optLong("totalTokens") > 0) Text("Jetons : " + tok(u.optLong("ultraTokens")) + " Ultra · " + tok(u.optLong("freeTokens")) + " gratuits", fontSize = 10.5.sp, color = Kc.mute, modifier = Modifier.padding(top = 3.dp))
         }
     }
     if (login) OpenCodeLogin(col, onDone = { login = false; reload() })

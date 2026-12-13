@@ -151,6 +151,9 @@ fun ModelBadge(m: String, agy: Boolean = false) {
         m.contains("terra", true) -> "Terra"
         m.contains("luna", true) -> "Luna"
         m.contains("sol", true) -> "Sol"
+        m.contains("savant", true) -> "Savant"
+        m.contains("deepseek", true) -> "DeepSeek"
+        m.contains("mimo", true) -> "MiMo"
         m.contains("codex", true) || m.contains("gpt", true) -> "Codex"
         m.contains("sonnet", true) -> "Sonnet"
         m.contains("haiku", true) -> "Haiku"
@@ -221,12 +224,13 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
         saveOrder(ks, p)
     }
     fun togglePin(s: SessionInfo) { val p = pins.toMutableSet(); val k = keyOf(s); if (!p.remove(k)) p.add(k); saveOrder(active.map { keyOf(it) }.distinct(), p) }
-    // Codex / Google installes sur le serveur ? (menu « ⋯ » a cote de Fable / Opus / Sonnet)
+    // Codex / Google / OpenCode installes sur le serveur ? (menu « ⋯ » a cote de Fable / Opus / Sonnet)
     var codexOn by remember { mutableStateOf(false) }
     var googleOn by remember { mutableStateOf(false) }
+    var opencodeOn by remember { mutableStateOf(false) }
     var meta by remember { mutableStateOf<JSONObject?>(null) }
     val adbState by me.icall.klonidesk.AdbBridge.state.collectAsState()
-    LaunchedEffect(Unit) { try { val m = Net.getJson("/api/meta"); meta = m; codexOn = m.optBoolean("codex"); googleOn = m.optBoolean("google") } catch (e: Exception) { } }
+    LaunchedEffect(Unit) { try { val m = Net.getJson("/api/meta"); meta = m; codexOn = m.optBoolean("codex"); googleOn = m.optBoolean("google"); opencodeOn = m.optBoolean("opencode") } catch (e: Exception) { } }
     // Multi-machines (Option A) : ce serveur + PC locaux relies par pont WebSocket (/api/machines) + autres serveurs directs
     var srvMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
@@ -366,6 +370,11 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 open(Net.post("/api/new", JSONObject().put("engine", "agy").put("model", model).apply { if (Store.newCwd.isNotBlank()) put("cwd", Store.newCwd) }).optString("id"))
             } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
         }
+        fun opencode(model: String) = scope.launch {
+            try {
+                open(Net.post("/api/new", JSONObject().put("engine", "opencode").put("model", model).apply { if (Store.newCwd.isNotBlank()) put("cwd", Store.newCwd) }).optString("id"))
+            } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+        }
         // 08/12 : modeles d'acces rapide personnalisables (partages avec Mails) + menu « ⋯ » (tous les autres modeles + « ✎ Modifier »)
         var moreOpen by remember { mutableStateOf(false) }
         var editQuick by remember { mutableStateOf(false) }
@@ -375,6 +384,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             when (m.group) {
                 "CODEX" -> codexOn
                 "GEMINI", "CLAUDE · GOOGLE" -> googleOn
+                "OPENCODE" -> opencodeOn
                 else -> true
             }
         }
@@ -383,6 +393,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             when (m.kind) {
                 "claude" -> claude(m.arg)
                 "google" -> google(m.arg)
+                "opencode" -> opencode(m.arg)
                 "codex" -> codex(m.arg)
             }
         }
@@ -475,6 +486,12 @@ fun quickModelCatalog(): List<QuickModel> = listOf(
     QuickModel("astra", "Astra", "Astra", "le + fort", "CODEX", "codex", "astra", Kc.cxAstra),
     QuickModel("sol", "Sol", "Sol", "équilibré", "CODEX", "codex", "sol", Kc.codex),
     QuickModel("terra", "Terra", "Terra", "rapide", "CODEX", "codex", "terra", Kc.cxTerra),
+    QuickModel("oc-neon", "Neon · OpenCode", "OC Neon", "Ultra", "OPENCODE", "opencode", "google-ai-plan/gemini-4-neon", Kc.gNeon),
+    QuickModel("oc-carbon", "Carbon · OpenCode", "OC Carb", "Ultra", "OPENCODE", "opencode", "google-ai-plan/gemini-4-carbon", Kc.gCarbon),
+    QuickModel("oc-hydrogen", "Hydrogen · OpenCode", "OC Hydro", "Ultra", "OPENCODE", "opencode", "google-ai-plan/gemini-4-hydrogen", Kc.gHydrogen),
+    QuickModel("oc-savant", "Savant 1.4", "Savant", "gratuit", "OPENCODE", "opencode", "opencode/subq-savant-1.4-free", Kc.fable),
+    QuickModel("oc-deepseek", "DeepSeek 4.1", "DeepSeek", "gratuit", "OPENCODE", "opencode", "opencode/deepseek-v4.1-flash-free", Kc.sonnet),
+    QuickModel("oc-mimo", "MiMo 2.6", "MiMo", "gratuit", "OPENCODE", "opencode", "opencode/mimo-v2.6-flash-free", Kc.codex),
 )
 
 /** Feuille de choix et d'ordre des modeles d'acces rapide (partagee entre Sessions et Mails) */
@@ -596,6 +613,19 @@ private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pin
                     try {
                         val txt = try { Net.getJson("/api/session-text?id=" + s.id).optString("text") } catch (e: Exception) { "" }
                         val r = Net.post("/api/new", JSONObject().put("engine", "agy").put("model", "gemini-4-neon-high").put("cwd", s.cwd))
+                        val nid = r.optString("id")
+                        if (nid.isNotBlank()) {
+                            if (txt.isNotBlank()) Net.post("/api/send", JSONObject().put("id", nid).put("text", "Je reprends avec toi une discussion commencée avec un autre modèle (« " + s.title + " »). Voici la conversation jusqu'ici. Lis-la, résume en deux lignes où on en est et attends ma demande, sans rien modifier.\n\n" + txt.takeLast(60000)))
+                            open(nid)
+                        }
+                    } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                }
+            })
+            if (!s.opencode) DropdownMenuItem(text = { Text("Continuer avec OpenCode Neon") }, onClick = { menu = false
+                scope.launch {
+                    try {
+                        val txt = try { Net.getJson("/api/session-text?id=" + s.id).optString("text") } catch (e: Exception) { "" }
+                        val r = Net.post("/api/new", JSONObject().put("engine", "opencode").put("model", "google-ai-plan/gemini-4-neon").put("cwd", s.cwd))
                         val nid = r.optString("id")
                         if (nid.isNotBlank()) {
                             if (txt.isNotBlank()) Net.post("/api/send", JSONObject().put("id", nid).put("text", "Je reprends avec toi une discussion commencée avec un autre modèle (« " + s.title + " »). Voici la conversation jusqu'ici. Lis-la, résume en deux lignes où on en est et attends ma demande, sans rien modifier.\n\n" + txt.takeLast(60000)))

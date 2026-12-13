@@ -165,8 +165,12 @@ async function mailToAI(id, to, note) {
   if (!t.messages.length) throw new Error('fil vide ou introuvable');
   const title = 'Mail : ' + (t.subject || 'sans objet').slice(0, 50);
   let ns;
+  const OC_MAP = { 'oc-neon': 'google-ai-plan/gemini-4-neon', 'oc-carbon': 'google-ai-plan/gemini-4-carbon', 'oc-hydrogen': 'google-ai-plan/gemini-4-hydrogen', 'oc-savant': 'opencode/subq-savant-1.4-free', 'oc-deepseek': 'opencode/deepseek-v4.1-flash-free', 'oc-mimo': 'opencode/mimo-v2.6-flash-free' };
   const GG_MAP = { neon: 'gemini-4-neon-high', carbon: 'gemini-3-carbon-high', orchestrator: 'gemini-orchestrator', hydrogen: 'gemini-4-hydrogen-medium', 'opus-g': 'claude-opus-5-5-medium', 'sonnet-g': 'claude-sonnet-5-5-medium' };
-  if (GG_MAP[to] || /^gemini-|^claude-(?:opus|sonnet)-5-5/i.test(to)) {
+  if (OC_MAP[to] || /^oc:|^google-ai-plan\/|^opencode\//i.test(to)) {
+    if (typeof ocReady !== 'function' || !ocReady()) throw new Error('OpenCode n’est pas configure sur ce serveur');
+    ns = createSession({ cwd: DEFAULT_CWD, engine: 'codex', opencode: true, model: OC_MAP[to] || to.replace(/^oc:/i, ''), title, autoTitle: false });
+  } else if (GG_MAP[to] || /^gemini-|^claude-(?:opus|sonnet)-5-5/i.test(to)) {
     if (typeof ggReady !== 'function' || !ggReady()) throw new Error('Google (agy) n’est pas configure sur ce serveur');
     ns = createSession({ cwd: DEFAULT_CWD, engine: 'codex', agy: true, model: GG_MAP[to] || to, title, autoTitle: false });
   } else if (to === 'codex' || /^(astra|sol|terra|luna)$/.test(to)) {

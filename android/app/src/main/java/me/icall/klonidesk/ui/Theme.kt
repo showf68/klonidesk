@@ -56,10 +56,10 @@ fun modelColor(m: String): Color = when {
     m.contains("astra", true) -> Kc.cxAstra
     m.contains("terra", true) -> Kc.cxTerra
     m.contains("luna", true) -> Kc.cxLuna
-    m.contains("codex", true) || m.contains("gpt", true) || m.contains("sol", true) -> Kc.codex
-    m.contains("sonnet", true) -> Kc.sonnet
+    m.contains("codex", true) || m.contains("gpt", true) || m.contains("sol", true) || m.contains("mimo", true) -> Kc.codex
+    m.contains("sonnet", true) || m.contains("deepseek", true) -> Kc.sonnet
     m.contains("haiku", true) -> Kc.haiku
-    m.contains("fable", true) -> Kc.fable
+    m.contains("fable", true) || m.contains("savant", true) -> Kc.fable
     else -> Kc.opus
 }
 

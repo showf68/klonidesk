@@ -248,6 +248,13 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
             val (fbH5, fbD7) = accQuotaObj()
             val h5Obj = st?.optJSONObject("h5") ?: fbH5
             val d7Obj = st?.optJSONObject("d7") ?: fbD7
+            val ocQ = if (s.opencode) acc?.optJSONObject("opencode")?.optJSONObject("quota") else null
+            val ocPct = if (ocQ != null && !ocQ.isNull("pct")) ocQ.optInt("pct") else null
+            val ocSub = if (ocQ != null && ocPct != null) {
+                val rst = resetInSec(ocQ.optLong("resetsAt"))
+                val rem = Math.round(ocQ.optDouble("remainingPct", (100 - ocPct).toDouble()))
+                rst.ifBlank { "$rem % libre" }
+            } else ""
             fun win2(w: JSONObject?): Pair<Int?, String> = if (w == null) null to "" else w.optInt("pct") to resetOf(w)
             val h5 = win2(h5Obj); val d7 = win2(d7Obj)
             val showH5 = (!s.opencode && s.engine == "codex") || s.agy || h5.first != null
@@ -273,6 +280,12 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Tile(Modifier.weight(1f)) { RingGauge(h5.first, "5 h", h5.second.ifBlank { if (h5.first == null) "mesure…" else "" }, 68.dp) }
                         Tile(Modifier.weight(1f)) { RingGauge(d7.first, "7 j", d7.second.ifBlank { if (d7.first == null) "mesure…" else "" }, 68.dp) }
+                    }
+                } else if (s.opencode && ocPct != null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Tile(Modifier.weight(1f)) { RingGauge(ctxPct, "Contexte", ctxSub, 62.dp) }
+                        Tile(Modifier.weight(1f)) { RingGauge(ramPct, "RAM", ramSub, 62.dp) }
+                        Tile(Modifier.weight(1f)) { RingGauge(ocPct, "Mois", ocSub, 62.dp) }
                     }
                 } else if (s.opencode && d7.first == null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -445,6 +458,35 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                     val x = cl.getJSONObject(i); val alias = x.optString("alias")
                     AccRow(x, alias == cx.optString("active"), Kc.codex, if (x.optString("plan").isNotBlank()) "Codex · " + x.optString("plan") else "", true, open = { openAcc = alias to true }) {
                         scope.launch { try { Net.post("/api/account", JSONObject().put("op", "cx-use").put("alias", alias)); load() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+                    }
+                }
+            }
+            val oc = acc?.optJSONObject("opencode")
+            if (oc != null && oc.optBoolean("available")) {
+                val oq = oc.optJSONObject("quota")
+                val oCol = Color(0xFF8A5CC2)
+                Spacer(Modifier.height(8.dp)); H5("OpenCode (Google AI Ultra)", "", oCol)
+                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(if (oc.optBoolean("ultra")) oCol.copy(alpha = 0.10f) else Kc.bg)
+                    .border(if (oc.optBoolean("ultra")) 1.5.dp else 1.dp, if (oc.optBoolean("ultra")) oCol else Kc.line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (oc.optBoolean("ultra")) "Google AI Ultra" else "OpenCode gratuit", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = Kc.ink)
+                            if (oc.optString("email").isNotBlank()) Text(oc.optString("email"), fontSize = 10.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (oc.optBoolean("ultra")) Text("ACTIF", fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold, color = oCol)
+                    }
+                    if (oq != null && !oq.isNull("pct")) {
+                        val p = oq.optInt("pct").coerceIn(0, 100)
+                        val exact = oq.optDouble("pctExact", p.toDouble())
+                        val pStr = String.format(java.util.Locale.FRENCH, "%.1f", exact).removeSuffix(",0") + " %"
+                        val rst = resetInSec(oq.optLong("resetsAt"))
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Mois", fontSize = 10.sp, color = Kc.mute, modifier = Modifier.width(30.dp))
+                            Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Kc.line)) {
+                                Box(Modifier.fillMaxWidth(p / 100f).fillMaxHeight().background(if (p >= 90) Kc.err else if (p >= 70) Kc.warn else oCol))
+                            }
+                            Text(pStr + if (rst.isNotBlank()) " · $rst" else "", fontSize = 10.sp, color = Kc.ink, modifier = Modifier.padding(start = 7.dp))
+                        }
                     }
                 }
             }
@@ -675,12 +717,14 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
             val canClaude = s.engine == "codex"
             val canCodex = sol != null && (s.engine != "codex" || s.agy || s.opencode)
             val canGoogle = m?.optBoolean("google") == true && !s.agy
-            if (canClaude || canCodex || canGoogle) Block("Continuer ailleurs") {
+            val canOc = m?.optBoolean("opencode") == true && !s.opencode
+            if (canClaude || canCodex || canGoogle || canOc) Block("Continuer ailleurs") {
                 if (canClaude) Opt("Claude · Opus", false, Kc.opus) {
                     scope.launch { try { Sessions.op("/api/handoff", s.id, JSONObject().put("to", "opus")); Toast.makeText(ctx, "Nouvelle discussion sur Claude Opus (voir les sessions)", Toast.LENGTH_LONG).show() } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() } }
                 }
-                if (canGoogle) Opt("Gemini · Neon", false, Kc.gNeon) { handoff("agy", "gemini-4-neon-high", "Gemini Neon") }
-                if (canCodex && sol != null) Opt("OpenAI · Sol", false, Kc.codex) { handoff("codex", sol, "OpenAI Sol") }
+                if (canOc) Opt("OpenCode · Neon", false, Color(0xFF8A5CC2), dot = Color(0xFF8A5CC2)) { handoff("opencode", "google-ai-plan/gemini-4-neon", "OpenCode Neon") }
+                if (canGoogle) Opt("Gemini · Neon", false, Kc.gNeon, dot = Kc.gNeon) { handoff("agy", "gemini-4-neon-high", "Gemini Neon") }
+                if (canCodex && sol != null) Opt("OpenAI · Sol", false, Kc.codex, dot = Kc.codex) { handoff("codex", sol, "OpenAI Sol") }
             }
         }
         // ---- Reflexion (adaptee au modele) ----
@@ -726,6 +770,9 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
 fun SessionTuneSheet(s: me.icall.klonidesk.SessionInfo, onDismiss: () -> Unit, onInfo: () -> Unit = {}) {
     val st = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val status by androidx.compose.runtime.produceState<JSONObject?>(null, s.id) { value = try { Net.getJson("/api/status?id=" + s.id) } catch (e: Exception) { null } }
+    val ocQuota by androidx.compose.runtime.produceState<JSONObject?>(null, s.id) {
+        value = if (s.opencode) try { Net.getJson("/api/accounts").optJSONObject("opencode")?.optJSONObject("quota") } catch (e: Exception) { null } else null
+    }
     val share by androidx.compose.runtime.produceState<Double?>(null, s.id) {
         value = try { val o = Net.getJson("/api/quota-share").optJSONObject("sessions")?.optJSONObject(s.id); if (o == null || o.isNull("pct")) null else o.optDouble("pct") } catch (e: Exception) { null }
     }
@@ -738,7 +785,7 @@ fun SessionTuneSheet(s: me.icall.klonidesk.SessionInfo, onDismiss: () -> Unit, o
                 Text(listOf(full, if (cost > 0) String.format(java.util.Locale.US, if (cost < 0.05) "%.3f $" else "%.2f $", cost) else "", share?.let { p -> "≈ " + (if (p < 0.1) "< 0,1" else if (p < 10) String.format("%.1f", p).replace('.', ',') else p.toInt().toString()) + " % du quota" } ?: "").filter { it.isNotBlank() }.joinToString("  ·  "),
                     fontSize = 12.sp, color = Kc.mute, modifier = Modifier.padding(top = 2.dp))
             }
-            // jauges utiles d'un coup d'oeil : contexte, 5 h (Gemini / Codex) et 7 j (tous moteurs)
+            // jauges utiles d'un coup d'oeil : contexte, 5 h (Gemini / Codex), 7 j (Claude / Gemini / Codex), Mois (OpenCode)
             val cx0 = status?.optJSONObject("ctx")
             val used = cx0?.optLong("used") ?: s.ctxUsed
             val win = cx0?.optLong("win") ?: s.ctxWin
@@ -748,6 +795,7 @@ fun SessionTuneSheet(s: me.icall.klonidesk.SessionInfo, onDismiss: () -> Unit, o
                 RingGauge(if (win > 0) (100 * used / win).toInt() else 0, "Contexte", if (win > 0) (used / 1000).toString() + "k / " + (win / 1000) + "k" else "nouvelle", 60.dp)
                 if (h5 != null) RingGauge(h5.optInt("pct"), "5 h", resetOf(h5), 60.dp)
                 if (d7 != null) RingGauge(d7.optInt("pct"), "7 j", resetOf(d7), 60.dp)
+                if (ocQuota != null && !ocQuota!!.isNull("pct")) RingGauge(ocQuota!!.optInt("pct"), "Mois", resetInSec(ocQuota!!.optLong("resetsAt")), 60.dp)
             }
             SessionTune(s)
             androidx.compose.material3.OutlinedButton(onClick = { onDismiss(); onInfo() }, modifier = Modifier.fillMaxWidth()) { Text("Toutes les infos de la session") }
