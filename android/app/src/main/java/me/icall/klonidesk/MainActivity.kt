@@ -68,6 +68,9 @@ class MainActivity : ComponentActivity() {
               androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize()) {
                 // 12/12 : pilotage a distance en cours = bandeau rouge VISIBLE en permanence, « Arrêter » d'un appui
                 val rUntil by RemoteCtl.until.collectAsState()
+                // ecran allume pendant le pilotage (« attention que la tablette ne s'eteigne pas », 12/12)
+                val rOn = rUntil > System.currentTimeMillis()
+                androidx.compose.runtime.LaunchedEffect(rOn) { if (rOn) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
                 if (rUntil > System.currentTimeMillis()) androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Color(0xFFB42318)).statusBarsPadding().padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     androidx.compose.material3.Text("🛰 Klonimus pilote l'appli (jusqu'à " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRENCH).format(java.util.Date(rUntil)) + ")", color = androidx.compose.ui.graphics.Color.White, fontSize = 12.sp, modifier = androidx.compose.ui.Modifier.weight(1f))
                     androidx.compose.material3.Text("Arrêter", color = androidx.compose.ui.graphics.Color.White, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = androidx.compose.ui.Modifier.clickable { RemoteCtl.stop() }.padding(horizontal = 8.dp, vertical = 4.dp))

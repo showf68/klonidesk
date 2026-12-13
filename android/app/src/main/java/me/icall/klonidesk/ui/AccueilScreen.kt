@@ -111,14 +111,17 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
         if (err.isNotEmpty()) Text("⚠ $err", color = Kc.err, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
         if (a == null && err.isEmpty()) Text("Chargement des services…", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(18.dp))
 
-        if (a != null) {
+        // 12/12 : SEULEMENT les blocs d'un cote ; sur tablette (>= 900 dp) deux colonnes : services | serveur + reglages
+        val twoCols = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 900
+        @Composable fun Services() { if (a != null) {
             Title("Services connectés")
             ServiceCard(Svc.CLAUDE, items(a), a.optString("active"), canAdd = a.optBoolean("canLogin", true), onAdd = { adding = Svc.CLAUDE }, onTap = { actionsFor = Svc.CLAUDE to it })
             if (gg != null && gg.optBoolean("available")) ServiceCard(Svc.GOOGLE, items(gg), gg.optString("active"), canAdd = true, onAdd = { adding = Svc.GOOGLE }, onTap = { actionsFor = Svc.GOOGLE to it })
             if (cx != null && cx.optBoolean("available")) ServiceCard(Svc.CODEX, items(cx), cx.optString("active"), canAdd = true, onAdd = { adding = Svc.CODEX }, onTap = { actionsFor = Svc.CODEX to it })
             // 12/12 : OpenCode (pilote Google AI Ultra + modeles gratuits), comme sur la page
             a.optJSONObject("opencode")?.let { oc -> if (oc.optBoolean("available")) OpenCodeCard(oc, reload = { scope.launch { load() } }) }
-        }
+        } }
+        @Composable fun Rest() {
 
         // 12/12 : tout ce qu'il faut pour se depanner SANS PC (voyage) : sante, relance, gros processus, mises a jour, appareils
         Title("Serveur " + Store.serverName)
@@ -133,6 +136,11 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
             SetLine("🛰", "Pilotage à distance", "Klonimus voit et touche KloniDesk 30 min pour tester (bandeau rouge, « Arrêter »)", onClick = { if (me.icall.klonidesk.RemoteCtl.active()) me.icall.klonidesk.RemoteCtl.stop() else { me.icall.klonidesk.RemoteCtl.enable(30); Toast.makeText(ctx, "Pilotage autorisé 30 min", Toast.LENGTH_SHORT).show() } })
             SetLine("✎", "Réglages des moteurs", "Claude, Codex, Google, OpenCode : leur fichier de réglages", onClick = { engines = true })
         }
+        }
+        if (twoCols) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) { Services() }
+            Column(Modifier.weight(1f)) { Rest() }
+        } else { Services(); Rest() }
     }
 
     // --- toucher un compte : utiliser / details / retirer ---

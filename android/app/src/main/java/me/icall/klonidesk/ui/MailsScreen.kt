@@ -344,7 +344,7 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
                                 }
                             }) {
                                 Column(Modifier.fillMaxWidth().background(if (m.unread) Kc.card else Kc.bg)) {
-                                    MailRow(m, divider = !first, onOpen = { openSubject = m.subject; openId = m.id }, onLong = { actionsFor = m })
+                                    MailRow(m, divider = !first, onOpen = { openSubject = m.subject; openId = m.id }, onLong = { actionsFor = m }, selected = wide && m.id == openId)
                                 }
                             }
                         }
@@ -449,11 +449,11 @@ private fun SheetAction(icon: String, text: String, c: Color, onClick: () -> Uni
 /** Une ligne de la liste : avatar, participants + nombre + date, objet, extrait ; non lu = gras + point ; hebreu = ligne en miroir */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MailRow(m: MailItem, divider: Boolean, onOpen: () -> Unit, onLong: () -> Unit) {
+private fun MailRow(m: MailItem, divider: Boolean, onOpen: () -> Unit, onLong: () -> Unit, selected: Boolean = false) {
     val dir = if (rtl(m.subject + " " + m.snippet)) LayoutDirection.Rtl else LayoutDirection.Ltr
     CompositionLocalProvider(LocalLayoutDirection provides dir) {
         if (divider) HorizontalDivider(color = Kc.line.copy(alpha = 0.5f), modifier = Modifier.padding(start = 58.dp))
-        Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = onLong).padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 7.dp)) {
+        Row(Modifier.fillMaxWidth().background(if (selected) Kc.clay.copy(alpha = 0.16f) else androidx.compose.ui.graphics.Color.Transparent).combinedClickable(onClick = onOpen, onLongClick = onLong).padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 7.dp)) { // 12/12 : mail ouvert surligne (tablette)
             Avatar(m.from, 36, strong = m.unread)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -512,6 +512,11 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
 
     LaunchedEffect(id, reload) {
         loading = true
+        // 12/12 (essai tablette : 30 s de squelette) : le TEXTE du fil d'abord (rapide), la version mise en page ensuite la remplace
+        if (msgs.isEmpty() && reload == 0) try {
+            val t = Net.getJson("/api/mail?id=$id", 20000); val tl = msgsOf(t.optJSONArray("messages"))
+            if (tl.isNotEmpty() && msgs.isEmpty()) { if (t.optString("subject").isNotBlank()) title = t.optString("subject"); open = setOf(tl.size - 1); msgs = tl }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
         try {
             val j = Net.getJson("/api/mail?html=1&id=$id" + if (reload > 0) "&fresh=1" else "", 60000)
             val l = msgsOf(j.optJSONArray("messages"))

@@ -89,7 +89,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared:
     @Composable fun Mails() = MailsPane(active = pager.currentPage == 0, openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE)
     @Composable fun Sess() = SessionsPane(current, open = { setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
     // key : tout l'etat de l'ecran (defilement, saisie, dictee) appartient a UNE session ; en changer repart de zero
-    @Composable fun Chat() = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = { go(2) }, menu = { go(0) }, sharedFile = sharedFile) } else Empty(list.isEmpty()) { go(0) }
+    @Composable fun Chat(menu: () -> Unit = { go(0) }, info: () -> Unit = { go(2) }) = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = info, menu = menu, sharedFile = sharedFile) } else Empty(list.isEmpty()) { go(0) }
     @Composable fun Info() = InfoPane(current, onClosed = { go(0) })
     @Composable fun Home2() = AccueilPane(active = pager.currentPage == count - 1, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
     @Composable fun Split(vararg parts: Pair<Float, @Composable () -> Unit>) = Row(Modifier.fillMaxSize()) {
@@ -103,13 +103,14 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared:
     val uiPrefs = remember { ctx.getSharedPreferences("kd_ui", 0) }
     var hideL by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideL", false)) }
     var hideR by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideR", false)) }
-    @Composable fun EdgeTab(txt: String, mod: Modifier, onClick: () -> Unit) = Box(mod.size(width = 20.dp, height = 52.dp).clip(RoundedCornerShape(10.dp)).background(Kc.ink.copy(alpha = 0.12f)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    @Composable fun EdgeTab(txt: String, mod: Modifier, onClick: () -> Unit) = Box(mod.size(width = 22.dp, height = 60.dp).clip(RoundedCornerShape(11.dp)).background(Kc.clay.copy(alpha = 0.28f)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Text(txt, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink.copy(alpha = 0.7f))
     }
     @Composable fun Tablet(sessW: Int, withInfo: Boolean) = Row(Modifier.fillMaxSize()) {
         if (!hideL) { Box(Modifier.fillMaxHeight().width(sessW.dp)) { Sess() }; Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line)) }
         Box(Modifier.fillMaxHeight().weight(1f)) {
-            Chat()
+            // 12/12 : sur tablette, ☰ et ⓘ de l'en-tete masquent / remontrent les panneaux (comme le site) ; les languettes restent
+            Chat(menu = { hideL = !hideL; uiPrefs.edit().putBoolean("hideL", hideL).apply() }, info = { if (withInfo) { hideR = !hideR; uiPrefs.edit().putBoolean("hideR", hideR).apply() } else go(2) })
             EdgeTab(if (hideL) "›" else "‹", Modifier.align(Alignment.CenterStart).padding(start = 2.dp)) { hideL = !hideL; uiPrefs.edit().putBoolean("hideL", hideL).apply() }
             if (withInfo) EdgeTab(if (hideR) "‹" else "›", Modifier.align(Alignment.CenterEnd).padding(end = 2.dp)) { hideR = !hideR; uiPrefs.edit().putBoolean("hideR", hideR).apply() }
         }
