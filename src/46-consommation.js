@@ -80,7 +80,7 @@ function clokRefresh() {
     let j = null; try { j = JSON.parse(out); } catch (x) { /* sortie illisible */ }
     if (!j || !j.ok) { if (!clokWarned) { clokWarned = true; log('conso : usage de CLOK illisible', (j && j.error) || (e && e.message) || '?'); } return; }
     clokWarned = false;
-    try { const tmp = CLOK_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(j)); fs.renameSync(tmp, CLOK_FILE); clokDirty = true; qsCache = { at: 0, v: null }; cdCache = { at: 0, n: 0, v: null }; } catch (x) { /* disque */ }
+    try { writeLater(CLOK_FILE, JSON.stringify(j)); clokDirty = true; qsCache = { at: 0, v: null }; cdCache = { at: 0, n: 0, v: null }; } catch (x) { /* disque */ }
   });
 }
 if (!IS_WIN && fs.existsSync(appTool('clok-usage.php'))) { setTimeout(clokRefresh, 15000).unref(); setInterval(clokRefresh, 10 * 60000).unref(); }

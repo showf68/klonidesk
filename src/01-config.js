@@ -37,7 +37,7 @@ const QUICK_DEFAULT = Array.isArray(CONFIG.quick) && CONFIG.quick.length ? CONFI
   : [{ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }]; // relance un tour coupe (relance du serveur, interruption)
 let SETTINGS = {};
 try { SETTINGS = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) || {}; } catch (e) { /* defauts */ }
-function saveSettings() { try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(SETTINGS, null, 1)); } catch (e) { log('reglages', e.message); } }
+function saveSettings() { try { writeLater(SETTINGS_FILE, JSON.stringify(SETTINGS, null, 1)); } catch (e) { log('reglages', e.message); } }
 // Session « eveillee » : processus Claude garde vivant (Remote Control toujours joignable depuis claude.ai / le telephone).
 // Par defaut sur le serveur (serveur : 16 Go, ~280 Mo par session) ; sur le PC, arret apres inactivite comme avant.
 // Verrou « tout autoriser » : chaque session tourne et RESTE en bypassPermissions (l’auteur, 16/11 : « je veux
@@ -97,14 +97,31 @@ function appendFlush(file, q) {
   fs.appendFile(file, chunk, () => appendFlush(file, q));
 }
 function writeLater(file, data, mode) {
-  let q = writeQ.get(file); if (!q) writeQ.set(file, q = { data: null, busy: false });
-  q.data = data; if (q.busy) return;
-  const go = () => { if (q.data === null) { q.busy = false; return; } const d = q.data; q.data = null; q.busy = true; fs.writeFile(file, d, mode ? { mode } : {}, go); };
+  let q = writeQ.get(file); if (!q) writeQ.set(file, q = { data: null, inFlight: null, mode: null, busy: false });
+  q.data = data; if (mode) q.mode = mode;
+  if (q.busy) return;
+  const go = () => {
+    if (q.data === null) { q.busy = false; return; }
+    const d = q.data, m = q.mode; q.data = null; q.inFlight = d; q.busy = true;
+    const tmp = file + '.kd-' + process.pid;
+    fs.writeFile(tmp, d, m ? { mode: m } : {}, err => {
+      if (err) { q.inFlight = null; try { fs.unlinkSync(tmp); } catch (e) { /* absent */ } return go(); }
+      fs.rename(tmp, file, err2 => { q.inFlight = null; if (err2) { try { fs.unlinkSync(tmp); } catch (e) { /* absent */ } } go(); });
+    });
+  };
   go();
 }
 process.on('exit', () => {
   for (const [f, q] of appendQ) if (q.buf) { try { fs.appendFileSync(f, q.buf); } catch (e) { /* best effort */ } q.buf = ''; }
-  for (const [f, q] of writeQ) if (q.data !== null) { try { fs.writeFileSync(f, q.data); } catch (e) { /* best effort */ } q.data = null; }
+  for (const [f, q] of writeQ) {
+    const d = q.data !== null ? q.data : q.inFlight;
+    if (d !== null) {
+      const tmp = f + '.kd-' + process.pid;
+      try { fs.writeFileSync(tmp, d, q.mode ? { mode: q.mode } : {}); fs.renameSync(tmp, f); }
+      catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { /* absent */ } }
+      q.data = null; q.inFlight = null;
+    }
+  }
 });
 
 function findClaude() {
@@ -174,6 +191,6 @@ function quickHit(text) {
   const e = u[t] || (u[t] = { n: 0, last: 0, days: {} });
   e.n++; e.last = Date.now(); e.days[d] = (e.days[d] || 0) + 1;
   const ks = Object.keys(e.days).sort(); while (ks.length > 60) delete e.days[ks.shift()];
-  try { fs.writeFileSync(QUICK_USAGE_FILE, JSON.stringify(u)); } catch (er) { log('boutons', er.message); }
+  try { writeLater(QUICK_USAGE_FILE, JSON.stringify(u)); } catch (er) { log('boutons', er.message); }
   log('bouton', t, e.n);
 }
