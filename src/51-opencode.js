@@ -25,6 +25,34 @@ function findOpencode() {
 }
 
 let OC = findOpencode();
+const OC_DATA_DIR = path.join(HOME, '.local', 'share', 'opencode');
+const OC_SD_DIR = path.join(HOME, '.local', 'share', 'opencode-sd');
+const OC_RAM_DIR = !IS_WIN && fs.existsSync('/dev/shm/kloni-ram') ? '/dev/shm/kloni-ram/opencode' : '';
+const OC_RAM_SYNC = path.join(__dirname, '..', 'tools', 'opencode-ram-sync.py');
+function ocRamReady() {
+  if (!OC_RAM_DIR) return true;
+  try {
+    if (!fs.existsSync(path.join(OC_RAM_DIR, '.ready'))) return false;
+    return fs.lstatSync(OC_DATA_DIR).isSymbolicLink() && fs.realpathSync(OC_DATA_DIR) === fs.realpathSync(OC_RAM_DIR);
+  } catch (e) { return false; }
+}
+function ocRamInitAsync() {
+  if (!OC_RAM_DIR || !fs.existsSync(OC_RAM_SYNC)) return Promise.resolve();
+  if (ocRamReady()) return Promise.resolve();
+  // N'agit que si deja migre (symlink present ou dossier SD existant)
+  let migrated = false;
+  try { migrated = fs.lstatSync(OC_DATA_DIR).isSymbolicLink() || fs.existsSync(OC_SD_DIR); } catch (e) { migrated = fs.existsSync(OC_SD_DIR); }
+  if (!migrated) return Promise.resolve();
+  return new Promise(resolve => {
+    try {
+      require('child_process').execFile('python3', [OC_RAM_SYNC, 'init', OC_DATA_DIR, OC_RAM_DIR, OC_SD_DIR], { timeout: 30000 }, err => {
+        if (err) log('opencode ram init', err.message);
+        resolve();
+      });
+    } catch (e) { log('opencode ram init', e.message); resolve(); }
+  });
+}
+ocRamInitAsync();
 const OC_CACHE_FILE = path.join(DATA_DIR, 'opencode-state.json');
 const OC_AUTH_FILES = [
   path.join(HOME, '.local', 'share', 'opencode', 'auth.json'),
@@ -104,6 +132,36 @@ function ocDefaultModel() {
   return (neon || ms[0] || { id: 'opencode/deepseek-v4.1-flash-free' }).id;
 }
 
+// Environnement rapide pour OpenCode CLI/ACP :
+// - snapshots=false : evite `git write-tree` + pack sur tout le depot a CHAQUE etape (+15 a 50 s sur SD / gros repos)
+// - OPENCODE_DISABLE_FILEWATCHER=1 : evite 30+ watchers inotify par session ACP
+// - OPENCODE_DISABLE_AUTOUPDATE=1 : KloniDesk gere les mises a jour (48-mises-a-jour.js)
+// Respecte un reglage explicite `snapshots: true` dans ~/.config/opencode/opencode.json.
+function ocUserWantsSnapshots() {
+  try {
+    const f = path.join(HOME, '.config', 'opencode', 'opencode.json');
+    if (!fs.existsSync(f)) return false;
+    const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    return !!(j && (j.snapshots === true || j.snapshot === true));
+  } catch (e) { return false; }
+}
+function ocEnvBase() {
+  const env = Object.assign({}, process.env, {
+    HOME, USERPROFILE: HOME, NO_COLOR: '1',
+    OPENCODE_DISABLE_FILEWATCHER: '1',
+    OPENCODE_DISABLE_AUTOUPDATE: '1',
+  });
+  if (!ocUserWantsSnapshots()) {
+    let cfg = {};
+    try { if (env.OPENCODE_CONFIG_CONTENT) cfg = JSON.parse(env.OPENCODE_CONFIG_CONTENT); } catch (e) { cfg = {}; }
+    if (cfg && typeof cfg === 'object' && cfg.snapshots === undefined && cfg.snapshot === undefined) {
+      cfg.snapshots = false;
+      env.OPENCODE_CONFIG_CONTENT = JSON.stringify(cfg);
+    }
+  }
+  return env;
+}
+
 // Compteur local de tokens OpenCode (`opencode stats --models`, cache 10 min non bloquant — rafraichi apres un tour OpenCode, jamais en boucle toutes les 60 s sur disque)
 let ocStatsCache = { at: 0, busy: false, ultraTokens: 0, freeTokens: 0, totalTokens: 0, ultraSteps: 0, freeSteps: 0 };
 function ocParseTok(s) {
@@ -115,9 +173,14 @@ function ocParseTok(s) {
 }
 function ocRefreshStats(force) {
   if (!ocInstalled() || ocStatsCache.busy || (!force && Date.now() - ocStatsCache.at < 600000)) return;
+  // Eviter toute contention SQLite sur opencode.db pendant qu'une session OpenCode demarre
+  if (typeof sessions !== 'undefined' && [...sessions.values()].some(x => x && x.opencode && x.acpStarting)) {
+    setTimeout(() => ocRefreshStats(force), 5000);
+    return;
+  }
   ocStatsCache.busy = true;
   const { execFile } = require('child_process');
-  execFile(OC, ['stats', '--models'], { encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', env: Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' }), windowsHide: true }, (err, out) => {
+  execFile(OC, ['stats', '--models'], { encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', env: ocEnvBase(), windowsHide: true }, (err, out) => {
     ocStatsCache.busy = false;
     if (err || !out) { ocStatsCache.at = Date.now() - 540000; return; }
     ocStatsCache.at = Date.now();
@@ -140,7 +203,7 @@ if (OC) setTimeout(() => ocRefreshStats(true), 8000);
 
 function ocReadAuthEmail() {
   try {
-    const out = execFileSync(OC, ['auth', 'list'], { encoding: 'utf8', timeout: 4000, env: Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' }), windowsHide: true });
+    const out = execFileSync(OC, ['auth', 'list'], { encoding: 'utf8', timeout: 4000, env: ocEnvBase(), windowsHide: true });
     const line = String(out || '').split(/\r?\n/).find(l => /google\s+ai\s+ultra/i.test(l));
     const em = line && line.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i);
     return em ? em[0] : '';
@@ -153,7 +216,7 @@ async function ocRefreshModels() {
   if (!ocInstalled()) return ocState;
   if (ocProbeBusy) return ocProbeBusy;
   ocProbeBusy = new Promise(resolve => {
-    const env = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' });
+    const env = ocEnvBase();
     let buf = '', done = false;
     const p = spawn(OC, ['acp'], { cwd: DEFAULT_CWD, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     const fin = () => {
@@ -754,7 +817,8 @@ function ocWireProc(s, p) {
     s.perms.clear();
     const err = new Error('opencode acp arrete (code ' + code + ') ' + errTail.replace(/\s+/g, ' ').slice(-250));
     if (s.acpWait) { for (const w of s.acpWait.values()) w.reject(err); s.acpWait.clear(); }
-    if (s.acpBusy && !s.cxEnded) {
+    // Si on est encore dans ocEnsureAcp (s.acpStarting), laisser ocSend gerer le retry automatique (ex. SQLite database is locked)
+    if (s.acpBusy && !s.cxEnded && !s.acpStarting) {
       s.acpBusy = false; s.cxEnded = true;
       ocFlushStream(s);
       const aborted = !!s.cxAborted;
@@ -774,7 +838,8 @@ async function ocEnsureAcp(s) {
   if (s.acpProc && s.acpReady && s.codexThread) return;
   if (s.acpStarting) return s.acpStarting;
   s.acpStarting = (async () => {
-    const ocEnv = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1' });
+    await ocRamInitAsync();
+    const ocEnv = ocEnvBase();
     const rawMcp = typeof agyMcpConfig === 'function' ? agyMcpConfig(HOME, s) : { acpServers: [], initMcp: [] };
     const mcp = ocFilterMcp(rawMcp);
     const p = typeof relayOn === 'function' && relayOn()
@@ -864,7 +929,16 @@ async function ocSend(s, text, images) {
   const myGen = (s.acpTurnGen = (s.acpTurnGen || 0) + 1);
   log('opencode', s.id, s.cwd, s.model, s.acpReady ? 'chaud ' + s.codexThread : (s.codexThread ? 'resume ' + s.codexThread : 'nouveau'));
   try {
-    await ocEnsureAcp(s);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await ocEnsureAcp(s);
+        break;
+      } catch (bootErr) {
+        if (attempt >= 3 || s.cxAborted) throw bootErr;
+        log('opencode boot retry', s.id, 'tentative ' + (attempt + 1), bootErr.message);
+        await new Promise(r => setTimeout(r, 900 * attempt));
+      }
+    }
     await ocApplyConfig(s);
     if (s.codexThread) saveOpen();
     s.cxLive = s.acpProc;
