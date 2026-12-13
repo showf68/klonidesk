@@ -27,6 +27,12 @@ import me.icall.klonidesk.ui.LoginScreen
 import me.icall.klonidesk.ui.SettingsScreen
 import me.icall.klonidesk.ui.SuperChromeScreen
 
+/** Pont leger pour les touches Volume Haut / Bas quand le champ de saisie du chat a le focus (13/12 : remonter dans les anciens prompts). */
+object PromptNav {
+    @Volatile var active: Boolean = false
+    @Volatile var onStep: ((Int) -> Boolean)? = null // -1 = plus ancien (Vol+), +1 = plus recent (Vol-)
+}
+
 /** Ecrans : connexion, accueil a trois panneaux (sessions · conversation · infos), parametres, SUPERCHROME. */
 enum class Screen { Home, Settings, SuperChrome, Costs, Tasks }
 
@@ -105,6 +111,21 @@ class MainActivity : ComponentActivity() {
     override fun onPause() { RemoteCtl.paused(this); super.onPause() }
     override fun onStop() { Sessions.fg = false; if (!asking) leftAt = System.currentTimeMillis(); Sessions.release(); super.onStop() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (PromptNav.active && (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            val handler = PromptNav.onStep
+            if (handler != null) {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                    val dir = if (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) -1 else 1
+                    if (handler(dir)) return true
+                } else if (event.action == android.view.KeyEvent.ACTION_UP) {
+                    return true // avale aussi le relachement pour ne pas flasher la barre de volume Android
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     private fun handle(i: Intent?) {
         i?.getStringExtra("open")?.let { current = it; Store.last = it; screen = Screen.Home; page = if (i.getBooleanExtra("info", false)) 2 else 1 }

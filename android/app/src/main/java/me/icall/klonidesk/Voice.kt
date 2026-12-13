@@ -264,6 +264,7 @@ object VoiceHub {
                         try {
                             val r = chat.send(finalText, qMode)
                             withContext(Dispatchers.Main) {
+                                Store.addSentPrompt(finalText)
                                 Store.setDraft(sid, "")
                                 liveText = ""
                                 sentEvent = System.currentTimeMillis() to (if (r.optInt("queued") > 0) "Mis en attente ($activeTitle)" else "Envoyé à $activeTitle")

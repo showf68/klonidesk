@@ -48,6 +48,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
@@ -103,6 +104,7 @@ import kotlinx.coroutines.withContext
 import me.icall.klonidesk.Chat
 import me.icall.klonidesk.Item
 import me.icall.klonidesk.Net
+import me.icall.klonidesk.PromptNav
 import me.icall.klonidesk.Sessions
 import me.icall.klonidesk.Store
 import me.icall.klonidesk.VoiceHub
@@ -236,6 +238,51 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         else micPerm.launch(android.Manifest.permission.RECORD_AUDIO)
     }
     var openAgentId by remember(id) { mutableStateOf<String?>(null) }
+    // Historique des prompts envoyes (13/12 : Volume Haut/Bas dans la saisie, fleches clavier physique, barre tactile + liste)
+    var inputFocused by remember(id) { mutableStateOf(false) }
+    var histPos by remember(id) { mutableIntStateOf(-1) }
+    var histDraftBackup by remember(id) { mutableStateOf("") }
+    var showPromptSheet by remember(id) { mutableStateOf(false) }
+    val storedPrompts by Store.sentPromptsState
+    val historyList = remember(storedPrompts, display.size) {
+        val out = LinkedHashSet<String>()
+        for (it in display) if (it is Item.User && it.text.isNotBlank()) { val t = it.text.trim(); out.remove(t); out.add(t) }
+        for (p in storedPrompts) if (p.isNotBlank()) { val t = p.trim(); out.remove(t); out.add(t) }
+        out.toList().takeLast(120)
+    }
+    fun stepHistory(dir: Int): Boolean {
+        if (historyList.isEmpty()) return false
+        if (dir < 0) {
+            if (histPos == -1) {
+                histDraftBackup = text
+                histPos = historyList.lastIndex
+            } else if (histPos > 0) {
+                histPos--
+            }
+            text = historyList[histPos]
+            Store.setDraft(id, text)
+            return true
+        } else {
+            if (histPos == -1) return false
+            if (histPos < historyList.lastIndex) {
+                histPos++
+                text = historyList[histPos]
+            } else {
+                histPos = -1
+                text = histDraftBackup
+            }
+            Store.setDraft(id, text)
+            return true
+        }
+    }
+    LaunchedEffect(inputFocused, dictating, historyList) {
+        val on = inputFocused && !dictating && historyList.isNotEmpty()
+        PromptNav.active = on
+        PromptNav.onStep = if (on) { d -> stepHistory(d) } else null
+    }
+    DisposableEffect(id) {
+        onDispose { PromptNav.active = false; PromptNav.onStep = null }
+    }
     // n'importe quel fichier (PDF, document...) : depose sur le serveur, son chemin est ajoute au message (Claude le lira)
     // 12/12 : envoi PAR MORCEAUX (plus de plafond de 20 Mo, jamais tout en memoire), progression affichee ; aussi pour un fichier PARTAGE vers l'appli
     var upPct by remember { mutableStateOf(-1) }
@@ -271,7 +318,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         if (fromInput) { focusMgr.clearFocus(); kbd?.hide() }
         val prevText = if (fromInput) text else ""
         val prevAttach = if (fromInput) attach.toList() else emptyList()
-        if (fromInput) { text = ""; Store.setDraft(id, ""); attach.clear() }
+        if (fromInput) { if (v.isNotEmpty()) Store.addSentPrompt(v); histPos = -1; text = ""; Store.setDraft(id, ""); attach.clear() }
         // 08/12 : echo instantane 0 ms (comme sur Web) quand le message part tout de suite
         val localKey = if (!realQueue && !(chat.working && info0?.engine == "codex" && !canInject)) chat.echoUser(v, imgs.size) else ""
         if (localKey.isNotEmpty()) scope.launch { kotlinx.coroutines.delay(30); val last = lazy.layoutInfo.totalItemsCount - 1; if (last >= 0) lazy.scrollToItem(last, 1_000_000) }
@@ -503,9 +550,42 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 if (i < slashHits.size - 1) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(Kc.line.copy(alpha = 0.5f)))
             }
         }
+        // --- barre de rappel d'anciens prompts (13/12 : visible au focus ou en cours de navigation Vol +/- / fleches) ---
+        if (!dictating && historyList.isNotEmpty() && (inputFocused || histPos >= 0)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (histPos >= 0) {
+                    val idxFromNewest = historyList.size - histPos
+                    Text("‹ Préc.", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (histPos > 0) Kc.ink else Kc.mute,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(999.dp))
+                            .clickable(enabled = histPos > 0) { stepHistory(-1) }.padding(horizontal = 9.dp, vertical = 3.dp))
+                    Text("$idxFromNewest / ${historyList.size}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.clay,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                    Text("Suiv. ›", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(999.dp))
+                            .clickable { stepHistory(1) }.padding(horizontal = 9.dp, vertical = 3.dp))
+                    Spacer(Modifier.weight(1f))
+                    Text("Liste", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Kc.clay,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.claySoft)
+                            .clickable { showPromptSheet = true }.padding(horizontal = 9.dp, vertical = 3.dp))
+                    Text("✕", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.mute,
+                        modifier = Modifier.clip(CircleShape).background(Kc.code)
+                            .clickable { histPos = -1; text = histDraftBackup; Store.setDraft(id, text) }.padding(horizontal = 7.dp, vertical = 3.dp))
+                } else {
+                    Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                        .clickable { stepHistory(-1) }.padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Default.History, null, tint = Kc.clay, modifier = Modifier.size(13.dp))
+                        Text("Ancien prompt", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink)
+                    }
+                    Text("Liste (${historyList.size})", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Kc.mute,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                            .clickable { showPromptSheet = true }.padding(horizontal = 9.dp, vertical = 3.dp))
+                    Spacer(Modifier.weight(1f))
+                    Text("Vol +/−", fontSize = 10.sp, color = Kc.mute.copy(alpha = 0.8f))
+                }
+            }
+        }
         // --- saisie ---
         // saisie : carte flottante arrondie, bordure qui s'eclaire au focus ou a la saisie
-        var inputFocused by remember { mutableStateOf(false) }
         val activeInput = inputFocused || text.isNotEmpty() || dictating
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 8.dp)
             .shadow(if (activeInput) 8.dp else 4.dp, RoundedCornerShape(22.dp), ambientColor = Kc.ink.copy(alpha = 0.14f), spotColor = Kc.ink.copy(alpha = 0.14f))
@@ -517,6 +597,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 androidx.compose.material3.DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
                     androidx.compose.material3.DropdownMenuItem(text = { Text("Image") }, onClick = { attachMenu = false; pick.launch("image/*") })
                     androidx.compose.material3.DropdownMenuItem(text = { Text("Fichier (PDF, document...)") }, onClick = { attachMenu = false; pickFile.launch("*/*") })
+                    if (historyList.isNotEmpty()) androidx.compose.material3.DropdownMenuItem(text = { Text("Anciens prompts (Vol +/−)") }, onClick = { attachMenu = false; showPromptSheet = true })
                 }
             }
             // 25/11 (« quand je dicte, au bout de quelques lignes le texte disparait, je dois faire defiler ») : le champ recevait une simple
@@ -524,14 +605,21 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             // => curseur pose a la FIN : le champ defile tout seul jusqu'aux derniers mots.
             var tfv by remember(id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))) }
             if (tfv.text != text) tfv = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
-            androidx.compose.foundation.text.BasicTextField(tfv, { tfv = it; if (it.text != text) { text = it.text; Store.setDraft(id, it.text); VoiceHub.syncManualEdit(id, it.text) } },
+            androidx.compose.foundation.text.BasicTextField(tfv, { tfv = it; if (it.text != text) { histPos = -1; text = it.text; Store.setDraft(id, it.text); VoiceHub.syncManualEdit(id, it.text) } },
                 Modifier.weight(1f).heightIn(min = 44.dp, max = if (dictating) 220.dp else 160.dp).padding(vertical = 12.dp)
                     .onFocusChanged { inputFocused = it.isFocused }
                     .onPreviewKeyEvent { e ->
-                        if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.isCtrlPressed &&
-                            (e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter) &&
-                            (text.isNotBlank() || attach.isNotEmpty())) {
-                            send(text, chat.working && !canInject, true); true
+                        if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) {
+                            if (e.isCtrlPressed &&
+                                (e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter) &&
+                                (text.isNotBlank() || attach.isNotEmpty())) {
+                                send(text, chat.working && !canInject, true); true
+                            } else if (!e.isCtrlPressed && e.key == androidx.compose.ui.input.key.Key.DirectionUp &&
+                                (text.isEmpty() || histPos >= 0 || tfv.selection.start <= text.indexOf('\n').let { if (it < 0) text.length else it })) {
+                                stepHistory(-1)
+                            } else if (!e.isCtrlPressed && e.key == androidx.compose.ui.input.key.Key.DirectionDown && histPos >= 0) {
+                                stepHistory(1)
+                            } else false
                         } else false
                     },
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, color = Kc.ink, textDirection = dirOf(text)),
@@ -552,7 +640,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 if (v.isNotEmpty() || imgs.isNotEmpty()) {
                     focusMgr.clearFocus(); kbd?.hide(); sending = true
                     scope.launch {
-                        try { chat.send(v, true, imgs); text = ""; Store.setDraft(id, ""); attach.clear(); Sessions.op("/api/queue", id, JSONObject().put("op", "now")) }
+                        try { chat.send(v, true, imgs); if (v.isNotEmpty()) Store.addSentPrompt(v); histPos = -1; text = ""; Store.setDraft(id, ""); attach.clear(); Sessions.op("/api/queue", id, JSONObject().put("op", "now")) }
                         catch (e: Exception) { Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show() }
                         sending = false
                     }
@@ -561,6 +649,54 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         }, modifier = Modifier.padding(start = 6.dp)) { Text("Envoyer maintenant, sans attendre la fin du tour", fontSize = 11.sp) }
     }
     openAgentId?.let { aid -> chat.agents.firstOrNull { it.id == aid }?.let { AgentViewSheet(it) { openAgentId = null } } }
+    if (showPromptSheet) PromptHistorySheet(historyList.reversed(), onPick = { chosen ->
+        histPos = -1; text = chosen; Store.setDraft(id, chosen); showPromptSheet = false
+    }, onDismiss = { showPromptSheet = false })
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun PromptHistorySheet(prompts: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var q by remember { mutableStateOf("") }
+    val filtered = remember(prompts, q) {
+        val qq = q.trim()
+        if (qq.isEmpty()) prompts else prompts.filter { it.contains(qq, ignoreCase = true) }
+    }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Kc.card) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.History, null, tint = Kc.clay, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Anciens prompts", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, modifier = Modifier.weight(1f))
+                Text("Vol +/− dans la saisie", fontSize = 11.sp, color = Kc.mute)
+            }
+            OutlinedTextField(
+                value = q,
+                onValueChange = { q = it },
+                singleLine = true,
+                placeholder = { Text("Filtrer tes prompts…", fontSize = 13.sp) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+            )
+            if (filtered.isEmpty()) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                    Text("Aucun prompt trouvé.", fontSize = 13.sp, color = Kc.mute)
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(filtered.size, key = { it }) { idx ->
+                        val p = filtered[idx]
+                        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                            .clickable { onPick(p) }.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                            Text(p, fontSize = 13.sp, lineHeight = 18.sp, color = Kc.ink, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                                style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(p)))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** commandes « / » qui correspondent a la saisie (meme regle que la page, 29-demandes-de-permission-comme.js) */

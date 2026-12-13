@@ -12,10 +12,24 @@ object Store {
         p = c.getSharedPreferences("kloni", Context.MODE_PRIVATE); if (chatDir == null) chatDir = java.io.File(c.cacheDir, "chats").apply { mkdirs() }
         textSizeState.intValue = p.getInt("textSize", 14); themeState.value = p.getString("theme", "auto") ?: "auto"
         quickModelsState.value = loadQuickModels()
+        sentPromptsState.value = loadSentPrompts()
     }
     /** Reglages que l'ecran SUIT en direct (25/11) : changer la taille du texte ou le theme s'applique tout de suite, partout */
     val textSizeState = androidx.compose.runtime.mutableIntStateOf(14)
     val themeState = androidx.compose.runtime.mutableStateOf("auto")
+    /** Historique persistant des 100 derniers prompts envoyes (13/12 : meme role que kloni.sent sur le site, pour Vol+/- et fleches) */
+    val sentPromptsState = androidx.compose.runtime.mutableStateOf<List<String>>(emptyList())
+    private fun loadSentPrompts(): List<String> = try {
+        val a = org.json.JSONArray(p.getString("sentPrompts", "[]") ?: "[]")
+        List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }.takeLast(100)
+    } catch (e: Exception) { emptyList() }
+    fun addSentPrompt(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val next = (sentPromptsState.value.filter { it != clean } + clean).takeLast(100)
+        sentPromptsState.value = next
+        p.edit().putString("sentPrompts", org.json.JSONArray(next).toString()).apply()
+    }
     /** Modeles d'acces rapide choisis par l'utilisateur (Sessions + Mails, 08/12) */
     val DEFAULT_QUICK_MODELS = listOf("fable", "opus", "sonnet", "neon", "carbon", "orchestrator", "hydrogen")
     val quickModelsState = androidx.compose.runtime.mutableStateOf(DEFAULT_QUICK_MODELS)
