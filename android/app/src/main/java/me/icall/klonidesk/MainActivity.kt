@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
         super.onStart(); Sessions.fg = true; Sessions.hold(this); Sessions.shown?.let { Sessions.clearNotif(it) }; WatchService.sync(this); Push.start(this)
         if (!locked && !asking && Store.lock && Store.token != null && leftAt > 0 && System.currentTimeMillis() - leftAt > 60_000L) { locked = true; askUnlock() }
     }
-    override fun onResume() { super.onResume(); RemoteCtl.resumed(this) }
+    override fun onResume() { super.onResume(); try { getSystemService(android.app.NotificationManager::class.java).cancel(7011) } catch (e: Exception) { }; RemoteCtl.resumed(this) }
     override fun onPause() { RemoteCtl.paused(this); super.onPause() }
     override fun onStop() { Sessions.fg = false; if (!asking) leftAt = System.currentTimeMillis(); Sessions.release(); super.onStop() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }

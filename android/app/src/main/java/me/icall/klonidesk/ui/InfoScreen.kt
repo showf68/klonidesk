@@ -21,7 +21,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,9 +44,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,15 +71,18 @@ fun resetIn(iso: String): String = try {
 } catch (e: Exception) { "" }
 
 @Composable
-private fun H5(t: String, right: String = "") {
-    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(t.uppercase(), fontSize = 10.5.sp, letterSpacing = 0.9.sp, color = Kc.mute, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        if (right.isNotEmpty()) Text(right, fontSize = 10.5.sp, color = Kc.mute)
+private fun H5(t: String, right: String = "", accent: Color = Kc.clay) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(3.dp).height(11.dp).clip(RoundedCornerShape(2.dp)).background(accent))
+        Spacer(Modifier.width(7.dp))
+        Text(t.uppercase(), fontSize = 10.5.sp, letterSpacing = 1.sp, color = Kc.mute, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        if (right.isNotEmpty()) Text(right, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.6f), RoundedCornerShape(999.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }
-/** Une section = une carte arrondie sur le fond de la page (25/11 : avant, un long ruban blanc coupe de traits) */
+/** Une section = une carte arrondie soignee sur le fond de la page */
 @Composable private fun Sec(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) { content() }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 13.dp)) { content() }
 }
 
 /** Panneau de droite (comme le panneau d'infos de la page) : la session, les jauges rondes des comptes (en premier : visibles sans defiler), puis « ou on en est » (Haiku). */
@@ -96,68 +112,80 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
     LaunchedEffect(id) { recap = null; st = null; chg = null; closeArm = false; while (true) { load(); delay(30_000) } }
     LaunchedEffect(closeArm) { if (closeArm) { delay(4000); closeArm = false } }
 
-    Column(Modifier.fillMaxSize().background(Kc.bg).verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
-        // en-tete : titre, modele complet, cout de la session, Remote Control, etat
-        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(s?.title ?: "Infos", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.fillMaxSize().background(Kc.bg).verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+        // ---- Carte 1 : identite de la session (degrade discret du modele, statut, actions symetriques) ----
+        val mc = if (s != null) modelColor(s.model) else Kc.clay
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(18.dp))) {
+            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(mc.copy(alpha = if (Kc.dark) 0.16f else 0.10f), Color.Transparent))).padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 10.dp)) {
+                Text(s?.title ?: "Infos", fontSize = 15.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (s != null) {
+                    Spacer(Modifier.height(7.dp))
+                    // pastille d'etat vivante + modele + cout + part du quota
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        val stc = statusColor(s)
+                        Row(Modifier.clip(RoundedCornerShape(999.dp)).background(stc.copy(alpha = 0.13f)).border(1.dp, stc.copy(alpha = 0.35f), RoundedCornerShape(999.dp)).padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (s.busy) Spinner(10) else if (s.bgN > 0) BgRing(10) else Box(Modifier.size(7.dp).background(stc, CircleShape))
+                            Spacer(Modifier.width(5.dp))
+                            Text(statusLabel(s), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (s.status == "waiting") Kc.err else if (s.goLabel.isNotEmpty() || s.canClose) Kc.ok else Kc.ink)
+                        }
+                        ModelBadge(s.model, s.agy)
+                        val full = st?.optString("model").orEmpty()
+                        if (full.isNotBlank()) Text(full, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink.copy(alpha = 0.85f))
+                        val cost = if (s.cost > 0) s.cost else (st?.optDouble("cost", 0.0) ?: 0.0)
+                        if (cost > 0) Text(String.format(java.util.Locale.US, if (cost < 0.05) "%.3f $" else "%.2f $", cost), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Kc.mute,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Kc.bg).padding(horizontal = 6.dp, vertical = 2.dp))
+                        val qs by androidx.compose.runtime.produceState<Double?>(null, id) {
+                            value = try { val o = Net.getJson("/api/quota-share").optJSONObject("sessions")?.optJSONObject(id.orEmpty()); if (o == null || o.isNull("pct")) null else o.optDouble("pct") } catch (e: Exception) { null }
+                        }
+                        qs?.let { p -> Text("≈ " + (if (p < 0.1) "< 0,1" else if (p < 10) String.format("%.1f", p).replace('.', ',') else p.toInt().toString()) + " %", fontSize = 11.sp, color = Kc.mute) }
+                        if (!s.opencode && !s.agy && s.engine != "codex") Text(if (s.rc) "Remote Control ✓" else "Remote Control", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (s.rc) Kc.ok else Kc.mute, modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (s.rc) Kc.ok.copy(alpha = 0.12f) else Kc.bg).border(1.dp, if (s.rc) Kc.ok else Kc.line, RoundedCornerShape(999.dp))
+                            .clickable { scope.launch { try { Sessions.op("/api/rc", s.id, JSONObject().put("enabled", !s.rc)); Toast.makeText(ctx, if (s.rc) "Remote Control coupé" else "Remote Control allumé", Toast.LENGTH_SHORT).show() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }.padding(horizontal = 7.dp, vertical = 2.dp))
+                    }
+                }
+            }
             if (s != null) {
-                Spacer(Modifier.height(4.dp))
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ModelBadge(s.model, s.agy)
-                    val full = st?.optString("model").orEmpty()
-                    if (full.isNotBlank()) Text(full, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink)
-                    val cost = if (s.cost > 0) s.cost else (st?.optDouble("cost", 0.0) ?: 0.0)
-                    if (cost > 0) Text(String.format(java.util.Locale.US, if (cost < 0.05) "%.3f $" else "%.2f $", cost), fontSize = 11.5.sp, color = Kc.mute)
-                    val qs by androidx.compose.runtime.produceState<Double?>(null, id) {
-                        value = try { val o = Net.getJson("/api/quota-share").optJSONObject("sessions")?.optJSONObject(id.orEmpty()); if (o == null || o.isNull("pct")) null else o.optDouble("pct") } catch (e: Exception) { null }
-                    }
-                    qs?.let { p -> Text("≈ " + (if (p < 0.1) "< 0,1" else if (p < 10) String.format("%.1f", p).replace('.', ',') else p.toInt().toString()) + " % du quota", fontSize = 11.5.sp, color = Kc.mute) }
-                    // 12/12 : Remote Control allume / eteint d'ici (Claude Code uniquement)
-                    if (!s.opencode && !s.agy && s.engine != "codex") Text(if (s.rc) "Remote Control ✓" else "Remote Control", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (s.rc) Kc.ok else Kc.mute, modifier = Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, if (s.rc) Kc.ok else Kc.line, RoundedCornerShape(999.dp))
-                        .clickable { scope.launch { try { Sessions.op("/api/rc", s.id, JSONObject().put("enabled", !s.rc)); Toast.makeText(ctx, if (s.rc) "Remote Control coupé" else "Remote Control allumé", Toast.LENGTH_SHORT).show() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }.padding(horizontal = 6.dp, vertical = 1.dp))
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (s.busy) Spinner(11) else if (s.bgN > 0) BgRing(11) else Box(Modifier.size(8.dp).background(statusColor(s), CircleShape))
-                    Spacer(Modifier.width(6.dp))
-                    Text(statusLabel(s), fontSize = 12.sp, color = if (s.status == "waiting") Kc.err else if (s.goLabel.isNotEmpty()) Kc.ok else Kc.mute)
-                }
-                // trois gestes : Renommer, Plus tard, Fermer (rouge quand la session est finie ; 2 touches pour eviter l'erreur)
-                Spacer(Modifier.height(10.dp))
-                val ready = (s.canClose || (s.empty && s.status != "waiting")) && !s.busy && s.bgN == 0
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    @Composable fun Gesture(label: String, tint: androidx.compose.ui.graphics.Color, fill: Boolean, onClick: () -> Unit) =
-                        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (fill) androidx.compose.ui.graphics.Color.White else tint,
-                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (fill) tint else tint.copy(alpha = 0.08f)).border(1.dp, tint.copy(alpha = 0.4f), RoundedCornerShape(999.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp))
-                    Gesture("Renommer", Kc.mute, false) { renameDlg = true }
-                    Gesture(if (s.later) "Reactiver" else "Plus tard", Kc.mute, false) { scope.launch { try { Sessions.op("/api/later", s.id, JSONObject().put("on", !s.later)) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }
-                    Gesture(if (closeArm) "Confirmer" else "Fermer", Kc.err, ready || closeArm) {
-                        if (closeArm) scope.launch {
-                            try { Sessions.op("/api/close", s.id); onClosed() }
-                            catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
-                        } else closeArm = true
-                    }
-                }
-                // 23/11 + 13/12 : FlowRow (ne coupe plus « Partager » sur 320 dp)
-                Spacer(Modifier.height(8.dp))
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    @Composable fun CopyG(label: String, only: Boolean) = Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink,
-                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.code).clickable {
-                            scope.launch {
-                                try {
-                                    val r = Net.getJson("/api/session-text?id=" + s.id + if (only) "&only=id" else "")
-                                    val sid = r.optString("sid"); val tx = r.optString("text")
-                                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    if (only) { if (sid.isEmpty()) Toast.makeText(ctx, "Session pas encore demarree : pas d'identifiant", Toast.LENGTH_SHORT).show() else { cm.setPrimaryClip(android.content.ClipData.newPlainText("KloniDesk", "Session " + s.aiName + " " + sid + "\nFichier : " + r.optString("file"))); Toast.makeText(ctx, "Identifiant copie", Toast.LENGTH_SHORT).show() } }
-                                    else { if (tx.isEmpty()) Toast.makeText(ctx, "Rien a copier", Toast.LENGTH_SHORT).show() else { cm.setPrimaryClip(android.content.ClipData.newPlainText("KloniDesk", "Conversation « " + s.title + " » (session " + s.aiName + " " + sid + ")\n\n" + tx)); Toast.makeText(ctx, "Texte copie (" + (tx.length / 1000) + " k caracteres)", Toast.LENGTH_SHORT).show() } }
-                                } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_SHORT).show() }
+                Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 3 actions primaires en grille equilibree
+                    val ready = (s.canClose || (s.empty && s.status != "waiting")) && !s.busy && s.bgN == 0
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        @Composable fun PriBtn(icon: ImageVector, label: String, tint: Color, fill: Boolean, onClick: () -> Unit) =
+                            Row(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp)).background(if (fill) tint else tint.copy(alpha = 0.09f)).border(1.dp, if (fill) tint else tint.copy(alpha = 0.30f), RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                Icon(icon, null, tint = if (fill) Color.White else tint, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (fill) Color.White else tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                        }.padding(horizontal = 10.dp, vertical = 5.dp))
-                    CopyG("# ID", true)
-                    CopyG("Copier le texte", false)
-                    // 12/12 : partager la conversation en LECTURE SEULE (page HTML, secrets masques par le serveur : /api/share), comme la page
-                    Text("↗ Partager", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink,
-                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.code).clickable {
+                        PriBtn(Icons.Default.Edit, "Renommer", Kc.ink.copy(alpha = 0.85f), false) { renameDlg = true }
+                        PriBtn(Icons.Default.Schedule, if (s.later) "Réactiver" else "Plus tard", Kc.ink.copy(alpha = 0.85f), false) { scope.launch { try { Sessions.op("/api/later", s.id, JSONObject().put("on", !s.later)) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }
+                        PriBtn(Icons.Default.Close, if (closeArm) "Confirmer" else "Fermer", Kc.err, ready || closeArm) {
+                            if (closeArm) scope.launch {
+                                try { Sessions.op("/api/close", s.id); onClosed() }
+                                catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                            } else closeArm = true
+                        }
+                    }
+                    // barre segmentee secondaire : ID · Copier · Partager (symetrique, jamais coupee)
+                    fun copyAction(only: Boolean) = scope.launch {
+                        try {
+                            val r = Net.getJson("/api/session-text?id=" + s.id + if (only) "&only=id" else "")
+                            val sid = r.optString("sid"); val tx = r.optString("text")
+                            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            if (only) { if (sid.isEmpty()) Toast.makeText(ctx, "Session pas encore demarree : pas d'identifiant", Toast.LENGTH_SHORT).show() else { cm.setPrimaryClip(android.content.ClipData.newPlainText("KloniDesk", "Session " + s.aiName + " " + sid + "\nFichier : " + r.optString("file"))); Toast.makeText(ctx, "Identifiant copie", Toast.LENGTH_SHORT).show() } }
+                            else { if (tx.isEmpty()) Toast.makeText(ctx, "Rien a copier", Toast.LENGTH_SHORT).show() else { cm.setPrimaryClip(android.content.ClipData.newPlainText("KloniDesk", "Conversation « " + s.title + " » (session " + s.aiName + " " + sid + ")\n\n" + tx)); Toast.makeText(ctx, "Texte copie (" + (tx.length / 1000) + " k caracteres)", Toast.LENGTH_SHORT).show() } }
+                        } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_SHORT).show() }
+                    }
+                    Row(Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(10.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(10.dp)), verticalAlignment = Alignment.CenterVertically) {
+                        @Composable fun SegBtn(icon: ImageVector, label: String, onClick: () -> Unit) =
+                            Row(Modifier.weight(1f).fillMaxHeight().clickable(onClick = onClick).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                Icon(icon, null, tint = Kc.mute, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        SegBtn(Icons.Default.Tag, "ID") { copyAction(true) }
+                        Box(Modifier.width(1.dp).height(18.dp).background(Kc.line))
+                        SegBtn(Icons.Default.ContentCopy, "Copier") { copyAction(false) }
+                        Box(Modifier.width(1.dp).height(18.dp).background(Kc.line))
+                        SegBtn(Icons.Default.Share, "Partager") {
                             scope.launch {
                                 try {
                                     val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -171,18 +199,18 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                                     ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/html").putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), "Partager en lecture seule").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                                 } catch (e: Exception) { Toast.makeText(ctx, "Partage : " + (e.message ?: "erreur"), Toast.LENGTH_LONG).show() }
                             }
-                        }.padding(horizontal = 10.dp, vertical = 5.dp))
+                        }
+                    }
                 }
             } else if (id != null) {
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Session fermée ou introuvable.", fontSize = 12.5.sp, color = Kc.mute, modifier = Modifier.weight(1f))
-                    Text("Voir les sessions", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = androidx.compose.ui.graphics.Color.White,
+                    Text("Voir les sessions", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
                         modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.clay).clickable { onClosed() }.padding(horizontal = 12.dp, vertical = 6.dp))
                 }
             }
         }
-        // jauges : contexte et RAM du serveur, puis 5 h et 7 j du compte (Claude, Codex ET Google/Gemini — 08/12)
+        // ---- Carte 2 : jauges en tuiles individuelles (Contexte, RAM, 5 h, 7 j) ----
         if (s != null) {
             val cx0 = st?.optJSONObject("ctx")
             val used = cx0?.optLong("used") ?: s.ctxUsed
@@ -224,45 +252,53 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
             val h5 = win2(h5Obj); val d7 = win2(d7Obj)
             val showH5 = (!s.opencode && s.engine == "codex") || s.agy || h5.first != null
             val famLabel = when {
-                s.opencode -> " · OpenCode"
-                s.agy -> if (s.model.contains("claude", true)) " · Claude+GPT" else " · Gemini"
-                s.engine == "codex" -> " · Codex"
+                s.opencode -> "OpenCode"
+                s.agy -> if (s.model.contains("claude", true)) "Claude+GPT" else "Gemini"
+                s.engine == "codex" -> "Codex"
                 else -> ""
             }
+            val rightBadge = listOf(acct, famLabel).filter { it.isNotBlank() }.joinToString(" · ")
+            val ctxSub = if (win > 0) (used / 1000).toString() + "k / " + (win / 1000) + "k" else "nouvelle"
+            val ramSub = if (m != null && tot > 0) String.format(java.util.Locale.US, "%.1f / %d Go", (tot - avail) / 1024.0, Math.round(tot / 1024.0)) else "mesure…"
             Sec {
-                H5("Jauges", if (acct.isNotBlank()) "compte $acct$famLabel" else famLabel.removePrefix(" · "))
-                @Composable fun Cell(c: @Composable () -> Unit) = Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) { c() }
+                H5("Jauges", rightBadge, mc)
+                @Composable fun Tile(mod: Modifier, content: @Composable () -> Unit) =
+                    Box(mod.clip(RoundedCornerShape(14.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.65f), RoundedCornerShape(14.dp)).padding(horizontal = 6.dp, vertical = 10.dp), contentAlignment = Alignment.Center) { content() }
                 if (showH5) {
-                    Row(Modifier.fillMaxWidth()) {
-                        Cell { RingGauge(ctxPct, "Contexte", if (win > 0) (used / 1000).toString() + "k / " + (win / 1000) + "k" else "nouvelle", 66.dp) }
-                        Cell { RingGauge(ramPct, "RAM", if (m != null && tot > 0) String.format(java.util.Locale.US, "%.1f / %d Go", (tot - avail) / 1024.0, Math.round(tot / 1024.0)) else "mesure…", 66.dp) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Tile(Modifier.weight(1f)) { RingGauge(ctxPct, "Contexte", ctxSub, 68.dp) }
+                        Tile(Modifier.weight(1f)) { RingGauge(ramPct, "RAM", ramSub, 68.dp) }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Row(Modifier.fillMaxWidth()) {
-                        Cell { RingGauge(h5.first, "5 h", h5.second.ifBlank { if (h5.first == null) "mesure…" else "" }, 66.dp) }
-                        Cell { RingGauge(d7.first, "7 j", d7.second.ifBlank { if (d7.first == null) "mesure…" else "" }, 66.dp) }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Tile(Modifier.weight(1f)) { RingGauge(h5.first, "5 h", h5.second.ifBlank { if (h5.first == null) "mesure…" else "" }, 68.dp) }
+                        Tile(Modifier.weight(1f)) { RingGauge(d7.first, "7 j", d7.second.ifBlank { if (d7.first == null) "mesure…" else "" }, 68.dp) }
+                    }
+                } else if (s.opencode && d7.first == null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Tile(Modifier.weight(1f)) { RingGauge(ctxPct, "Contexte", ctxSub, 74.dp) }
+                        Tile(Modifier.weight(1f)) { RingGauge(ramPct, "RAM", ramSub, 74.dp) }
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth()) {
-                        Cell { RingGauge(ctxPct, "Contexte", if (win > 0) (used / 1000).toString() + "k / " + (win / 1000) + "k" else "nouvelle", 66.dp) }
-                        Cell { RingGauge(ramPct, "RAM", if (m != null && tot > 0) String.format(java.util.Locale.US, "%.1f / %d Go", (tot - avail) / 1024.0, Math.round(tot / 1024.0)) else "mesure…", 66.dp) }
-                        if (!s.opencode || d7.first != null) Cell { RingGauge(d7.first, "7 j", d7.second.ifBlank { if (d7.first == null) "mesure…" else "" }, 66.dp) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Tile(Modifier.weight(1f)) { RingGauge(ctxPct, "Contexte", ctxSub, 62.dp) }
+                        Tile(Modifier.weight(1f)) { RingGauge(ramPct, "RAM", ramSub, 62.dp) }
+                        Tile(Modifier.weight(1f)) { RingGauge(d7.first, "7 j", d7.second.ifBlank { if (d7.first == null) "mesure…" else "" }, 62.dp) }
                     }
                 }
-                // RAM presque pleine : mettre « Plus tard » les sessions au repos qui gardent un processus (reprise au prochain message)
+                // RAM presque pleine : mettre au repos les sessions inactives qui gardent un processus
                 val warn = m?.optInt("warn", 70) ?: 70
                 if (ramPct != null && ramPct >= warn) {
-                    Spacer(Modifier.height(6.dp))
-                    // 23/11 (comme la page) : AU REPOS (/api/nap) = processus arrete, la session RESTE dans « En cours » et repart a ton
-                    // prochain message ; avant, « Plus tard » la sortait de la liste
-                    Text("Mettre au repos les sessions inactives", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.clay,
-                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, Kc.clay, RoundedCornerShape(999.dp)).clickable {
-                            scope.launch {
-                                val idle = list.filter { !it.later && it.status != "working" && it.status != "waiting" && it.engine != "codex" && it.ramMB > 0 }
-                                if (idle.isEmpty()) Toast.makeText(ctx, "Aucune session inactive avec un processus ouvert", Toast.LENGTH_SHORT).show()
-                                else { var n = 0; for (x in idle) try { Sessions.op("/api/nap", x.id); n++ } catch (e: Exception) { }; Toast.makeText(ctx, "$n session(s) au repos (toujours dans « En cours »)", Toast.LENGTH_SHORT).show(); load() }
-                            }
-                        }.padding(horizontal = 14.dp, vertical = 6.dp))
+                    Spacer(Modifier.height(9.dp))
+                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Kc.claySoft).border(1.dp, Kc.clay.copy(alpha = 0.45f), RoundedCornerShape(10.dp)).clickable {
+                        scope.launch {
+                            val idle = list.filter { !it.later && it.status != "working" && it.status != "waiting" && it.engine != "codex" && it.ramMB > 0 }
+                            if (idle.isEmpty()) Toast.makeText(ctx, "Aucune session inactive avec un processus ouvert", Toast.LENGTH_SHORT).show()
+                            else { var n = 0; for (x in idle) try { Sessions.op("/api/nap", x.id); n++ } catch (e: Exception) { }; Toast.makeText(ctx, "$n session(s) au repos (toujours dans « En cours »)", Toast.LENGTH_SHORT).show(); load() }
+                        }
+                    }.padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        Text("Libérer la RAM (sessions inactives au repos)", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.clay)
+                    }
                 }
             }
         }
@@ -281,42 +317,64 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
             val ou = r?.optString("ou").orEmpty()
             if (r == null) Text("Chargement…", color = Kc.mute, fontSize = 12.sp)
             else if (ou.isBlank()) Text("Le résumé arrive après le premier tour (Haiku).", color = Kc.mute, fontSize = 12.5.sp)
-            else for (part in ou.split(Regex("(?=(But|Fait|Reste) ?:)")).map { it.trim() }.filter { it.isNotEmpty() }) {
-                val k = Regex("^(But|Fait|Reste) ?:").find(part)?.groupValues?.get(1)
-                Row(Modifier.padding(vertical = 2.dp)) {
-                    if (k != null) Text(k, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = when (k) { "Fait" -> Kc.ok; "Reste" -> Kc.clay; else -> Kc.ink }, modifier = Modifier.width(44.dp))
-                    Text(if (k != null) part.substringAfter(':').trim() else part, fontSize = 13.sp, color = Kc.ink)
+            else Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                for (part in ou.split(Regex("(?=(But|Fait|Reste) ?:)")).map { it.trim() }.filter { it.isNotEmpty() }) {
+                    val k = Regex("^(But|Fait|Reste) ?:").find(part)?.groupValues?.get(1)
+                    val kc = when (k) { "Fait" -> Kc.ok; "Reste" -> Kc.clay; else -> Kc.ink }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        if (k != null) Box(Modifier.padding(top = 1.dp).width(44.dp).clip(RoundedCornerShape(6.dp)).background(if (k == "But") Kc.code else kc.copy(alpha = 0.14f)).padding(vertical = 2.dp), contentAlignment = Alignment.Center) {
+                            Text(k, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = kc, maxLines = 1)
+                        }
+                        if (k != null) Spacer(Modifier.width(8.dp))
+                        Text(if (k != null) part.substringAfter(':').trim() else part, fontSize = 12.5.sp, lineHeight = 18.sp, color = Kc.ink, modifier = Modifier.weight(1f))
+                    }
                 }
             }
-            val st = r?.optJSONArray("steps")
-            if (st != null && st.length() > 0) {
-                Spacer(Modifier.height(12.dp)); H5("Étapes", st.length().toString())
-                // fil vertical : point + trait, la plus recente en haut
+            val stSteps = r?.optJSONArray("steps")
+            if (stSteps != null && stSteps.length() > 0) {
+                Spacer(Modifier.height(14.dp)); H5("Étapes", stSteps.length().toString())
                 var allSt by remember(id) { mutableStateOf(false) }
-                val lim = if (allSt) 25 else 4 // 04/12 : 4 dernieres etapes, le reste sur demande (avant : un long mur de texte)
-                for (i in st.length() - 1 downTo maxOf(0, st.length() - lim)) Row {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(14.dp)) {
-                        Box(Modifier.padding(top = 5.dp).size(7.dp).background(if (i == st.length() - 1) Kc.clay else Kc.line, CircleShape))
-                        if (i > maxOf(0, st.length() - lim)) Box(Modifier.width(1.5.dp).height(22.dp).background(Kc.line))
+                val lim = if (allSt) 25 else 4
+                val stop = maxOf(0, stSteps.length() - lim)
+                for (i in stSteps.length() - 1 downTo stop) {
+                    val latest = i == stSteps.length() - 1
+                    Row(Modifier.fillMaxWidth().padding(bottom = if (latest) 8.dp else 5.dp), verticalAlignment = Alignment.Top) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(14.dp)) {
+                            Box(Modifier.padding(top = 6.dp).size(if (latest) 8.dp else 6.dp).background(if (latest) Kc.clay else Kc.line, CircleShape))
+                            if (i > stop) Box(Modifier.padding(top = 2.dp).width(1.5.dp).height(18.dp).background(Kc.line.copy(alpha = 0.7f)))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        val tx = stSteps.getJSONObject(i).optString("etape")
+                        if (latest) Text(tx, fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = Kc.ink,
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.6f), RoundedCornerShape(10.dp)).padding(horizontal = 9.dp, vertical = 6.dp))
+                        else Text(tx, fontSize = 12.sp, lineHeight = 17.sp, color = Kc.mute, modifier = Modifier.weight(1f).padding(top = 1.dp))
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text(st.getJSONObject(i).optString("etape"), fontSize = 12.5.sp, color = if (i == st.length() - 1) Kc.ink else Kc.mute, modifier = Modifier.padding(bottom = 6.dp))
                 }
-                if (st.length() > 4) TextButton(onClick = { allSt = !allSt }) { Text(if (allSt) "Réduire" else "Voir les " + (minOf(st.length(), 25) - 4) + " étapes précédentes", fontSize = 12.sp) }
+                if (stSteps.length() > 4) Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                    Text(if (allSt) "Réduire" else "Voir les " + (minOf(stSteps.length(), 25) - 4) + " étapes précédentes", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.clay,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.claySoft).clickable { allSt = !allSt }.padding(horizontal = 12.dp, vertical = 5.dp))
+                }
             }
         }
-        // fichiers modifies par la session (git) : nom, dossier, nouveau / hors depot
+        // fichiers modifies par la session (git) : icone, nom monospace, chemin discret
         val files = chg
         if (files != null && files.length() > 0) Sec {
             H5("Fichiers modifiés", files.length().toString())
-            for (i in 0 until minOf(files.length(), 40)) {
+            val maxF = minOf(files.length(), 40)
+            for (i in 0 until maxF) {
                 val f = files.optJSONObject(i) ?: continue
                 val p = f.optString("file").replace('\\', '/'); val k = p.lastIndexOf('/')
                 val full = if (p.startsWith("/") || p.getOrNull(1) == ':') p else (s?.cwd.orEmpty().replace('\\', '/').trimEnd('/') + "/" + p)
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(enabled = viewable(full)) { viewFile = full }.padding(bottom = 5.dp)) {
-                    Text(p.substring(k + 1), fontSize = 12.5.sp, fontFamily = FontFamily.Monospace, color = if (viewable(full)) Kc.clay else Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val sub = (if (k > 0) p.substring(0, k) else "") + (if (f.optString("note").isNotBlank()) "  ·  " + f.optString("note") else if (f.optBoolean("clean")) "  ·  déjà commité" else "")
-                    if (sub.isNotBlank()) Text(sub, fontSize = 10.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val canView = viewable(full)
+                if (i > 0) HorizontalDivider(color = Kc.line.copy(alpha = 0.45f), modifier = Modifier.padding(vertical = 3.dp))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(enabled = canView) { viewFile = full }.padding(vertical = 4.dp, horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Description, null, tint = if (canView) Kc.clay else Kc.mute, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.substring(k + 1), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = if (canView) Kc.ink else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val sub = (if (k > 0) p.substring(0, k) else "") + (if (f.optString("note").isNotBlank()) "  ·  " + f.optString("note") else if (f.optBoolean("clean")) "  ·  commité" else "")
+                        if (sub.isNotBlank()) Text(sub, fontSize = 10.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
@@ -334,9 +392,9 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (i in 0 until mcp.length()) {
                     val x = mcp.optJSONObject(i) ?: continue
-                    Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.code).padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(999.dp)).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(6.dp).background(if (x.optBoolean("ok")) Kc.ok else Kc.err, CircleShape)); Spacer(Modifier.width(5.dp))
-                        Text(x.optString("name"), fontSize = 11.sp, color = Kc.ink)
+                        Text(x.optString("name"), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Kc.ink)
                     }
                 }
             }
@@ -354,7 +412,13 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                 s?.engine == "codex" -> cx?.optString("active").orEmpty()
                 else -> acc?.optString("active").orEmpty()
             }
-            Row(Modifier.fillMaxWidth().clickable { accOpen = !accOpen }, verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { H5("Comptes", if (accOpen) "▾" else "▸ " + activeLbl) } }
+            Row(Modifier.fillMaxWidth().clickable { accOpen = !accOpen }.padding(bottom = if (accOpen) 8.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(3.dp).height(11.dp).clip(RoundedCornerShape(2.dp)).background(Kc.clay))
+                Spacer(Modifier.width(7.dp))
+                Text("COMPTES", fontSize = 10.5.sp, letterSpacing = 1.sp, color = Kc.mute, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(if (accOpen) "▾" else "▸ " + activeLbl, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = Kc.mute,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.6f), RoundedCornerShape(999.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+            }
             if (accOpen) {
             H5("Comptes Claude")
             val a = acc
@@ -479,13 +543,16 @@ internal fun GoogleAccRow(x: JSONObject, on: Boolean, use: () -> Unit) {
 fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    @Composable fun Opt(label: String, on: Boolean, c: androidx.compose.ui.graphics.Color = Kc.clay, onClick: () -> Unit) =
-        Text(label, fontSize = 12.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, color = if (on) androidx.compose.ui.graphics.Color.White else Kc.ink, maxLines = 1,
-            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (on) c else Kc.code).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp))
-    @Composable fun Lbl(t: String) = Text(t.uppercase(), fontSize = 10.5.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.SemiBold, color = Kc.mute, modifier = Modifier.padding(bottom = 6.dp))
-    @Composable fun Block(label: String, content: @Composable () -> Unit) = Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.bg).padding(horizontal = 12.dp, vertical = 10.dp)) {
+    @Composable fun Opt(label: String, on: Boolean, c: Color = Kc.clay, dot: Color? = null, onClick: () -> Unit) =
+        Row(Modifier.clip(RoundedCornerShape(999.dp)).background(if (on) c else Kc.card).border(1.dp, if (on) c else Kc.line.copy(alpha = 0.8f), RoundedCornerShape(999.dp)).clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (dot != null && !on) Box(Modifier.size(7.dp).background(dot, CircleShape))
+            Text(label, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) Color.White else Kc.ink, maxLines = 1)
+        }
+    @Composable fun Lbl(t: String) = Text(t.uppercase(), fontSize = 10.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.padding(bottom = 7.dp))
+    @Composable fun Block(label: String, content: @Composable () -> Unit) = Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.55f), RoundedCornerShape(14.dp)).padding(horizontal = 11.dp, vertical = 10.dp)) {
         Lbl(label)
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) { content() }
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
     }
     var effort by remember(s.id, s.effort) { mutableStateOf(s.effort) }
     var modelSet by remember(s.id, s.model) { mutableStateOf("") }
@@ -517,7 +584,8 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
             if (ocModels.isNotEmpty()) Block("Modèle OpenCode") {
                 for (m in ocModels) {
                     val cur = if (modelSet.isNotEmpty()) modelSet == m.first else s.model.equals(m.first, true)
-                    Opt(m.second, cur, modelColor(m.first)) { modelSet = m.first; ctl(JSONObject().put("model", m.first), "Modèle : " + m.second) }
+                    val col = modelColor(m.first)
+                    Opt(m.second, cur, col, dot = col) { modelSet = m.first; ctl(JSONObject().put("model", m.first), "Modèle : " + m.second) }
                 }
             }
         } else if (s.agy) {
@@ -534,7 +602,8 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
             Block("Modèle") {
                 for (m in gModels) {
                     val cur = if (modelSet.isNotEmpty()) modelSet == m.first else s.model.contains(m.first.removeSuffix("-g"), true)
-                    Opt(m.second, cur, modelColor(m.third)) { modelSet = m.first; ctl(JSONObject().put("model", m.third), "Modèle : " + m.second) }
+                    val col = modelColor(m.third)
+                    Opt(m.second, cur, col, dot = col) { modelSet = m.first; ctl(JSONObject().put("model", m.third), "Modèle : " + m.second) }
                 }
             }
         } else if (s.engine == "codex") {
@@ -547,7 +616,8 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
             if (fams.isNotEmpty()) Block("Modèle") {
                 for (m in fams) {
                     val cur = if (modelSet.isNotEmpty()) modelSet == m.first else s.model.contains(m.first, true)
-                    Opt(m.second, cur, modelColor(m.third)) { modelSet = m.first; ctl(JSONObject().put("model", m.third), "Modèle : " + m.second) }
+                    val col = modelColor(m.third)
+                    Opt(m.second, cur, col, dot = col) { modelSet = m.first; ctl(JSONObject().put("model", m.third), "Modèle : " + m.second) }
                 }
             }
         } else {
@@ -556,7 +626,10 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
             val models = if (a != null) List(a.length()) { i -> val o = a.getJSONObject(i); Triple(o.optString("key"), o.optString("name"), o.optString("id")) }
                 .sortedBy { rank[it.first.lowercase()] ?: 9 } else emptyList()
             if (models.isNotEmpty()) Block("Modèle") {
-                for (m in models) Opt(m.second.substringBefore(' '), if (modelSet.isNotEmpty()) modelSet == m.first else s.model.contains(m.first, true), modelColor(m.first)) { modelSet = m.first; ctl(JSONObject().put("model", m.third.ifBlank { m.first }), "Modèle : " + m.second) }
+                for (m in models) {
+                    val col = modelColor(m.first)
+                    Opt(m.second.substringBefore(' '), if (modelSet.isNotEmpty()) modelSet == m.first else s.model.contains(m.first, true), col, dot = col) { modelSet = m.first; ctl(JSONObject().put("model", m.third.ifBlank { m.first }), "Modèle : " + m.second) }
+                }
             }
         }
         // ---- Permissions (Claude + Google ACP + OpenCode ACP) ----
@@ -631,11 +704,19 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                 for ((v, l) in effOpts) Opt(l, effort == v) { effort = v; ctl(JSONObject().put("effort", v), "Réflexion : $l") }
             }
         }
-        Block("Texte") {
-            Opt("A−", false) { me.icall.klonidesk.Store.textSize = me.icall.klonidesk.Store.textSize - 1 }
-            Text(me.icall.klonidesk.Store.textSizeState.intValue.toString(), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.padding(top = 7.dp, start = 2.dp, end = 2.dp))
-            Opt("A+", false) { me.icall.klonidesk.Store.textSize = me.icall.klonidesk.Store.textSize + 1 }
-            Text("ou pince la conversation", fontSize = 11.sp, color = Kc.mute, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+        // controle de texte compact en une seule ligne (capsule segmentee A- | 14 | A+)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.55f), RoundedCornerShape(14.dp)).padding(horizontal = 11.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("TEXTE", fontSize = 10.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = Kc.mute)
+                Text("ou pince le fil", fontSize = 10.5.sp, color = Kc.mute.copy(alpha = 0.8f))
+            }
+            Row(Modifier.height(32.dp).clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(999.dp)), verticalAlignment = Alignment.CenterVertically) {
+                Text("A−", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.clickable { me.icall.klonidesk.Store.textSize = me.icall.klonidesk.Store.textSize - 1 }.padding(horizontal = 11.dp, vertical = 6.dp))
+                Box(Modifier.width(1.dp).height(16.dp).background(Kc.line))
+                Text(me.icall.klonidesk.Store.textSizeState.intValue.toString(), fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Kc.clay, modifier = Modifier.padding(horizontal = 10.dp))
+                Box(Modifier.width(1.dp).height(16.dp).background(Kc.line))
+                Text("A+", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.clickable { me.icall.klonidesk.Store.textSize = me.icall.klonidesk.Store.textSize + 1 }.padding(horizontal = 11.dp, vertical = 6.dp))
+            }
         }
     }
 }

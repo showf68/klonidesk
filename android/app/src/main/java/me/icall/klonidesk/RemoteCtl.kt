@@ -40,18 +40,36 @@ import kotlin.coroutines.resume
 object RemoteCtl {
     val until = MutableStateFlow(0L)
     private var act: WeakReference<Activity>? = null
+    private var appCtx: android.content.Context? = null
     private var job: Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var scale = 1f
     /** page demandee par un ordre « page n » (Home.kt l'observe) */
     val page = MutableStateFlow(-99)
 
+    private fun saveUntil(v: Long, c: android.content.Context? = null) {
+        val ctx = (c ?: appCtx)?.applicationContext ?: return
+        try { ctx.getSharedPreferences("kd_self", 0).edit().putLong("remote_until", v).apply() } catch (e: Exception) { }
+    }
+
     fun active() = until.value > System.currentTimeMillis()
 
-    fun enable(minutes: Int) { until.value = System.currentTimeMillis() + minutes.coerceIn(1, 120) * 60000L; loop() }
-    fun stop() { until.value = 0; job?.cancel(); job = null; scope.launch { try { Net.post("/api/app/remote-off", JSONObject()) } catch (e: Exception) { } } }
+    fun enable(minutes: Int, c: android.content.Context? = null) {
+        if (c != null) appCtx = c.applicationContext
+        val t = System.currentTimeMillis() + minutes.coerceIn(1, 120) * 60000L
+        until.value = t; saveUntil(t, c); loop()
+    }
+    fun stop() { until.value = 0; saveUntil(0L); job?.cancel(); job = null; scope.launch { try { Net.post("/api/app/remote-off", JSONObject()) } catch (e: Exception) { } } }
 
-    fun resumed(a: Activity) { act = WeakReference(a); loop() }
+    fun resumed(a: Activity) {
+        act = WeakReference(a); appCtx = a.applicationContext
+        // 13/12 : si le pilotage etait encore actif avant une mise a jour / redemarrage, il reprend tout seul
+        if (until.value == 0L) {
+            val saved = try { a.applicationContext.getSharedPreferences("kd_self", 0).getLong("remote_until", 0L) } catch (e: Exception) { 0L }
+            if (saved > System.currentTimeMillis()) until.value = saved
+        }
+        loop()
+    }
     fun paused(a: Activity) { if (act?.get() === a) act = null }
 
     private fun loop() {
