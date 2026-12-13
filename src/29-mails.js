@@ -167,12 +167,20 @@ async function mailToAI(id, to, note) {
   let ns;
   const OC_MAP = { 'oc-neon': 'google-ai-plan/gemini-4-neon', 'oc-carbon': 'google-ai-plan/gemini-4-carbon', 'oc-hydrogen': 'google-ai-plan/gemini-4-hydrogen', 'oc-savant': 'opencode/subq-savant-1.4-free', 'oc-deepseek': 'opencode/deepseek-v4.1-flash-free', 'oc-mimo': 'opencode/mimo-v2.6-flash-free' };
   const GG_MAP = { neon: 'gemini-4-neon-high', carbon: 'gemini-3-carbon-high', orchestrator: 'gemini-orchestrator', hydrogen: 'gemini-4-hydrogen-medium', 'opus-g': 'claude-opus-5-5-medium', 'sonnet-g': 'claude-sonnet-5-5-medium' };
-  if (OC_MAP[to] || /^oc:|^google-ai-plan\/|^opencode\//i.test(to)) {
+  const p0 = wtPresets()[0];
+  const defCwd = p0 && p0.cwd && fs.existsSync(p0.cwd) ? p0.cwd : DEFAULT_CWD;
+  const defMode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (p0 && p0.mode) || 'bypassPermissions';
+  const ocIds = typeof ocModels === 'function' ? new Set(ocModels().map(m => m.id)) : new Set(Object.values(OC_MAP));
+  const ocClean = typeof to === 'string' ? to.replace(/^oc:/i, '') : '';
+  const ocModel = Object.hasOwn(OC_MAP, to) ? OC_MAP[to] : (ocIds.has(ocClean) ? ocClean : '');
+  if (ocModel) {
     if (typeof ocReady !== 'function' || !ocReady()) throw new Error('OpenCode n’est pas configure sur ce serveur');
-    ns = createSession({ cwd: DEFAULT_CWD, engine: 'codex', opencode: true, model: OC_MAP[to] || to.replace(/^oc:/i, ''), title, autoTitle: false });
-  } else if (GG_MAP[to] || /^gemini-|^claude-(?:opus|sonnet)-5-5/i.test(to)) {
+    ns = createSession({ cwd: defCwd, engine: 'codex', opencode: true, model: ocModel, mode: defMode, title, autoTitle: false });
+    ns.permissionMode = defMode;
+  } else if (Object.hasOwn(GG_MAP, to) || /^gemini-|^claude-(?:opus|sonnet)-5-5/i.test(to)) {
     if (typeof ggReady !== 'function' || !ggReady()) throw new Error('Google (agy) n’est pas configure sur ce serveur');
-    ns = createSession({ cwd: DEFAULT_CWD, engine: 'codex', agy: true, model: GG_MAP[to] || to, title, autoTitle: false });
+    ns = createSession({ cwd: defCwd, engine: 'codex', agy: true, model: Object.hasOwn(GG_MAP, to) ? GG_MAP[to] : to, mode: defMode, title, autoTitle: false });
+    ns.permissionMode = defMode;
   } else if (to === 'codex' || /^(astra|sol|terra|luna)$/.test(to)) {
     if (!CODEX) throw new Error('Codex n’est pas installe sur ce serveur');
     // 22/11 : les familles Codex (comme les boutons de la page) : le modele le plus recent de la famille

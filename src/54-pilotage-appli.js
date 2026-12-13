@@ -19,15 +19,19 @@ async function remoteRoute(req, res, u, appDev) {
     if (p === '/api/app/remote-next' && req.method === 'GET') {
       remSeen.set(appDev.id, Date.now());
       const q = remQ.get(appDev.id) || [];
-      // 13/12 : 12 s (sous la coupure reseau ~20 s de la tablette, qui perdait un ordre envoye sur un socket deja mort)
+      // 13/12 : 12 s (sous la coupure reseau ~20 s de la tablette) ; si un nouveau poll arrive, l'ancien est reveille sans voler d'ordre
+      let superseded = false;
       if (!q.length) await new Promise(ok => {
         let done = false;
-        const fin = () => { if (done) return; done = true; clearTimeout(t); if (remWait.get(appDev.id) === fin) remWait.delete(appDev.id); ok(); };
-        const t = setTimeout(fin, 12000);
+        const fin = (sup) => { if (done) return; done = true; if (sup === 'sup') superseded = true; clearTimeout(t); if (remWait.get(appDev.id) === fin) remWait.delete(appDev.id); ok(); };
+        const prev = remWait.get(appDev.id);
+        if (prev) try { prev('sup'); } catch (e) { /* rien */ }
+        const t = setTimeout(() => fin(), 12000);
         remWait.set(appDev.id, fin);
-        req.on('close', fin);
+        req.on('close', () => fin('sup'));
       });
       remSeen.set(appDev.id, Date.now());
+      if (superseded || res.writableEnded || res.destroyed) { if (!res.writableEnded && !res.destroyed) json(res, 200, {}); return true; }
       const c = (remQ.get(appDev.id) || []).shift();
       if (res.writableEnded || res.destroyed) { if (c) (remQ.get(appDev.id) || []).unshift(c); return true; }
       json(res, 200, c || {}); return true;
