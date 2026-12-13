@@ -233,8 +233,13 @@ async function mailSafe(mid) {
   // 1) rien d'actif : scripts, cadres, objets, formulaires, base, refresh, gestionnaires on*, javascript:
   h = h.replace(/<(script|iframe|object|embed|applet|frameset|noscript)\b[\s\S]*?<\/\1\s*>/gi, '').replace(/<(script|iframe|object|embed|applet|base|link|frame|form|input|button|textarea|select)\b[^>]*>/gi, '').replace(/<\/(form|button|textarea|select)>/gi, '')
        .replace(/<meta\b[^>]*http-equiv[^>]*>/gi, '').replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/(href|src)\s*=\s*(["']?)\s*(javascript|vbscript|data:text\/html)[^"'\s>]*\2/gi, '$1="#"');
-  // 2) fonds CSS distants (pas de telechargement : retires, comme un pixel cache)
-  h = h.replace(/url\(\s*(['"]?)\s*https?:[^)]*\)/gi, 'none');
+  // 1bis) 13/12/2026 (« bloque tous les trackers ») : tout ce qui peut appeler un serveur sans image classique :
+  // lecteurs/sources audio-video, <image>/<use> SVG, attributs background= / poster= / srcset= / ping= (meme sur une image data:)
+  h = h.replace(/<(video|audio|source|track|image|use|feImage)\b[^>]*>/gi, '').replace(/<\/(video|audio)\s*>/gi, '')
+       .replace(/\s(background|poster|srcset|ping|xlink:href)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  // 2) fonds CSS distants (pas de telechargement : retires, comme un pixel cache) : TOUT url(...) hors image data:, y compris //hote,
+  // url("...") ou entite &quot;, @import et image-set()
+  h = h.replace(/url\(\s*(?:&quot;|&#0*34;|&#x0*22;|&apos;|&#0*39;|['"])?\s*(?!data:image\/)[^)]*\)/gi, 'none').replace(/@import\b[^;}]*[;}]?/gi, '').replace(/image-set\([^)]*\)/gi, 'none');
   // 3) liens : suivi deballe, parametres espions retires ; ouverture hors de l'appli (target)
   h = h.replace(/<a\b[^>]*>/gi, tag => { const href = mailAttr(tag, 'href'); if (!href) return tag; const i = VmShield.inspectLink(href); return i.unwrap && i.cleanUrl ? tag.replace(/\shref\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, ' href="' + i.cleanUrl.replace(/"/g, '&quot;') + '"') : tag; });
   // 4) images : classees avant chargement, espions retires, les autres incluses en data:
@@ -243,8 +248,10 @@ async function mailSafe(mid) {
     const src = mailAttr(tag, 'src');
     if (!src || /^data:image\//i.test(src)) return tag;
     if (/^cid:/i.test(src)) return ''; // image jointe : visible par « Pieces jointes »
-    const v = VmShield.classifyImage({ src, widthAttr: mailAttr(tag, 'width'), heightAttr: mailAttr(tag, 'height'), style: mailAttr(tag, 'style'), alt: mailAttr(tag, 'alt') });
-    if (v.block) { blocked.push(v.service || v.reason); return ''; }
+    // Images saines : telechargees ICI par le serveur (jamais par le telephone) et incluses en data:. Reglage `mailStrictImages: true`
+    // (config) = AUCUNE image distante (une image « normale » peut porter une adresse unique par destinataire).
+    const v = VmShield.classifyImage({ src, widthAttr: mailAttr(tag, 'width'), heightAttr: mailAttr(tag, 'height'), style: mailAttr(tag, 'style'), alt: mailAttr(tag, 'alt'), strictMode: CONFIG.mailStrictImages === true });
+    if (v.block) { blocked.push(v.service || (v.reason === 'strict' ? 'image distante' : v.reason)); return ''; }
     if (!/^https?:\/\//i.test(src) || jobs.length >= 40) return '';
     const k = jobs.length; jobs.push(src);
     return tag.replace(/\ssrc\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, ' src="@@KIMG' + k + '@@"').replace(/\ssrcset\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, '');
