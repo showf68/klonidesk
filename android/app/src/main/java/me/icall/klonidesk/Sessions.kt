@@ -39,14 +39,15 @@ data class SessionInfo(
     val napped: Boolean = false,
     /** compte Claude de la session (03/12) */
     val account: String = "",
-    /** session Google (agy acp), mode de permission et niveau de reflexion (08/12) */
+    /** session Google (agy acp) ou OpenCode (opencode acp), mode de permission et niveau de reflexion (08/12 + 13/12) */
     val agy: Boolean = false,
+    val opencode: Boolean = false,
     val mode: String = "",
     val effort: String = "",
 ) {
     val busy get() = status == "working" || status == "starting"
     val folder get() = cwd.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
-    val aiName get() = if (agy) "Google" else if (engine == "codex") "Codex" else "Claude"
+    val aiName get() = if (opencode) "OpenCode" else if (agy) "Google" else if (engine == "codex") "Codex" else "Claude"
     companion object {
         fun of(o: JSONObject): SessionInfo {
             val q = o.optJSONArray("queue") ?: JSONArray()
@@ -59,7 +60,7 @@ data class SessionInfo(
                 bgN = bg?.optInt("n") ?: 0, bgAgents = bg?.optInt("agents") ?: 0, bgDesc = bg?.optString("desc").orEmpty(),
                 ctxUsed = cx?.optLong("used") ?: 0L, ctxWin = cx?.optLong("win") ?: 0L, ramMB = o.optInt("ramMB"),
                 account = o.optString("account"), empty = o.optBoolean("empty"), rc = o.optJSONObject("rc") != null, claudeSession = if (o.isNull("claudeSession")) "" else o.optString("claudeSession") /* 26/11 : JSON null -> optString rendait "null" : 3 sessions avec la meme cle => crash a l appui long */, napped = o.optBoolean("napped"),
-                agy = o.optBoolean("agy"), mode = o.optString("mode"), effort = o.optString("effort"),
+                agy = o.optBoolean("agy"), opencode = o.optBoolean("opencode"), mode = o.optString("mode"), effort = o.optString("effort"),
             )
         }
     }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,9 +100,11 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
         }
         val v = d
         if (v == null) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 820.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
                 QuotaPart()
                 Text(if (err.isNotEmpty()) "Détail au tarif API indisponible : $err" else "Détail au tarif API : calcul en cours (jusqu'à une minute)…", color = if (err.isNotEmpty()) Kc.err else Kc.mute, fontSize = 12.5.sp)
+            }
             }
             return@Column
         }
@@ -110,7 +113,8 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
         val costs = days.map { it.optDouble("cost", 0.0) }
         val today = costs.lastOrNull() ?: 0.0
         val d7 = costs.takeLast(7).sum(); val d30 = costs.sum()
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 820.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
             QuotaPart()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((label, x) in listOf("Aujourd'hui" to today, "7 jours" to d7, "30 jours" to d30))
@@ -179,6 +183,7 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
                 }
             }
             Spacer(Modifier.height(24.dp))
+        }
         }
     }
 }

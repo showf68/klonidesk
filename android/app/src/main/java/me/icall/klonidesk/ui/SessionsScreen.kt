@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -42,6 +43,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Paid
 import androidx.compose.material.icons.filled.Public
@@ -163,7 +166,7 @@ fun ModelBadge(m: String, agy: Boolean = false) {
 fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}) {
     val list by Sessions.list.collectAsState()
     val online by Sessions.online.collectAsState()
-    var searchDlg by remember { mutableStateOf(false) }
+    var searchMode by remember { mutableStateOf(0) } // 0 ferme, 1 anciennes sessions (sans clavier), 2 recherche (avec clavier)
     var showLater by remember { mutableStateOf(false) }
     // 22/11 : MEME ORDRE QUE LA PAGE (l’utilisateur) : epinglees d'abord, puis les nouvelles (absentes de l'ordre) en haut, puis l'ordre
     // manuel range sur le PC ou ici (serveur /api/order, 31-ordre-sessions.js). Plus d'ordre « par urgence » qui bougeait tout seul.
@@ -264,8 +267,8 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             Spacer(Modifier.width(7.dp))
             Box(Modifier.size(7.dp).background(if (online) Kc.ok else Kc.err, CircleShape))
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = { searchDlg = true }) { Text("🕘", fontSize = 17.sp) } // anciennes sessions + terminal (12/12)
-            IconButton(onClick = { searchDlg = true }) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(20.dp)) }
+            IconButton(onClick = { searchMode = 1 }) { Icon(Icons.Default.History, "Anciennes sessions et terminaux", tint = Kc.mute, modifier = Modifier.size(20.dp)) }
+            IconButton(onClick = { searchMode = 2 }) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(20.dp)) }
             // 25/11 : sur le F21 (480 px) la 5e icone, la roue des parametres, sortait de l'ecran : tout est range dans UN menu
             Box {
                 IconButton(onClick = { moreMenu = true }) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(22.dp)) }
@@ -388,7 +391,8 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
         var cwdPick by remember { mutableStateOf(false) }
         var cwdNow by remember { mutableStateOf(Store.newCwd) }
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp).clip(RoundedCornerShape(8.dp)).clickable { cwdPick = true }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("📁 ", fontSize = 12.sp)
+            Icon(Icons.Default.Folder, null, tint = if (cwdNow.isBlank()) Kc.mute else Kc.clay, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(5.dp))
             Text(if (cwdNow.isBlank()) "Dossier : par défaut" else "Dossier : " + cwdNow.trimEnd('/').substringAfterLast('/'), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (cwdNow.isBlank()) Kc.mute else Kc.clay, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text("changer ▾", fontSize = 11.sp, color = Kc.mute)
         }
@@ -443,7 +447,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             }
         }
     }
-    if (searchDlg) SearchDialog(onDone = { id -> searchDlg = false; if (id != null) open(id) })
+    if (searchMode != 0) SearchDialog(autoFocus = searchMode == 2, onDone = { id -> searchMode = 0; if (id != null) open(id) })
 }
 
 /** Lancer une session : pastille legere teintee + point de couleur (comme la barre laterale de la page, 18/11) */
@@ -583,7 +587,7 @@ private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pin
             DropdownMenuItem(text = { Text(if (s.later) "Reactiver" else "Plus tard") }, onClick = { menu = false; act("/api/later", JSONObject().put("on", !s.later)) })
             DropdownMenuItem(text = { Text("Renommer") }, onClick = { menu = false; rename = true })
             // passer le relais a un autre moteur : nouvelle session, meme dossier, contexte transmis
-            val isCx = s.engine == "codex" && !s.agy
+            val isCx = s.engine == "codex" && !s.agy && !s.opencode
             for ((to, name) in listOf("codex" to "Codex", "opus" to "Opus", "sonnet" to "Sonnet").filter { (to, _) -> if (to == "codex") !isCx else isCx || s.agy || !s.model.contains(to, true) })
                 DropdownMenuItem(text = { Text("Continuer avec $name") }, onClick = { menu = false
                     scope.launch { try { val r = Sessions.op("/api/handoff", s.id, JSONObject().put("to", to)); open(r.optString("id")) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } })
@@ -615,7 +619,7 @@ private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pin
 
 /** Chercher un mot dans TOUTES les conversations (90 jours) puis la rouvrir (reprise, comme l'historique de la page). */
 @Composable
-private fun SearchDialog(onDone: (String?) -> Unit) {
+private fun SearchDialog(autoFocus: Boolean = true, onDone: (String?) -> Unit) {
     var q by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var res by remember { mutableStateOf<org.json.JSONArray?>(null) }
@@ -625,14 +629,15 @@ private fun SearchDialog(onDone: (String?) -> Unit) {
     // 04/12 : plein ecran (avant : une petite fenetre que le clavier ecrasait : un seul resultat visible), recherche des 2 lettres tapees (0,5 s)
     androidx.compose.runtime.LaunchedEffect(q) { if (q.trim().length >= 2) { kotlinx.coroutines.delay(500); go() } else res = null }
     androidx.compose.ui.window.Dialog(onDismissRequest = { onDone(null) }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Column(Modifier.fillMaxSize().background(Kc.bg).statusBarsPadding().imePadding()) {
+        Box(Modifier.fillMaxSize().background(Kc.bg).statusBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { onDone(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Fermer", tint = Kc.ink) }
                 val fr = remember { androidx.compose.ui.focus.FocusRequester() }
                 OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Chercher, ou choisir ci-dessous") },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { go() }), modifier = Modifier.weight(1f).padding(end = 10.dp).focusRequester(fr))
-                androidx.compose.runtime.LaunchedEffect(Unit) { fr.requestFocus() }
+                androidx.compose.runtime.LaunchedEffect(Unit) { if (autoFocus) fr.requestFocus() }
             }
             if (busy) Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.clay); Spacer(Modifier.width(8.dp)); Text("Recherche…", color = Kc.mute, fontSize = 12.sp) }
             val r = res
@@ -648,6 +653,7 @@ private fun SearchDialog(onDone: (String?) -> Unit) {
                     }
                 }
             }
+        }
         }
     }
 }
@@ -709,8 +715,10 @@ private fun RecentLists(onDone: (String?) -> Unit) {
                         else JSONObject().put("resume", id).put("title", x.optString("title")).apply { if (Store.newCwd.isNotBlank()) put("cwd", Store.newCwd) })
                 }.padding(12.dp)) {
                     Text(x.optString("title"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val kb = x.optLong("size") / 1024
+                    val sz = if (kb >= 1024) String.format(java.util.Locale.FRENCH, "%.1f Mo", kb / 1024.0) else "$kb Ko"
                     Text((if (busy == "h$id") "Ouverture… · " else if (already != null) "déjà ouverte · " else "") + ago(x.optLong("mtime")) + " · " +
-                        when (eng) { "agy" -> "Google"; "codex" -> "Codex"; "opencode" -> "OpenCode"; else -> (x.optLong("size") / 1024).toString() + " Ko" }, fontSize = 11.5.sp, color = Kc.mute)
+                        when (eng) { "agy" -> "Google"; "codex" -> "Codex"; "opencode" -> "OpenCode"; else -> sz }, fontSize = 11.5.sp, color = Kc.mute)
                 }
             }
         }

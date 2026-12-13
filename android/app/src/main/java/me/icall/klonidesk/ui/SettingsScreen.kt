@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -76,13 +78,15 @@ fun SettingsScreen(back: () -> Unit, logout: () -> Unit) {
             modifier = Modifier.padding(start = 6.dp).clip(RoundedCornerShape(999.dp)).background(if (on) Kc.clay else Kc.code).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp))
     @Composable fun Round(label: String, onClick: () -> Unit) =
         Box(Modifier.padding(start = 6.dp).size(36.dp).clip(CircleShape).background(Kc.code).clickable(onClick = onClick), contentAlignment = Alignment.Center) { Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink) }
+    val swCol = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Kc.clay, uncheckedThumbColor = Kc.mute, uncheckedTrackColor = Kc.code, uncheckedBorderColor = Kc.line)
 
     Column(Modifier.fillMaxSize().background(Kc.bg)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = Kc.ink) }
             Text("Paramètres", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 28.dp)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 760.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 28.dp)) {
             Group("Affichage") {
                 Line("Taille du texte", "aussi : pincer la conversation à deux doigts", first = true) {
                     Round("A−") { Store.textSize = size - 1 }
@@ -97,34 +101,34 @@ fun SettingsScreen(back: () -> Unit, logout: () -> Unit) {
             }
             Group("Notifications") {
                 Line("Me prévenir", if (Store.fcmLive) "Quand une session t'attend ou a fini, même appli fermée (par Google : aucune connexion ouverte)" else "Quand une session t'attend ou a fini, même appli fermée (garde une connexion ouverte)", first = true) {
-                    Switch(watch, { watch = it; Store.watch = it; WatchService.sync(ctx) })
+                    Switch(watch, { watch = it; Store.watch = it; WatchService.sync(ctx) }, colors = swCol)
                 }
             }
             Group("Sécurité") {
                 Line("Verrou à l'ouverture", if (!secure) "Ce téléphone n'a ni code ni schéma : mets-en un pour activer le verrou" else if (lock) "Code du téléphone demandé à l'ouverture et après 1 min hors de l'appli" else "Demander le code du téléphone pour ouvrir KloniDesk", first = true) {
-                    Switch(lock && secure, { lock = it; Store.lock = it }, enabled = secure)
+                    Switch(lock && secure, { lock = it; Store.lock = it }, enabled = secure, colors = swCol)
                 }
                 Line("Connexion de cet appareil", "Jeton chiffré par le coffre de clés Android · retiré tout seul après 30 jours sans usage", Kc.ok) { }
             }
             Group("Ce téléphone") {
                 // Controle a distance : le serveur peut lancer des commandes ADB (installer, capture d'ecran...) sans cable, par le serveur KloniDesk
                 Line("Contrôle à distance (ADB)", if (!adbOn) "Désactivé : le serveur ne peut plus piloter ce téléphone" else adb.detail.ifBlank { "Démarrage…" }, if (adbOn && adb.connected) Kc.ok else Kc.mute, first = true) {
-                    Switch(adbOn, { adbOn = it; me.icall.klonidesk.AdbBridge.toggle(ctx, it) })
+                    Switch(adbOn, { adbOn = it; me.icall.klonidesk.AdbBridge.toggle(ctx, it) }, colors = swCol)
                 }
                 // Mises a jour automatiques (03/12) : par defaut une petite fenetre demande l'autorisation a chaque nouvelle version
                 var autoUpd by remember { mutableStateOf(me.icall.klonidesk.Authz.autoUpdate(ctx)) }
                 Line("Mises à jour automatiques", if (autoUpd) "Activées : l'appli se met à jour sans demander" else "Désactivées : une petite fenêtre demande l'autorisation à chaque nouvelle version", if (autoUpd) Kc.ok else Kc.mute) {
-                    Switch(autoUpd, { autoUpd = it; me.icall.klonidesk.Authz.setAutoUpdate(ctx, it) })
+                    Switch(autoUpd, { autoUpd = it; me.icall.klonidesk.Authz.setAutoUpdate(ctx, it) }, colors = swCol)
                 }
                 // Debogage automatique (08/12) : le serveur allume le debogage tout seul quand l'IA en a besoin, sans fenetre d'accord
                 var autoDbg by remember { mutableStateOf(Store.autoDebug) }
                 Line("Débogage automatique", if (autoDbg) "Activé : le serveur peut allumer le débogage tout seul dès qu'il a besoin de joindre le téléphone" else "Désactivé : une fenêtre demande ton accord avant d'allumer le débogage", if (autoDbg) Kc.ok else Kc.mute) {
-                    Switch(autoDbg, { autoDbg = it; Store.autoDebug = it })
+                    Switch(autoDbg, { autoDbg = it; Store.autoDebug = it }, colors = swCol)
                 }
                 // Debogage a la demande : aussi accessible en 1 geste dans le menu ⋮ en haut de l'ecran
                 var dbgOn by remember(adb.port) { mutableStateOf(Store.debugUntil > System.currentTimeMillis() || adb.port > 0) }
                 Line("Débogage (60 min)", if (dbgOn) "Allumé" + (if (adb.port > 0) " (port ${adb.port})" else "") + " : s'éteint seul après 60 min" else "Éteint : aussi accessible dans le menu ⋮", if (dbgOn) Kc.ok else Kc.mute) {
-                    Switch(dbgOn, { dbgOn = it; me.icall.klonidesk.AdbBridge.debug(ctx, it, 60) })
+                    Switch(dbgOn, { dbgOn = it; me.icall.klonidesk.AdbBridge.debug(ctx, it, 60) }, colors = swCol)
                 }
             }
             Group("Compte") {
@@ -136,6 +140,7 @@ fun SettingsScreen(back: () -> Unit, logout: () -> Unit) {
             }
             Spacer(Modifier.height(14.dp))
             Text("KloniDesk " + BuildConfig.VERSION_NAME, fontSize = 11.5.sp, color = Kc.mute, modifier = Modifier.padding(start = 6.dp))
+        }
         }
     }
 }

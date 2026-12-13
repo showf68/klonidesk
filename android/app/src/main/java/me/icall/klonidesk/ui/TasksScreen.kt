@@ -138,10 +138,11 @@ fun TasksScreen(back: () -> Unit, open: (String) -> Unit) {
                 Text("Aucune tâche planifiée", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.padding(top = 12.dp))
                 Text("Touche ＋ : « demain à 10 h, vérifie les réponses sur Alibaba ». La session s'ouvre toute seule à l'heure dite.", fontSize = 13.sp, color = Kc.mute, modifier = Modifier.padding(top = 4.dp))
             }
-            else if (list != null) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 90.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(list, key = { it.id }) { t ->
+            else if (list != null) {
+                val twoCols = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 800
+                @Composable fun TaskCard(t: Task, mod: Modifier) {
                     val (lbl, c) = stateOf(t); val isOpen = expanded == t.id
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, if (t.live == "attend" && t.state == "lancee") Kc.err.copy(alpha = 0.5f) else Kc.line, RoundedCornerShape(16.dp))
+                    Column(mod.clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, if (t.live == "attend" && t.state == "lancee") Kc.err.copy(alpha = 0.5f) else Kc.line, RoundedCornerShape(16.dp))
                         .clickable { expanded = if (isOpen) "" else t.id }.padding(horizontal = 14.dp, vertical = 11.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(t.title, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = if (isOpen) 4 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), style = TextStyle(textDirection = dirOf(t.title)))
@@ -162,6 +163,14 @@ fun TasksScreen(back: () -> Unit, open: (String) -> Unit) {
                                 TaskBtn("Supprimer", Kc.mute, false) { ask = Triple("Supprimer « " + t.title.take(40) + " » ?", JSONObject().put("op", "delete").put("id", t.id), "") } }
                         }
                     }
+                }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 90.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (twoCols) items(list.chunked(2), key = { it.first().id }) { pair ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                            TaskCard(pair[0], Modifier.weight(1f))
+                            if (pair.size > 1) TaskCard(pair[1], Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+                        }
+                    } else items(list, key = { it.id }) { t -> TaskCard(t, Modifier.fillMaxWidth()) }
                 }
             }
         }

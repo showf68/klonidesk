@@ -176,7 +176,7 @@ class Chat(val id: String, private val scope: CoroutineScope) {
         val items = tgt
         if (aiPend.isNotEmpty() && !(o.optString("k") == "ai" && o.has("add") && o.optString("key") == aiPendKey)) flushAi()
         when (o.optString("k")) {
-            "reset" -> { clearFin(); val inf = o.optJSONObject("info"); ai = if (inf?.optBoolean("agy") == true) "Google" else if (inf?.optString("engine") == "codex") "Codex" else "Claude"; if (this.items.isNotEmpty()) cached = this.items.toList(); items.clear(); replaying = true; canClose = false; status = "" }
+            "reset" -> { clearFin(); val inf = o.optJSONObject("info"); ai = if (inf?.optBoolean("opencode") == true) "OpenCode" else if (inf?.optBoolean("agy") == true) "Google" else if (inf?.optString("engine") == "codex") "Codex" else "Claude"; if (this.items.isNotEmpty()) cached = this.items.toList(); items.clear(); replaying = true; canClose = false; status = "" }
             "replay_end" -> { applyFin(o.optJSONObject("fin")); replaying = false; cached = emptyList(); working = o.optString("status").let { it == "working" || it == "starting" }; if (working) { status = "$ai travaille…"; lastActAt = System.currentTimeMillis() } }
             "sep" -> items.add(Item.Sep(k()))
             "more" -> items.add(Item.More(k()))

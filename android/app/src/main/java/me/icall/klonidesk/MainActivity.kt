@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
                 else {
                     BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
                     when (screen) {
-                        Screen.Home -> Home(current, page, setCurrent = { current = it; Store.last = it; page = 1 }, shared, sharedImage, onShared = { shared = null; sharedImage = null; sharedFile = null }, sharedFile = sharedFile,
+                        Screen.Home -> Home(current, page, setCurrent = { current = it; Store.last = it; page = 1 }, onPageChange = { page = it }, shared, sharedImage, onShared = { shared = null; sharedImage = null; sharedFile = null }, sharedFile = sharedFile,
                             settings = { screen = Screen.Settings }, superchrome = { screen = Screen.SuperChrome }, costs = { screen = Screen.Costs }, tasks = { screen = Screen.Tasks })
                         Screen.Settings -> SettingsScreen(back = { screen = Screen.Home }, logout = { Store.logout(); WatchService.sync(this@MainActivity); logged = false })
                         Screen.SuperChrome -> SuperChromeScreen(back = { screen = Screen.Home })

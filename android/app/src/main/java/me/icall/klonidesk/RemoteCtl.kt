@@ -22,6 +22,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
@@ -57,10 +59,10 @@ object RemoteCtl {
         job = scope.launch {
             while (isActive && active()) {
                 if (act?.get() == null) { delay(1500); continue }
-                val o = try { Net.getJson("/api/app/remote-next", 40000) } catch (e: Exception) { delay(3000); continue }
+                val o = try { Net.getJson("/api/app/remote-next", 22000) } catch (e: Throwable) { delay(2000); continue }
                 val id = o.optString("id"); if (id.isEmpty()) continue
-                val res = try { run(o) } catch (e: Exception) { JSONObject().put("ok", false).put("error", e.message ?: e.toString()) }
-                try { Net.post("/api/app/remote-result", res.put("id", id)) } catch (e: Exception) { }
+                val res = try { withTimeout(15000) { run(o) } } catch (e: Throwable) { JSONObject().put("ok", false).put("error", e.message ?: e.toString()) }
+                try { Net.post("/api/app/remote-result", res.put("id", id)) } catch (e: Throwable) { }
             }
             if (!active()) until.value = 0
         }
@@ -98,11 +100,13 @@ object RemoteCtl {
         val w = base.width; val h = base.height
         if (w <= 0 || h <= 0) return JSONObject().put("ok", false).put("error", "fenetre vide")
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        // fenetre principale : PixelCopy (WebView et surfaces materielles comprises)
-        val ok = suspendCancellableCoroutine<Boolean> { cont ->
-            try { PixelCopy.request(a.window, bmp, { r -> if (cont.isActive) cont.resume(r == PixelCopy.SUCCESS) }, Handler(Looper.getMainLooper())) }
-            catch (e: Exception) { if (cont.isActive) cont.resume(false) }
-        }
+        // fenetre principale : PixelCopy (WebView et surfaces materielles comprises) avec garde 4 s (sinon repli Canvas, evite le gel de la boucle)
+        val ok = withTimeoutOrNull(4000) {
+            suspendCancellableCoroutine<Boolean> { cont ->
+                try { PixelCopy.request(a.window, bmp, { r -> if (cont.isActive) cont.resume(r == PixelCopy.SUCCESS) }, Handler(Looper.getMainLooper())) }
+                catch (e: Throwable) { if (cont.isActive) cont.resume(false) }
+            }
+        } ?: false
         withContext(Dispatchers.Main) {
             val cv = Canvas(bmp)
             if (!ok) base.draw(cv)
@@ -131,11 +135,12 @@ object RemoteCtl {
         val down = SystemClock.uptimeMillis()
         val step = if (pts.size > 1) ms / (pts.size - 1) else ms
         fun ev(action: Int, p: Pair<Float, Float>, t: Long) = MotionEvent.obtain(down, t, action, p.first + dx, p.second + dy, 0).apply { source = android.view.InputDevice.SOURCE_TOUCHSCREEN }
-        withContext(Dispatchers.Main) { target.dispatchTouchEvent(ev(MotionEvent.ACTION_DOWN, p0, down)) }
+        fun send(action: Int, p: Pair<Float, Float>, t: Long) { val e = ev(action, p, t); try { target.dispatchTouchEvent(e) } finally { e.recycle() } }
+        withContext(Dispatchers.Main) { send(MotionEvent.ACTION_DOWN, p0, down) }
         var t = down
-        for (p in pts.drop(1)) { delay(step); t += step; withContext(Dispatchers.Main) { target.dispatchTouchEvent(ev(MotionEvent.ACTION_MOVE, p, t)) } }
+        for (p in pts.drop(1)) { delay(step); t += step; withContext(Dispatchers.Main) { send(MotionEvent.ACTION_MOVE, p, t) } }
         if (pts.size == 1) { delay(ms); t += ms }
-        withContext(Dispatchers.Main) { target.dispatchTouchEvent(ev(MotionEvent.ACTION_UP, pts.last(), t)) }
+        withContext(Dispatchers.Main) { send(MotionEvent.ACTION_UP, pts.last(), t) }
     }
 
     private suspend fun key(a: Activity, code: Int) = withContext(Dispatchers.Main) {

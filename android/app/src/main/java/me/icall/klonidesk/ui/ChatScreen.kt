@@ -253,19 +253,21 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     }
 
     val isAgy = info0?.agy == true
+    val isOc = info0?.opencode == true
+    val isAcp = isAgy || isOc
     val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
     val kbd = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     fun send(t: String, queue: Boolean, fromInput: Boolean = false) {
         val v = t.trim(); val imgs = if (fromInput) attach.map { it.b64 } else emptyList()
         if (v.isEmpty() && imgs.isEmpty()) return
-        val realQueue = queue && !isAgy // Google ACP injecte en plein tour sans interrompre ni mettre en file
+        val realQueue = queue && !isAcp // Google / OpenCode ACP injecte en plein tour sans interrompre ni mettre en file
         // 05/12 : « j'appuie sur envoyer, le clavier se ferme tout de suite » (un appui sur la saisie le rouvre)
         if (fromInput) { focusMgr.clearFocus(); kbd?.hide() }
         val prevText = if (fromInput) text else ""
         val prevAttach = if (fromInput) attach.toList() else emptyList()
         if (fromInput) { text = ""; Store.setDraft(id, ""); attach.clear() }
         // 08/12 : echo instantane 0 ms (comme sur Web) quand le message part tout de suite
-        val localKey = if (!realQueue && !(chat.working && info0?.engine == "codex" && !isAgy)) chat.echoUser(v, imgs.size) else ""
+        val localKey = if (!realQueue && !(chat.working && info0?.engine == "codex" && !isAcp)) chat.echoUser(v, imgs.size) else ""
         if (localKey.isNotEmpty()) scope.launch { kotlinx.coroutines.delay(30); val last = lazy.layoutInfo.totalItemsCount - 1; if (last >= 0) lazy.scrollToItem(last, 1_000_000) }
         sending = true
         scope.launch {
@@ -300,7 +302,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                                     "default" -> "❓"
                                     else -> ""
                                 }
-                                if (mLbl.isNotEmpty() && (info0.engine != "codex" || info0.agy)) Text(" $mLbl", fontSize = 10.sp, color = Kc.mute)
+                                if (mLbl.isNotEmpty() && (info0.engine != "codex" || isAcp)) Text(" $mLbl", fontSize = 10.sp, color = Kc.mute)
                                 Text(" ▾", fontSize = 10.sp, color = Kc.mute)
                             }
                         }
@@ -373,8 +375,12 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                     }
                 }
             }
-            if (ready && !atEnd && n > 0) SmallFloatingActionButton(onClick = { scope.launch { lazy.animateScrollToItem(n - 1, 1_000_000) } }, containerColor = Kc.card, contentColor = Kc.clay,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp)) { Icon(Icons.Default.KeyboardArrowDown, "En bas") }
+            if (ready && !atEnd && n > 0) Box(
+                Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 8.dp).size(34.dp).clip(CircleShape)
+                    .background(Kc.card.copy(alpha = 0.92f)).border(1.dp, Kc.line, CircleShape)
+                    .clickable { scope.launch { lazy.animateScrollToItem(n - 1, 1_000_000) } },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Default.KeyboardArrowDown, "En bas", tint = Kc.clay, modifier = Modifier.size(20.dp)) }
         }
         // --- agents au travail (pastilles + panneau en direct, AgentsView.kt) ---
         AgentsBar(chat.items)
@@ -494,20 +500,20 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             androidx.compose.foundation.text.BasicTextField(tfv, { tfv = it; if (it.text != text) { text = it.text; Store.setDraft(id, it.text) } }, Modifier.weight(1f).heightIn(min = 44.dp, max = if (dictating) 220.dp else 160.dp).padding(vertical = 12.dp),
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, color = Kc.ink, textDirection = dirOf(text)),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Kc.clay),
-                decorationBox = { inner -> Box { if (text.isEmpty()) Text(when { chat.working && isAgy -> "Envoyer à Google en cours de route\u2026"; chat.working -> "Sera envoyé à la fin du tour\u2026"; else -> "Écrire à ${chat.ai}\u2026" }, fontSize = 15.sp, color = Kc.mute); inner() } })
+                decorationBox = { inner -> Box { if (text.isEmpty()) Text(when { chat.working && isOc -> "Envoyer à OpenCode en cours de route\u2026"; chat.working && isAgy -> "Envoyer à Google en cours de route\u2026"; chat.working -> "Sera envoyé à la fin du tour\u2026"; else -> "Écrire à ${chat.ai}\u2026" }, fontSize = 15.sp, color = Kc.mute); inner() } })
             // dictee (08/12) : arreter la dictee = envoyer directement -> bouton Envoyer (fleche), plus de carre rouge Stop
-            if (dictating) Box(Modifier.padding(6.dp).size(36.dp).clip(CircleShape).background(Kc.clay).clickable { voice.stop(); dictating = false; finishing = true; sendWhenFinal = chat.working && !isAgy }, contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Filled.Send, "Envoyer la dictée", tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(18.dp)) }
+            if (dictating) Box(Modifier.padding(6.dp).size(36.dp).clip(CircleShape).background(Kc.clay).clickable { voice.stop(); dictating = false; finishing = true; sendWhenFinal = chat.working && !isAcp }, contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Filled.Send, "Envoyer la dictée", tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(18.dp)) }
             // 26/11 (l’utilisateur : « je tape un morceau, apres je dicte ») : le micro reste a cote du bouton Envoyer quand il y a deja du texte ;
             // la dictee s'ajoute a la suite (dictBase). Appui sur Envoyer pendant dictee = fin de dictee ET envoi automatique (sendWhenFinal).
             else if (sending || sendWhenFinal != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Spinner(18, Kc.clay) }
             else if (text.isBlank() && attach.isEmpty()) IconButton(onClick = startDict) { Icon(Icons.Default.Mic, "Dicter", tint = Kc.clay) }
             else { IconButton(onClick = startDict, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Mic, "Continuer en dictant", tint = Kc.clay) }
-            val willQueue = chat.working && !isAgy
+            val willQueue = chat.working && !isAcp
             Box(Modifier.padding(6.dp).size(36.dp).clip(CircleShape).background(Kc.clay).clickable { if (finishing) sendWhenFinal = willQueue else send(text, willQueue, true) }, contentAlignment = Alignment.Center) { Icon(if (willQueue) Icons.Default.Schedule else Icons.AutoMirrored.Filled.Send, if (willQueue) "Mettre en attente" else "Envoyer", tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(18.dp)) } }
         }
-        // IA travaille : envoyer quand meme tout de suite (l'Entree de la page = attente, 2e Entree = tout de suite ; Google envoie deja tout de suite)
-        if (chat.working && !isAgy && (text.isNotBlank() || attach.isNotEmpty())) TextButton(onClick = {
-            if (info0?.engine == "codex" && !isAgy) {
+        // IA travaille : envoyer quand meme tout de suite (l'Entree de la page = attente, 2e Entree = tout de suite ; Google / OpenCode envoie deja tout de suite)
+        if (chat.working && !isAcp && (text.isNotBlank() || attach.isNotEmpty())) TextButton(onClick = {
+            if (info0?.engine == "codex" && !isAcp) {
                 val v = text.trim(); val imgs = attach.map { it.b64 }
                 if (v.isNotEmpty() || imgs.isNotEmpty()) {
                     focusMgr.clearFocus(); kbd?.hide(); sending = true

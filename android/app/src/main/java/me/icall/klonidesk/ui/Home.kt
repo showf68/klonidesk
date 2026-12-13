@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
@@ -52,7 +54,7 @@ fun layoutOf(): Layout { val w = androidx.compose.ui.platform.LocalConfiguration
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, sharedFile: Uri? = null) {
+fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageChange: (Int) -> Unit = {}, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, sharedFile: Uri? = null) {
     val lay = layoutOf()
     // panneaux logiques : -1 mails, 0 sessions, 1 conversation, 2 infos, 3 accueil -> page du pager selon la mise en page
     fun pageOf(p: Int): Int = when (lay) {
@@ -60,12 +62,19 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared:
         Layout.MID -> when (p) { -1 -> 0; 0, 1 -> 1; 2 -> 2; else -> 3 }   // mails · [sessions | conversation] · infos · accueil
         Layout.WIDE -> when (p) { -1 -> 0; 0, 1, 2 -> 1; else -> 2 }      // mails · [sessions | conversation | infos] · accueil
     }
+    fun logicalOf(i: Int): Int = when (lay) {
+        Layout.PHONE -> i - 1
+        Layout.MID -> when (i) { 0 -> -1; 1 -> 1; 2 -> 2; else -> 3 }
+        Layout.WIDE -> when (i) { 0 -> -1; 1 -> 1; else -> 3 }
+    }
     val count = when (lay) { Layout.PHONE -> 5; Layout.MID -> 4; Layout.WIDE -> 3 }
     val pager = androidx.compose.runtime.key(lay) { rememberPagerState(initialPage = pageOf(startPage)) { count } }
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val list by Sessions.list.collectAsState()
     fun go(p: Int) = scope.launch { pager.animateScrollToPage(pageOf(p)) }
+    // 13/12 : retenir la page courante (revenir de Parametres/Couts/Taches depuis Accueil ramene sur Accueil, pas Discussion)
+    LaunchedEffect(pager.currentPage, lay) { onPageChange(logicalOf(pager.currentPage)) }
     // 12/12 : ordre « page n » du pilotage a distance (-1 mails, 0 sessions, 1 discussion, 2 infos, 3 accueil)
     val rPage by me.icall.klonidesk.RemoteCtl.page.collectAsState()
     androidx.compose.runtime.LaunchedEffect(rPage) { if (rPage != -99) { go(rPage); me.icall.klonidesk.RemoteCtl.page.value = -99 } }
@@ -79,57 +88,79 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, shared:
         if (pager.currentPage > 0) scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
         else android.widget.Toast.makeText(ctx, "Appuie encore une fois pour fermer", android.widget.Toast.LENGTH_SHORT).show()
     }
-    // 22/11 + 08/12 : la session affichee a ete fermee (ici ou ailleurs) => retour a la liste des sessions (telephone : depuis Discussion OU Infos)
+    // 22/11 + 08/12 + 13/12 : la session affichee a ete fermee => telephone : retour liste ; tablette : bascule sur la 1re restante
     LaunchedEffect(current, list) {
-        if (lay == Layout.PHONE && current != null && list.isNotEmpty() && list.none { it.id == current } && pager.currentPage in 2..3) {
+        if (current != null && list.isNotEmpty() && list.none { it.id == current }) {
             kotlinx.coroutines.delay(900)
-            if (Sessions.list.value.none { it.id == current } && pager.currentPage in 2..3) pager.animateScrollToPage(1)
+            val nowList = Sessions.list.value
+            if (nowList.none { it.id == current }) {
+                if (lay == Layout.PHONE && pager.currentPage in 2..3) pager.animateScrollToPage(1)
+                else if (lay != Layout.PHONE) nowList.firstOrNull { !it.later }?.let { setCurrent(it.id) }
+            }
         }
     }
-    @Composable fun Mails() = MailsPane(active = pager.currentPage == 0, openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE)
-    @Composable fun Sess() = SessionsPane(current, open = { setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
-    // key : tout l'etat de l'ecran (defilement, saisie, dictee) appartient a UNE session ; en changer repart de zero
-    @Composable fun Chat(menu: () -> Unit = { go(0) }, info: () -> Unit = { go(2) }) = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = info, menu = menu, sharedFile = sharedFile) } else Empty(list.isEmpty()) { go(0) }
-    @Composable fun Info() = InfoPane(current, onClosed = { go(0) })
-    @Composable fun Home2() = AccueilPane(active = pager.currentPage == count - 1, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
-    @Composable fun Split(vararg parts: Pair<Float, @Composable () -> Unit>) = Row(Modifier.fillMaxSize()) {
-        parts.forEachIndexed { i, (w, c) ->
-            if (i > 0) Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line))
-            Box(if (w > 0f) Modifier.fillMaxHeight().width(w.dp) else Modifier.fillMaxHeight().weight(1f)) { c() }
-        }
-    }
-
     // 12/12 (tablette) : masquer / remontrer les panneaux de gauche (sessions) et de droite (infos), comme les boutons du site ; garde par appareil
     val uiPrefs = remember { ctx.getSharedPreferences("kd_ui", 0) }
     var hideL by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideL", false)) }
     var hideR by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideR", false)) }
-    @Composable fun EdgeTab(txt: String, mod: Modifier, onClick: () -> Unit) = Box(mod.size(width = 22.dp, height = 60.dp).clip(RoundedCornerShape(11.dp)).background(Kc.clay.copy(alpha = 0.28f)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Text(txt, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink.copy(alpha = 0.7f))
+    @Composable fun Mails() = MailsPane(active = pager.currentPage == 0, openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE)
+    @Composable fun Sess() = SessionsPane(current, open = { setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
+    // key : tout l'etat de l'ecran (defilement, saisie, dictee) appartient a UNE session ; en changer repart de zero
+    @Composable fun Chat(menu: () -> Unit = { go(0) }, info: () -> Unit = { go(2) }) = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = info, menu = menu, sharedFile = sharedFile) } else Empty(list.isEmpty()) { if (lay != Layout.PHONE) { hideL = false; uiPrefs.edit().putBoolean("hideL", false).apply() } else go(0) }
+    @Composable fun Info() = androidx.compose.runtime.key(current) { InfoPane(current, onClosed = { go(0) }) }
+    @Composable fun Home2() = AccueilPane(active = pager.currentPage == count - 1, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
+    // 13/12 (tablette) : poignees fines dans la bordure (dans la Row, JAMAIS par-dessus le texte de la discussion)
+    @Composable fun EdgeRail(txt: String, onClick: () -> Unit) = Box(
+        Modifier.fillMaxHeight().width(14.dp).background(Kc.bg).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line))
+        Box(Modifier.size(width = 14.dp, height = 44.dp).clip(RoundedCornerShape(7.dp)).background(Kc.card), contentAlignment = Alignment.Center) {
+            Text(txt, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Kc.mute)
+        }
     }
     @Composable fun Tablet(sessW: Int, withInfo: Boolean) = Row(Modifier.fillMaxSize()) {
-        if (!hideL) { Box(Modifier.fillMaxHeight().width(sessW.dp)) { Sess() }; Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line)) }
+        if (!hideL) Box(Modifier.fillMaxHeight().width(sessW.dp)) { Sess() }
+        EdgeRail(if (hideL) "›" else "‹") { hideL = !hideL; uiPrefs.edit().putBoolean("hideL", hideL).apply() }
         Box(Modifier.fillMaxHeight().weight(1f)) {
-            // 12/12 : sur tablette, ☰ et ⓘ de l'en-tete masquent / remontrent les panneaux (comme le site) ; les languettes restent
+            // 12/12 : sur tablette, ☰ et ⓘ de l'en-tete masquent / remontrent les panneaux (comme le site)
             Chat(menu = { hideL = !hideL; uiPrefs.edit().putBoolean("hideL", hideL).apply() }, info = { if (withInfo) { hideR = !hideR; uiPrefs.edit().putBoolean("hideR", hideR).apply() } else go(2) })
-            EdgeTab(if (hideL) "›" else "‹", Modifier.align(Alignment.CenterStart).padding(start = 2.dp)) { hideL = !hideL; uiPrefs.edit().putBoolean("hideL", hideL).apply() }
-            if (withInfo) EdgeTab(if (hideR) "‹" else "›", Modifier.align(Alignment.CenterEnd).padding(end = 2.dp)) { hideR = !hideR; uiPrefs.edit().putBoolean("hideR", hideR).apply() }
         }
-        if (withInfo && !hideR) { Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line)); Box(Modifier.fillMaxHeight().width(360.dp)) { Info() } }
+        if (withInfo) {
+            EdgeRail(if (hideR) "‹" else "›") { hideR = !hideR; uiPrefs.edit().putBoolean("hideR", hideR).apply() }
+            if (!hideR) Box(Modifier.fillMaxHeight().width(320.dp)) { Info() }
+        }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
-            when (lay) {
-                Layout.PHONE -> when (page) { 0 -> Mails(); 1 -> Sess(); 2 -> Chat(); 3 -> Info(); else -> Home2() }
-                Layout.MID -> when (page) { 0 -> Mails(); 1 -> Tablet(320, false); 2 -> Info(); else -> Home2() }
-                Layout.WIDE -> when (page) { 0 -> Mails(); 1 -> Tablet(330, true); else -> Home2() }
+    Column(Modifier.fillMaxSize()) {
+        // 13/12 (tablette) : barre d'onglets discrete en haut (remplace les 3 micro-traits qui chevauchaient les titres et libere Mails des boutons flottants)
+        if (lay != Layout.PHONE) {
+            val tabs = if (lay == Layout.WIDE) listOf("Mails", "Sessions", "Accueil") else listOf("Mails", "Sessions", "Infos", "Accueil")
+            Row(Modifier.fillMaxWidth().height(34.dp).background(Kc.side).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    tabs.forEachIndexed { i, lbl ->
+                        val on = pager.currentPage == i
+                        Text(lbl, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) Kc.clay else Kc.mute,
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (on) Kc.claySoft else Color.Transparent).clickable { scope.launch { pager.animateScrollToPage(i) } }.padding(horizontal = 14.dp, vertical = 4.dp))
+                    }
+                }
             }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Kc.line))
         }
-        // commande a autoriser / phrase d'un coffre demandees par le serveur (26/11, Approvals.kt)
-        Approvals()
-        // points en haut : ou suis-je
-        Row(Modifier.align(Alignment.TopCenter).padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for (i in 0 until count) Box(Modifier.size(if (pager.currentPage == i) 14.dp else 5.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(if (pager.currentPage == i) Kc.clay else Kc.line).clickable { scope.launch { pager.animateScrollToPage(i) } })
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
+                when (lay) {
+                    Layout.PHONE -> when (page) { 0 -> Mails(); 1 -> Sess(); 2 -> Chat(); 3 -> Info(); else -> Home2() }
+                    Layout.MID -> when (page) { 0 -> Mails(); 1 -> Tablet(270, false); 2 -> Info(); else -> Home2() }
+                    Layout.WIDE -> when (page) { 0 -> Mails(); 1 -> Tablet(280, true); else -> Home2() }
+                }
+            }
+            // commande a autoriser / phrase d'un coffre demandees par le serveur (26/11, Approvals.kt)
+            Approvals()
+            // points en haut sur telephone uniquement : ou suis-je
+            if (lay == Layout.PHONE) Row(Modifier.align(Alignment.TopCenter).padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                for (i in 0 until count) Box(Modifier.size(if (pager.currentPage == i) 14.dp else 5.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(if (pager.currentPage == i) Kc.clay else Kc.line).clickable { scope.launch { pager.animateScrollToPage(i) } })
+            }
         }
     }
 }

@@ -132,8 +132,8 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
             SetLine("$", "Coûts", "Ce que coûtent les sessions", onClick = costs)
             SetLine("⏱", "Tâches planifiées", "Ce qui se lance tout seul", onClick = tasks)
             SetLine("◎", "SUPERCHROME", "Le Chrome du serveur, à distance", onClick = superchrome)
-            SetLine("📁", "Fichiers", "Parcourir les dossiers du serveur, ouvrir un fichier", onClick = { files = true })
-            SetLine("🛰", "Pilotage à distance", "Klonimus voit et touche KloniDesk 30 min pour tester (bandeau rouge, « Arrêter »)", onClick = { if (me.icall.klonidesk.RemoteCtl.active()) me.icall.klonidesk.RemoteCtl.stop() else { me.icall.klonidesk.RemoteCtl.enable(30); Toast.makeText(ctx, "Pilotage autorisé 30 min", Toast.LENGTH_SHORT).show() } })
+            SetLine("▤", "Fichiers", "Parcourir les dossiers du serveur, ouvrir un fichier", onClick = { files = true })
+            SetLine("◉", "Pilotage à distance", "Klonimus voit et touche KloniDesk 30 min pour tester (bandeau rouge, « Arrêter »)", onClick = { if (me.icall.klonidesk.RemoteCtl.active()) me.icall.klonidesk.RemoteCtl.stop() else { me.icall.klonidesk.RemoteCtl.enable(30); Toast.makeText(ctx, "Pilotage autorisé 30 min", Toast.LENGTH_SHORT).show() } })
             SetLine("✎", "Réglages des moteurs", "Claude, Codex, Google, OpenCode : leur fichier de réglages", onClick = { engines = true })
         }
         }
@@ -572,7 +572,7 @@ private fun EngineSettings(onClose: () -> Unit) {
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for ((k, n) in engs) Text(n, fontSize = 13.sp, fontWeight = if (k == eng) FontWeight.Bold else FontWeight.Normal, color = if (k == eng) Color.White else Kc.ink,
-                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (k == eng) Kc.ink else Kc.card).border(1.dp, Kc.line, RoundedCornerShape(999.dp))
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (k == eng) Kc.clay else Kc.card).border(1.dp, if (k == eng) Kc.clay else Kc.line, RoundedCornerShape(999.dp))
                         .clickable { if (text == orig || k == eng) eng = k else Toast.makeText(ctx, "Enregistre ou annule d'abord tes changements", Toast.LENGTH_SHORT).show() }.padding(horizontal = 12.dp, vertical = 6.dp))
             }
             info?.let { Text(it.optString("file") + if (!it.optBoolean("exists")) "  (pas encore créé)" else "", fontSize = 11.sp, color = Kc.mute, modifier = Modifier.padding(top = 6.dp)) }

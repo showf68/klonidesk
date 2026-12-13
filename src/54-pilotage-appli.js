@@ -19,13 +19,21 @@ async function remoteRoute(req, res, u, appDev) {
     if (p === '/api/app/remote-next' && req.method === 'GET') {
       remSeen.set(appDev.id, Date.now());
       const q = remQ.get(appDev.id) || [];
-      if (!q.length) await new Promise(ok => { const t = setTimeout(() => { remWait.delete(appDev.id); ok(); }, 25000); remWait.set(appDev.id, () => { clearTimeout(t); ok(); }); req.on('close', () => { clearTimeout(t); ok(); }); });
+      // 13/12 : 12 s (sous la coupure reseau ~20 s de la tablette, qui perdait un ordre envoye sur un socket deja mort)
+      if (!q.length) await new Promise(ok => {
+        let done = false;
+        const fin = () => { if (done) return; done = true; clearTimeout(t); if (remWait.get(appDev.id) === fin) remWait.delete(appDev.id); ok(); };
+        const t = setTimeout(fin, 12000);
+        remWait.set(appDev.id, fin);
+        req.on('close', fin);
+      });
       remSeen.set(appDev.id, Date.now());
       const c = (remQ.get(appDev.id) || []).shift();
       if (res.writableEnded || res.destroyed) { if (c) (remQ.get(appDev.id) || []).unshift(c); return true; }
       json(res, 200, c || {}); return true;
     }
     if (p === '/api/app/remote-result' && req.method === 'POST') {
+      remSeen.set(appDev.id, Date.now());
       let b = {}; try { b = await readBody(req); } catch (e) { return json(res, 400, { error: 'corps invalide' }), true; }
       const id = String(b.id || ''); if (!/^r[0-9a-z]{6,20}$/.test(id)) return json(res, 400, { error: 'id' }), true;
       const r = { ok: !!b.ok, error: b.error ? String(b.error).slice(0, 300) : undefined, w: b.w, h: b.h, dev: appDev.name };
