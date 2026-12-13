@@ -4,6 +4,7 @@
 let updData = null, updRunning = new Set(), updMsgs = {}, updChecking = false, updStale = false, updAnimated = false, updTick = null;
 const updStarted = {}; // cible -> heure de debut (chrono « Mise a jour… 1:23 »)
 const UPD_LS = 'kloni.upd.v2';
+const UPD_SPIN = '<i class="ubspin"></i>';
 const UPD_NOTES = { claude: 'https://github.com/anthropics/claude-code/releases', codex: 'https://github.com/openai/codex/releases', opencode: 'https://github.com/anomalyco/opencode/releases' };
 // Derniere mesure gardee dans le navigateur : la fenetre s'ouvre PLEINE tout de suite, la mesure fraiche se fait en fond
 function updLoadCached() {
@@ -89,6 +90,7 @@ function updIconHtml(id) {
   if (id === 'klonidesk') return '<span class="uico ic-kloni"><img src="/icon-512.png" alt="" style="width:100%;height:100%;border-radius:10px;display:block"></span>';
   if (id === 'claude') return '<span class="uico ic-claude">' + (L && L.claude ? L.claude : 'A') + '</span>';
   if (id === 'codex') return '<span class="uico ic-codex">' + (L && L.codex ? L.codex : 'O') + '</span>';
+  if (id === 'opencode') return '<span class="uico ic-opencode">' + (L && L.opencode ? L.opencode : 'OC') + '</span>';
   if (id === 'agy') return '<span class="uico ic-agy">' + (L && L.google ? L.google : 'G') + '</span>';
   return '<span class="uico">?</span>';
 }
@@ -110,7 +112,7 @@ function updRenderModal() {
   const chkBtn = m.querySelector('#updcheck');
   const anyBusy = updRunning.size > 0 || !!(updData && updData.busy);
   chkBtn.disabled = anyBusy || updChecking;
-  chkBtn.textContent = updChecking ? 'Vérification…' : 'Vérifier';
+  chkBtn.innerHTML = updChecking ? UPD_SPIN + 'Vérification…' : 'Vérifier';
   if (!updData) {
     allBtn.disabled = true;
     sum.className = 'usum warn';
@@ -124,7 +126,7 @@ function updRenderModal() {
   const hasUpd = (k.canUpdate && (k.behind > 0 || k.serverPending)) || tools.some(t => t.installed && t.outdated && t.canUpdate) || !!(updData.models && updData.models.outdated > 0);
   allBtn.disabled = anyBusy || !hasUpd;
   allBtn.style.display = hasUpd || updRunning.has('all') ? '' : 'none';
-  allBtn.textContent = updRunning.has('all') ? 'Mise à jour…' : 'Tout mettre à jour' + (cnt.updates > 1 ? ' (' + cnt.updates + ')' : '');
+  allBtn.innerHTML = updRunning.has('all') ? UPD_SPIN + 'Mise à jour…' : 'Tout mettre à jour' + (cnt.updates > 1 ? ' (' + cnt.updates + ')' : '');
 
   const whenTxt = updChecking ? 'Mesure en cours…' : (updData.at ? 'Vérifié ' + (typeof ago === 'function' ? ago(updData.at) : 'à l’instant') : '');
   const when = '<small data-at="' + (updData.at || 0) + '">' + esc(whenTxt) + '</small>';
@@ -160,7 +162,7 @@ function updRenderModal() {
     + '<div class="udesc">Interface web et serveur local</div>'
     + (kVer ? '<div class="uver">' + kVer + '</div>' : '')
     + '</div>'
-    + (kShowBtn ? '<button type="button" class="uact' + (kPrim ? ' prim' : '') + '" data-t="klonidesk" data-a="update"' + (kBusy || !k.canUpdate ? ' disabled' : '') + '>' + (kBusy ? 'Mise à jour…<span class="uelapsed" data-t="klonidesk"></span>' : kAct) + '</button>' : '')
+    + (kShowBtn ? '<button type="button" class="uact' + (kPrim ? ' prim' : '') + '" data-t="klonidesk" data-a="' + (kNeeds ? 'update' : 'check') + '"' + (kBusy || (kNeeds && !k.canUpdate) || (!kNeeds && updChecking) ? ' disabled' : '') + '>' + (kBusy ? UPD_SPIN + 'Mise à jour…<span class="uelapsed" data-t="klonidesk"></span>' : (!kNeeds && updChecking ? UPD_SPIN + 'Recherche…' : kAct)) + '</button>' : '')
     + '</div>'
     + (k.note ? '<div class="unote">' + esc(k.note) + '</div>' : '')
     + (kMsg ? '<div class="unote ' + (kMsg.ok ? 'ok' : 'err') + '">' + esc(kMsg.text) + '</div>' : '')
@@ -170,16 +172,16 @@ function updRenderModal() {
   parts.push('<div class="ucol"><div class="usec">Outils CLI sur cette machine</div>');
   for (const t of tools) {
     const tBusy = updRunning.has(t.id) || t.busy;
-    let pill = '<span class="upill ok">À jour</span>';
+    let pill = tBusy ? '<span class="upill upd">En cours</span>' : '<span class="upill ok">À jour</span>';
     let rightHtml = '';
     if (!t.installed) {
       pill = '<span class="upill miss">Manquant</span>';
-      rightHtml = '<button type="button" class="uact prim" data-t="' + esc(t.id) + '" data-a="install"' + (tBusy || !t.canInstall ? ' disabled' : '') + '>' + (tBusy ? 'Installation…<span class="uelapsed" data-t="' + esc(t.id) + '"></span>' : 'Installer') + '</button>';
+      rightHtml = '<button type="button" class="uact prim" data-t="' + esc(t.id) + '" data-a="install"' + (tBusy || !t.canInstall ? ' disabled' : '') + '>' + (tBusy ? UPD_SPIN + 'Installation…<span class="uelapsed" data-t="' + esc(t.id) + '"></span>' : 'Installer') + '</button>';
     } else if (t.outdated) {
       pill = '<span class="upill upd">Mise à jour</span>';
-      rightHtml = '<button type="button" class="uact prim" data-t="' + esc(t.id) + '" data-a="update"' + (tBusy || !t.canUpdate ? ' disabled' : '') + '>' + (tBusy ? 'Mise à jour…<span class="uelapsed" data-t="' + esc(t.id) + '"></span>' : 'Mettre à jour') + '</button>';
+      rightHtml = '<button type="button" class="uact prim" data-t="' + esc(t.id) + '" data-a="update"' + (tBusy || !t.canUpdate ? ' disabled' : '') + '>' + (tBusy ? UPD_SPIN + 'Mise à jour…<span class="uelapsed" data-t="' + esc(t.id) + '"></span>' : 'Mettre à jour') + '</button>';
     } else if (tBusy) {
-      rightHtml = '<button type="button" class="uact" disabled>En cours…</button>';
+      rightHtml = '<button type="button" class="uact" disabled>' + UPD_SPIN + 'Mise à jour…<span class="uelapsed" data-t="' + esc(t.id) + '"></span></button>';
     } else {
       rightHtml = '<span class="uoktag">&#10003; À jour</span>';
     }
@@ -214,7 +216,7 @@ function updRenderModal() {
   const mMsg = updMsgs.models;
   parts.push('<div class="ucol"><div class="usec umodhead"><span>Modèles IA (dernières versions)</span>'
     + '<button type="button" class="uact umodbtn' + (mod && mod.outdated > 0 ? ' prim' : '') + '" data-t="models" data-a="update"' + (mBusy || anyBusy ? ' disabled' : '') + '>'
-    + (mBusy ? 'Vérification…' : (mod && mod.outdated > 0 ? 'Mettre à jour les modèles' : 'Vérifier & mettre à jour')) + '</button></div>');
+    + (mBusy ? UPD_SPIN + 'Vérification…' : (mod && mod.outdated > 0 ? 'Mettre à jour les modèles' : 'Vérifier & mettre à jour')) + '</button></div>');
   if (mod && Array.isArray(mod.providers)) {
     for (const p of mod.providers) {
       const pOut = (p.items || []).filter(x => x.outdated).length;
@@ -231,8 +233,8 @@ function updRenderModal() {
         + updIconHtml(p.id)
         + '<div class="uinfo"><div class="uname"><b>' + esc(p.name) + '</b>' + pill + '</div>'
         + (p.note ? '<div class="udesc">' + esc(p.note) + '</div>' : '')
-        + '<div class="umchips">' + rows + '</div>'
-        + '</div></div></div>');
+        + '</div></div>'
+        + '<div class="umchips">' + rows + '</div></div>');
     }
   }
   if (mMsg) parts.push('<div class="unote ' + (mMsg.ok ? 'ok' : 'err') + '">' + esc(mMsg.text) + '</div>');
@@ -244,7 +246,7 @@ function updRenderModal() {
   body.querySelectorAll('.umini[data-copy]').forEach(b => { b.onclick = () => { try { navigator.clipboard.writeText(b.dataset.copy); if (typeof toast === 'function') toast('Chemin copié'); } catch (e) { /* presse-papiers refuse */ } }; });
   if (updRunning.size || (updData && updData.busy)) updTickStart();
   body.querySelectorAll('.uact[data-t]').forEach(btn => {
-    btn.onclick = () => updRunAction(btn.dataset.t, btn.dataset.a);
+    btn.onclick = () => btn.dataset.a === 'check' ? updRefresh(true) : updRunAction(btn.dataset.t, btn.dataset.a);
   });
   body.querySelectorAll('.ulink[data-openacc]').forEach(btn => {
     btn.onclick = () => {

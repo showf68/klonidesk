@@ -110,7 +110,7 @@ async function run() {
     check('raccourci #openupd present dans Parametres', await ev('!!document.querySelector("#settings #openupd")'));
     await ev('openUpdatesPanel()');
     for (let i = 0; i < 40; i++) { if (await ev('document.querySelectorAll("#updmodal .uname b").length >= 5')) break; await sleep(250); }
-    if (process.env.UPD_SHOT) { await sleep(900); const r = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(process.env.UPD_SHOT, Buffer.from(r.result.data, 'base64')); }
+    if (process.env.UPD_SHOT) { await send('Emulation.setDeviceMetricsOverride', { width: 1150, height: 880, deviceScaleFactor: 1, mobile: false }); await sleep(1500); if (process.env.UPD_BUSY) { await ev("updRunning.add('codex'); updRunning.add('klonidesk'); updStarted.codex = Date.now() - 65000; updStarted.klonidesk = Date.now() - 4000; updRenderModal(); updTickStart()"); await sleep(1300); } const r = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(process.env.UPD_SHOT, Buffer.from(r.result.data, 'base64')); }
     const modalInfo = await ev('({ on: document.getElementById("updmodal").classList.contains("on"), items: document.querySelectorAll("#updmodal .uitem").length, titles: [...document.querySelectorAll("#updmodal .uname b")].map(x => x.textContent) })');
     check('modale ouverte avec KloniDesk + 4 CLI (claude, codex, agy, opencode)', modalInfo && modalInfo.on && ['KloniDesk', 'Claude Code', 'Codex CLI', 'OpenCode'].every(n => modalInfo.titles.includes(n)) && modalInfo.titles.some(n => /Antigravity/.test(n)), modalInfo);
     // 4. Temoin reauth WS vs vrai 403 inconnu sur POST
