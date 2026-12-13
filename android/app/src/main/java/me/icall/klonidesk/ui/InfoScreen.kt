@@ -149,11 +149,11 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                     val ready = (s.canClose || (s.empty && s.status != "waiting")) && !s.busy && s.bgN == 0
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         @Composable fun PriBtn(icon: ImageVector, label: String, tint: Color, fill: Boolean, onClick: () -> Unit) =
-                            Row(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp)).background(if (fill) tint else tint.copy(alpha = 0.09f)).border(1.dp, if (fill) tint else tint.copy(alpha = 0.30f), RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp),
+                            Row(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp)).background(if (fill) tint else tint.copy(alpha = 0.09f)).border(1.dp, if (fill) tint else tint.copy(alpha = 0.30f), RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                                Icon(icon, null, tint = if (fill) Color.White else tint, modifier = Modifier.size(13.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (fill) Color.White else tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(icon, null, tint = if (fill) Color.White else tint, modifier = Modifier.size(12.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (fill) Color.White else tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         PriBtn(Icons.Default.Edit, "Renommer", Kc.ink.copy(alpha = 0.85f), false) { renameDlg = true }
                         PriBtn(Icons.Default.Schedule, if (s.later) "Réactiver" else "Plus tard", Kc.ink.copy(alpha = 0.85f), false) { scope.launch { try { Sessions.op("/api/later", s.id, JSONObject().put("on", !s.later)) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }

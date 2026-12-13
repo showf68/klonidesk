@@ -453,10 +453,10 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
 /** Lancer une session : pastille legere teintee + point de couleur (comme la barre laterale de la page, 18/11) */
 @Composable
 private fun LaunchBtn(label: String, c: Color, m: Modifier, compact: Boolean = false, onClick: () -> Unit) {
-    Row(m.height(if (compact) 34.dp else 38.dp).clip(RoundedCornerShape(12.dp)).background(c.copy(alpha = 0.10f)).border(1.dp, c.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+    Row(m.height(if (compact) 34.dp else 38.dp).clip(RoundedCornerShape(12.dp)).background(c.copy(alpha = 0.10f)).border(1.dp, c.copy(alpha = 0.28f), RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = if (compact) 3.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-        Box(Modifier.size(if (compact) 7.dp else 8.dp).background(c, CircleShape)); Spacer(Modifier.width(if (compact) 5.dp else 7.dp))
-        Text(label, color = androidx.compose.ui.graphics.lerp(c, Kc.ink, 0.2f), fontWeight = FontWeight.SemiBold, fontSize = if (compact) 12.5.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.size(if (compact) 6.dp else 8.dp).background(c, CircleShape)); Spacer(Modifier.width(if (compact) 3.dp else 7.dp))
+        Text(label, color = androidx.compose.ui.graphics.lerp(c, Kc.ink, 0.2f), fontWeight = FontWeight.SemiBold, fontSize = if (compact) 11.5.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

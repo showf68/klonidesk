@@ -399,8 +399,9 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
     // 12/12 + 13/12 : tablette = toujours 2 colonnes (liste 360 dp a gauche + mail ouvert ou etat d'attente a droite, plus de saut 1080 -> 380 dp) ; telephone = l'un OU l'autre
     if (wide) {
         if (openId.isNotEmpty()) BackHandler(enabled = active) { openId = "" }
+        val listW = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 900) 360.dp else 290.dp
         Row(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxHeight().width(360.dp)) { ListUi() }
+            Box(Modifier.fillMaxHeight().width(listW)) { ListUi() }
             Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line))
             Box(Modifier.fillMaxHeight().weight(1f).background(Kc.bg)) {
                 if (openId.isNotEmpty()) Detail()
