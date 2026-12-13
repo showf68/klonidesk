@@ -19,10 +19,12 @@ function costTileHtml(s, d, isCx) {
   if (s.opencode || d.opencode) {
     const isUltra = !!(d.ocUltra || /^google-ai-plan\//i.test(s.model || d.ocmodel || ''));
     const isFree = !!(d.ocFree || /-free$/i.test(s.model || d.ocmodel || '') || (s.model || d.ocmodel) === 'opencode/big-pickle');
+    const oq = isUltra && typeof accData !== 'undefined' && accData && accData.opencode ? accData.opencode.quota : null;
+    const fmtP = v => typeof ocPctFmt === 'function' ? ocPctFmt(v) : String(Math.round(v));
     const leftVal = isUltra ? 'Bonus Ultra' : isFree ? '0,00 $' : 'OpenCode';
-    const rightVal = isUltra ? 'Inclus' : isFree ? 'Gratuit' : '—';
-    const leftTip = isUltra ? 'Modèle Google AI Ultra via OpenCode (quota mensuel bonus séparé d’Antigravity)' : isFree ? 'Modèle gratuit OpenCode' : 'Session pilotée via OpenCode CLI';
-    const rightSub = isUltra ? 'quota Google AI Ultra' : 'tarif OpenCode';
+    const rightVal = isUltra ? (oq && typeof oq.remainingPct === 'number' ? fmtP(oq.remainingPct) + ' % libre' : 'Inclus') : isFree ? 'Gratuit' : '—';
+    const leftTip = isUltra ? (typeof ocQuotaTip === 'function' ? ocQuotaTip(oq) : 'Modèle Google AI Ultra via OpenCode (quota mensuel bonus séparé d’Antigravity)') : isFree ? 'Modèle gratuit OpenCode' : 'Session pilotée via OpenCode CLI';
+    const rightSub = isUltra ? (oq ? 'quota mensuel Ultra' : 'quota Google AI Ultra') : 'tarif OpenCode';
     return '<section class="cst"><div title="' + esc(leftTip) + '"><span>Cette session</span><b>' + esc(leftVal) + '</b></div>'
       + '<div title="' + esc(leftTip) + '"><span>' + esc(rightSub) + '</span><b>' + esc(rightVal) + '</b></div></section>';
   }

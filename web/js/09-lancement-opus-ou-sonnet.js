@@ -117,12 +117,18 @@ function launchHtml(big) {
     const ocFreeHtml = ocFreeIts.length
       ? '<div class="waoc-sep">Gratuits</div><div class="wmgrid">' + ocFreeIts.map(modelBtn).join('') + '</div>'
       : '';
+    const ocQ = oc && oc.quota;
+    const ocPill = oc && oc.ultra
+      ? (ocQ && typeof ocQ.pct === 'number'
+        ? '<span class="wqp ' + (ocQ.pct >= 95 ? 'hi' : ocQ.pct >= 80 ? 'md' : 'lo') + '" title="' + esc(typeof ocQuotaTip === 'function' ? ocQuotaTip(ocQ) : ('Quota mensuel Ultra : ' + ocQ.pct + ' %')) + '">Mois ' + ocQ.pct + '%</span>'
+        : '<span class="wqp lo" title="Quota mensuel bonus séparé d’Antigravity">Ultra</span>')
+      : '';
     const ocCard = hasOc
       ? card(
           'opencode', 'pc-opencode', 'OpenCode',
           oc.ultra ? { alias: oc.email || 'Google AI Ultra' } : null,
           oc.ultra ? 1 : 0,
-          oc.ultra ? '<span class="wqp lo" title="Quota mensuel bonus séparé d’Antigravity">Ultra</span>' : '',
+          ocPill,
           'OpenCode', 'Connecter Google AI Ultra', 'opencode',
           (!oc.ultra ? '<div class="wmempty"><button type="button" class="wmconn" data-wadd="opencode">+ Connecter Google AI Ultra</button></div>' : '') + ocFreeHtml
         )
@@ -474,6 +480,19 @@ function welcomeAccountsHtml() {
     const fNames = ms.filter(m => !m.isGoogle).map(m => m.label || m.id).join(' · ');
     const fmtTok = n => !n ? '0' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
     const u = oc.usage || {};
+    const q = oc.quota || null;
+    const ocBarHtml = (() => {
+      if (!q || typeof q.pct !== 'number') return '';
+      const p = Math.max(0, Math.min(100, typeof q.pctExact === 'number' ? q.pctExact : q.pct));
+      const lv = p >= 95 ? 'hi' : p >= 80 ? 'md' : 'lo';
+      const pTxt = typeof ocPctFmt === 'function' ? ocPctFmt(p) + '%' : Math.round(p) + '%';
+      const tip = typeof ocQuotaTip === 'function' ? ocQuotaTip(q) : '';
+      const rst = q.resetsAt && typeof accWhen === 'function' ? accWhen(q.resetsAt) : '';
+      const mods = typeof ocModelsBarHtml === 'function' ? ocModelsBarHtml(q) : '';
+      return '<div class="wabars" title="' + esc(tip) + '"><div class="wabar ' + lv + '"><span>Mois</span><div class="watrk"><i style="width:' + p + '%"></i></div><b>' + esc(pTxt) + '</b></div></div>'
+        + (rst ? '<div class="waoc-rst">' + esc(rst) + (q.stale ? ' · cache' : '') + '</div>' : '')
+        + mods;
+    })();
     const usageHtml = '<div class="waoc-usage">'
       + '<span>Ultra : <b>' + fmtTok(u.ultraTokens) + ' tok</b></span>'
       + '<span>Gratuits : <b>' + fmtTok(u.freeTokens) + ' tok</b></span>'
@@ -481,7 +500,8 @@ function welcomeAccountsHtml() {
     const body = oc.ultra
       ? '<div class="wacard on">'
         + '<div class="wahd"><span class="wcchip-sel"><i></i><span data-noi18n>' + esc(oc.email || 'Google AI Ultra') + '</span><em class="waact">actif</em></span>'
-        + '<button type="button" class="wcchip-ic ocrefresh" title="Actualiser les modèles et compteurs OpenCode">&#8635;</button></div>'
+        + '<button type="button" class="wcchip-ic ocrefresh" title="Actualiser le quota, les modèles et compteurs OpenCode">&#8635;</button></div>'
+        + ocBarHtml
         + usageHtml
         + '<div class="waoc-meta">' + (gNames ? 'Ultra : <b>' + esc(gNames) + '</b>' : 'Quota mensuel bonus séparé') + (fNames ? '<br>Gratuits : <b>' + esc(fNames) + '</b>' : '') + '</div></div>'
       : '<div class="waempty">Google AI Ultra non connecté.<br><small>Connecte <b>ravyhelg</b> pour débloquer Neon / Carbon / Hydrogen en quota mensuel séparé.</small>' + (fNames ? '<br><small>Gratuits prêts : <b>' + esc(fNames) + '</b></small>' : '') + '</div>';

@@ -1,15 +1,47 @@
 'use strict';
 // ---------- OpenCode CLI (`opencode acp`) : carte panneau Comptes + flux OAuth Google AI Ultra (11/12/2026) ----------
+function ocPctFmt(v) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  const r = Math.min(100, Math.max(0, Math.round(v * 10) / 10));
+  return Number.isInteger(r) ? String(r) : r.toFixed(1).replace('.', ',');
+}
+function ocQuotaTip(q) {
+  if (!q || typeof q.pct !== 'number') return 'Quota mensuel bonus séparé d’Antigravity (Google AI Ultra)';
+  const used = ocPctFmt(typeof q.pctExact === 'number' ? q.pctExact : q.pct);
+  const rem = ocPctFmt(typeof q.remainingPct === 'number' ? q.remainingPct : (100 - q.pct));
+  const parts = ['Quota mensuel Google AI Ultra : ' + used + ' % utilisés · ' + rem + ' % restants'];
+  if (q.resetsAt && typeof accWhen === 'function') parts.push(accWhen(q.resetsAt));
+  if (Array.isArray(q.models) && q.models.length) {
+    parts.push('Répartition : ' + q.models.map(m => (m.label || m.id) + ' ' + ocPctFmt(m.pct) + ' %').join(', '));
+  }
+  if (q.stale) parts.push('dernière mesure connue (jeton en attente d’un tour OpenCode)');
+  return parts.join(' · ');
+}
+function ocModelsBarHtml(q) {
+  if (!q || !Array.isArray(q.models) || !q.models.length || !(q.pctExact > 0 || q.pct > 0)) return '';
+  const cols = ['#7c3aed', '#3b6fd8', '#10a37f', '#c96442', '#d97706'];
+  const tot = q.models.reduce((s, m) => s + (m.pct || 0), 0) || 100;
+  const segs = q.models.map((m, i) => '<i style="width:' + Math.max(1, (m.pct || 0) * 100 / tot).toFixed(1) + '%;background:' + cols[i % cols.length] + '" title="' + esc((m.label || m.id) + ' : ' + ocPctFmt(m.pct) + ' %') + '"></i>').join('');
+  const leg = q.models.map((m, i) => '<span><i style="background:' + cols[i % cols.length] + '"></i>' + esc(m.label || m.id) + ' <b>' + ocPctFmt(m.pct) + ' %</b></span>').join('');
+  return '<div class="ocmodels"><div class="ocm-bar">' + segs + '</div><div class="ocm-leg">' + leg + '</div></div>';
+}
 function ocHtml(oc) {
   // Jamais de connexion de compte dans le petit popup #accpanel (regle 11/12 : uniquement par Accueil -> Comptes)
   if (!oc || !oc.available || !oc.ultra) return '';
   const ms = Array.isArray(oc.models) ? oc.models : [];
   const names = ms.slice(0, 4).map(m => m.label || m.name || m.id).join(' · ');
-  let h = accFam('OpenCode', 'opencode', '<button class="ocrefresh" title="Actualiser les modèles OpenCode">&#8635;</button>');
-  h += '<div class="acc ocx on" data-a="opencode"><div class="hd">'
+  const q = oc.quota || null;
+  const sub = q && q.pct >= 100 && !q.resetsAt ? 'épuisé' : undefined;
+  const ringsHtml = q
+    ? accMini([['Mois', q]]) + '<div class="bd"><div class="rings">' + accRing('Mois', q, sub, 80, 95, 'Mois') + '</div>' + ocModelsBarHtml(q) + '</div>'
+    : '<div class="bd"><div class="rings">' + accRing('Mois', null, 'mesure…', 80, 95, 'Mois') + '</div></div>';
+  const ageTxt = q && q.at ? (typeof accAgo === 'function' ? accAgo(q.at) : '') + (q.stale ? ' (cache)' : '') : 'mesure en cours…';
+  let h = accFam('OpenCode', 'opencode', '<button class="ocrefresh" title="Actualiser le quota et les modèles OpenCode">&#8635;</button>');
+  h += '<div class="acc ocx on" data-a="opencode" title="' + esc(ocQuotaTip(q)) + '"><div class="hd">'
     + '<span class="nm">OpenCode' + (oc.email ? '<small>' + esc(oc.email) + '</small>' : '') + '</span>'
-    + '<span class="tag">Google AI Ultra actif</span></div>'
-    + '<div class="meta">Quota bonus mensuel Ultra (séparé d’Antigravity · reconnexion tous les 7 j)' + (names ? ' · Modèles : ' + esc(names) : '') + '</div></div>';
+    + '<span class="tag">Ultra</span></div>'
+    + ringsHtml
+    + '<div class="meta">' + esc(ageTxt) + ' · Quota mensuel bonus séparé d’Antigravity (reconnexion 7 j)' + (names ? ' · ' + esc(names) : '') + '</div></div>';
   h += '</div></section>';
   return h;
 }
@@ -204,7 +236,7 @@ document.addEventListener('click', async e => {
     ref.disabled = true;
     const r = await api('/api/account', { op: 'oc-refresh' }).catch(err => ({ error: err.message }));
     ref.disabled = false;
-    if (r.error) toast(r.error); else toast('Modèles OpenCode actualisés');
+    if (r.error) toast(r.error); else toast('Quota et modèles OpenCode actualisés');
     if (typeof loadAcc === 'function') loadAcc();
     return;
   }

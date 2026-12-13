@@ -7,6 +7,7 @@ function accWhen(sec) {
   const d = new Date(sec * 1000), ms = d - Date.now();
   if (ms <= 0) return 'reinitialise';
   if (ms < 24 * 3600e3) { const h = Math.floor(ms / 3600e3), m = Math.floor(ms % 3600e3 / 60e3); return 'reinit. dans ' + (h ? h + ' h ' + String(m).padStart(2, '0') : m + ' min'); }
+  if (ms > 6 * 86400e3) return 'reinit. ' + d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   return 'reinit. ' + d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 }
 function accAgo(t) { if (!t) return 'jamais mesure'; const m = Math.round((Date.now() - t) / 60e3); return 'mesure ' + (m < 1 ? 'a l’instant' : m < 60 ? 'il y a ' + m + ' min' : 'il y a ' + Math.round(m / 60) + ' h'); }
@@ -16,9 +17,9 @@ const RING = 2 * Math.PI * 44;
 function accRing(lbl, w, sub, warn, bad, short) {
   const p = w ? Math.max(0, Math.min(100, w.pct)) : 0, c = !w ? 'none' : p >= (bad || 90) ? 'high' : p >= (warn || 70) ? 'med' : 'low';
   const rs = sub !== undefined ? sub : w && w.resetsAt ? accWhen(w.resetsAt).replace(/^reinit\. /, '') : '';
-  // 05/12 (l’auteur : « le reset de la 7 j, pas de la 5 h ») : la remise a zero de la SEMAINE s'affiche en petit sous la jauge 7 j (liste) : « jeu 09h », « 4h17 » si c'est dans moins de 24 h
-  const is7 = /7 j$/.test(lbl);
-  const short7 = t => { const d = new Date(t * 1000), ms = d - Date.now(); if (!(ms > 0)) return 'reset'; if (ms < 24 * 3600e3) { const h = Math.floor(ms / 3600e3), m = Math.floor(ms % 3600e3 / 60e3); return h ? h + 'h' + String(m).padStart(2, '0') : m + 'min'; } const mm = d.getMinutes(); return d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '') + ' ' + d.getHours() + 'h' + (mm ? String(mm).padStart(2, '0') : ''); };
+  // 05/12 (l’auteur : « le reset de la 7 j, pas de la 5 h ») : la remise a zero de la SEMAINE (ou du Mois OpenCode) s'affiche en petit sous la jauge : « jeu 09h », « 1 janv. », ou « 4h17 »
+  const is7 = /7 j$|^Mois$/i.test(lbl);
+  const short7 = t => { const d = new Date(t * 1000), ms = d - Date.now(); if (!(ms > 0)) return 'reset'; if (ms < 24 * 3600e3) { const h = Math.floor(ms / 3600e3), m = Math.floor(ms % 3600e3 / 60e3); return h ? h + 'h' + String(m).padStart(2, '0') : m + 'min'; } if (ms > 6 * 86400e3) return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }); const mm = d.getMinutes(); return d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '') + ' ' + d.getHours() + 'h' + (mm ? String(mm).padStart(2, '0') : ''); };
   const rsl = is7 ? (w && w.resetsAt ? short7(w.resetsAt) : '') : /5 h$/.test(lbl) ? '' : String(rs || '').replace(/^dans /, ''); // liste compacte (30/11)
   return '<div class="ring' + (is7 ? ' w7' : '') + '" title="' + esc(lbl + (rs ? ' : remise a zero ' + rs : '')) + '"><div class="rw"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="44"/><circle class="in" cx="50" cy="50" r="37"/>' + (w ? '<circle class="pg ' + c + '" cx="50" cy="50" r="44" stroke-dasharray="' + RING.toFixed(2) + '" stroke-dashoffset="' + (RING * (1 - p / 100)).toFixed(2) + '"/>' : '') + '</svg>'
     + '<div class="ct"><b class="' + c + '">' + (w ? p + '%' : '?') + '</b><small>' + esc(lbl) + '</small></div></div><div class="lb">' + esc(rs || ' ') + '</div><span class="rl"><b>' + esc(short || lbl) + '</b><em>' + esc(rsl || (w || is7 || /5 h$/.test(lbl) ? '' : 'pas mesuré')) + '</em></span></div>';
@@ -103,6 +104,7 @@ async function loadAcc() {
     if (typeof meta !== 'undefined' && meta && nowGgOn !== wasGgOn) meta.google = nowGgOn;
     if (typeof meta !== 'undefined' && meta && accData && accData.opencode) { meta.opencode = !!accData.opencode.available; meta.opencodeModels = accData.opencode.models || []; }
     renderAcc();
+    if (typeof renderInfo === 'function') renderInfo();
     const we = document.getElementById('weng'); if (we && typeof welcomeEnginesHtml === 'function') { we.innerHTML = welcomeEnginesHtml(); bindWelcomeEngines(we); }
     const wl = document.getElementById('wlaunch'); if (wl && !cur && typeof launchHtml === 'function') { wl.innerHTML = launchHtml(true); bindLaunch(wl); bindWelcomeEngines(wl); }
     const wa = document.getElementById('waccounts'); if (wa && !cur && typeof welcomeAccountsHtml === 'function') { wa.innerHTML = welcomeAccountsHtml(); bindWelcomeEngines(wa); }
@@ -275,7 +277,12 @@ accPanel.addEventListener('click', async e => {
   if (card) { const fo = $('#accform.on'); if (fo) { fo.classList.remove('on'); fo.innerHTML = ''; } }
   if (card && !accPanel.classList.contains('detail')) { accOpen = (card.classList.contains('ocx') ? 'oc:' : card.classList.contains('cx') ? 'x:' : card.classList.contains('gxc') ? 'gc:' : card.classList.contains('gx') ? 'g:' : 'c:') + alias; return renderAcc(); }
   if (t.closest('#accadd') || t.closest('#accadd-top')) { accPanel.classList.remove('on'); if (typeof goHome === 'function') return goHome(false, 'accounts'); return openAccountsHub(); }
-  if (t.closest('#accref-top')) { toast('Actualisation des quotas…'); return loadAcc(); }
+  if (t.closest('#accref-top')) {
+    toast('Actualisation des quotas…');
+    if (accData && accData.opencode && accData.opencode.ultra) api('/api/account', { op: 'oc-refresh', quotaOnly: true }).catch(() => {}).finally(() => loadAcc());
+    else loadAcc();
+    return;
+  }
   { const gi = t.closest('.gimp'); if (gi) { gi.disabled = true; const r = await api('/api/account', { op: 'gg-import', alias: gi.dataset.a }); if (r.error) toast(r.error); else toast('Compte Google ajouté : ' + gi.dataset.a + ' (mesure du quota en cours)'); await loadAcc(); setTimeout(loadAcc, 2500); return; } }
   { const gr = t.closest('.grefresh'); if (gr) return ggRefresh(gr); }
   if (t.closest('#accform')) return; // les boutons du formulaire d'ajout ont leurs propres gestes

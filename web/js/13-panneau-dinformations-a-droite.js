@@ -66,8 +66,14 @@ function renderInfo() {
       if (ctx) rg.push(accRing('Contexte', ctx, Math.round(d.ctx.used / 1000) + 'k / ' + Math.round(d.ctx.win / 1000) + 'k', 50, 75));
       else if (s) rg.push(accRing('Contexte', { pct: 0 }, 'nouvelle session', 50, 75));
       const oc = accData && accData.opencode;
+      const isOcUltra = !!(d.ocUltra || /^google-ai-plan\//i.test((s && s.model) || d.ocmodel || ''));
+      if (isOcUltra && oc && oc.quota) {
+        const oq = oc.quota;
+        const oSub = oq.pct >= 100 && !oq.resetsAt ? 'épuisé' : undefined;
+        rg.push(accRing('Mois', oq, oSub, 80, 95));
+      }
       const ocWho = (oc && oc.email) || (d.account && d.account !== 'OpenCode' ? d.account : '') || 'OpenCode';
-      acct = 'Compte OpenCode ' + ocWho + (d.ocUltra || /^google-ai-plan\//i.test((s && s.model) || '') ? ' · Google AI Ultra' : '');
+      acct = 'Compte OpenCode ' + ocWho + (isOcUltra ? ' · Google AI Ultra' : '');
     } else if (isCx && d.agy) {
       const ctx = d.ctx && d.ctx.win && d.ctx.used ? { pct: Math.round(100 * d.ctx.used / d.ctx.win) } : null;
       if (ctx) rg.push(accRing('Contexte', ctx, Math.round(d.ctx.used / 1000) + 'k / ' + Math.round(d.ctx.win / 1000) + 'k', 50, 75));

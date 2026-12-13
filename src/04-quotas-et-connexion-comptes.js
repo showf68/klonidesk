@@ -73,7 +73,10 @@ async function refreshUsage(a, force) {
 }
 async function accountsView() {
   const visible = ACC.list.filter(a => a.kind !== 'main' || a.pending || (typeof claudeLogged === 'function' ? claudeLogged(a) : accHasCreds(a)));
-  await Promise.all(visible.map(a => refreshUsage(a)));
+  await Promise.all([
+    ...visible.map(a => refreshUsage(a)),
+    typeof ocRefreshQuota === 'function' ? ocRefreshQuota(false).catch(() => {}) : Promise.resolve(),
+  ]);
   return {
     codex: await cxView(), // comptes Codex (12-codex.js), memes jauges
     google: typeof ggView === 'function' ? ggView() : { available: false, list: [], discover: [] }, // comptes Google / Antigravity (44-comptes-google.js)
@@ -122,6 +125,7 @@ async function usageTick() {
       if (age > 55 * 60000 && !live && Date.now() - (probeAt.get(a.alias) || 0) > 60 * 60000 && !process.env.KLONIDESK_NO_PROBE && accHasCreds(a)) { log('quota sonde', a.alias, 'donnees de', Math.round(age / 60000), 'min'); await probeAccount(a); }
     }
     for (const a of CX.list.slice()) if (!a.pending) await cxUsage(a, true);
+    if (typeof ocRefreshQuota === 'function') await ocRefreshQuota(false);
     broadcastList();
   } catch (e) { log('usageTick', e.message); }
   usageTickBusy = false;

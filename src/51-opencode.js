@@ -54,24 +54,75 @@ function ocRamInitAsync() {
 }
 ocRamInitAsync();
 const OC_CACHE_FILE = path.join(DATA_DIR, 'opencode-state.json');
+const OC_DB_FILE = () => process.env.KLONIDESK_OC_DB || path.join(OC_DATA_DIR, 'opencode.db');
+const OC_QUOTA_URL = () => process.env.KLONIDESK_OC_QUOTA_URL || 'https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota';
 const OC_AUTH_FILES = [
   path.join(HOME, '.local', 'share', 'opencode', 'auth.json'),
   path.join(HOME, '.config', 'opencode', 'auth.json'),
 ];
-let ocState = { models: [], ultra: false, email: '', checkedAt: 0 };
+let ocState = { models: [], ultra: false, email: '', checkedAt: 0, quota: null };
 try {
   const saved = JSON.parse(fs.readFileSync(OC_CACHE_FILE, 'utf8'));
   if (saved && Array.isArray(saved.models)) ocState = Object.assign(ocState, saved);
 } catch (e) { /* 1er lancement */ }
 function ocSaveState() {
-  try { fs.writeFileSync(OC_CACHE_FILE, JSON.stringify(ocState, null, 1), { mode: 0o600 }); } catch (e) { log('opencode save', e.message); }
+  try {
+    const body = JSON.stringify(ocState, null, 1);
+    if (typeof writeLater === 'function') writeLater(OC_CACHE_FILE, body);
+    else {
+      const tmp = OC_CACHE_FILE + '.tmp.' + process.pid;
+      fs.writeFileSync(tmp, body, { mode: 0o600 });
+      fs.renameSync(tmp, OC_CACHE_FILE);
+    }
+  } catch (e) { log('opencode save', e.message); }
 }
 
 function ocInstalled() { if (!OC) OC = findOpencode(); return !!OC; }
 function ocReady() { return ocInstalled(); }
 
+// Lecture stricte en lecture seule du jeton OAuth `google-ai-plan` dans opencode.db (OpenCode v2) ou auth.json (repli)
+function ocReadGoogleCred() {
+  const dbPath = OC_DB_FILE();
+  if (dbPath && fs.existsSync(dbPath)) {
+    try {
+      const { DatabaseSync } = require('node:sqlite');
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const row = db.prepare("SELECT value FROM credential WHERE integration_id = 'google-ai-plan' LIMIT 1").get();
+        if (row && row.value) {
+          const v = typeof row.value === 'string' ? JSON.parse(row.value) : row.value;
+          const access = String((v && (v.access || v.access_token)) || '');
+          const expires = Number(v && v.expires) || 0;
+          const email = String((v && v.metadata && v.metadata.email) || '');
+          if (access || email) return { access, expires, email, file: dbPath };
+        }
+      } finally {
+        try { db.close(); } catch (e) { /* ferme */ }
+      }
+    } catch (e) { /* node:sqlite indisponible ou table absente -> repli auth.json */ }
+  }
+  for (const f of OC_AUTH_FILES) {
+    try {
+      if (!fs.existsSync(f)) continue;
+      const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+      const g = j && (j['google-ai-plan'] || j.google || j.gemini);
+      if (g && (g.access || g.access_token || g.refresh || g.token)) {
+        return {
+          access: String(g.access || g.access_token || ''),
+          expires: Number(g.expires || 0),
+          email: String((g.metadata && g.metadata.email) || g.email || ''),
+          file: f,
+        };
+      }
+    } catch (e) { /* illisible */ }
+  }
+  return null;
+}
+
 // Lecture rapide des credentials OpenCode (sans lancer de sous-processus)
 function ocReadAuth() {
+  const cred = ocReadGoogleCred();
+  if (cred && (cred.access || cred.email)) return { ultra: true, email: cred.email || '', file: cred.file || '' };
   for (const f of OC_AUTH_FILES) {
     try {
       if (!fs.existsSync(f)) continue;
@@ -201,6 +252,104 @@ function ocRefreshStats(force) {
 }
 if (OC) setTimeout(() => ocRefreshStats(true), 8000);
 
+// ---------- Jauge mensuelle Google AI Ultra via OpenCode (`GET generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`, 13/12/2026) ----------
+// Meme endpoint officiel que PR anomalyco/opencode #70283 : Bearer OAuth (sans DPoP) + User-Agent `opencode/<semver>`.
+// Cache 60 s en memoire + persistance dans opencode-state.json (si le jeton OAuth a expire entre deux tours, on garde la derniere jauge connue avec stale:true).
+let ocUserAgent = 'opencode/2.5.1';
+if (OC && typeof execFileP === 'function') {
+  execFileP(OC, ['--version'], { timeout: 5000 }).then(out => {
+    const m = String(out || '').match(/(\d+\.\d+\.\d+)/);
+    if (m) ocUserAgent = 'opencode/' + m[1];
+  }).catch(() => {});
+}
+let ocQuotaBusy = null, ocQuotaCheckedAt = 0, ocQuotaStale = false, ocQuotaErr = '';
+function ocRound1(n) { return Math.min(100, Math.max(0, Math.round(n * 10) / 10)); }
+function ocParseQuotaPayload(body) {
+  if (!body || typeof body.remainingPercentage !== 'number' || !Number.isFinite(body.remainingPercentage)) return null;
+  const remainingPct = ocRound1(body.remainingPercentage);
+  const pctExact = ocRound1(100 - remainingPct);
+  const pct = Math.round(pctExact);
+  const parsedReset = body.resetTime ? Date.parse(body.resetTime) : NaN;
+  const resetsAt = Number.isFinite(parsedReset) ? Math.round(parsedReset / 1000) : null;
+  const models = pctExact > 0 && Array.isArray(body.modelUsages)
+    ? body.modelUsages
+      .filter(m => m && m.modelId && typeof m.usedPercentage === 'number' && Number.isFinite(m.usedPercentage) && m.usedPercentage > 0)
+      .map(m => {
+        const id = String(m.modelId);
+        const f = ocFormatModel({ id: 'google-ai-plan/' + id, name: id });
+        return { id, label: f.label || id, pct: ocRound1(m.usedPercentage) };
+      })
+      .sort((a, b) => b.pct - a.pct)
+    : [];
+  return { pct, pctExact, remainingPct, resetsAt, models, at: Date.now() };
+}
+function ocQuotaView() {
+  const q = ocState && ocState.quota;
+  if (!q || typeof q.pct !== 'number') return null;
+  const expired = !!(q.resetsAt && q.resetsAt * 1000 < Date.now());
+  return {
+    pct: expired ? 0 : q.pct,
+    pctExact: expired ? 0 : (typeof q.pctExact === 'number' ? q.pctExact : q.pct),
+    remainingPct: expired ? 100 : (typeof q.remainingPct === 'number' ? q.remainingPct : ocRound1(100 - q.pct)),
+    resetsAt: q.resetsAt || null,
+    models: expired ? [] : (Array.isArray(q.models) ? q.models : []),
+    at: q.at || 0,
+    stale: !!(ocQuotaStale && !expired),
+    error: ocQuotaErr || '',
+  };
+}
+async function ocRefreshQuota(force) {
+  if (!ocInstalled()) return null;
+  if (ocQuotaBusy) return ocQuotaBusy;
+  if (!force && Date.now() - ocQuotaCheckedAt < 60000) return ocQuotaView();
+  ocQuotaBusy = (async () => {
+    try {
+      const cred = ocReadGoogleCred();
+      if (!cred || !cred.access) return ocQuotaView();
+      if (cred.email && !ocState.email) ocState.email = cred.email;
+      if (cred.expires && cred.expires < Date.now() + 10000) {
+        ocQuotaStale = true;
+        ocQuotaErr = '';
+        ocQuotaCheckedAt = Date.now();
+        return ocQuotaView();
+      }
+      ocQuotaCheckedAt = Date.now();
+      const r = await fetch(OC_QUOTA_URL(), {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer ' + cred.access,
+          'User-Agent': ocUserAgent,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!r.ok) {
+        ocQuotaErr = 'HTTP ' + r.status;
+        if (r.status === 401 || r.status === 403) ocQuotaStale = true;
+        return ocQuotaView();
+      }
+      const j = await r.json().catch(() => null);
+      const parsed = ocParseQuotaPayload(j);
+      if (!parsed) {
+        ocQuotaErr = '';
+        return ocQuotaView();
+      }
+      ocState.quota = parsed;
+      ocState.ultra = true;
+      if (cred.email) ocState.email = cred.email;
+      ocQuotaStale = false;
+      ocQuotaErr = '';
+      ocSaveState();
+      return ocQuotaView();
+    } catch (e) {
+      ocQuotaErr = e && e.message ? String(e.message).slice(0, 80) : 'erreur réseau';
+      return ocQuotaView();
+    }
+  })().finally(() => { ocQuotaBusy = null; });
+  return ocQuotaBusy;
+}
+if (OC && !process.env.KLONIDESK_NO_ALERTS) setTimeout(() => { ocRefreshQuota(true).catch(() => {}); }, 5000);
+
 function ocReadAuthEmail() {
   try {
     const out = execFileSync(OC, ['auth', 'list'], { encoding: 'utf8', timeout: 4000, env: ocEnvBase(), windowsHide: true });
@@ -285,6 +434,7 @@ function ocView() {
       ultraSteps: ocStatsCache.ultraSteps,
       freeSteps: ocStatsCache.freeSteps,
     },
+    quota: ocQuotaView(),
   };
 }
 
@@ -394,7 +544,7 @@ function ocStartLogin() {
     if (L.timer) { clearTimeout(L.timer); L.timer = null; }
     ocCloseExtGroup(L);
     if (L.ok) {
-      ocRefreshModels().then(() => { if (typeof broadcastList === 'function') broadcastList(); }).catch(() => {});
+      Promise.all([ocRefreshModels(), ocRefreshQuota(true)]).then(() => { if (typeof broadcastList === 'function') broadcastList(); }).catch(() => {});
     }
   });
   return L;
@@ -403,7 +553,12 @@ function ocStartLogin() {
 async function ocOp(b, here) {
   if (!ocInstalled()) return [400, { error: 'OpenCode CLI non installe sur cette machine' }];
   if (b.op === 'oc-refresh') {
-    await ocRefreshModels();
+    if (b.quotaOnly) {
+      await ocRefreshQuota(true);
+    } else {
+      await Promise.all([ocRefreshModels(), ocRefreshQuota(true)]);
+      ocRefreshStats(true);
+    }
     return [200, { ok: true, opencode: ocView() }];
   }
   if (b.op === 'oc-add') {
@@ -962,7 +1117,10 @@ async function ocSend(s, text, images) {
       const aborted = s.cxAborted || (r && r.stopReason === 'cancelled');
       cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
     }
-    setTimeout(() => ocRefreshStats(true), 2000);
+    setTimeout(() => {
+      ocRefreshStats(true);
+      ocRefreshQuota(true).then(() => { if (typeof broadcastList === 'function') broadcastList(); }).catch(() => {});
+    }, 2000);
   } catch (e) {
     if (s.acpTurnGen !== myGen) return;
     if (ocPromptsInFlight(s) > 0) return;
@@ -1004,6 +1162,10 @@ async function ocInject(s, text, images) {
       const aborted = s.cxAborted || (r && r.stopReason === 'cancelled');
       cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
     }
+    setTimeout(() => {
+      ocRefreshStats(true);
+      ocRefreshQuota(true).then(() => { if (typeof broadcastList === 'function') broadcastList(); }).catch(() => {});
+    }, 2000);
   } catch (e) {
     if (s.acpTurnGen !== myGen) return;
     if (ocPromptsInFlight(s) > 0) return;
