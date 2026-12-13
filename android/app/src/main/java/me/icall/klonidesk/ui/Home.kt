@@ -132,35 +132,19 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        // 13/12 (tablette) : barre d'onglets discrete en haut (remplace les 3 micro-traits qui chevauchaient les titres et libere Mails des boutons flottants)
-        if (lay != Layout.PHONE) {
-            val tabs = if (lay == Layout.WIDE) listOf("Mails", "Sessions", "Accueil") else listOf("Mails", "Sessions", "Infos", "Accueil")
-            Row(Modifier.fillMaxWidth().height(34.dp).background(Kc.side).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    tabs.forEachIndexed { i, lbl ->
-                        val on = pager.currentPage == i
-                        Text(lbl, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) Kc.clay else Kc.mute,
-                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (on) Kc.claySoft else Color.Transparent).clickable { scope.launch { pager.animateScrollToPage(i) } }.padding(horizontal = 14.dp, vertical = 4.dp))
-                    }
-                }
+    Box(Modifier.fillMaxSize()) {
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
+            when (lay) {
+                Layout.PHONE -> when (page) { 0 -> Mails(); 1 -> Sess(); 2 -> Chat(); 3 -> Info(); else -> Home2() }
+                Layout.MID -> when (page) { 0 -> Mails(); 1 -> Tablet(270, false); 2 -> Info(); else -> Home2() }
+                Layout.WIDE -> when (page) { 0 -> Mails(); 1 -> Tablet(280, true); else -> Home2() }
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Kc.line))
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
-                when (lay) {
-                    Layout.PHONE -> when (page) { 0 -> Mails(); 1 -> Sess(); 2 -> Chat(); 3 -> Info(); else -> Home2() }
-                    Layout.MID -> when (page) { 0 -> Mails(); 1 -> Tablet(270, false); 2 -> Info(); else -> Home2() }
-                    Layout.WIDE -> when (page) { 0 -> Mails(); 1 -> Tablet(280, true); else -> Home2() }
-                }
-            }
-            // commande a autoriser / phrase d'un coffre demandees par le serveur (26/11, Approvals.kt)
-            Approvals()
-            // points en haut sur telephone uniquement : ou suis-je
-            if (lay == Layout.PHONE) Row(Modifier.align(Alignment.TopCenter).padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (i in 0 until count) Box(Modifier.size(if (pager.currentPage == i) 14.dp else 5.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(if (pager.currentPage == i) Kc.clay else Kc.line).clickable { scope.launch { pager.animateScrollToPage(i) } })
-            }
+        // commande a autoriser / phrase d'un coffre demandees par le serveur (26/11, Approvals.kt)
+        Approvals()
+        // points discrets en haut (0 dp de hauteur perdue) : ou suis-je
+        Row(Modifier.align(Alignment.TopCenter).padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            for (i in 0 until count) Box(Modifier.size(if (pager.currentPage == i) 14.dp else 5.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(if (pager.currentPage == i) Kc.clay else Kc.line).clickable { scope.launch { pager.animateScrollToPage(i) } })
         }
     }
 }

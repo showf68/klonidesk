@@ -305,6 +305,15 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
                 }
                 if (!searchOpen) Spacer(Modifier.weight(1f))
                 if (!searchOpen && loading && !refreshing) Spinner(14, Kc.clay)
+                // 13/12 (tablette) : 2 petites icones dans l'en-tete existant (0 hauteur perdue, 0 bouton flottant sur les mails)
+                if (wide && !searchOpen) {
+                    Box(Modifier.size(34.dp).clip(CircleShape).background(Kc.card).border(1.dp, Kc.line, CircleShape).clickable(onClick = toSessions), contentAlignment = Alignment.Center) {
+                        Text("☰", fontSize = 14.sp, color = Kc.ink)
+                    }
+                    Box(Modifier.size(34.dp).clip(CircleShape).background(Kc.card).border(1.dp, Kc.line, CircleShape).clickable(onClick = toHome), contentAlignment = Alignment.Center) {
+                        Text("⌂", fontSize = 15.sp, color = Kc.ink)
+                    }
+                }
             }
             if (error.isNotEmpty()) Text("⚠ " + error, color = Kc.err, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { refreshing = true }, modifier = Modifier.weight(1f).fillMaxWidth(), state = pull,
