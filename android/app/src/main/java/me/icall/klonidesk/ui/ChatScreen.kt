@@ -9,13 +9,22 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.speech.RecognizerIntent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -408,8 +417,14 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     val accounts by Sessions.accounts.collectAsState()
     LaunchedEffect(id, chat.working) { Sessions.refreshAccounts() }
     val quotaPill = remember(info0, accounts) { computeQuotaPill(info0, accounts) }
+    val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+    val isPhone = cfg.screenWidthDp < 600
+    val narrow = cfg.screenWidthDp < 380
+    var quickTrayOpen by remember(id) { mutableStateOf(false) }
+    BackHandler(enabled = isPhone && quickTrayOpen) { quickTrayOpen = false }
     val tint = androidx.compose.ui.graphics.lerp(Kc.bg, modelColor(info0?.model ?: ""), 0.045f) // comme body[data-model] #main
-    Column(Modifier.fillMaxSize().background(tint).imePadding()) {
+    Box(Modifier.fillMaxSize().background(tint).imePadding()) {
+    Column(Modifier.fillMaxSize()) {
         // --- barre du haut compacte (petit ecran M5S) : ligne 1 = menu + titre + actions ; ligne 2 pleine largeur = modele + statut + quota disponible ---
         Column(Modifier.fillMaxWidth().background(Kc.card)) {
             Row(Modifier.fillMaxWidth().padding(start = 2.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -562,13 +577,6 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             }
             return@Column
         }
-        // 04/12 : « tirer l'ecran vers le haut depuis le bas » ouvre le panneau modele + infos (un appui sur la poignee aussi)
-        run {
-            var drag by remember { mutableStateOf(0f) }
-            Box(Modifier.fillMaxWidth().height(22.dp).clickable { tune = true }
-                .pointerInput(Unit) { detectVerticalDragGestures(onDragStart = { drag = 0f }, onDragEnd = { drag = 0f }, onDragCancel = { drag = 0f }) { _, dy -> drag += dy; if (drag < -36f) { drag = 0f; tune = true } } },
-                contentAlignment = Alignment.Center) { Box(Modifier.width(38.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Kc.line)) }
-        }
         // --- reponses proposees par Claude / GO / Fermer (ligne dediee bien visible quand present) ---
         val hasGo = chat.goText.isNotEmpty() && !chat.working
         val hasChoices = chat.choices.isNotEmpty() && !chat.working && !chat.replaying
@@ -590,23 +598,38 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 if (hasClose) Button(onClick = { scope.launch { try { Sessions.op("/api/close", id); back() } catch (e: Exception) { } } }, colors = ButtonDefaults.buttonColors(containerColor = Kc.ok), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), modifier = Modifier.height(30.dp)) { Text("Fermer la session", fontSize = 12.sp) }
             }
         }
-        // --- boutons rapides en 2 LIGNES (13/12 : deux fois plus de boutons visibles sans defiler) ---
+        // --- commandes rapides : sur tablette = 2 lignes permanentes ; sur telephone/petit ecran = poignee discrete a tirer vers le haut (tiroir ~1/3 de l'ecran) ---
         if (display.isNotEmpty() && quick.isNotEmpty()) {
-            val sortedQuick = quick.sortedBy { quickTheme(it.second).first }
-            val splitAt = (sortedQuick.size + 1) / 2
-            val qRows = listOf(sortedQuick.take(splitAt), sortedQuick.drop(splitAt)).filter { it.isNotEmpty() }
-            Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (qRow in qRows) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        var prevGroup = -1
-                        for ((label, t) in qRow) {
-                            val (grp, c) = quickTheme(t)
-                            if (prevGroup != -1 && grp != prevGroup) Box(Modifier.padding(horizontal = 2.dp).size(width = 1.dp, height = 14.dp).background(Kc.line))
-                            prevGroup = grp
-                            Row(Modifier.height(28.dp).clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.85f), RoundedCornerShape(999.dp)).clickable { chat.clearFin(); send(t, chat.working) }.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Box(Modifier.size(5.dp).background(c.copy(alpha = 0.85f), CircleShape))
-                                Text(quickName(label, t), fontSize = 11.5.sp, color = Kc.ink.copy(alpha = 0.88f), fontWeight = FontWeight.Medium, maxLines = 1)
+            if (isPhone) {
+                var drag by remember { mutableStateOf(0f) }
+                Box(Modifier.fillMaxWidth().height(18.dp)
+                    .clickable { focusMgr.clearFocus(); kbd?.hide(); quickTrayOpen = !quickTrayOpen }
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(onDragStart = { drag = 0f }, onDragEnd = { drag = 0f }, onDragCancel = { drag = 0f }) { _, dy ->
+                            drag += dy
+                            if (drag < -24f) { drag = 0f; focusMgr.clearFocus(); kbd?.hide(); quickTrayOpen = true }
+                        }
+                    },
+                    contentAlignment = Alignment.Center) {
+                    Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Kc.line))
+                }
+            } else {
+                val sortedQuick = quick.sortedBy { quickTheme(it.second).first }
+                val splitAt = (sortedQuick.size + 1) / 2
+                val qRows = listOf(sortedQuick.take(splitAt), sortedQuick.drop(splitAt)).filter { it.isNotEmpty() }
+                Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for (qRow in qRows) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            var prevGroup = -1
+                            for ((label, t) in qRow) {
+                                val (grp, c) = quickTheme(t)
+                                if (prevGroup != -1 && grp != prevGroup) Box(Modifier.padding(horizontal = 2.dp).size(width = 1.dp, height = 14.dp).background(Kc.line))
+                                prevGroup = grp
+                                Row(Modifier.height(28.dp).clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.85f), RoundedCornerShape(999.dp)).clickable { chat.clearFin(); send(t, chat.working) }.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Box(Modifier.size(5.dp).background(c.copy(alpha = 0.85f), CircleShape))
+                                    Text(quickName(label, t), fontSize = 11.5.sp, color = Kc.ink.copy(alpha = 0.88f), fontWeight = FontWeight.Medium, maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -676,7 +699,6 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         }
         // --- saisie (14/12 : optimisee petit ecran M5S — 1 ligne = boutons gauche/droite ; >= 2 lignes = tous les boutons a droite, 0 marge blanche a gauche ;
         //     en cours de tour = 2 boutons File + Direct ; en dictee = bouton Stop integre, plus de bandeau au-dessus ni de ligne en dessous) ---
-        val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
         val activeInput = inputFocused || text.isNotEmpty() || dictating
         val needDualSend = chat.working && !canInject
         val hasContent = text.isNotBlank() || attach.isNotEmpty()
@@ -735,8 +757,17 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         val showMicInWorking1Line = !narrow
         val showMicInWorkingMulti = visualLines >= 4
 
+        var inputUpDrag by remember { mutableStateOf(0f) }
         Row(
             Modifier.fillMaxWidth()
+                .pointerInput(isPhone, multiline, display.isNotEmpty(), quick.size) {
+                    if (isPhone && !multiline && display.isNotEmpty() && quick.isNotEmpty()) {
+                        detectVerticalDragGestures(onDragStart = { inputUpDrag = 0f }, onDragEnd = { inputUpDrag = 0f }, onDragCancel = { inputUpDrag = 0f }) { _, dy ->
+                            inputUpDrag += dy
+                            if (inputUpDrag < -32f) { inputUpDrag = 0f; focusMgr.clearFocus(); kbd?.hide(); quickTrayOpen = true }
+                        }
+                    }
+                }
                 .padding(start = if (narrow) 6.dp else 10.dp, end = if (narrow) 6.dp else 10.dp, top = 3.dp, bottom = if (narrow) 6.dp else 8.dp)
                 .shadow(if (activeInput) 8.dp else 4.dp, RoundedCornerShape(corner), ambientColor = Kc.ink.copy(alpha = 0.14f), spotColor = Kc.ink.copy(alpha = 0.14f))
                 .clip(RoundedCornerShape(corner)).background(Kc.card)
@@ -870,6 +901,71 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 }
             }
         }
+    }
+    // --- tiroir coulissant des commandes rapides (~1/3 du bas de l'ecran, telephone/petit ecran uniquement, 14/12) ---
+    val showQuickTray = isPhone && quickTrayOpen && !chat.closed && quick.isNotEmpty()
+    AnimatedVisibility(visible = showQuickTray, enter = fadeIn(tween(160)), exit = fadeOut(tween(140))) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { quickTrayOpen = false })
+    }
+    AnimatedVisibility(
+        visible = showQuickTray,
+        modifier = Modifier.align(Alignment.BottomCenter),
+        enter = slideInVertically(tween(200)) { it },
+        exit = slideOutVertically(tween(160)) { it }
+    ) {
+        val sortedQuick = remember(quick.size) { quick.sortedBy { quickTheme(it.second).first } }
+        val maxTrayH = (cfg.screenHeightDp * 0.36f).coerceIn(145f, 260f).dp
+        var closeDrag by remember { mutableStateOf(0f) }
+        Column(
+            Modifier.fillMaxWidth()
+                .shadow(14.dp, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .background(Kc.card)
+                .border(1.dp, Kc.line.copy(alpha = 0.8f), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(onDragStart = { closeDrag = 0f }, onDragEnd = { closeDrag = 0f }, onDragCancel = { closeDrag = 0f }) { _, dy ->
+                            closeDrag += dy
+                            if (closeDrag > 26f) { closeDrag = 0f; quickTrayOpen = false }
+                        }
+                    }
+                    .padding(top = 7.dp, bottom = 5.dp, start = 12.dp, end = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(Modifier.width(38.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Kc.line).clickable { quickTrayOpen = false })
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Commandes rapides", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.weight(1f))
+                    Box(Modifier.size(26.dp).clip(CircleShape).clickable { quickTrayOpen = false }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Close, "Fermer", tint = Kc.mute, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.fillMaxWidth().heightIn(max = maxTrayH).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for ((label, t) in sortedQuick) {
+                    val (_, c) = quickTheme(t)
+                    Row(
+                        Modifier.height(31.dp).clip(RoundedCornerShape(999.dp))
+                            .background(Kc.bg)
+                            .border(1.dp, Kc.line.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                            .clickable { quickTrayOpen = false; chat.clearFin(); send(t, chat.working) }
+                            .padding(horizontal = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(Modifier.size(6.dp).background(c.copy(alpha = 0.9f), CircleShape))
+                        Text(quickName(label, t), fontSize = 12.sp, color = Kc.ink, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
     }
     openAgentId?.let { aid -> chat.agents.firstOrNull { it.id == aid }?.let { AgentViewSheet(it) { openAgentId = null } } }
     if (showPromptSheet) PromptHistorySheet(historyList.reversed(), onPick = { chosen ->
