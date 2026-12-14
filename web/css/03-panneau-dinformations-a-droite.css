@@ -231,6 +231,16 @@ body.sc-dock #scview.on { position: relative; }
   .mrow { grid-template-columns: 1fr 1fr; }
   .qrow { grid-template-columns: 1fr; }
 }
+@container welcome (max-width: 680px) {
+  #setcard.inline { width: 100%; height: auto; min-height: 0; border-radius: 16px; grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  #setcard.inline .set-nav { flex-direction: row; align-items: center; border-inline-end: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; overflow-x: auto; gap: 6px; }
+  #setcard.inline .set-brand, #setcard.inline .set-nav-foot { display: none; }
+  #setcard.inline .set-tabs { flex-direction: row; flex: none; }
+  #setcard.inline .set-tab { white-space: nowrap; padding: 7px 10px; }
+  #setcard.inline .row { flex-direction: column; align-items: flex-start; gap: 8px; }
+  #setcard.inline .mrow { grid-template-columns: 1fr 1fr; }
+  #setcard.inline .qrow { grid-template-columns: 1fr; }
+}
 #helpbtn { border: 1px solid var(--line); background: transparent; color: var(--muted); width: 20px; height: 20px; border-radius: 50%; font: 700 11px var(--sans); padding: 0; position: relative; transition: border-color .13s, color .13s; }
 #helpbtn:hover { color: var(--accent); border-color: var(--accent); }
 #helpbox { display: none; position: absolute; bottom: 28px; right: -8px; width: 300px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 16px 42px rgba(0,0,0,.22); padding: 12px 14px; text-align: start; font: 12.5px/1.8 var(--sans); color: var(--text); z-index: 60; cursor: default; }

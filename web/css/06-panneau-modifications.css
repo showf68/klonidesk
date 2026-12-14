@@ -91,7 +91,7 @@
 #regov footer { display: flex; align-items: center; gap: 12px; justify-content: flex-end; padding: 12px 20px; border-top: 1px solid #eee; }
 #regov .rgmsg { font-size: 12.5px; margin-right: auto; } #regov .rgmsg.ok { color: #15803d; } #regov .rgmsg.ko { color: #b91c1c; }
 #regov .rgsave { background: #c2553a; color: #fff; border: 0; border-radius: 999px; padding: 9px 22px; font-weight: 600; cursor: pointer; }
-.wrgbtn { margin-left: auto; border: 1px solid #e7e5e4; background: #fff; border-radius: 999px; width: 28px; height: 28px; cursor: pointer; font-size: 14px; }
+.wrgbtn { margin-left: auto; flex: none; display: inline-grid; place-items: center; padding: 0; border: 1px solid var(--line, #e7e5e4); background: var(--bg, #fff); color: var(--muted, #57534e); border-radius: 999px; width: 28px; height: 28px; cursor: pointer; font-size: 14px; line-height: 1; }
 
 /* 12/12 : carte des nouveautes dans une session vide */
 #newscard { max-width: 760px; margin: 28px auto; background: linear-gradient(180deg, #fff7f4, #fff); border: 1px solid #f3d6cc; border-radius: 16px; padding: 14px 18px; font-size: 13px; line-height: 1.5; box-shadow: 0 4px 18px rgba(194,85,58,.08); }
@@ -125,7 +125,7 @@
 #regov footer { padding: 14px 24px; background: #fff; border-top: 1px solid #ece9e4; box-shadow: 0 -6px 18px rgba(0,0,0,.04); }
 #regov .rgsave { background: var(--acc); padding: 10px 26px; box-shadow: 0 4px 14px rgba(0,0,0,.18); transition: transform .1s, filter .1s; } #regov .rgsave:hover { filter: brightness(1.07); transform: translateY(-1px); }
 #regov .rgcancel { background: transparent; border: 1px solid #d6d3d1; border-radius: 999px; padding: 9px 20px; cursor: pointer; color: #44403c; } #regov .rgcancel:hover { background: #f5f5f4; }
-.wrgbtn { transition: background .12s, transform .12s; } .wrgbtn:hover { background: #f5f5f4; transform: rotate(40deg); }
+.wrgbtn { transition: background .12s, color .12s, border-color .12s, transform .12s; } .wrgbtn:hover { background: var(--code-bg, #f5f5f4); color: var(--pc, var(--text, #1c1917)); border-color: var(--pc, var(--line, #d6d3d1)); transform: rotate(40deg); }
 #regov .rgbox { height: min(820px, 100%); }
 #regov .rgbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 #regov header, #regov footer { flex: none; }

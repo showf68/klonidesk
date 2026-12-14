@@ -149,14 +149,14 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 #slash div.no { color: var(--muted); text-decoration: line-through; }
 /* ecran d'accueil / hub a onglets horizontaux (zero scroll, ancre en haut, 09/12/2026) */
 #conv:has(> #welcome) { margin-top: 0; padding-top: 14px; }
-#welcome { max-width: 940px; width: 100%; margin: 0 auto 18px; padding: 0 10px; display: flex; flex-direction: column; gap: 14px; }
+#welcome { container: welcome / inline-size; max-width: 940px; width: 100%; margin: 0 auto 18px; padding: 0 10px; display: flex; flex-direction: column; gap: 14px; }
 #welcome:has(.wlgrid.n4) { max-width: 1100px; }
 #welcome .whead { display: flex; flex-direction: column; gap: 11px; padding: 14px 16px 12px; border-radius: 18px; background: linear-gradient(135deg, color-mix(in srgb, #c96442 6%, var(--panel)), color-mix(in srgb, #3b82f6 4%, var(--panel))); border: 1px solid var(--line); box-shadow: 0 6px 22px rgba(0,0,0,.04); }
 #welcome .whead-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 #welcome .whero-l { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
 #welcome .wlogo { width: 32px; height: 32px; border-radius: 9px; box-shadow: 0 3px 10px rgba(194,96,63,.22); flex: none; }
 #welcome h2 { font-size: 18px; font-weight: 760; letter-spacing: -.02em; margin: 0 2px 0 0; line-height: 1.1; }
-#welcome .whead-r { display: flex; align-items: center; gap: 6px; }
+#welcome .whead-r { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 #welcome .wchip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 600 12px var(--sans); cursor: pointer; max-width: 220px; transition: border-color .14s, background .14s; }
 #welcome .wchip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #welcome .wchip:hover { border-color: var(--accent); background: var(--accent-soft); }
@@ -168,7 +168,8 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 #welcome .wtbtn:hover { border-color: var(--accent); color: var(--accent); }
 /* Barre d'onglets horizontaux soignee (sans contour noir de focus) */
 #welcome .wtabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; padding: 4px; border-radius: 13px; background: color-mix(in srgb, var(--code-bg) 82%, var(--bg)); border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); }
-#welcome .wtab { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--muted); font: 650 13px var(--sans); cursor: pointer; transition: background .15s, color .15s, box-shadow .15s, border-color .15s; white-space: nowrap; outline: none; }
+#welcome .wtab { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--muted); font: 650 13px var(--sans); cursor: pointer; transition: background .15s, color .15s, box-shadow .15s, border-color .15s; white-space: nowrap; outline: none; min-width: 0; }
+#welcome .wtab span { overflow: hidden; text-overflow: ellipsis; }
 #welcome .wtab:focus { outline: none; }
 #welcome .wtab:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
 #welcome .wtab svg { flex: none; opacity: .78; }
@@ -182,7 +183,7 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 #welcome .launch { padding: 0; margin: 0; }
 #welcome .wlgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 #welcome .wlgrid.n4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-#welcome .wlcard { --pc: #c96442; --pc2: #e0835e; display: flex; flex-direction: column; gap: 10px; padding: 13px 14px 13px; border-radius: 16px; border: 1px solid var(--line); background: linear-gradient(180deg, color-mix(in srgb, var(--pc) 5%, var(--panel)), var(--panel) 85%); box-shadow: 0 4px 14px rgba(0,0,0,.03); transition: border-color .15s, box-shadow .15s; }
+#welcome .wlcard { --pc: #c96442; --pc2: #e0835e; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 13px 14px 13px; border-radius: 16px; border: 1px solid var(--line); background: linear-gradient(180deg, color-mix(in srgb, var(--pc) 5%, var(--panel)), var(--panel) 85%); box-shadow: 0 4px 14px rgba(0,0,0,.03); transition: border-color .15s, box-shadow .15s; }
 #welcome .wlcard:hover { border-color: color-mix(in srgb, var(--pc) 45%, var(--line)); box-shadow: 0 8px 22px color-mix(in srgb, var(--pc) 9%, rgba(0,0,0,.05)); }
 #welcome .wlcard.pc-claude { --pc: #c96442; --pc2: #e0835e; }
 #welcome .wlcard.pc-codex { --pc: #10a37f; --pc2: #18b992; }
@@ -194,11 +195,11 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 #welcome .waoc-usage b { color: var(--text); font-weight: 700; }
 #welcome .waoc-rst { font-size: 10.5px; color: var(--muted); margin-top: -3px; }
 #welcome .waoc-sep { font: 700 10px var(--sans); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-top: 2px; padding-inline-start: 2px; }
-#welcome .wchd { display: flex; align-items: center; gap: 9px; }
+#welcome .wchd { display: flex; align-items: center; gap: 9px; min-width: 0; }
 #welcome .wclogo { width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, var(--pc), var(--pc2)); color: #fff; display: grid; place-items: center; flex: none; box-shadow: 0 3px 10px color-mix(in srgb, var(--pc) 26%, transparent); }
 #welcome .wclogo svg { width: 17px; height: 17px; display: block; }
 #welcome .wct { min-width: 0; flex: 1; }
-#welcome .wct b { display: block; font-size: 14.5px; font-weight: 740; line-height: 1.15; }
+#welcome .wct b { display: block; font-size: 14.5px; font-weight: 740; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #welcome .wct small { display: block; font-size: 11px; color: var(--muted); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #welcome .wcsub-btn { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; padding: 0; margin-top: 2px; color: var(--muted); font: 600 11.5px var(--sans); cursor: pointer; max-width: 100%; }
 #welcome .wcsub-btn i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); flex: none; }
@@ -229,27 +230,27 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 #welcome .wmconn { width: 100%; border: 1px dashed var(--line); background: var(--bg); color: var(--pc); border-radius: 10px; padding: 9px; font: 650 12.5px var(--sans); cursor: pointer; transition: border-color .13s, background .13s; }
 #welcome .wmconn:hover { border-color: var(--pc); background: color-mix(in srgb, var(--pc) 8%, var(--panel)); }
 /* Onglet Comptes : 3 colonnes propres avec jauges 5h/7j + rename + delete */
-#welcome .wacol { min-height: 250px; }
-#welcome .walist { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+#welcome .wacol { min-height: 250px; min-width: 0; }
+#welcome .walist { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
 #welcome .waempty { color: var(--muted); font-size: 12px; padding: 14px 4px; text-align: center; }
-#welcome .wacard { display: flex; flex-direction: column; gap: 7px; padding: 9px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); transition: border-color .13s, background .13s; }
+#welcome .wacard { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 9px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); transition: border-color .13s, background .13s; }
 #welcome .wacard.wcchip:not(.on) { cursor: pointer; }
 #welcome .wacard.wcchip:not(.on):hover { border-color: color-mix(in srgb, var(--pc) 45%, var(--line)); background: color-mix(in srgb, var(--pc) 4%, var(--panel)); }
 #welcome .wacard.on { border-color: color-mix(in srgb, var(--pc) 55%, var(--line)); background: color-mix(in srgb, var(--pc) 7%, var(--panel)); }
-#welcome .wahd { display: flex; align-items: center; gap: 4px; }
-#welcome .wcchip-sel { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; color: var(--text); font: 650 12.5px var(--sans); cursor: pointer; text-align: start; }
+#welcome .wahd { display: flex; align-items: center; gap: 4px; min-width: 0; }
+#welcome .wcchip-sel { flex: 1; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; color: var(--text); font: 650 12.5px var(--sans); cursor: pointer; text-align: start; }
 #welcome .wcchip-sel i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); flex: none; }
 #welcome .wacard.on .wcchip-sel i { background: var(--pc); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--pc) 25%, transparent); }
 #welcome .wcchip-sel > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #welcome .waact { font-style: normal; font: 700 9.5px var(--sans); text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--pc) 16%, transparent); color: var(--pc); flex: none; }
-#welcome .wcchip-ic { border: 0; background: transparent; color: var(--muted); border-radius: 6px; padding: 2px 5px; font-size: 11px; cursor: pointer; opacity: .6; transition: opacity .12s, color .12s, background .12s; }
+#welcome .wcchip-ic { flex: none; border: 0; background: transparent; color: var(--muted); border-radius: 6px; padding: 2px 5px; font-size: 11px; cursor: pointer; opacity: .6; transition: opacity .12s, color .12s, background .12s; }
 #welcome .wacard:hover .wcchip-ic { opacity: 1; }
 #welcome .wcchip-ic:hover { color: var(--text); background: var(--code-bg); }
 #welcome .wcchip-del:hover { color: var(--err); }
 #welcome .wcchip-del.armed { opacity: 1; background: var(--err); color: #fff; font: 700 10px var(--sans); padding: 2px 6px; }
 #welcome .wabars { display: flex; flex-direction: column; gap: 4px; }
-#welcome .wabar { display: grid; grid-template-columns: 32px 1fr 30px; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
-#welcome .wabar b { font-size: 11px; font-weight: 700; color: var(--text); text-align: end; font-variant-numeric: tabular-nums; }
+#welcome .wabar { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+#welcome .wabar b { font-size: 11px; font-weight: 700; color: var(--text); text-align: end; font-variant-numeric: tabular-nums; min-width: 30px; white-space: nowrap; }
 #welcome .watrk { height: 5px; border-radius: 99px; background: color-mix(in srgb, var(--line) 85%, transparent); overflow: hidden; }
 #welcome .watrk i { display: block; height: 100%; border-radius: 99px; background: var(--ok); }
 #welcome .wabar.md .watrk i { background: var(--warn); }
@@ -321,13 +322,24 @@ body.filedrag::after { content: 'Deposez ici : images, fichiers, dossiers'; posi
 #welcome .wseg button { border: 0; background: transparent; color: var(--muted); font: 600 11px var(--sans); padding: 3px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; outline: none; }
 #welcome .wseg button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 #welcome .actions:empty { display: none; }
-@media (max-width: 1020px) {
+@container welcome (max-width: 780px) {
   #welcome .wlgrid.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #welcome .wacol { min-height: 0; }
+  #welcome .wstats-grid { grid-template-columns: 1fr; }
 }
-@media (max-width: 860px) {
+@container welcome (max-width: 620px) {
+  #welcome .wlgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container welcome (max-width: 520px) {
+  #welcome { padding: 0 2px; gap: 11px; }
+  #welcome .whead { padding: 11px 12px; gap: 9px; }
   #welcome .wlgrid, #welcome .wlgrid.n4, #welcome .wpref-cols, #welcome .wstats-grid { grid-template-columns: 1fr; }
   #welcome .wkpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #welcome .wtabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container welcome (max-width: 340px) {
+  #welcome .wkpis { grid-template-columns: 1fr; }
+  #welcome .wbars { gap: 3px; }
 }
 /* En-tete rapide du panneau Comptes */
 #accpanel .acctop { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 10px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
