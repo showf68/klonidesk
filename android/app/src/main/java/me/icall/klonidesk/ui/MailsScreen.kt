@@ -269,29 +269,30 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
     val q = query.trim().lowercase()
     val shown = mails.filter { (!onlyUnread || it.unread) && (q.isEmpty() || globalQ.isNotEmpty() || (it.from + " " + it.who + " " + it.subject + " " + it.snippet).lowercase().contains(q)) }
     val unreadN = mails.count { it.unread }
+    val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
 
     @Composable fun ListUi() {
     Box(Modifier.fillMaxSize().background(Kc.bg)) {
         Column(Modifier.fillMaxSize()) {
-            // --- 12/12 (l’utilisateur) : UNE ligne en haut = loupe (s'elargit au toucher) · label (traiting par defaut) · rond des non lus ---
-            Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 4.dp).height(40.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!searchOpen) Box(Modifier.size(40.dp).clip(CircleShape).background(Kc.card).border(1.dp, Kc.line, CircleShape).clickable { searchOpen = true }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Search, "Rechercher", tint = Kc.ink, modifier = Modifier.size(20.dp))
+            // --- 12/12 + 14/12 (M5S) : UNE ligne en haut = loupe · label · non lus · (sur tablette ou petit ecran < 380 dp : Sessions + Accueil, 0 bouton flottant sur la liste) ---
+            Row(Modifier.fillMaxWidth().padding(start = if (narrow) 6.dp else 10.dp, end = if (narrow) 6.dp else 10.dp, top = if (narrow) 5.dp else 12.dp, bottom = if (narrow) 3.dp else 4.dp).height(if (narrow) 36.dp else 40.dp), horizontalArrangement = Arrangement.spacedBy(if (narrow) 5.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!searchOpen) Box(Modifier.size(if (narrow) 34.dp else 40.dp).clip(CircleShape).background(Kc.card).border(1.dp, Kc.line, CircleShape).clickable { searchOpen = true }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Search, "Rechercher", tint = Kc.ink, modifier = Modifier.size(if (narrow) 18.dp else 20.dp))
                 } else {
                     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
                     LaunchedEffect(Unit) { try { focus.requestFocus() } catch (e: Exception) { } }
-                    Row(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(20.dp)).background(Kc.card).border(1.dp, Kc.clay.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Search, null, tint = Kc.mute, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        BasicTextField(query, { query = it; if (globalQ.isNotEmpty() && it.trim() != globalQ) { globalQ = ""; mails = saved(label) } }, Modifier.weight(1f).focusRequester(focus), singleLine = true, textStyle = TextStyle(fontSize = 14.sp, color = Kc.ink, textDirection = dirOf(query)), cursorBrush = SolidColor(Kc.clay),
-                            decorationBox = { inner -> Box { if (query.isEmpty()) Text("Rechercher", fontSize = 14.sp, color = Kc.mute, maxLines = 1); inner() } })
-                        Icon(Icons.Default.Close, "Fermer la recherche", tint = Kc.mute, modifier = Modifier.size(18.dp).clip(CircleShape).clickable { query = ""; searchOpen = false; if (globalQ.isNotEmpty()) { globalQ = ""; mails = saved(label) } })
+                    Row(Modifier.weight(1f).height(if (narrow) 34.dp else 40.dp).clip(RoundedCornerShape(20.dp)).background(Kc.card).border(1.dp, Kc.clay.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).padding(horizontal = if (narrow) 8.dp else 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Search, null, tint = Kc.mute, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        BasicTextField(query, { query = it; if (globalQ.isNotEmpty() && it.trim() != globalQ) { globalQ = ""; mails = saved(label) } }, Modifier.weight(1f).focusRequester(focus), singleLine = true, textStyle = TextStyle(fontSize = if (narrow) 13.sp else 14.sp, color = Kc.ink, textDirection = dirOf(query)), cursorBrush = SolidColor(Kc.clay),
+                            decorationBox = { inner -> Box { if (query.isEmpty()) Text("Rechercher", fontSize = if (narrow) 13.sp else 14.sp, color = Kc.mute, maxLines = 1); inner() } })
+                        Icon(Icons.Default.Close, "Fermer la recherche", tint = Kc.mute, modifier = Modifier.size(17.dp).clip(CircleShape).clickable { query = ""; searchOpen = false; if (globalQ.isNotEmpty()) { globalQ = ""; mails = saved(label) } })
                     }
                 }
                 Box(if (searchOpen) Modifier else Modifier.weight(1f, fill = false)) {
-                    Row(Modifier.height(36.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ink).clickable { labelMenu = true }.padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(labelName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Kc.bg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = if (searchOpen) 90.dp else 170.dp))
-                        Text("  ▾", fontSize = 11.sp, color = Kc.bg.copy(alpha = 0.8f))
+                    Row(Modifier.height(if (narrow) 32.dp else 36.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ink).clickable { labelMenu = true }.padding(horizontal = if (narrow) 10.dp else 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(labelName, fontSize = if (narrow) 12.sp else 13.sp, fontWeight = FontWeight.Bold, color = Kc.bg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = if (searchOpen) 75.dp else if (narrow) 115.dp else 170.dp))
+                        Text(" ▾", fontSize = 10.5.sp, color = Kc.bg.copy(alpha = 0.8f))
                     }
                     DropdownMenu(expanded = labelMenu, onDismissRequest = { labelMenu = false }) {
                         for ((lid, lname, lsys) in labels) DropdownMenuItem(
@@ -300,25 +301,25 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
                     }
                 }
                 // rond = nombre de non lus ; le toucher n'affiche que les non lus (rempli quand le filtre est mis)
-                if (unreadN > 0 || onlyUnread) Box(Modifier.size(36.dp).clip(CircleShape).background(if (onlyUnread) Kc.clay else Kc.claySoft).border(1.5.dp, Kc.clay, CircleShape).clickable { onlyUnread = !onlyUnread }, contentAlignment = Alignment.Center) {
-                    Text(if (unreadN > 99) "99+" else unreadN.toString(), fontSize = if (unreadN > 99) 11.sp else 13.5.sp, fontWeight = FontWeight.ExtraBold, color = if (onlyUnread) Color.White else Kc.clay)
+                if (unreadN > 0 || onlyUnread) Box(Modifier.size(if (narrow) 31.dp else 36.dp).clip(CircleShape).background(if (onlyUnread) Kc.clay else Kc.claySoft).border(1.5.dp, Kc.clay, CircleShape).clickable { onlyUnread = !onlyUnread }, contentAlignment = Alignment.Center) {
+                    Text(if (unreadN > 99) "99+" else unreadN.toString(), fontSize = if (unreadN > 99) 10.sp else if (narrow) 12.sp else 13.5.sp, fontWeight = FontWeight.ExtraBold, color = if (onlyUnread) Color.White else Kc.clay)
                 }
                 if (!searchOpen) Spacer(Modifier.weight(1f))
-                if (!searchOpen && loading && !refreshing) Spinner(14, Kc.clay)
-                // 13/12 (tablette) : 2 petites icones dans l'en-tete existant (0 hauteur perdue, 0 bouton flottant sur les mails)
-                if (wide && !searchOpen) {
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(Kc.card).border(1.dp, Kc.line, CircleShape).clickable(onClick = toSessions), contentAlignment = Alignment.Center) {
-                        Text("☰", fontSize = 14.sp, color = Kc.ink)
+                if (!searchOpen && loading && !refreshing) Spinner(13, Kc.clay)
+                // 13/12 (tablette) + 14/12 (M5S < 380 dp) : 2 petites icones dans l'en-tete (0 hauteur perdue, 0 bouton flottant sur les mails)
+                if ((wide || narrow) && !searchOpen) {
+                    Box(Modifier.size(if (narrow) 31.dp else 34.dp).clip(CircleShape).background(Kc.card).border(1.dp, Kc.line, CircleShape).clickable(onClick = toSessions), contentAlignment = Alignment.Center) {
+                        Text("☰", fontSize = if (narrow) 13.sp else 14.sp, color = Kc.ink)
                     }
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(Kc.card).border(1.dp, Kc.line, CircleShape).clickable(onClick = toHome), contentAlignment = Alignment.Center) {
-                        Text("⌂", fontSize = 15.sp, color = Kc.ink)
+                    Box(Modifier.size(if (narrow) 31.dp else 34.dp).clip(CircleShape).background(Kc.card).border(1.dp, Kc.line, CircleShape).clickable(onClick = toHome), contentAlignment = Alignment.Center) {
+                        Text("⌂", fontSize = if (narrow) 14.sp else 15.sp, color = Kc.ink)
                     }
                 }
             }
             if (error.isNotEmpty()) Text("⚠ " + error, color = Kc.err, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { refreshing = true }, modifier = Modifier.weight(1f).fillMaxWidth(), state = pull,
                 indicator = { PullToRefreshDefaults.Indicator(state = pull, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter), containerColor = Kc.card, color = Kc.clay) }) {
-                LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = if (wide) 24.dp else 110.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = if (wide || narrow) 18.dp else 110.dp)) {
                     if (query.trim().length >= 2 && globalQ != query.trim()) item(key = "gq") {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(14.dp)).background(Kc.claySoft).clickable { globalQ = query.trim(); mails = emptyList(); n = 30 }.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Search, null, tint = Kc.clay, modifier = Modifier.size(18.dp))
@@ -353,7 +354,7 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
                                 }
                             }) {
                                 Column(Modifier.fillMaxWidth().background(if (m.unread) Kc.card else Kc.bg)) {
-                                    MailRow(m, divider = !first, onOpen = { openSubject = m.subject; openId = m.id }, onLong = { actionsFor = m }, selected = wide && m.id == openId)
+                                    MailRow(m, divider = !first, onOpen = { openSubject = m.subject; openId = m.id }, onLong = { actionsFor = m }, selected = wide && m.id == openId, compact = narrow)
                                 }
                             }
                         }
@@ -369,20 +370,20 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
         }
         // --- « Traité » avec annulation, en bas comme un vrai toast ---
         undo?.let { (uid, usubj) ->
-            Row(Modifier.align(Alignment.BottomCenter).padding(start = 14.dp, end = 14.dp, bottom = 74.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.ink).padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("✓ Traité · " + usubj, color = Kc.bg, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text("ANNULER", color = Kc.clay, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+            Row(Modifier.align(Alignment.BottomCenter).padding(start = 10.dp, end = 10.dp, bottom = if (wide || narrow) 12.dp else 74.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.ink).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("✓ Traité · " + usubj, color = Kc.bg, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text("ANNULER", color = Kc.clay, fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
                     undo = null
                     scope.launch { try { Net.post("/api/mail/label", JSONObject().put("id", uid).put("done", false).put("label", label)); fresh = true; tick++ } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() } }
-                }.padding(horizontal = 12.dp, vertical = 10.dp))
+                }.padding(horizontal = 10.dp, vertical = 9.dp))
             }
         }
-        // 12/12 + 13/12 : deux boutons flottants en bas sur telephone uniquement (sur tablette, la barre d'onglets en haut fait la navigation sans recouvrir la liste)
-        if (!wide) Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 12/12 + 13/12 + 14/12 : deux boutons flottants en bas sur telephone courant (sur tablette et M5S < 380 dp, les icones sont dans l'en-tete)
+        if (!wide && !narrow) Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FloatBtn("☰", "Sessions", onClick = toSessions)
             FloatBtn("⌂", "Accueil", onClick = toHome)
         }
-        if (!(wide && openId.isNotEmpty())) AiBanner(aiNote, Modifier.align(Alignment.BottomCenter).padding(bottom = if (undo != null) 128.dp else if (wide) 18.dp else 74.dp), open = { sid -> aiNote = null; openSession(sid) }, dismiss = { aiNote = null })
+        if (!(wide && openId.isNotEmpty())) AiBanner(aiNote, Modifier.align(Alignment.BottomCenter).padding(bottom = if (undo != null) (if (wide || narrow) 66.dp else 128.dp) else if (wide || narrow) 12.dp else 74.dp), open = { sid -> aiNote = null; openSession(sid) }, dismiss = { aiNote = null })
     }
     }
     @Composable fun Detail() {
@@ -469,35 +470,35 @@ private fun SheetAction(icon: String, text: String, c: Color, onClick: () -> Uni
 /** Une ligne de la liste : avatar, participants + nombre + date, objet, extrait ; non lu = gras + point ; hebreu = ligne en miroir */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MailRow(m: MailItem, divider: Boolean, onOpen: () -> Unit, onLong: () -> Unit, selected: Boolean = false) {
+private fun MailRow(m: MailItem, divider: Boolean, onOpen: () -> Unit, onLong: () -> Unit, selected: Boolean = false, compact: Boolean = false) {
     val dir = if (rtl(m.subject + " " + m.snippet)) LayoutDirection.Rtl else LayoutDirection.Ltr
     CompositionLocalProvider(LocalLayoutDirection provides dir) {
-        if (divider) HorizontalDivider(color = Kc.line.copy(alpha = 0.5f), modifier = Modifier.padding(start = 58.dp))
-        Row(Modifier.fillMaxWidth().background(if (selected) Kc.clay.copy(alpha = 0.11f) else androidx.compose.ui.graphics.Color.Transparent).combinedClickable(onClick = onOpen, onLongClick = onLong).padding(start = if (selected) 0.dp else 12.dp, end = 12.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) { // 13/12 : barre d'accent 3 dp sur le mail ouvert (tablette)
+        if (divider) HorizontalDivider(color = Kc.line.copy(alpha = 0.5f), modifier = Modifier.padding(start = if (compact) 43.dp else 58.dp))
+        Row(Modifier.fillMaxWidth().background(if (selected) Kc.clay.copy(alpha = 0.11f) else androidx.compose.ui.graphics.Color.Transparent).combinedClickable(onClick = onOpen, onLongClick = onLong).padding(start = if (selected) 0.dp else if (compact) 8.dp else 12.dp, end = if (compact) 8.dp else 12.dp, top = if (compact) 5.dp else 7.dp, bottom = if (compact) 5.dp else 7.dp), verticalAlignment = Alignment.CenterVertically) { // 13/12 : barre d'accent 3 dp sur le mail ouvert (tablette)
             if (selected) {
                 Box(Modifier.width(3.dp).height(44.dp).clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)).background(Kc.clay))
                 Spacer(Modifier.width(9.dp))
             }
-            Avatar(m.from, 36, strong = m.unread)
-            Spacer(Modifier.width(10.dp))
+            Avatar(m.from, if (compact) 28 else 36, strong = m.unread)
+            Spacer(Modifier.width(if (compact) 7.dp else 10.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val names = m.who.ifBlank { m.from }
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(names, fontSize = 13.5.sp, fontWeight = if (m.unread) FontWeight.ExtraBold else FontWeight.SemiBold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(names, fontSize = if (compact) 13.sp else 13.5.sp, fontWeight = if (m.unread) FontWeight.ExtraBold else FontWeight.SemiBold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false), style = TextStyle(textDirection = dirOf(names)))
-                    if (m.n > 1) Text(" " + m.n, fontSize = 12.sp, color = Kc.mute, fontWeight = FontWeight.SemiBold)
+                    if (m.n > 1) Text(" " + m.n, fontSize = if (compact) 11.sp else 12.sp, color = Kc.mute, fontWeight = FontWeight.SemiBold)
                     }
-                    Spacer(Modifier.width(8.dp))
-                    if (m.unread) Box(Modifier.padding(end = 5.dp).size(7.dp).clip(CircleShape).background(Kc.clay))
-                    Text(rowDate(m.date), fontSize = 11.5.sp, color = if (m.unread) Kc.clay else Kc.mute, fontWeight = if (m.unread) FontWeight.Bold else FontWeight.Normal)
+                    Spacer(Modifier.width(6.dp))
+                    if (m.unread) Box(Modifier.padding(end = 4.dp).size(6.5.dp).clip(CircleShape).background(Kc.clay))
+                    Text(rowDate(m.date), fontSize = if (compact) 10.5.sp else 11.5.sp, color = if (m.unread) Kc.clay else Kc.mute, fontWeight = if (m.unread) FontWeight.Bold else FontWeight.Normal)
                 }
-                Text(m.subject, fontSize = 13.5.sp, fontWeight = if (m.unread) FontWeight.Bold else FontWeight.Normal, color = if (m.unread) Kc.ink else Kc.ink.copy(alpha = 0.86f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(m.subject, fontSize = if (compact) 13.sp else 13.5.sp, fontWeight = if (m.unread) FontWeight.Bold else FontWeight.Normal, color = if (m.unread) Kc.ink else Kc.ink.copy(alpha = 0.86f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 0.dp), style = TextStyle(textDirection = dirOf(m.subject)))
                 Row(Modifier.padding(top = 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (m.replied) Text("↩ Répondu", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Kc.ok,
-                        modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(6.dp)).background(Kc.ok.copy(alpha = 0.11f)).padding(horizontal = 5.dp, vertical = 1.dp))
-                    if (m.snippet.isNotBlank()) Text(m.snippet, fontSize = 12.5.sp, lineHeight = 16.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = dirOf(m.snippet)))
+                    if (m.replied) Text("↩ Répondu", fontSize = if (compact) 10.sp else 10.5.sp, fontWeight = FontWeight.Bold, color = Kc.ok,
+                        modifier = Modifier.padding(end = 5.dp).clip(RoundedCornerShape(6.dp)).background(Kc.ok.copy(alpha = 0.11f)).padding(horizontal = 4.dp, vertical = 1.dp))
+                    if (m.snippet.isNotBlank()) Text(m.snippet, fontSize = if (compact) 11.5.sp else 12.5.sp, lineHeight = if (compact) 14.5.sp else 16.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = dirOf(m.snippet)))
                 }
             }
         }
@@ -575,19 +576,23 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
             Toast.makeText(ctx, if (mid.isEmpty()) "Fil copié (" + r.optInt("messages") + " messages) : colle-le dans une discussion" else "Message copié : colle-le dans une discussion", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() }
     }
+    val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
     Box(Modifier.fillMaxSize().background(Kc.bg)) {
     if (kotlin.math.abs(dragX) > 12f) Text(if (dragX < 0) (if (next != null) "Mail suivant ›" else "Dernier mail") else (if (prev != null) "‹ Mail précédent" else "Premier mail"), fontSize = 13.sp, fontWeight = FontWeight.Bold,
         color = if (kotlin.math.abs(dragX) >= limit && ((dragX < 0 && next != null) || (dragX > 0 && prev != null))) Kc.clay else Kc.mute, modifier = Modifier.align(if (dragX < 0) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 14.dp))
     Column(Modifier.fillMaxSize().graphicsLayer { translationX = dragX * 0.6f }.background(Kc.bg)
         .pointerInput(id, next != null, prev != null) { detectHorizontalDragGestures(onDragEnd = { val d = dragX; dragX = 0f; if (d <= -limit) next?.invoke() else if (d >= limit) prev?.invoke() }, onDragCancel = { dragX = 0f }) { ch, d -> ch.consume(); dragX = (dragX + d).coerceIn(-limit * 1.6f, limit * 1.6f) } }) {
-        // --- barre du haut (serree) ---
-        Row(Modifier.fillMaxWidth().background(Kc.card).padding(start = if (wide) 14.dp else 2.dp, end = 2.dp, top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!wide) IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour a la liste", tint = Kc.ink) }
-            Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp, style = TextStyle(textDirection = dirOf(title)))
-                Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(labelName, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Kc.clay, modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Kc.claySoft).padding(horizontal = 6.dp, vertical = 1.dp))
-                    if (msgs.isNotEmpty()) Text("  " + (if (place.isNotEmpty()) "$place · " else "") + msgs.size + (if (msgs.size > 1) " messages" else " message") + " · " + people, fontSize = 11.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // --- barre du haut (serree, encore plus compacte sur M5S < 380 dp) ---
+        Row(Modifier.fillMaxWidth().background(Kc.card).padding(start = if (wide) 14.dp else 2.dp, end = 2.dp, top = if (narrow) 4.dp else 10.dp, bottom = if (narrow) 4.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!wide) {
+                if (narrow) Box(Modifier.size(34.dp).clip(CircleShape).clickable(onClick = back), contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour a la liste", tint = Kc.ink, modifier = Modifier.size(20.dp)) }
+                else IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour a la liste", tint = Kc.ink) }
+            }
+            Column(Modifier.weight(1f).padding(horizontal = if (narrow) 2.dp else 0.dp)) {
+                Text(title, fontSize = if (narrow) 14.sp else 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = if (narrow) 17.5.sp else 19.sp, style = TextStyle(textDirection = dirOf(title)))
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(labelName, fontSize = if (narrow) 10.sp else 10.5.sp, fontWeight = FontWeight.Bold, color = Kc.clay, modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Kc.claySoft).padding(horizontal = 5.dp, vertical = 1.dp))
+                    if (msgs.isNotEmpty()) Text("  " + (if (place.isNotEmpty()) "$place · " else "") + msgs.size + (if (msgs.size > 1) " messages" else " message") + " · " + people, fontSize = if (narrow) 10.5.sp else 11.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (loading) Spinner(13, Kc.clay)
@@ -602,7 +607,8 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
                 }
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Plus", tint = Kc.mute) }
+                if (narrow) Box(Modifier.size(32.dp).clip(CircleShape).clickable { menu = true }, contentAlignment = Alignment.Center) { Icon(Icons.Default.MoreVert, "Plus", tint = Kc.mute, modifier = Modifier.size(19.dp)) }
+                else IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Plus", tint = Kc.mute) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Copier tout le fil") }, onClick = { menu = false; copyMail("") })
                     DropdownMenuItem(text = { Text("Ouvrir dans Gmail") }, onClick = { menu = false; openInGmail(ctx, account, id) })
@@ -614,7 +620,7 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
         HorizontalDivider(color = Kc.line)
         if (error.isNotEmpty()) Text("⚠ " + error, color = Kc.err, fontSize = 12.5.sp, modifier = Modifier.padding(16.dp))
         if (loading && msgs.isEmpty()) Skeleton(3)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = lazy, contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = lazy, contentPadding = PaddingValues(top = if (narrow) 4.dp else 8.dp, bottom = 18.dp)) {
             itemsIndexed(idx, key = { _, i -> i }) { _, i ->
                 if (i == -1) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -623,24 +629,31 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
                             modifier = Modifier.padding(horizontal = 8.dp).clip(RoundedCornerShape(999.dp)).background(Kc.claySoft).clickable { showOld = true }.padding(horizontal = 12.dp, vertical = 6.dp))
                         HorizontalDivider(Modifier.weight(1f), color = Kc.line)
                     }
-                } else MessageCard(msgs[i], i in open, id, copy = { copyMail(msgs[i].mid) }) { open = if (i in open) open - i else open + i }
+                } else MessageCard(msgs[i], i in open, id, copy = { copyMail(msgs[i].mid) }, compact = narrow) { open = if (i in open) open - i else open + i }
             }
         }
-        // --- barre d'actions en bas, a portee du pouce ---
+        // --- barre d'actions en bas, a portee du pouce (compacte sur M5S pour ne jamais tronquer « Lancer l'IA ») ---
         HorizontalDivider(color = Kc.line.copy(alpha = 0.75f))
-        Row(Modifier.fillMaxWidth().background(Kc.card).padding(horizontal = 12.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(Kc.code).clickable(enabled = msgs.isNotEmpty()) { copyMail("") }.padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("⧉  Copier", color = Kc.ink, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
+        val barH = if (narrow) 38.dp else 44.dp
+        Row(Modifier.fillMaxWidth().background(Kc.card).padding(horizontal = if (narrow) 6.dp else 12.dp, vertical = if (narrow) 5.dp else 7.dp), horizontalArrangement = Arrangement.spacedBy(if (narrow) 5.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (narrow) {
+                Box(Modifier.size(barH).clip(RoundedCornerShape(12.dp)).background(Kc.code).clickable(enabled = msgs.isNotEmpty()) { copyMail("") }, contentAlignment = Alignment.Center) {
+                    Text("⧉", color = Kc.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
+            } else {
+                Row(Modifier.height(barH).clip(RoundedCornerShape(14.dp)).background(Kc.code).clickable(enabled = msgs.isNotEmpty()) { copyMail("") }.padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("⧉  Copier", color = Kc.ink, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
+                }
             }
-            if (doneLabel.isNotEmpty()) Row(Modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(Kc.ok.copy(alpha = 0.10f)).border(1.dp, Kc.ok.copy(alpha = 0.45f), RoundedCornerShape(16.dp)).clickable { onDone(id, title) }.padding(horizontal = 13.dp),
+            if (doneLabel.isNotEmpty()) Row(Modifier.height(barH).clip(RoundedCornerShape(if (narrow) 12.dp else 14.dp)).background(Kc.ok.copy(alpha = 0.10f)).border(1.dp, Kc.ok.copy(alpha = 0.45f), RoundedCornerShape(if (narrow) 12.dp else 16.dp)).clickable { onDone(id, title) }.padding(horizontal = if (narrow) 10.dp else 13.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("✓  Traité", color = Kc.ok, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
+                Text("✓  Traité", color = Kc.ok, fontWeight = FontWeight.Bold, fontSize = if (narrow) 12.5.sp else 13.5.sp, maxLines = 1)
             }
             if (wide) Spacer(Modifier.weight(1f))
-            Row((if (wide) Modifier.widthIn(min = 190.dp, max = 260.dp) else Modifier.weight(1f)).height(44.dp).clip(RoundedCornerShape(14.dp)).background(Kc.clay).clickable(enabled = !sending && msgs.isNotEmpty()) { picker = true }.padding(horizontal = 18.dp),
+            Row((if (wide) Modifier.widthIn(min = 190.dp, max = 260.dp) else Modifier.weight(1f)).height(barH).clip(RoundedCornerShape(if (narrow) 12.dp else 14.dp)).background(Kc.clay).clickable(enabled = !sending && msgs.isNotEmpty()) { picker = true }.padding(horizontal = if (narrow) 10.dp else 18.dp),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                if (sending) { Spinner(14, Color.White); Spacer(Modifier.width(8.dp)) }
-                Text("✦  Lancer l'IA", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                if (sending) { Spinner(13, Color.White); Spacer(Modifier.width(6.dp)) }
+                Text("✦  Lancer l'IA", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (narrow) 13.5.sp else 15.sp, maxLines = 1)
             }
         }
     }
@@ -650,37 +663,37 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
 
 /** Un message : replie = une ligne (nom, date, debut du texte) ; ouvert = en-tete complet, texte selectionnable, liens */
 @Composable
-private fun MessageCard(m: MailMsg, expanded: Boolean, threadId: String = "", copy: (() -> Unit)? = null, toggle: () -> Unit) {
+private fun MessageCard(m: MailMsg, expanded: Boolean, threadId: String = "", copy: (() -> Unit)? = null, compact: Boolean = false, toggle: () -> Unit) {
     val ctx = LocalContext.current
     val name = if (m.me) m.from.ifBlank { "moi" } else m.from.ifBlank { m.email }
     val bg = if (m.me) Kc.user else Kc.card
     val body = m.body.ifBlank { "(message vide)" }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(bg)
-        .border(1.dp, if (expanded) Kc.line else Kc.line.copy(alpha = 0.45f), RoundedCornerShape(18.dp))) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(start = 12.dp, end = 12.dp, top = 11.dp, bottom = if (expanded) 4.dp else 11.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(name, if (expanded) 38 else 32)
-            Spacer(Modifier.width(10.dp))
+    Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 5.dp else 10.dp, vertical = if (compact) 3.dp else 4.dp).clip(RoundedCornerShape(if (compact) 14.dp else 18.dp)).background(bg)
+        .border(1.dp, if (expanded) Kc.line else Kc.line.copy(alpha = 0.45f), RoundedCornerShape(if (compact) 14.dp else 18.dp))) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(start = if (compact) 8.dp else 12.dp, end = if (compact) 8.dp else 12.dp, top = if (compact) 8.dp else 11.dp, bottom = if (expanded) 4.dp else if (compact) 8.dp else 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(name, if (compact) (if (expanded) 30 else 26) else (if (expanded) 38 else 32))
+            Spacer(Modifier.width(if (compact) 7.dp else 10.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false), style = TextStyle(textDirection = dirOf(name)))
-                    if (m.me) Text("moi", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.userInk, modifier = Modifier.padding(start = 6.dp).clip(RoundedCornerShape(5.dp)).background(Kc.userInk.copy(alpha = 0.12f)).padding(horizontal = 5.dp))
+                    Text(name, fontSize = if (compact) 13.sp else 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false), style = TextStyle(textDirection = dirOf(name)))
+                    if (m.me) Text("moi", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.userInk, modifier = Modifier.padding(start = 5.dp).clip(RoundedCornerShape(5.dp)).background(Kc.userInk.copy(alpha = 0.12f)).padding(horizontal = 5.dp))
                     }
                     Spacer(Modifier.width(6.dp))
-                    if (!expanded) Text(rowDate(m.ts), fontSize = 11.sp, color = Kc.mute, maxLines = 1)
+                    if (!expanded) Text(rowDate(m.ts), fontSize = if (compact) 10.5.sp else 11.sp, color = Kc.mute, maxLines = 1)
                 }
                 // ouvert : la date passe sous le nom (le nom n'est plus coupe en grand texte)
-                if (expanded) Text((if (m.me) "à " + m.to.substringBefore('<').trim().ifBlank { m.to } else m.email) + " · " + niceDate(m.ts).ifBlank { m.date }, fontSize = 11.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                else Text(body.replace('\n', ' '), fontSize = 12.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = dirOf(body)))
+                if (expanded) Text((if (m.me) "à " + m.to.substringBefore('<').trim().ifBlank { m.to } else m.email) + " · " + niceDate(m.ts).ifBlank { m.date }, fontSize = if (compact) 10.5.sp else 11.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                else Text(body.replace('\n', ' '), fontSize = if (compact) 12.sp else 12.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = dirOf(body)))
             }
         }
         if (expanded) {
             // 12/12 : le mail tel qu'il a ete ecrit (HTML, comme Gmail), nettoye par le serveur (traceurs retires, aucune connexion depuis le telephone)
-            if (m.html.isNotBlank()) HtmlMail(m.html, Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 8.dp).clip(RoundedCornerShape(12.dp)))
+            if (m.html.isNotBlank()) HtmlMail(m.html, Modifier.fillMaxWidth().padding(start = if (compact) 2.dp else 6.dp, end = if (compact) 2.dp else 6.dp, top = 4.dp, bottom = 6.dp).clip(RoundedCornerShape(10.dp)))
             else {
             val ann = remember(body) { linkify(body) }
             SelectionContainer {
-                Text(ann, fontSize = 15.sp, lineHeight = 22.5.sp, color = Kc.ink, style = TextStyle(textDirection = dirOf(body)), modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp))
+                Text(ann, fontSize = if (compact) 14.sp else 15.sp, lineHeight = if (compact) 20.sp else 22.5.sp, color = Kc.ink, style = TextStyle(textDirection = dirOf(body)), modifier = Modifier.fillMaxWidth().padding(start = if (compact) 10.dp else 16.dp, end = if (compact) 10.dp else 16.dp, top = 6.dp, bottom = 10.dp))
             }
             }
             if (m.blocked > 0) Text("🛡 " + m.blocked + (if (m.blocked > 1) " traceurs bloqués" else " traceur bloqué") + if (m.blockedBy.isNotBlank()) " · " + m.blockedBy else "", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ok,
@@ -729,20 +742,21 @@ private fun AiPicker(subject: String, onPick: (String, String) -> Unit, onDismis
     val quickKeys = me.icall.klonidesk.Store.quickModelsState.value
     val pinned = quickKeys.mapNotNull { k -> all.firstOrNull { it.key == k } }
     val others = all.filter { it.key !in quickKeys }
+    val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
     val st = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     @Composable fun ModelGrid(row: List<QuickModel>) {
-        val compact = row.size >= 4
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            for (m in row) Column(Modifier.weight(1f).heightIn(min = if (compact) 80.dp else 86.dp).clip(RoundedCornerShape(16.dp)).background(m.color.copy(alpha = 0.09f)).border(1.dp, m.color.copy(alpha = 0.38f), RoundedCornerShape(16.dp))
-                .clickable { onPick(m.key, note.trim()) }.padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Box(Modifier.size(if (compact) 28.dp else 32.dp).clip(CircleShape).background(m.color), contentAlignment = Alignment.Center) { Text(m.short.take(1), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = if (compact) 13.sp else 14.5.sp) }
-                Text(m.short, fontSize = if (compact) 12.5.sp else 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.padding(top = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(m.sub, fontSize = 10.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val compact = row.size >= 4 || narrow
+        Row(horizontalArrangement = Arrangement.spacedBy(if (narrow) 5.dp else 7.dp)) {
+            for (m in row) Column(Modifier.weight(1f).heightIn(min = if (narrow) 64.dp else if (compact) 80.dp else 86.dp).clip(RoundedCornerShape(if (narrow) 12.dp else 16.dp)).background(m.color.copy(alpha = 0.09f)).border(1.dp, m.color.copy(alpha = 0.38f), RoundedCornerShape(if (narrow) 12.dp else 16.dp))
+                .clickable { onPick(m.key, note.trim()) }.padding(horizontal = 3.dp, vertical = if (narrow) 6.dp else 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Box(Modifier.size(if (narrow) 24.dp else if (compact) 28.dp else 32.dp).clip(CircleShape).background(m.color), contentAlignment = Alignment.Center) { Text(m.short.take(1), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = if (narrow) 11.5.sp else if (compact) 13.sp else 14.5.sp) }
+                Text(m.short, fontSize = if (narrow) 11.5.sp else if (compact) 12.5.sp else 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.padding(top = if (narrow) 3.dp else 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(m.sub, fontSize = if (narrow) 9.sp else 10.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = st, containerColor = Kc.card) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 20.dp).navigationBarsPadding()) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = if (narrow) 10.dp else 16.dp).padding(bottom = if (narrow) 14.dp else 20.dp).navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Lancer une discussion", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, modifier = Modifier.weight(1f))
                 Text("✎ Modifier", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.clay,
