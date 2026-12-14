@@ -203,7 +203,7 @@ private fun rows(items: List<Item>): List<Row0> {
 }
 
 @Composable
-fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> Unit, back: () -> Unit, info: () -> Unit, menu: () -> Unit = back, sharedFile: Uri? = null) {
+fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> Unit, back: () -> Unit, info: () -> Unit, menu: () -> Unit = back, sharedFile: Uri? = null, openSession: (String) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     // la conversation de CETTE session (memoire par session) : changer de session change toujours ce qui est affiche
@@ -377,8 +377,8 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         val prevText = if (fromInput) text else ""
         val prevAttach = if (fromInput) attach.toList() else emptyList()
         if (fromInput) { if (v.isNotEmpty()) Store.addSentPrompt(v); histPos = -1; text = ""; Store.setDraft(id, ""); attach.clear() }
-        // 08/12 : echo instantane 0 ms (comme sur Web) quand le message part tout de suite
-        val localKey = if (!realQueue && !(chat.working && info0?.engine == "codex" && !canInject)) chat.echoUser(v, imgs.size) else ""
+        // 08/12 + 14/12 : echo instantane 0 ms quand le message part tout de suite (Claude, Google et Codex app-server turn/steer ; seul OpenCode passe par /api/queue now)
+        val localKey = if (!realQueue && !(chat.working && isOc)) chat.echoUser(v, imgs.size) else ""
         if (localKey.isNotEmpty()) scope.launch { kotlinx.coroutines.delay(30); val last = lazy.layoutInfo.totalItemsCount - 1; if (last >= 0) lazy.scrollToItem(last, 1_000_000) }
         sending = true
         scope.launch {
@@ -393,7 +393,8 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     }
 
     fun sendDirectFromInput() {
-        if (chat.working && info0?.engine == "codex" && !canInject) {
+        // 14/12 : Codex app-server (turn/steer) et Claude injectent directement ; seul OpenCode interrompt proprement puis lance la file
+        if (chat.working && isOc) {
             val v = text.trim(); val imgs = attach.map { it.b64 }
             if (v.isEmpty() && imgs.isEmpty()) return
             focusMgr.clearFocus(); kbd?.hide()
@@ -417,6 +418,10 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     val accounts by Sessions.accounts.collectAsState()
     LaunchedEffect(id, chat.working) { Sessions.refreshAccounts() }
     val quotaPill = remember(info0, accounts) { computeQuotaPill(info0, accounts) }
+    val otherWaiting = remember(list, id) {
+        list.filter { it.id != id && !it.later && (it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy)) }
+            .sortedByDescending { it.status == "waiting" }
+    }
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
     val isPhone = cfg.screenWidthDp < 600
     val narrow = cfg.screenWidthDp < 380
@@ -433,6 +438,23 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 }
                 Text(info0?.title ?: "Session", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).clickable(onClick = info).padding(horizontal = 4.dp, vertical = 6.dp))
+                if (otherWaiting.isNotEmpty()) {
+                    val wUrgent = otherWaiting.any { it.status == "waiting" }
+                    val wc = if (wUrgent) Kc.err else Kc.ok
+                    Row(
+                        Modifier.padding(end = 3.dp).clip(RoundedCornerShape(999.dp))
+                            .background(wc.copy(alpha = 0.14f))
+                            .border(1.dp, wc.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                            .clickable { openSession(otherWaiting.first().id) }
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Box(Modifier.size(6.dp).background(wc, CircleShape))
+                        Text(otherWaiting.size.toString(), fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = wc,
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                    }
+                }
                 if (chat.working) Box(Modifier.size(32.dp).clip(CircleShape).clickable { scope.launch { try { chat.interrupt() } catch (e: Exception) { } } }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Stop, "Interrompre", tint = Kc.err, modifier = Modifier.size(19.dp))
                 }
@@ -491,7 +513,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             if (sizeHint > 0) Text("Texte " + size, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).zIndex(2f).clip(RoundedCornerShape(999.dp)).background(Kc.ink.copy(alpha = 0.82f)).padding(horizontal = 14.dp, vertical = 6.dp))
             if (!ready) CircularProgressIndicator(color = Kc.blue, modifier = Modifier.align(Alignment.Center))
-            LazyColumn(Modifier.fillMaxSize().alpha(if (ready) 1f else 0f), state = lazy, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            LazyColumn(Modifier.fillMaxSize().alpha(if (ready) 1f else 0f), state = lazy, contentPadding = PaddingValues(horizontal = if (narrow) 6.dp else 12.dp, vertical = if (narrow) 8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (narrow) 5.dp else 7.dp)) {
                 if (!chat.online && chat.failed && !chat.closed) item(key = "offline") {
                     // pas de reseau : on le dit, et on montre le dernier etat connu (s'il existe) plutot qu'un ecran fige
                     Text(if (display.isEmpty()) "Aucune connexion au serveur : nouvel essai automatique…" else "Déconnecté : dernière version connue, mise à jour dès que le réseau revient",

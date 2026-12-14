@@ -1,6 +1,11 @@
 package me.icall.klonidesk.ui
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -13,6 +18,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
@@ -246,13 +253,29 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
         bridged = me.icall.klonidesk.Servers.fetchBridged()
     }
 
+    val cfgW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val isPhone = cfgW < 600
+    val narrow = cfgW < 380
+    var newOpen by remember { mutableStateOf(false) }
+    var filterMode by remember { mutableStateOf(0) } // 0 = Toutes, 1 = En cours, 2 = Attente / Non lues
+    val busyCount = active.count { it.busy || it.bgN > 0 }
+    val attnCount = active.count { it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy) || it.unread }
+    LaunchedEffect(filterMode, busyCount, attnCount) {
+        if ((filterMode == 1 && busyCount == 0) || (filterMode == 2 && attnCount == 0)) filterMode = 0
+    }
+    val visibleSessions = when (filterMode) {
+        1 -> shown.filter { it.busy || it.bgN > 0 }
+        2 -> shown.filter { it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy) || it.unread }
+        else -> shown
+    }
+
     Column(Modifier.fillMaxSize().background(Kc.side)) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 2.dp, top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("KloniDesk", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, letterSpacing = (-0.3).sp)
-            Spacer(Modifier.width(6.dp))
+        Row(Modifier.fillMaxWidth().padding(start = if (narrow) 10.dp else 16.dp, end = 2.dp, top = if (narrow) 3.dp else 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("KloniDesk", fontSize = if (narrow) 15.5.sp else 18.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, letterSpacing = (-0.3).sp)
+            Spacer(Modifier.width(if (narrow) 5.dp else 6.dp))
             Box {
-                Text(Store.activeLabel() + " ▾", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.blue,
-                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.code).clickable { srvMenu = true }.padding(horizontal = 8.dp, vertical = 3.dp))
+                Text(Store.activeLabel() + " ▾", fontSize = if (narrow) 11.sp else 12.sp, fontWeight = FontWeight.Bold, color = Kc.blue, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.code).clickable { srvMenu = true }.padding(horizontal = if (narrow) 6.dp else 8.dp, vertical = if (narrow) 2.dp else 3.dp))
                 DropdownMenu(expanded = srvMenu, onDismissRequest = { srvMenu = false }) {
                     if (Store.machineId.isNotBlank()) {
                         DropdownMenuItem(text = { Text("☁  " + Store.serverName + " (principal)", fontWeight = FontWeight.SemiBold) }, onClick = { srvMenu = false; me.icall.klonidesk.Servers.switchToMachine(ctx, "", "") })
@@ -268,14 +291,23 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                     DropdownMenuItem(text = { Text("＋  Ajouter une machine", color = Kc.blue, fontWeight = FontWeight.SemiBold) }, onClick = { srvMenu = false; me.icall.klonidesk.Servers.addMachine(ctx) })
                 }
             }
-            Spacer(Modifier.width(7.dp))
+            Spacer(Modifier.width(if (narrow) 5.dp else 7.dp))
             Box(Modifier.size(7.dp).background(if (online) Kc.ok else Kc.err, CircleShape))
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = { searchMode = 1 }) { Icon(Icons.Default.History, "Anciennes sessions et terminaux", tint = Kc.mute, modifier = Modifier.size(20.dp)) }
-            IconButton(onClick = { searchMode = 2 }) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(20.dp)) }
+            if (narrow) {
+                Box(Modifier.size(34.dp).clip(CircleShape).clickable { searchMode = 1 }, contentAlignment = Alignment.Center) { Icon(Icons.Default.History, "Anciennes sessions et terminaux", tint = Kc.mute, modifier = Modifier.size(18.dp)) }
+                Box(Modifier.size(34.dp).clip(CircleShape).clickable { searchMode = 2 }, contentAlignment = Alignment.Center) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(18.dp)) }
+            } else {
+                IconButton(onClick = { searchMode = 1 }) { Icon(Icons.Default.History, "Anciennes sessions et terminaux", tint = Kc.mute, modifier = Modifier.size(20.dp)) }
+                IconButton(onClick = { searchMode = 2 }) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(20.dp)) }
+            }
             // 25/11 : sur le F21 (480 px) la 5e icone, la roue des parametres, sortait de l'ecran : tout est range dans UN menu
             Box {
-                IconButton(onClick = { moreMenu = true }) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(22.dp)) }
+                if (narrow) {
+                    Box(Modifier.size(34.dp).clip(CircleShape).clickable { moreMenu = true }, contentAlignment = Alignment.Center) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(20.dp)) }
+                } else {
+                    IconButton(onClick = { moreMenu = true }) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(22.dp)) }
+                }
                 DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
                     val dbgOn = Store.debugUntil > System.currentTimeMillis() || adbState.port > 0
                     DropdownMenuItem(
@@ -306,7 +338,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 kotlinx.coroutines.delay(60_000)
             }
         }
-        quotaLine?.let { Text(it, fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp, end = 12.dp, bottom = 4.dp)) }
+        quotaLine?.let { Text(it, fontSize = if (narrow) 10.sp else 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (narrow) 10.dp else 16.dp, end = 10.dp, bottom = if (narrow) 2.dp else 4.dp)) }
         // 13/12 : bandeau « Ce qui t'attend » (1 appui saute sur la prochaine session qui attend ta reponse ou ton GO)
         val waitList = active.filter { it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy) }
         if (waitList.isNotEmpty()) {
@@ -421,63 +453,103 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             }
         }
         val rows = if (pinned.isEmpty()) listOf(emptyList()) else if (pinned.size <= 3) listOf(pinned) else pinned.chunked(4)
-        // 12/12 : dossier ou se lancent les nouvelles sessions (comme « Dossier de depart » de la page)
+        // 12/12 : dossier ou se lancent les nouvelles sessions + 14/12 : sur telephone/petit ecran, bloc « + Nouveau » repliable + filtres rapides (libere ~95 dp sur M5S)
         var cwdPick by remember { mutableStateOf(false) }
         var cwdNow by remember { mutableStateOf(Store.newCwd) }
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp).clip(RoundedCornerShape(8.dp)).clickable { cwdPick = true }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Folder, null, tint = if (cwdNow.isBlank()) Kc.mute else Kc.clay, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(5.dp))
-            Text(if (cwdNow.isBlank()) "Dossier : par défaut" else "Dossier : " + cwdNow.trimEnd('/').substringAfterLast('/'), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (cwdNow.isBlank()) Kc.mute else Kc.clay, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text("changer ▾", fontSize = 11.sp, color = Kc.mute)
-        }
-        if (cwdPick) DirPicker(cwdNow, onPick = { d -> Store.newCwd = d; cwdNow = d; cwdPick = false }, onDismiss = { cwdPick = false })
-        for ((ri, row) in rows.withIndex()) {
-            val isFirst = ri == 0
-            Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = if (isFirst) 4.dp else 2.dp, bottom = if (ri == rows.lastIndex) 4.dp else 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (row.isEmpty()) {
-                    Text("Choisis tes modèles d'accès rapide", fontSize = 12.5.sp, color = Kc.mute, modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable { editQuick = true }.padding(horizontal = 12.dp, vertical = 9.dp))
-                } else {
-                    val compact = row.size >= 4 || !isFirst
-                    for (m in row) LaunchBtn(m.short, m.color, Modifier.weight(1f), compact = compact) { launchItem(m) }
-                }
-                if (isFirst) Box {
-                    Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable { moreOpen = true }, contentAlignment = Alignment.Center) {
-                        Text("⋯", color = Kc.mute, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        @Composable fun LaunchPanel() {
+            Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp).clip(RoundedCornerShape(8.dp)).clickable { cwdPick = true }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Folder, null, tint = if (cwdNow.isBlank()) Kc.mute else Kc.clay, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(if (cwdNow.isBlank()) "Dossier : par défaut" else "Dossier : " + cwdNow.trimEnd('/').substringAfterLast('/'), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (cwdNow.isBlank()) Kc.mute else Kc.clay, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text("changer ▾", fontSize = 10.5.sp, color = Kc.mute)
+            }
+            for ((ri, row) in rows.withIndex()) {
+                val isFirst = ri == 0
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = if (isFirst) 3.dp else 2.dp, bottom = if (ri == rows.lastIndex) 4.dp else 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (row.isEmpty()) {
+                        Text("Choisis tes modèles d'accès rapide", fontSize = 12.sp, color = Kc.mute, modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable { editQuick = true }.padding(horizontal = 12.dp, vertical = 8.dp))
+                    } else {
+                        val compact = row.size >= 4 || !isFirst || narrow
+                        for (m in row) LaunchBtn(m.short, m.color, Modifier.weight(1f), compact = compact) { newOpen = false; launchItem(m) }
                     }
-                    androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text("✎  Modifier l'accès rapide", fontWeight = FontWeight.Bold, color = Kc.clay) },
-                            onClick = { moreOpen = false; editQuick = true }
-                        )
-                        for ((grp, listG) in avail.groupBy { it.group }) {
-                            Text(grp, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
-                            for (m in listG) androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(m.name + if (m.key in quickKeys) " ★" else "", fontWeight = FontWeight.SemiBold) },
-                                leadingIcon = { Box(Modifier.size(9.dp).background(m.color, CircleShape)) },
-                                onClick = { moreOpen = false; launchItem(m) }
+                    if (isFirst) Box {
+                        Box(Modifier.size(if (narrow) 34.dp else 38.dp).clip(RoundedCornerShape(10.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(10.dp)).clickable { moreOpen = true }, contentAlignment = Alignment.Center) {
+                            Text("⋯", color = Kc.mute, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        }
+                        androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("✎  Modifier l'accès rapide", fontWeight = FontWeight.Bold, color = Kc.clay) },
+                                onClick = { moreOpen = false; editQuick = true }
                             )
+                            for ((grp, listG) in avail.groupBy { it.group }) {
+                                Text(grp, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+                                for (m in listG) androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(m.name + if (m.key in quickKeys) " ★" else "", fontWeight = FontWeight.SemiBold) },
+                                    leadingIcon = { Box(Modifier.size(9.dp).background(m.color, CircleShape)) },
+                                    onClick = { moreOpen = false; newOpen = false; launchItem(m) }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+        if (isPhone) {
+            val showLauncher = newOpen || (online && active.isEmpty())
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    if (showLauncher && active.isNotEmpty()) "✕ Nouveau" else "＋ Nouveau",
+                    fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+                    color = if (showLauncher && active.isNotEmpty()) Kc.clay else Color.White,
+                    modifier = Modifier.height(29.dp).clip(RoundedCornerShape(999.dp))
+                        .background(if (showLauncher && active.isNotEmpty()) Kc.claySoft else Kc.clay)
+                        .border(1.dp, Kc.clay, RoundedCornerShape(999.dp))
+                        .clickable { newOpen = !newOpen }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+                @Composable fun FilterChip(label: String, on: Boolean, accent: Color = Kc.clay, onClick: () -> Unit) {
+                    Text(
+                        label, fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                        color = if (on) Color.White else Kc.ink.copy(alpha = 0.85f), maxLines = 1,
+                        modifier = Modifier.height(29.dp).clip(RoundedCornerShape(999.dp))
+                            .background(if (on) accent else Kc.card)
+                            .border(1.dp, if (on) accent else Kc.line, RoundedCornerShape(999.dp))
+                            .clickable(onClick = onClick)
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    )
+                }
+                if (busyCount > 0 || attnCount > 0) {
+                    FilterChip("Toutes (${active.size})", filterMode == 0) { filterMode = 0 }
+                    if (busyCount > 0) FilterChip("En cours ($busyCount)", filterMode == 1, Kc.work) { filterMode = if (filterMode == 1) 0 else 1 }
+                    if (attnCount > 0) FilterChip("Attente ($attnCount)", filterMode == 2, Kc.err) { filterMode = if (filterMode == 2) 0 else 2 }
+                }
+            }
+            AnimatedVisibility(visible = showLauncher, enter = expandVertically(tween(180)) + fadeIn(tween(140)), exit = shrinkVertically(tween(150)) + fadeOut(tween(120))) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).clip(RoundedCornerShape(14.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(14.dp)).padding(vertical = 3.dp)) {
+                    LaunchPanel()
+                }
+            }
+        } else {
+            LaunchPanel()
+        }
+        if (cwdPick) DirPicker(cwdNow, onPick = { d -> Store.newCwd = d; cwdNow = d; cwdPick = false }, onDismiss = { cwdPick = false })
         if (editQuick) QuickModelsSheet(avail, onDismiss = { editQuick = false })
         LazyColumn(Modifier.fillMaxSize(), state = lazy, contentPadding = PaddingValues(bottom = 16.dp)) {
-            item { Section("Sessions ouvertes", active.size) }
-            if (online && active.isEmpty()) item { Text("Aucune session. Lance-en une avec Opus ou Sonnet.", color = Kc.mute, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            item { Section(when (filterMode) { 1 -> "En cours"; 2 -> "En attente / non lues"; else -> "Sessions ouvertes" }, visibleSessions.size) }
+            if (online && active.isEmpty()) item { Text("Aucune session. Lance-en une ci-dessus.", color = Kc.mute, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             if (!online && list.isEmpty()) item { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.mute); Spacer(Modifier.width(8.dp)); Text("Connexion au serveur…", color = Kc.mute, fontSize = 12.5.sp) } }
-            items(shown, key = { it.id }) { s ->
+            items(visibleSessions, key = { it.id }) { s ->
                 val held = dragId == s.id
                 Box((if (held) Modifier else Modifier.animateItem()).zIndex(if (held) 1f else 0f)
                     .graphicsLayer { if (held) { translationY = dragDy; scaleX = 1.02f; scaleY = 1.02f; shadowElevation = 18f } }
                     .onSizeChanged { if (it.height > 0) rowH = it.height.toFloat() }
-                    .pointerInput(s.id) { detectDragGesturesAfterLongPress(onDragStart = { dragStart(s) }, onDrag = { ch, d -> ch.consume(); dragMove(d.y) }, onDragEnd = { dragEnd() }, onDragCancel = { dragEnd() }) }) {
-                    SessionRow(s, s.id == selected, open, pinned = pins.contains(keyOf(s)), pin = { togglePin(s) })
+                    .then(if (filterMode == 0) Modifier.pointerInput(s.id) { detectDragGesturesAfterLongPress(onDragStart = { dragStart(s) }, onDrag = { ch, d -> ch.consume(); dragMove(d.y) }, onDragEnd = { dragEnd() }, onDragCancel = { dragEnd() }) } else Modifier)) {
+                    SessionRow(s, s.id == selected, open, pinned = pins.contains(keyOf(s)), pin = { togglePin(s) }, compact = narrow)
                 }
             }
-            if (later.isNotEmpty()) {
+            if (later.isNotEmpty() && filterMode == 0) {
                 item { Section((if (showLater) "▾ " else "▸ ") + "Plus tard", later.size) { showLater = !showLater } }
-                if (showLater) items(later, key = { it.id }) { s -> SessionRow(s, s.id == selected, open) }
+                if (showLater) items(later, key = { it.id }) { s -> SessionRow(s, s.id == selected, open, compact = narrow) }
             }
         }
     }
@@ -586,7 +658,7 @@ private fun Section(title: String, n: Int, onClick: (() -> Unit)? = null) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pinned: Boolean = false, pin: (() -> Unit)? = null) {
+private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pinned: Boolean = false, pin: (() -> Unit)? = null, compact: Boolean = false) {
     var menu by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -598,33 +670,33 @@ private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pin
         // 13/12 (design flagship) : lignes epurees sans cadre lourd ; seule la session ouverte a une carte + barre verticale d'accent 3 dp a gauche
         val selC = if (stc == Kc.mute) Kc.clay else stc
         val rowBg = when { waiting -> Kc.errBg; sel -> Kc.card; else -> Color.Transparent }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 5.dp else 8.dp, vertical = if (compact) 1.5.dp else 2.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(rowBg)
             .then(if (sel || waiting) Modifier.border(1.dp, if (waiting) Kc.err.copy(alpha = 0.45f) else selC.copy(alpha = 0.42f), RoundedCornerShape(12.dp)) else Modifier)
             .clickable { open(s.id) } // appui long = tenir la ligne pour la ranger (SessionsPane) ; le menu reste sur ⋮
-            .padding(start = if (sel) 0.dp else 10.dp),
+            .padding(start = if (sel) 0.dp else if (compact) 7.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (sel) {
-                Box(Modifier.padding(vertical = 8.dp).width(3.dp).height(28.dp).clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)).background(selC))
-                Spacer(Modifier.width(7.dp))
+                Box(Modifier.padding(vertical = if (compact) 5.dp else 8.dp).width(3.dp).height(if (compact) 24.dp else 28.dp).clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)).background(selC))
+                Spacer(Modifier.width(if (compact) 5.dp else 7.dp))
             }
             Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
                 if (s.busy) Spinner(12) else if (s.bgN > 0) BgRing(13) else if (s.later) Box(Modifier.size(9.dp).border(1.5.dp, Kc.mute, CircleShape)) else Box(Modifier.size(8.5.dp).background(stc, CircleShape))
             }
-            Spacer(Modifier.width(9.dp))
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                Text(s.title, fontSize = 14.sp, fontWeight = if (sel || s.unread || waiting) FontWeight.Bold else FontWeight.Medium, color = if (sel || s.unread || waiting) Kc.ink else Kc.ink.copy(alpha = 0.88f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(if (compact) 7.dp else 9.dp))
+            Column(Modifier.weight(1f).padding(vertical = if (compact) 5.dp else 8.dp)) {
+                Text(s.title, fontSize = if (compact) 13.5.sp else 14.sp, fontWeight = if (sel || s.unread || waiting) FontWeight.Bold else FontWeight.Medium, color = if (sel || s.unread || waiting) Kc.ink else Kc.ink.copy(alpha = 0.88f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     ModelBadge(s.model, s.agy)
                     val ctxPct = if (s.ctxWin > 0 && s.ctxUsed > 0) (100 * s.ctxUsed / s.ctxWin).toInt() else -1
                     Text(listOf(statusLabel(s), if (s.queue.isNotEmpty()) s.queue.size.toString() + " en attente" else "", s.folder, if (ctxPct >= 0) "ctx $ctxPct %" else "", if (!s.busy && !waiting) ago(s.idleSince) else "").filter { it.isNotBlank() }.joinToString(" · "),
-                        fontSize = 11.sp, color = if (waiting) Kc.err else if (s.goLabel.isNotEmpty() && !s.busy) Kc.ok else if (s.bgN > 0 && !s.busy) BgBlue else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        fontSize = if (compact) 10.5.sp else 11.sp, color = if (waiting) Kc.err else if (s.goLabel.isNotEmpty() && !s.busy) Kc.ok else if (s.bgN > 0 && !s.busy) BgBlue else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (s.unread) Box(Modifier.size(7.dp).background(Kc.clay, CircleShape))
             if (pinned) Text("★", fontSize = 12.sp, color = Kc.warn, modifier = Modifier.padding(start = 4.dp))
-            IconButton(onClick = { menu = true }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.MoreVert, "Actions", tint = Kc.mute, modifier = Modifier.size(17.dp)) }
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(if (compact) 30.dp else 34.dp)) { Icon(Icons.Default.MoreVert, "Actions", tint = Kc.mute, modifier = Modifier.size(17.dp)) }
         }
         // 04/12 : le menu s ouvrait en haut a gauche de la ligne ; il est maintenant accroche au bouton ⋮ (a droite)
         Box(Modifier.align(Alignment.CenterEnd).padding(end = 14.dp)) { DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

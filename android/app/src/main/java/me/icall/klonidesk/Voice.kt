@@ -257,9 +257,9 @@ object VoiceHub {
                         val sInfo = Sessions.list.value.firstOrNull { it.id == sid }
                         val canInject = sInfo?.agy == true
                         val chat = Chats.get(sid)
-                        val forceInterrupt = !queueFlag && chat.working && sInfo?.engine == "codex" && !canInject
+                        val forceInterrupt = !queueFlag && chat.working && sInfo?.opencode == true
                         val qMode = (queueFlag && !canInject) || forceInterrupt
-                        val loc = if (!qMode && !(chat.working && sInfo?.engine == "codex" && !canInject)) {
+                        val loc = if (!qMode && !(chat.working && sInfo?.opencode == true)) {
                             withContext(Dispatchers.Main) { chat.echoUser(finalText, 0) }
                         } else ""
                         try {
