@@ -256,19 +256,21 @@ object VoiceHub {
                     try {
                         val sInfo = Sessions.list.value.firstOrNull { it.id == sid }
                         val canInject = sInfo?.agy == true
-                        val qMode = queueFlag && !canInject
                         val chat = Chats.get(sid)
+                        val forceInterrupt = !queueFlag && chat.working && sInfo?.engine == "codex" && !canInject
+                        val qMode = (queueFlag && !canInject) || forceInterrupt
                         val loc = if (!qMode && !(chat.working && sInfo?.engine == "codex" && !canInject)) {
                             withContext(Dispatchers.Main) { chat.echoUser(finalText, 0) }
                         } else ""
                         try {
                             val r = chat.send(finalText, qMode)
+                            if (forceInterrupt) Sessions.op("/api/queue", sid, JSONObject().put("op", "now"))
                             withContext(Dispatchers.Main) {
                                 Store.addSentPrompt(finalText)
                                 Store.setDraft(sid, "")
                                 liveText = ""
                                 finalTick++ // 14/12 : le champ de saisie relit le brouillon (vide) sinon le texte envoye y reste
-                                sentEvent = System.currentTimeMillis() to (if (r.optInt("queued") > 0) "Mis en attente ($activeTitle)" else "Envoyé à $activeTitle")
+                                sentEvent = System.currentTimeMillis() to (if (!forceInterrupt && r.optInt("queued") > 0) "Mis en attente ($activeTitle)" else "Envoyé à $activeTitle")
                             }
                         } catch (e: Exception) {
                             if (loc.isNotEmpty()) withContext(Dispatchers.Main) { chat.removeLocal(loc) }

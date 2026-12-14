@@ -73,6 +73,8 @@ data class SessionInfo(
  */
 object Sessions {
     val list = MutableStateFlow<List<SessionInfo>>(emptyList())
+    val accounts = MutableStateFlow<JSONObject?>(null)
+    @Volatile private var accountsAt = 0L
     private val _online = MutableStateFlow(false)
     val online: StateFlow<Boolean> = _online
     val relogin = MutableStateFlow(false)
@@ -104,14 +106,23 @@ object Sessions {
     }
     @Synchronized fun release() { holders = maxOf(0, holders - 1); if (holders == 0) { job?.cancel(); job = null; quotaJob?.cancel(); quotaJob = null; _online.value = false } }
 
-    // quota pour le widget : toutes les 5 min tant que le flux est ouvert
+    // quota pour le widget et l'en-tete des discussions : toutes les 5 min tant que le flux est ouvert, + rafraichissement a la demande
     private var quotaJob: Job? = null
+    fun refreshAccounts(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && accounts.value != null && now - accountsAt < 30_000L) return
+        accountsAt = now
+        scope.launch {
+            try { accounts.value = Net.getJson("/api/accounts") } catch (e: Exception) { }
+        }
+    }
     private fun quotaLoop() {
         if (quotaJob?.isActive == true) return
         quotaJob = scope.launch {
             while (true) {
                 try {
                     val a = Net.getJson("/api/accounts")
+                    accounts.value = a; accountsAt = System.currentTimeMillis()
                     fun line(o: org.json.JSONObject?, name: String): String {
                         val l = o?.optJSONArray("list") ?: return ""
                         val act = (0 until l.length()).map { l.getJSONObject(it) }.firstOrNull { it.optString("alias") == o.optString("active") } ?: return ""
