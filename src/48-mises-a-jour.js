@@ -241,20 +241,28 @@ async function updDetectOpencode(fetchLatest) {
   let installed = false, current = '';
   if (bin && fs.existsSync(bin)) {
     installed = true;
-    const vRes = await updExec(bin, ['--version'], { timeout: 15000 });
+    const sp = typeof ocExecSpec === 'function' ? ocExecSpec(bin, ['--version']) : { cmd: bin, args: ['--version'], opts: {} };
+    const vRes = await updExec(sp.cmd, sp.args, Object.assign({ timeout: 15000 }, sp.opts));
     if (vRes.ok) current = updVer(vRes.out + '\n' + vRes.err);
   }
+  const isNpm = !!(bin && /[\\/]npm[\\/]/i.test(bin));
   let latest = '';
   if (fetchLatest || !updCache) {
-    const j = await updFetchJson('https://api.github.com/repos/anomalyco/opencode/releases/latest', 12000);
-    if (j && j.tag_name) latest = updVer(j.tag_name);
+    if (isNpm) {
+      const j = await updFetchJson('https://registry.npmjs.org/opencode-ai/latest', 12000);
+      if (j && j.version) latest = updVer(j.version);
+    }
+    if (!latest) {
+      const j = await updFetchJson('https://api.github.com/repos/anomalyco/opencode/releases/latest', 12000);
+      if (j && j.tag_name) latest = updVer(j.tag_name);
+    }
   }
   if (!latest) { const prev = updCache && (updCache.tools || []).find(t => t.id === 'opencode'); if (prev) latest = prev.latest || ''; }
   const outdated = !!(installed && current && latest && updCmp(latest, current) > 0);
   return {
     id: 'opencode', name: 'OpenCode', desc: 'Google AI Ultra, DeepSeek, MiMo et modèles gratuits',
-    installed, path: bin || '', method: installed ? 'natif' : 'absent', current, latest, outdated,
-    canInstall: !installed && !IS_WIN, canUpdate: installed,
+    installed, path: bin || '', method: installed ? (isNpm ? 'npm' : 'natif') : 'absent', current, latest, outdated,
+    canInstall: !installed, canUpdate: installed,
     busy: updBusy.has('opencode'),
     note: installed ? '' : 'Requis pour la colonne OpenCode (quota Google AI Ultra séparé, modèles gratuits).'
   };
@@ -437,8 +445,17 @@ async function updToolRun(id, action) {
       const before = await updDetectOpencode(true);
       log('maj outils', (before.installed ? 'mise a jour' : 'installation') + ' OpenCode');
       let r;
-      if (before.installed) r = await updExec(before.path, ['upgrade'], { timeout: 8 * 60000 });
-      else r = await updExec('bash', ['-c', 'curl -fsSL https://opencode.ai/install | bash'], { timeout: 8 * 60000 });
+      if (before.installed) {
+        if (before.method === 'npm') r = await updNpmCmd(['install', '-g', 'opencode-ai@latest'], 8 * 60000);
+        else {
+          const sp = typeof ocExecSpec === 'function' ? ocExecSpec(before.path, ['upgrade']) : { cmd: before.path, args: ['upgrade'], opts: {} };
+          r = await updExec(sp.cmd, sp.args, Object.assign({ timeout: 8 * 60000 }, sp.opts));
+        }
+      } else if (IS_WIN) {
+        r = await updNpmCmd(['install', '-g', 'opencode-ai@latest'], 8 * 60000);
+      } else {
+        r = await updExec('bash', ['-c', 'curl -fsSL https://opencode.ai/install | bash'], { timeout: 8 * 60000 });
+      }
       updRefreshBins();
       try { if (typeof findOpencode === 'function') OC = findOpencode(); } catch (e) { /* garde */ }
       const after = await updDetectOpencode(true);

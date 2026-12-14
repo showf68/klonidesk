@@ -1,7 +1,32 @@
 'use strict';
 // ---------- Comptes Claude : bouton a cote du choix de modele + panneau des quotas ----------
-let accData = null, accOpen = null; // accOpen : 'c:alias' (Claude) ou 'x:alias' (Codex) = fiche detaillee ouverte
+let accData = null, accOpen = null, accFormSeq = 0; // accOpen : 'c:alias' (Claude) ou 'x:alias' (Codex) = fiche detaillee ouverte
 const accPanel = document.createElement('div'); accPanel.id = 'accpanel'; document.body.appendChild(accPanel);
+const accModal = document.createElement('div');
+accModal.id = 'accmodal';
+accModal.setAttribute('role', 'dialog');
+accModal.setAttribute('aria-modal', 'true');
+accModal.setAttribute('aria-labelledby', 'accdlg-ttl');
+accModal.innerHTML = '<div class="accdlg">'
+  + '<header class="accdlg-hd"><b id="accdlg-ttl">Connecter un compte</b><button type="button" class="accdlg-x" title="Fermer" aria-label="Fermer">&#10005;</button></header>'
+  + '<div id="accform"></div>'
+  + '</div>';
+document.body.appendChild(accModal);
+function closeAccModal(force) {
+  const f = accModal.querySelector('#accform');
+  const cancel = !force && f && f.querySelector('#acccancel');
+  if (cancel && f.querySelector('.acc-status')) { cancel.click(); return; }
+  if (typeof accFormSeq !== 'undefined') accFormSeq++;
+  accModal.classList.remove('on');
+  if (f) { f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = ''; }
+}
+accModal.querySelector('.accdlg-x').onclick = () => closeAccModal(false);
+accModal.addEventListener('mousedown', e => {
+  if (e.target === accModal && !accModal.querySelector('.acc-status')) closeAccModal(true);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && accModal.classList.contains('on')) { e.stopPropagation(); closeAccModal(false); }
+});
 function accWhen(sec) {
   if (!sec) return '';
   const d = new Date(sec * 1000), ms = d - Date.now();
@@ -53,13 +78,7 @@ const ACC_COPY_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none
 const ACC_CHECK_SVG = '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5l4 4 8-9"/></svg>';
 
 function renderAcc() {
-  const d = accData;
-  if (!d) {
-    if (accPanel.classList.contains('on') && !accPanel.querySelector('#accform')) {
-      accPanel.innerHTML = '<div class="acctop"><b>Comptes &amp; quotas</b></div><div id="accform"></div>';
-    }
-    return;
-  }
+  const d = accData; if (!d) return;
   const act = d.list.find(a => a.alias === d.active) || d.list[0];
   $('#accname').textContent = act ? act.alias : 'compte';
   const top = act && Math.max(act.h5 ? act.h5.pct : 0, act.d7 ? act.d7.pct : 0);
@@ -89,7 +108,7 @@ function renderAcc() {
     h += gClaudeCards;
     h += '</div></section>';
   }
-  h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + (typeof ocHtml === 'function' ? ocHtml(d.opencode) : '') + '<div class="add one"><button id="accadd"><span class="pl">→</span><b>Gérer / connecter dans Accueil</b><small>Claude, Codex, Google ou OpenCode</small></button></div><div id="accform"></div>';
+  h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + (typeof ocHtml === 'function' ? ocHtml(d.opencode) : '') + '<div class="add one"><button id="accadd"><span class="pl">→</span><b>Gérer / connecter dans Accueil</b><small>Claude, Codex, Google ou OpenCode</small></button></div>';
   accPanel.innerHTML = h;
   // Liste = noms + petites jauges ; clic sur un compte = sa fiche (e-mail, grandes jauges, reinitialisations, utiliser / renommer / retirer)
   const open = accOpen && [...accPanel.querySelectorAll('.acc')].find(c => (c.classList.contains('ocx') ? 'oc:' : c.classList.contains('cx') ? 'x:' : c.classList.contains('gxc') ? 'gc:' : c.classList.contains('gx') ? 'g:' : 'c:') + c.dataset.a === accOpen);
@@ -125,13 +144,17 @@ setInterval(() => { if (!document.hidden) loadAcc(); }, 60000); setTimeout(loadA
 // Le nom est facultatif : « claude 2 » / « codex 2 » puis, une fois connecte, le debut de l'e-mail (renomme par le serveur).
 // Le lien s'ouvre TOUT SEUL dans un nouvel onglet ; le code colle est valide tout seul (plus de bouton « Valider »).
 function openAccountsHub(focusProv) {
-  // 12/12 : plus de fenetre « Gerer mes comptes » en double de Accueil > Comptes. Le « + » ouvre directement l'ajout de compte
-  // (le gestionnaire complet = l'onglet Comptes de l'Accueil, qu'on affiche si on est sur l'Accueil).
-  if (!cur && typeof switchHomeTab === 'function') { try { switchHomeTab('accounts'); } catch (e) { /* rien */ } }
-  accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc();
-  if (!accPanel.querySelector('#accform')) {
-    const f0 = document.createElement('div'); f0.id = 'accform'; accPanel.appendChild(f0);
-  }
+  accOpen = null;
+  accPanel.classList.remove('on');
+  const titles = {
+    claude: 'Connecter un compte Claude',
+    codex: 'Connecter un compte ChatGPT / Codex',
+    google: 'Connecter un compte Google (Gemini)',
+    opencode: 'Connecter Google AI Ultra (OpenCode)',
+  };
+  const ttl = accModal.querySelector('#accdlg-ttl');
+  if (ttl) ttl.textContent = titles[focusProv] || 'Connecter un compte IA';
+  accModal.classList.add('on');
   const d0 = accData || { list: [] };
   if (focusProv === 'opencode' && typeof ocForm === 'function') { ocForm(); return; }
   if (focusProv === 'codex' && (!d0.codex || d0.codex.available !== false) && typeof cxForm === 'function') { cxForm(); return; }
@@ -140,7 +163,7 @@ function openAccountsHub(focusProv) {
 }
 function accChooser(focusProv) {
   const f = accFormEl();
-  if (!f) { accPanel.classList.remove('on'); if (typeof goHome === 'function') goHome(false, 'accounts'); return; }
+  if (!f) { closeAccModal(true); if (typeof goHome === 'function') goHome(false, 'accounts'); return; }
   f.classList.add('on'); delete f.dataset.prov; const d0 = accData || { list: [] };
   const hasRl = d0.list.some(a => a.kind === 'routerlab'), hasG = d0.google && d0.google.available, hasCx = !d0.codex || d0.codex.available !== false;
   const hasCl = !(typeof meta !== 'undefined' && meta && meta.claude === false);
@@ -167,25 +190,36 @@ function accChooser(focusProv) {
       ? prov('p-opencode', PROVIDER_LOGOS.opencode, 'OpenCode \u00b7 Pilote Ultra', 'Quota mensuel bonus séparé (Neon, Carbon, Hydrogen)', '<button id="acc-oc" class="main">Connecter Google AI Ultra</button>', '')
       : '')
     + '</div><div class="row">' + (showAll ? '' : '<button type="button" id="accallprovs">Tous les moteurs</button>') + '<button type="button" id="acccancel">Annuler</button></div>';
-  f.querySelector('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
-  { const ap = f.querySelector('#accallprovs'); if (ap) ap.onclick = () => accChooser(); }
+  f.querySelector('#acccancel').onclick = () => closeAccModal(true);
+  { const ap = f.querySelector('#accallprovs'); if (ap) ap.onclick = () => { const t = accModal.querySelector('#accdlg-ttl'); if (t) t.textContent = 'Connecter un compte IA'; accChooser(); }; }
   { const ocb = f.querySelector('#acc-oc'); if (ocb && typeof ocForm === 'function') ocb.onclick = () => ocForm(); }
   { const cb = f.querySelector('#acc-c'); if (cb) cb.onclick = () => accForm('login'); }
-  { const ci = f.querySelector('#acc-c-inst'); if (ci) ci.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('claude'); }; }
+  { const ci = f.querySelector('#acc-c-inst'); if (ci) ci.onclick = () => { closeAccModal(true); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('claude'); }; }
   { const xb = f.querySelector('#acc-x'); if (xb) xb.onclick = () => cxForm(); }
-  { const xi = f.querySelector('#acc-x-inst'); if (xi) xi.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('codex'); }; }
+  { const xi = f.querySelector('#acc-x-inst'); if (xi) xi.onclick = () => { closeAccModal(true); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('codex'); }; }
   { const gb = f.querySelector('#acc-g'); if (gb) gb.onclick = () => ggForm(); }
-  { const gi = f.querySelector('#acc-g-inst'); if (gi) gi.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('agy'); }; }
+  { const gi = f.querySelector('#acc-g-inst'); if (gi) gi.onclick = () => { closeAccModal(true); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('agy'); }; }
   { const tb = f.querySelector('#acc-t'); if (tb) tb.onclick = () => accForm('token'); }
-  const rb = f.querySelector('#acc-r'); if (rb) rb.onclick = async () => { const r = await api('/api/account', { op: 'add-routerlab' }); if (r.error) return toast(r.error); toast('Secours RouterLab ajouté (Haiku, payé à l’usage) : « Utiliser ce compte » quand tous les quotas sont pleins'); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); };
+  f.querySelectorAll('.gimp').forEach(gi => {
+    gi.onclick = async () => {
+      gi.disabled = true;
+      const r = await api('/api/account', { op: 'gg-import', alias: gi.dataset.a });
+      if (r.error) { gi.disabled = false; return toast(r.error); }
+      toast('Compte Google ajouté : ' + gi.dataset.a + ' (mesure du quota en cours)');
+      closeAccModal(true);
+      await loadAcc(); setTimeout(loadAcc, 2500);
+    };
+  });
+  const rb = f.querySelector('#acc-r'); if (rb) rb.onclick = async () => { const r = await api('/api/account', { op: 'add-routerlab' }); if (r.error) return toast(r.error); toast('Secours RouterLab ajouté (Haiku, payé à l’usage) : « Utiliser ce compte » quand tous les quotas sont pleins'); closeAccModal(true); loadAcc(); };
   f.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 // ouvre l'onglet tout de suite (pendant le clic : sinon le navigateur bloque la fenetre), l'adresse arrive apres
 function preOpen() { try { const w = window.open('about:blank', '_blank'); if (w) { w.document.title = 'Connexion…'; } return w; } catch (e) { return null; } }
 function goTo(w, url) { try { if (w && !w.closed) { w.location.href = url; return true; } } catch (e) { /* bloque */ } return false; }
-let accFormSeq = 0;
 function accFormEl() {
-  return (typeof loginGateOn !== 'undefined' && loginGateOn && document.querySelector('#logingate #accform')) || $('#accform');
+  return (typeof loginGateOn !== 'undefined' && loginGateOn && document.querySelector('#logingate #accform'))
+    || (typeof accModal !== 'undefined' && accModal.querySelector('#accform'))
+    || $('#accform');
 }
 function accForm(kind) {
   const f = accFormEl(); if (!f) return;
@@ -194,21 +228,25 @@ function accForm(kind) {
   f.classList.add('on');
   f.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   const msg = (t, err) => { if (seq !== accFormSeq) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = t; } };
-  const close = () => { if (seq === accFormSeq) accFormSeq++; f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = ''; };
+  const close = () => {
+    if (seq === accFormSeq) accFormSeq++;
+    f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = '';
+    if (typeof accModal !== 'undefined' && accModal.contains(f)) accModal.classList.remove('on');
+  };
   const back = '<div class="row"><button id="acccancel">Annuler</button></div><div class="msg"></div>';
   if (kind === 'token') {
     f.innerHTML = '<div class="msg">Copie le jeton de <b>claude setup-token</b> (<code>sk-ant-oat01-…</code>) puis clique sur <b>Coller</b>.</div>'
       + '<div class="paste-wrap"><button type="button" id="acctokpaste" class="paste-btn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Coller</button></div>'
       + '<div id="acctokfb" style="display:none"><input id="acctok" type="password" autocomplete="off" placeholder="Ctrl+V"></div>' + back;
-    $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
-    const pbtn = $('#acctokpaste'), inp = $('#acctok'), fb = $('#acctokfb');
+    f.querySelector('#acccancel').onclick = close;
+    const pbtn = f.querySelector('#acctokpaste'), inp = f.querySelector('#acctok'), fb = f.querySelector('#acctokfb');
     const go = async raw => {
       const v = String(raw || '').trim();
       if (!/^sk-ant-oat01-/.test(v)) return msg('Le presse-papiers ne contient pas un jeton Claude (sk-ant-oat01-…).', true);
       pbtn.disabled = true; inp.disabled = true; pbtn.textContent = 'Envoi…';
       const r = await api('/api/account', { op: 'add-token', token: v });
       if (r.error) { pbtn.disabled = false; inp.disabled = false; pbtn.textContent = 'Coller'; return msg(esc(r.error), true); }
-      toast('Compte ajouté : ' + r.alias); f.classList.remove('on'); f.innerHTML = ''; loadAcc();
+      toast('Compte ajouté : ' + r.alias); close(); loadAcc();
     };
     pbtn.onclick = async () => {
       try { await go(await navigator.clipboard.readText()); } catch (e) { fb.style.display = 'block'; inp.focus(); msg('Presse-papiers bloqué : fais Ctrl+V ci-dessous.', true); }
@@ -219,7 +257,8 @@ function accForm(kind) {
   const w = preOpen();
   f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<span>Préparation de la connexion Claude…</span></div>';
   (async () => {
-    const r = await api('/api/account', { op: 'add-login' }).catch(e => ({ error: e.message || 'erreur réseau' }));
+    const post = typeof apiHttp === 'function' ? apiHttp : api;
+    const r = await post('/api/account', { op: 'add-login' }).catch(e => ({ error: e.message || 'erreur réseau' }));
     if (seq !== accFormSeq) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = back; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, opened = goTo(w, r.url);
@@ -265,7 +304,7 @@ function accForm(kind) {
         await new Promise(res => setTimeout(res, 1000));
         const st = await api('/api/account/login?alias=' + encodeURIComponent(alias));
         if (st.done) {
-          if (st.ok) { toast('Compte Claude connecté'); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; }
+          if (st.ok) { toast('Compte Claude connecté'); close(); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; }
           busy = false; pbtn.disabled = false; inp.disabled = false; pbtn.textContent = 'Coller'; return msg('Échec de la connexion : ' + esc(st.tail || '?') + '<br>Recommence : ferme ce cadre et clique « Ajouter un compte ».', true);
         }
       }
@@ -390,11 +429,16 @@ function cxForm() {
   f.classList.add('on');
   f.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   const w = preOpen();
-  const close = () => { if (seq === accFormSeq) accFormSeq++; f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = ''; };
+  const close = () => {
+    if (seq === accFormSeq) accFormSeq++;
+    f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = '';
+    if (typeof accModal !== 'undefined' && accModal.contains(f)) accModal.classList.remove('on');
+  };
   f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<span>Préparation du code ChatGPT / Codex…</span></div>';
   const msg = (h, err) => { if (seq !== accFormSeq) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
   (async () => {
-    const r = await api('/api/account', { op: 'cx-add' }).catch(e => ({ error: e.message || 'erreur réseau' }));
+    const post = typeof apiHttp === 'function' ? apiHttp : api;
+    const r = await post('/api/account', { op: 'cx-add' }).catch(e => ({ error: e.message || 'erreur réseau' }));
     if (seq !== accFormSeq) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'cx-remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, code = String(r.code || '').trim();

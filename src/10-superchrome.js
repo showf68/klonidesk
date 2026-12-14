@@ -274,18 +274,7 @@ function settingsApply(b) {
 }
 function modelFor(key) { const m = wtModels().find(x => x.key === key); return m ? m.id : ''; }
 function wtModelsDetect() {
-  const fams = [['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['fable', 'Fable']];
-  const found = {};
-  try {
-    const dir = path.join(process.env.LOCALAPPDATA || '', 'Packages');
-    const pkg = fs.readdirSync(dir).find(d => /^Microsoft\.WindowsTerminal_/.test(d));
-    const j = JSON.parse(fs.readFileSync(path.join(dir, pkg, 'LocalState', 'settings.json'), 'utf8').replace(/^\s*\/\/.*$/mg, ''));
-    for (const p of ((j.profiles && (j.profiles.list || j.profiles)) || [])) {
-      const m = p.environment && p.environment.ANTHROPIC_MODEL;
-      if (m && /^claude-/.test(m)) for (const [k] of fams) if (m.includes(k) && !found[k]) found[k] = m;
-    }
-  } catch (e) { /* defauts */ }
-  return fams.map(([k, n]) => { const id = found[k] || k; const ver = (id.match(/(\d+)-(\d+)$/) || []).slice(1).join('.'); return { key: k, id, name: n + (ver ? ' ' + ver : '') }; });
+  return [['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['fable', 'Fable']].map(([k, n]) => ({ key: k, id: k, name: n }));
 }
 
 // Reflexion (thinking) par modele (18/11) : --effort de Claude Code (low ... max) ; vide = celui par defaut de Claude Code.

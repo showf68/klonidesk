@@ -90,7 +90,11 @@ function ggForm() {
   const gLogo = typeof PROVIDER_LOGOS !== 'undefined' && PROVIDER_LOGOS.google ? PROVIDER_LOGOS.google : 'G';
   f.innerHTML = '<div class="msg acc-wait">' + spin + '<span>Préparation de la connexion Google…</span></div>';
   const msg = (h, err) => { if (!alive()) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
-  const close = () => { if (typeof accFormSeq !== 'undefined' && seq === accFormSeq) accFormSeq++; f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = ''; };
+  const close = () => {
+    if (typeof accFormSeq !== 'undefined' && seq === accFormSeq) accFormSeq++;
+    f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = '';
+    if (typeof accModal !== 'undefined' && accModal.contains(f)) accModal.classList.remove('on');
+  };
   // Capturer l'etat du presse-papiers AVANT d'ouvrir l'onglet Google (pendant que KloniDesk a le focus)
   const clipInitP = (async () => {
     let perm = 'unknown', before = '';
@@ -106,9 +110,10 @@ function ggForm() {
   })();
   const w = preOpen();
   (async () => {
+    const post = typeof apiHttp === 'function' ? apiHttp : api;
     const [clipInit, r] = await Promise.all([
       clipInitP,
-      api('/api/account', { op: 'gg-add' }).catch(e => ({ error: e.message || 'erreur réseau' })),
+      post('/api/account', { op: 'gg-add' }).catch(e => ({ error: e.message || 'erreur réseau' })),
     ]);
     if (!alive()) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'gg-remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }

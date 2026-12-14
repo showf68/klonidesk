@@ -235,21 +235,33 @@ function cxInterrupt(s) { if (s.agy && typeof agyInterrupt === 'function') retur
 
 // ---- modeles Codex proposes (cache de Codex du compte actif : ceux marques « list ») et modele par defaut ----
 const CX_MODELS_FALLBACK = [
-  { slug: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' },
+  { slug: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' },
   { slug: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' },
   { slug: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
   { slug: 'gpt-6-luna', name: 'GPT-6-Luna' },
 ];
 function cxModels() {
   const dirs = [cxHome(cxActive()), CX_MAIN].concat(CX.list.map(a => cxHome(a)));
+  let best = null, bestScore = -1;
+  const verScore = list => {
+    let s = 0;
+    for (const m of list) {
+      const p = (String(m.slug || '').match(/(\d+(?:\.\d+)*)/) || ['', '0'])[1].split('.').map(Number);
+      s = Math.max(s, (p[0] || 0) * 1000 + (p[1] || 0));
+    }
+    return s;
+  };
   for (const d of dirs) {
     try {
       const j = JSON.parse(fs.readFileSync(path.join(d, 'models_cache.json'), 'utf8'));
       const list = (j.models || []).filter(m => m.visibility === 'list').map(m => ({ slug: m.slug, name: m.display_name || m.slug }));
-      if (list.length) return list;
+      if (list.length) {
+        const sc = verScore(list);
+        if (!best || sc > bestScore) { best = list; bestScore = sc; }
+      }
     } catch (e) { /* compte vierge sans models_cache.json encore */ }
   }
-  return CODEX ? CX_MODELS_FALLBACK : [];
+  return best || (CODEX ? CX_MODELS_FALLBACK : []);
 }
 function cxDefaultModel() {
   try { const m = fs.readFileSync(path.join(cxHome(cxActive()), 'config.toml'), 'utf8').match(/^\s*model\s*=\s*"([^"]+)"/m); return m ? m[1] : ''; } catch (e) { return ''; }

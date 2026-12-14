@@ -251,9 +251,7 @@ function updRenderModal() {
   body.querySelectorAll('.ulink[data-openacc]').forEach(btn => {
     btn.onclick = () => {
       m.classList.remove('on');
-      const ab = document.getElementById('accbtn');
-      if (ab) ab.click();
-      setTimeout(() => { if (typeof accChooser === 'function') accChooser(); }, 180);
+      if (typeof openAccountsHub === 'function') openAccountsHub();
     };
   });
 }

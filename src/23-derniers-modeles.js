@@ -9,12 +9,30 @@ const mdlCmp = (a, b) => { const x = mdlVer(a), y = mdlVer(b); for (let i = 0; i
 let modelsLatest = null; // { at, list:[{id,name}] }
 async function modelsRefresh() {
   try {
-    const c = accCreds(accActive()) || {};
-    const tok = CONFIG.claudeToken === true ? (process.env.CLAUDE_CODE_OAUTH_TOKEN || c.accessToken) : ''; // 06/12 : voir accCreds (src/03)
-    if (!tok) return;
-    const r = await fetch('https://api.anthropic.com/v1/models?limit=200', { headers: { Authorization: 'Bearer ' + tok, 'anthropic-beta': 'oauth-2025-04-20', 'anthropic-version': '2023-06-01', 'User-Agent': CLI_UA }, signal: AbortSignal.timeout(15000) });
-    if (!r.ok) { log('modeles', 'API ' + r.status); return; }
-    const list = (await r.json()).data.map(m => ({ id: m.id, name: m.display_name || m.id }));
+    const toks = [];
+    if (CONFIG.claudeToken === true) {
+      if (process.env.CLAUDE_CODE_OAUTH_TOKEN) toks.push(process.env.CLAUDE_CODE_OAUTH_TOKEN);
+      const listAccs = [accActive()].concat((ACC && Array.isArray(ACC.list) ? ACC.list : [])).filter(Boolean);
+      const seen = new Set();
+      for (const a of listAccs) {
+        if (seen.has(a.alias)) continue;
+        seen.add(a.alias);
+        const c = accCreds(a) || {};
+        if (c.accessToken && (!c.expiresAt || c.expiresAt > Date.now() + 30000)) toks.push(c.accessToken);
+      }
+      for (const a of listAccs) {
+        const c = accCreds(a) || {};
+        if (c.accessToken && !toks.includes(c.accessToken)) toks.push(c.accessToken);
+      }
+    }
+    if (!toks.length) return;
+    let list = null;
+    for (const tok of toks) {
+      const r = await fetch('https://api.anthropic.com/v1/models?limit=200', { headers: { Authorization: 'Bearer ' + tok, 'anthropic-beta': 'oauth-2025-04-20', 'anthropic-version': '2023-06-01', 'User-Agent': CLI_UA }, signal: AbortSignal.timeout(15000) });
+      if (r.ok) { list = (await r.json()).data.map(m => ({ id: m.id, name: m.display_name || m.id })); break; }
+      log('modeles', 'API ' + r.status);
+    }
+    if (!list) return;
     modelsLatest = { at: Date.now(), list };
     if (!Array.isArray(SETTINGS.models) || !SETTINGS.models.length) return;
     let changed = false;

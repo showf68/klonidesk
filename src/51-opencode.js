@@ -8,20 +8,67 @@
 //   - vrais jetons + jauge de contexte (`usage_update` + `usage`), reprise par `session/resume`,
 //   - connexion OAuth Google AI Ultra depuis le panneau Comptes (renvoi local du callback 127.0.0.1:<port>/oauth2callback).
 
+function ocIsPeExe(p) {
+  if (!IS_WIN) return true;
+  try {
+    const fd = fs.openSync(p, 'r');
+    const b = Buffer.alloc(2);
+    const n = fs.readSync(fd, b, 0, 2, 0);
+    fs.closeSync(fd);
+    return n === 2 && b[0] === 0x4d && b[1] === 0x5a; // 'MZ'
+  } catch (e) { return false; }
+}
 function findOpencode() {
   if (CONFIG.opencode && fs.existsSync(CONFIG.opencode)) return CONFIG.opencode;
-  const cands = [
+  const appData = process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
+  const localAppData = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
+  const cands = IS_WIN ? [
+    path.join(HOME, '.opencode', 'bin', 'opencode.exe'),
+    path.join(HOME, '.local', 'bin', 'opencode.exe'),
+    path.join(localAppData, 'opencode', 'opencode.exe'),
+    path.join(appData, 'npm', 'node_modules', 'opencode-windows-x64', 'bin', 'opencode.exe'),
+    path.join(appData, 'npm', 'node_modules', 'opencode-windows-arm64', 'bin', 'opencode.exe'),
+    path.join(appData, 'npm', 'node_modules', 'opencode-windows-x64-baseline', 'bin', 'opencode.exe'),
+    path.join(appData, 'npm', 'node_modules', 'opencode-ai', 'node_modules', 'opencode-windows-x64', 'bin', 'opencode.exe'),
+    path.join(appData, 'npm', 'node_modules', 'opencode-ai', 'node_modules', 'opencode-windows-arm64', 'bin', 'opencode.exe'),
+    path.join(appData, 'npm', 'node_modules', 'opencode-ai', 'node_modules', 'opencode-windows-x64-baseline', 'bin', 'opencode.exe'),
+  ] : [
     path.join(HOME, '.local', 'bin', 'opencode'),
     path.join(HOME, '.opencode', 'bin', 'opencode'),
     '/usr/local/bin/opencode',
     '/usr/bin/opencode',
   ];
-  for (const p of cands) if (fs.existsSync(p)) return p;
+  for (const p of cands) if (fs.existsSync(p) && ocIsPeExe(p)) return p;
+  if (IS_WIN) {
+    const aiExe = path.join(appData, 'npm', 'node_modules', 'opencode-ai', 'bin', 'opencode.exe');
+    if (fs.existsSync(aiExe) && ocIsPeExe(aiExe)) return aiExe;
+  }
   try {
     const lines = execFileSync(IS_WIN ? 'where' : 'which', ['opencode'], { encoding: 'utf8', timeout: 3000, windowsHide: true }).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    if (lines[0] && fs.existsSync(lines[0])) return lines[0];
+    if (IS_WIN) {
+      const exe = lines.find(l => /\.exe$/i.test(l) && fs.existsSync(l) && ocIsPeExe(l));
+      if (exe) return exe;
+      const cmd = lines.find(l => /\.(cmd|bat)$/i.test(l) && fs.existsSync(l));
+      if (cmd) return cmd;
+    } else if (lines[0] && fs.existsSync(lines[0])) {
+      return lines[0];
+    }
   } catch (e) { /* absent */ }
+  if (IS_WIN) {
+    const npmCmd = path.join(appData, 'npm', 'opencode.cmd');
+    if (fs.existsSync(npmCmd)) return npmCmd;
+  }
   return null;
+}
+function ocExecSpec(bin, args) {
+  const b = bin || OC;
+  const a = Array.isArray(args) ? args.map(String) : [];
+  if (IS_WIN && b && /\.(cmd|bat)$/i.test(b)) {
+    const q = s => /[\s"&|<>^()%]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    const line = q(b) + (a.length ? ' ' + a.map(q).join(' ') : '');
+    return { cmd: process.env.COMSPEC || 'cmd.exe', args: ['/d', '/s', '/c', '"' + line + '"'], opts: { windowsVerbatimArguments: true } };
+  }
+  return { cmd: b, args: a, opts: {} };
 }
 
 let OC = findOpencode();
@@ -54,12 +101,19 @@ function ocRamInitAsync() {
 }
 ocRamInitAsync();
 const OC_CACHE_FILE = path.join(DATA_DIR, 'opencode-state.json');
-const OC_DB_FILE = () => process.env.KLONIDESK_OC_DB || path.join(OC_DATA_DIR, 'opencode.db');
+const OC_LOCAL_DATA_DIR = IS_WIN ? path.join(process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local'), 'opencode') : '';
+const OC_DB_FILE = () => {
+  if (process.env.KLONIDESK_OC_DB) return process.env.KLONIDESK_OC_DB;
+  const p = path.join(OC_DATA_DIR, 'opencode.db');
+  if (fs.existsSync(p) || !OC_LOCAL_DATA_DIR) return p;
+  const p2 = path.join(OC_LOCAL_DATA_DIR, 'opencode.db');
+  return fs.existsSync(p2) ? p2 : p;
+};
 const OC_QUOTA_URL = () => process.env.KLONIDESK_OC_QUOTA_URL || 'https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota';
 const OC_AUTH_FILES = [
   path.join(HOME, '.local', 'share', 'opencode', 'auth.json'),
   path.join(HOME, '.config', 'opencode', 'auth.json'),
-];
+].concat(OC_LOCAL_DATA_DIR ? [path.join(OC_LOCAL_DATA_DIR, 'auth.json')] : []);
 let ocState = { models: [], ultra: false, email: '', checkedAt: 0, quota: null };
 try {
   const saved = JSON.parse(fs.readFileSync(OC_CACHE_FILE, 'utf8'));
@@ -231,7 +285,8 @@ function ocRefreshStats(force) {
   }
   ocStatsCache.busy = true;
   const { execFile } = require('child_process');
-  execFile(OC, ['stats', '--models'], { encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', env: ocEnvBase(), windowsHide: true }, (err, out) => {
+  const sp = ocExecSpec(OC, ['stats', '--models']);
+  execFile(sp.cmd, sp.args, Object.assign({ encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', env: ocEnvBase(), windowsHide: true }, sp.opts), (err, out) => {
     ocStatsCache.busy = false;
     if (err || !out) { ocStatsCache.at = Date.now() - 540000; return; }
     ocStatsCache.at = Date.now();
@@ -257,7 +312,8 @@ if (OC) setTimeout(() => ocRefreshStats(true), 8000);
 // Cache 60 s en memoire + persistance dans opencode-state.json (si le jeton OAuth a expire entre deux tours, on garde la derniere jauge connue avec stale:true).
 let ocUserAgent = 'opencode/2.5.1';
 if (OC && typeof execFileP === 'function') {
-  execFileP(OC, ['--version'], { timeout: 5000 }).then(out => {
+  const spv = ocExecSpec(OC, ['--version']);
+  execFileP(spv.cmd, spv.args, Object.assign({ timeout: 5000 }, spv.opts)).then(out => {
     const m = String(out || '').match(/(\d+\.\d+\.\d+)/);
     if (m) ocUserAgent = 'opencode/' + m[1];
   }).catch(() => {});
@@ -352,7 +408,8 @@ if (OC && !process.env.KLONIDESK_NO_ALERTS) setTimeout(() => { ocRefreshQuota(tr
 
 function ocReadAuthEmail() {
   try {
-    const out = execFileSync(OC, ['auth', 'list'], { encoding: 'utf8', timeout: 4000, env: ocEnvBase(), windowsHide: true });
+    const sp = ocExecSpec(OC, ['auth', 'list']);
+    const out = execFileSync(sp.cmd, sp.args, Object.assign({ encoding: 'utf8', timeout: 4000, env: ocEnvBase(), windowsHide: true }, sp.opts));
     const line = String(out || '').split(/\r?\n/).find(l => /google\s+ai\s+ultra/i.test(l));
     const em = line && line.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i);
     return em ? em[0] : '';
@@ -367,7 +424,8 @@ async function ocRefreshModels() {
   ocProbeBusy = new Promise(resolve => {
     const env = ocEnvBase();
     let buf = '', done = false;
-    const p = spawn(OC, ['acp'], { cwd: DEFAULT_CWD, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const sp = ocExecSpec(OC, ['acp']);
+    const p = spawn(sp.cmd, sp.args, Object.assign({ cwd: DEFAULT_CWD, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }, sp.opts));
     const fin = () => {
       if (done) return; done = true; clearTimeout(tm);
       try { killTree(p); } catch (e) { /* deja fini */ }
@@ -458,7 +516,7 @@ async function ocLaunchChromeAuto(L, br) {
   const sess = { id: 'oc-oauth-' + L.id, title: 'OpenCode Google AI Ultra' };
   L.extBrowserId = br.id;
   L.extSess = sess;
-  const ctx = await extDispatch(br.id, 'tabs_context_mcp', { createIfEmpty: true }, sess, 15000);
+  const ctx = await extDispatch(br.id, 'tabs_context_mcp', { createIfEmpty: true }, sess, 3500);
   if (!ctx || ctx.error) { L.extBrowserId = ''; return false; }
   const tabs = ocParseTabs(ctx);
   const tabId = tabs[0] && tabs[0].tabId;
@@ -508,9 +566,15 @@ function ocStartLogin() {
   }
   const id = crypto.randomBytes(6).toString('hex');
   const env = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1', BROWSER: 'true' });
-  const p = spawn(OC, ['auth', 'login', 'Google AI Ultra plan'], { cwd: DEFAULT_CWD, env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] });
+  const sp = ocExecSpec(OC, ['auth', 'login', 'Google AI Ultra plan']);
+  const p = spawn(sp.cmd, sp.args, Object.assign({ cwd: DEFAULT_CWD, env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] }, sp.opts));
   const L = { id, p, url: '', port: 0, state: '', used: false, done: false, ok: false, out: '', at: Date.now(), canceled: false, extBrowserId: '', extSess: null, timer: null };
   ocLogins.set(id, L);
+  p.on('error', err => {
+    L.out = (L.out + '\n' + (err && err.message || 'erreur spawn opencode')).slice(-4000);
+    L.done = true;
+    L.ok = false;
+  });
   L.timer = setTimeout(() => {
     if (!L.done) { L.canceled = true; ocCloseExtGroup(L); try { killTree(L.p); } catch (e) { /* fini */ } L.done = true; }
   }, 10 * 60000);
@@ -563,8 +627,8 @@ async function ocOp(b, here) {
   }
   if (b.op === 'oc-add') {
     const L = ocStartLogin();
-    for (let i = 0; i < 90 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 200));
-    if (!L.url) return [500, { error: 'Lien Google introuvable : ' + L.out.replace(/\s+/g, ' ').slice(-220) }];
+    for (let i = 0; i < 50 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 200));
+    if (!L.url) return [500, { error: 'Lien Google introuvable : ' + (L.out.replace(/\s+/g, ' ').slice(-220) || 'opencode n’a pas répondu (' + (OC || '?') + ')') }];
     let autoChrome = false, browserName = '';
     const br = ocExtPick();
     if (br) {
@@ -1002,9 +1066,10 @@ async function ocEnsureAcp(s) {
     const ocEnv = ocEnvBase();
     const rawMcp = typeof agyMcpConfig === 'function' ? agyMcpConfig(HOME, s) : { acpServers: [], initMcp: [] };
     const mcp = ocFilterMcp(rawMcp);
+    const sp = ocExecSpec(OC, ['acp']);
     const p = typeof relayOn === 'function' && relayOn()
-      ? relaySpawn(s, OC, ['acp'], ocEnv)
-      : spawn(OC, ['acp'], { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: ocEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+      ? relaySpawn(s, sp.cmd, sp.args, ocEnv)
+      : spawn(sp.cmd, sp.args, Object.assign({ cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: ocEnv, stdio: ['pipe', 'pipe', 'pipe'] }, sp.opts));
     s.proc = p; s.acpProc = p; s.acpReady = false; s.acpSeq = 0; s.acpWait = new Map();
     s.acpAppliedModel = ''; s.acpAppliedMode = ''; s.acpAppliedEffort = ''; s.acpHasEffort = true;
     ocWireProc(s, p);
