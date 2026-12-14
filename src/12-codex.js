@@ -160,7 +160,7 @@ function cxOnLine(s, o) {
 }
 // Fin d'un tour : meme chemin que le « result » de Claude (fil Haiku, notification, file d'attente, « tu peux fermer »)
 function cxFinish(s, err, msg, aborted) {
-  if (!s.agy && !s.opencode) s.proc = null; // Codex : processus termine ; ACP (Google / OpenCode) : le processus reste chaud entre les tours (arrete par stopIdle)
+  if (!s.agy && !s.opencode && !s.cxApp) s.proc = null; // Codex exec : processus termine ; app-server / ACP (Google / OpenCode) : le processus reste chaud entre les tours (arrete par stopIdle)
   delete s.titleFrom; // le titre de Claude (generate_session_title) n'existe pas chez Codex : on garde le 1er message
   const res = { type: 'result', subtype: err ? 'error' : 'success', is_error: !!err, result: err ? msg : (s.cxLast || ''), terminal_reason: aborted ? 'aborted_streaming' : undefined, total_cost_usd: 0 };
   onEvent(s, res);
@@ -170,6 +170,10 @@ function cxFinish(s, err, msg, aborted) {
 function cxSend(s, text, images) {
   if (s.agy) return agySend(s, text, images); // modeles Google par agy (44-comptes-google.js)
   if (s.opencode && typeof ocSend === 'function') return ocSend(s, text, images); // OpenCode ACP (51-opencode.js)
+  if (typeof cxAppSend === 'function' && (typeof cxAppSupported === 'undefined' || cxAppSupported)) return cxAppSend(s, text, images); // Codex app-server (55-codex-appserver.js : turn/steer + streaming)
+  return cxSendExec(s, text, images);
+}
+function cxSendExec(s, text, images) {
   if (!CODEX) { cxFinish(s, true, 'Codex n’est pas installe sur cette machine'); return; }
   // Un fil Codex vit dans le CODEX_HOME qui l'a cree (sessions/*.jsonl) : on le reprend TOUJOURS avec ce compte-la,
   // meme si le compte actif a change depuis (sinon la reprise ne le trouve pas). Nouveau fil = compte actif.
@@ -201,9 +205,12 @@ function cxSend(s, text, images) {
   p.stderr.setEncoding('utf8');
   p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
   p.on('error', e => { if (s.proc === p) s.proc = null; if (s.cxTurn === turn && !s.cxEnded) { s.cxEnded = true; cxFinish(s, true, 'Lancement de Codex impossible : ' + e.message); } });
-  // 'close' (et non 'exit') : la sortie standard est lue jusqu'au bout avant de conclure (sinon « arrete (code 0) »
-  // alors que la fin du tour etait encore dans le tampon - mesure 17/11 sur le 2e tour)
-  p.on('close', code => {
+  // 'close' (et non 'exit') : la sortie standard est lue jusqu'au bout avant de conclure ; filet 'exit' 1,5 s si un sous-processus enfant garde un pipe ouvert sous Windows
+  let closedDone = false, exitTmo = null;
+  const onClosed = code => {
+    if (closedDone) return;
+    closedDone = true;
+    if (exitTmo) { clearTimeout(exitTmo); exitTmo = null; }
     if (buf.trim()) { try { cxOnLine(s, JSON.parse(buf)); } catch (e) { /* fin tronquee */ } buf = ''; }
     for (const f of tmp) { try { fs.unlinkSync(f); } catch (e) { /* deja parti */ } }
     if (s.proc === p) s.proc = null;
@@ -213,6 +220,13 @@ function cxSend(s, text, images) {
     // message arrive pendant que ce processus finissait : il part maintenant (ordre de la file garde)
     if (!s.cxLive && !s.proc && s.status !== 'working' && s.done && s.queue && s.queue.length && sessions.get(s.id) === s) { const m = s.queue.shift(); send(s, m.text, m.images); }
     broadcastList();
+  };
+  p.on('close', onClosed);
+  p.on('exit', code => {
+    if (!closedDone && !exitTmo) exitTmo = setTimeout(() => {
+      try { if (p.stdout) p.stdout.destroy(); if (p.stderr) p.stderr.destroy(); } catch (e) { /* deja ferme */ }
+      onClosed(code);
+    }, 1500);
   });
 }
 // ---- contexte d'une session Codex (22/11) : dernier evenement `token_count` du journal de Codex (sessions/AAAA/MM/JJ/rollout-*-<fil>.jsonl) ----
@@ -227,6 +241,7 @@ function cxRolloutFind(dir, thread, depth) {
   return null;
 }
 function cxCtx(s) {
+  if (s.cxApp && s.cxCtxLast) return s.cxCtxLast;
   if (!s.codexThread) return null;
   try {
     if (!s.cxRollout || !fs.existsSync(s.cxRollout)) {
@@ -251,7 +266,34 @@ function cxCtx(s) {
     return s.cxCtxLast;
   } catch (e) { return s.cxCtxLast || null; }
 }
-function cxInterrupt(s) { if (s.agy && typeof agyInterrupt === 'function') return agyInterrupt(s); if (s.opencode && typeof ocInterrupt === 'function') return ocInterrupt(s); if (s.proc) { s.cxAborted = true; killTree(s.proc); } }
+function cxInterrupt(s) {
+  if (s.agy && typeof agyInterrupt === 'function') return agyInterrupt(s);
+  if (s.opencode && typeof ocInterrupt === 'function') return ocInterrupt(s);
+  if (s.cxApp && typeof cxAppInterrupt === 'function') return cxAppInterrupt(s);
+  s.cxAborted = true;
+  const p = s.proc || s.cxLive;
+  const forceDone = () => {
+    if (s.proc === p) s.proc = null;
+    if (s.cxLive === p) s.cxLive = null;
+    s.cxBusy = false; s.cxTurnId = null;
+    if (!s.cxEnded || s.status === 'working' || s.status === 'starting') {
+      s.cxEnded = true;
+      cxFinish(s, false, 'Interrompu.', true);
+    }
+    s.cxAborted = false;
+    if (!s.cxLive && !s.proc && s.status !== 'working' && s.done && s.queue && s.queue.length && sessions.get(s.id) === s) { const m = s.queue.shift(); send(s, m.text, m.images); }
+    broadcastList();
+  };
+  if (p && p.exitCode === null) {
+    killTree(p);
+    try { if (p.stdout) p.stdout.destroy(); if (p.stderr) p.stderr.destroy(); } catch (e) { /* ferme */ }
+    setTimeout(() => { if (s.status === 'working' || s.status === 'starting' || s.cxLive === p || s.proc === p) forceDone(); }, 1200);
+    return;
+  }
+  // Processus deja mort ou absent (ex. enfant gardant stdout ouvert sous Windows) -> deblocage immediat
+  if (p) { try { if (p.stdout) p.stdout.destroy(); if (p.stderr) p.stderr.destroy(); } catch (e) { /* ferme */ } }
+  if (s.status === 'working' || s.status === 'starting' || s.cxLive || s.proc || s.cxBusy) forceDone();
+}
 
 // ---- modeles Codex proposes (cache de Codex du compte actif : ceux marques « list ») et modele par defaut ----
 const CX_MODELS_FALLBACK = [

@@ -1135,14 +1135,26 @@ function ocWarmup(s) {
 function ocInterrupt(s) {
   s.cxAborted = true;
   ocClearCancelTimer(s);
-  if (s.acpProc && s.codexThread) {
+  if (s.acpProc && s.acpProc.exitCode === null && s.codexThread) {
     const p = s.acpProc, turn = s.cxTurn;
     ocWrite(s, { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: s.codexThread } });
     s.acpCancelTimer = setTimeout(() => {
       s.acpCancelTimer = null;
-      if (s.acpBusy && s.acpProc === p && s.cxTurn === turn) killTree(p);
+      if (s.acpBusy && s.acpProc === p && s.cxTurn === turn) {
+        killTree(p);
+        try { if (p.stdout) p.stdout.destroy(); if (p.stderr) p.stderr.destroy(); } catch (e) { /* ferme */ }
+      }
     }, 5000);
-  } else if (s.proc) killTree(s.proc);
+  } else if (s.proc && s.proc.exitCode === null) {
+    killTree(s.proc);
+  } else if (s.acpBusy || s.status === 'working' || s.status === 'starting') {
+    ocFlushStream(s);
+    s.acpBusy = false; s.cxLive = null; s.acpProc = null; s.acpReady = false;
+    if (!s.cxEnded) { s.cxEnded = true; cxFinish(s, false, 'Interrompu.', true); }
+    s.cxAborted = false;
+    ocDrainQueue(s);
+    broadcastList();
+  }
 }
 
 async function ocSend(s, text, images) {

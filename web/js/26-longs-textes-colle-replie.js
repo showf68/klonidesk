@@ -183,6 +183,13 @@ async function sendMsg() {
   // ⛔ Envoi rate (serveur en train de redemarrer, reseau) : le texte REVIENT dans la saisie (18/11 : « des messages
   // importants ont disparu » — la saisie etait videe AVANT la reponse du serveur, et l'echec effacait tout).
   const sid = cur, mid = 'm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+  // 14/12 : si une fermeture differee (5 s) etait armee sur cette session, envoyer un message l'annule aussitot
+  if (typeof closing !== 'undefined' && closing.has(sid)) {
+    closing.delete(sid);
+    if (typeof closeStore === 'function') { const o = closeStore(); delete o[sid]; closeStore(o); }
+    const u = $('#undo'); if (u && !closing.size) u.classList.remove('on');
+    sigOpen = ''; if (typeof renderLive === 'function') renderLive();
+  }
   // Echo LOCAL immediat (0 ms, y compris images seules) : la bulle s'affiche tout de suite, le vrai message du serveur la remplace
   if (!busy) localUserEcho(text, images);
   let r = null; try { r = await api('/api/send', { id: sid, text, images, browser: myMachine(), queue: !!busy, mid }); } catch (e) { r = { error: e.message || 'serveur injoignable' }; }

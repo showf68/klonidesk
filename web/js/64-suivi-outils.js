@@ -46,7 +46,8 @@ function tkTick() {
   const quiet = (now - lastEvAt) / 1000;
   if (st.status === 'working' && quiet >= 60) {
     const w = run.length ? run.reduce((a, b) => a.t0 < b.t0 ? a : b) : null;
-    bar.innerHTML = '<span class="sk">⚠</span><span class="sm"><b>Rien reçu depuis ' + esc(fmtDur(quiet)) + '</b> : ' + (w ? 'Claude attend « <i>' + esc(shortName(w.name)) + '</i> ' + esc(toolSummary(w.name, w.e && w.e.kInp).slice(0, 90)) + ' » (' + esc(fmtDur((now - w.t0) / 1000)) + ')' : 'Claude réfléchit ou le flux est coincé') + '. Peut-être bloqué.</span><button type="button" class="sk2" title="Tue seulement la commande, Claude continue">Arrêter la commande</button><button type="button" class="sb" title="Coupe tout le tour">Interrompre le tour</button>';
+    const ai = esc(typeof aiName === 'function' ? aiName() : 'Claude');
+    bar.innerHTML = '<span class="sk">⚠</span><span class="sm"><b>Rien reçu depuis ' + esc(fmtDur(quiet)) + '</b> : ' + (w ? ai + ' attend « <i>' + esc(shortName(w.name)) + '</i> ' + esc(toolSummary(w.name, w.e && w.e.kInp).slice(0, 90)) + ' » (' + esc(fmtDur((now - w.t0) / 1000)) + ')' : ai + ' réfléchit ou le flux est coincé') + '. Peut-être bloqué.</span><button type="button" class="sk2" title="Tue seulement la commande, ' + ai + ' continue">Arrêter la commande</button><button type="button" class="sb" title="Coupe tout le tour">Interrompre le tour</button>';
     bar.querySelector('.sb').onclick = tkStop; bar.querySelector('.sk2').onclick = () => tkKill(null); bar.classList.add('on');
   } else bar.classList.remove('on');
 }

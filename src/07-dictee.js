@@ -104,8 +104,18 @@ function send(s, text, images) {
       return;
     }
   }
+  // Codex (app-server turn/steer) en plein tour : injection directe sans interrompre (comme Claude Code et Google).
+  if (s.engine === 'codex' && !s.opencode && !s.agy && typeof cxAppCanSteer === 'function' && cxAppCanSteer(s)) {
+    if (typeof cxAppFlushStream === 'function') cxAppFlushStream(s);
+    images = (images || []).filter(im => im && IMG_TYPES.includes(im.type) && typeof im.data === 'string').slice(0, 10);
+    s.lastUserText = text;
+    const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(imgPreview).filter(Boolean), nimg: images.length };
+    emit(s, uev); cxLogEvent(s, Object.assign({}, uev, { images: [] }));
+    cxAppSteer(s, text, images);
+    return;
+  }
   // Codex (exec) ou ACP encore en demarrage : un 2e tour en parallele casserait le fil -> le message attend la fin du tour
-  if (s.engine === 'codex' && ((s.agy || s.opencode) ? s.acpBusy : (s.proc || s.cxLive))) { (s.queue || (s.queue = [])).push({ text, images: images || [], at: Date.now() }); broadcastList(); return; }
+  if (s.engine === 'codex' && ((s.agy || s.opencode) ? s.acpBusy : (s.cxApp ? s.cxBusy : (s.proc || s.cxLive)))) { (s.queue || (s.queue = [])).push({ text, images: images || [], at: Date.now() }); broadcastList(); return; }
   s.napped = false; // pause auto levee par un message (15-arret-et-taches.js napIdle)
   if (!s.proc) { startProcess(s); if (!s.proc && s.engine !== 'codex') { memDefer(s, text, images); return; } } // RAM pleine : le message attend
   s.lastUserText = text; // pour le fil de la session
@@ -178,9 +188,9 @@ function procInfo(pid) {
 // 18/11 : plus de reveil quand la RAM depasse le seuil d'avertissement (c'est ce reveil de TOUTES les sessions qui a sature serveur)
 function wake(s) { if (s.engine !== 'codex' && keepAlive() && !s.later && !s.napped && !s.proc && sessions.get(s.id) === s && !s.closing && !(typeof memLast !== 'undefined' && !IS_WIN && memLast.pct >= memCfg('warn'))) startProcess(s); }
 function stopIdle(s) {
-  const p = s.proc || s.acpProc;
-  if (!p || s.status === 'working' || s.status === 'waiting' || s.acpBusy || s.acpStarting) return;
-  s.proc = null; s.acpProc = null; s.acpReady = false; s.status = 'stopped';
+  const p = s.proc || s.acpProc || s.cxApp;
+  if (!p || s.status === 'working' || s.status === 'waiting' || s.acpBusy || s.acpStarting || s.cxBusy || s.cxStarting) return;
+  s.proc = null; s.acpProc = null; s.acpReady = false; s.cxApp = null; s.cxAppReady = false; s.cxTurnId = null; s.status = 'stopped';
   try { p.stdin.end(); } catch (e) { /* ferme */ }
   setTimeout(() => killTree(p), 3000);
   broadcastList(); // « en pause » dans la barre laterale ; rien dans la conversation

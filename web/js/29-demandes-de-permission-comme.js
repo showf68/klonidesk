@@ -305,7 +305,7 @@ function renderQuick(list) {
         if (!cur) { toast('Ouvrez d’abord une session'); return; }
         const sid = cur, s0 = sessions.find(x => x.id === sid);
         const busy = st && (st.status === 'working' || document.body.classList.contains('working'));
-        const willQueue = !!(busy && s0 && s0.engine === 'codex' && !s0.agy);
+        const willQueue = !!(busy && s0 && s0.opencode);
         clearFin(sid);
         if (!willQueue && typeof localUserEcho === 'function') localUserEcho(q.text, []);
         const r = await api('/api/send', { id: sid, text: q.text, browser: myMachine() }).catch(e => ({ error: e.message }));
