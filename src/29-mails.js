@@ -23,10 +23,27 @@ function mailToken() {
 }
 async function mailCall(action, input) {
   if (!MAIL_API) throw new Error('panneau Mails non configure sur ce serveur (reglage mailApi)');
-  const r = await fetch(MAIL_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ token: mailToken(), action, email: MAIL_ACCOUNT }, input || {})), signal: AbortSignal.timeout(30000) });
-  let j; try { j = await r.json(); } catch (e) { throw new Error('Gmail : reponse illisible (' + r.status + ')'); }
-  if (!r.ok || j.ok === false) throw new Error('Gmail : ' + String(j.error || r.status).slice(0, 200));
-  return j;
+  // 14/12 : un « OAuth token refresh failed » isole de la passerelle (Google qui hoquette) faisait echouer tout le lancement d'un mail
+  // (« Impossible de recuperer ce fil »). Lectures seulement : 3 essais (0 s, 1,5 s, 4 s) sur erreur transitoire ; jamais pour un envoi.
+  const READ = /^(get_thread|search|list_labels|get_attachments)$/.test(action);
+  const waits = READ ? [0, 1500, 4000] : [0];
+  let lastErr;
+  for (let i = 0; i < waits.length; i++) {
+    if (waits[i]) await new Promise(ok => setTimeout(ok, waits[i]));
+    try {
+      const r = await fetch(MAIL_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ token: mailToken(), action, email: MAIL_ACCOUNT }, input || {})), signal: AbortSignal.timeout(30000) });
+      let j; try { j = await r.json(); } catch (e) { throw Object.assign(new Error('Gmail : reponse illisible (' + r.status + ')'), { transient: r.status >= 500 }); }
+      if (!r.ok || j.ok === false) {
+        const msg = String(j.error || r.status).slice(0, 200);
+        throw Object.assign(new Error('Gmail : ' + msg), { transient: /OAuth token refresh failed|timeout|temporar/i.test(msg) || r.status >= 500 && r.status !== 501 });
+      }
+      return j;
+    } catch (e) {
+      lastErr = e;
+      if (!e.transient && !(e.name === 'TimeoutError' || e.name === 'TypeError')) break; // erreur definitive (fil introuvable, jeton absent, 429...) : pas de nouvel essai
+    }
+  }
+  throw lastErr;
 }
 const HTML_ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', bull: '•', middot: '·', hellip: '…', mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', laquo: '«', raquo: '»', euro: '€', copy: '©', reg: '®', trade: '™', zwnj: '\u200c', zwj: '\u200d', shy: '', lrm: '\u200e', rlm: '\u200f', thinsp: ' ', ensp: ' ', emsp: ' ' }; // 12/12 : « &bull; » restait en clair
 function mailUnent(s) { return String(s || '').replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => { if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); try { return String.fromCodePoint(n); } catch (x) { return m; } } return HTML_ENT[e.toLowerCase()] !== undefined ? HTML_ENT[e.toLowerCase()] : m; }); }
