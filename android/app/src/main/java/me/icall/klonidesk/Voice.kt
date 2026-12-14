@@ -267,6 +267,7 @@ object VoiceHub {
                                 Store.addSentPrompt(finalText)
                                 Store.setDraft(sid, "")
                                 liveText = ""
+                                finalTick++ // 14/12 : le champ de saisie relit le brouillon (vide) sinon le texte envoye y reste
                                 sentEvent = System.currentTimeMillis() to (if (r.optInt("queued") > 0) "Mis en attente ($activeTitle)" else "Envoyé à $activeTitle")
                             }
                         } catch (e: Exception) {
