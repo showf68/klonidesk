@@ -88,6 +88,11 @@ async function modelsStatusAndUpdate(apply) {
   if (clChanged) { SETTINGS.models = curModels; saveSettings(); if (typeof broadcastList === 'function') broadcastList(); }
 
   // 2) OpenAI (Codex) : dernieres versions du cache Codex (Astra, Sol, Terra, Luna)
+  if (apply && typeof cxRefreshModelsCache === 'function') {
+    const beforeCx = (typeof cxModels === 'function' ? cxModels() : []).map(x => x.slug).join(',');
+    const freshCx = await cxRefreshModelsCache().catch(() => null);
+    if (freshCx && freshCx.map(x => x.slug).join(',') !== beforeCx) updated.push('Codex (liste rafraîchie)');
+  }
   const cxList = typeof cxModels === 'function' ? cxModels() : [];
   const cxVerCmp = (a, b) => {
     const pa = (String(a && a.slug || '').match(/(\d+(?:\.\d+)*)/) || ['', '0'])[1].split('.').map(Number);

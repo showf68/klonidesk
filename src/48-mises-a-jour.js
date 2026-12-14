@@ -57,6 +57,63 @@ function updDownloadBuf(url, timeoutMs, redirects) {
     r.on('error', reject);
   });
 }
+function updDownloadFile(url, dstPath, timeoutMs, redirects) {
+  return new Promise((resolve, reject) => {
+    if ((redirects || 0) > 6) return reject(new Error('trop de redirections'));
+    const r = require('https').get(url, { timeout: timeoutMs || 5 * 60000, headers: { 'User-Agent': 'KloniDesk' } }, res => {
+      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        return updDownloadFile(res.headers.location, dstPath, timeoutMs, (redirects || 0) + 1).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      const ws = fs.createWriteStream(dstPath);
+      res.pipe(ws);
+      ws.on('finish', () => ws.close(() => resolve(dstPath)));
+      ws.on('error', err => { try { fs.unlinkSync(dstPath); } catch (e) { /* tmp */ } reject(err); });
+      res.on('error', err => { try { ws.destroy(); fs.unlinkSync(dstPath); } catch (e) { /* tmp */ } reject(err); });
+    });
+    r.on('timeout', () => { r.destroy(); reject(new Error('délai dépassé')); });
+    r.on('error', reject);
+  });
+}
+async function updInstallOpencodeWin() {
+  const rel = await updFetchJson('https://api.github.com/repos/anomalyco/opencode/releases/latest', 20000);
+  const assets = rel && Array.isArray(rel.assets) ? rel.assets : [];
+  const want = process.arch === 'arm64' ? 'opencode-windows-arm64.zip' : 'opencode-windows-x64.zip';
+  const asset = assets.find(a => a && a.name === want) || assets.find(a => a && /^opencode-windows-x64\.zip$/i.test(a.name));
+  if (!asset || !asset.browser_download_url) return { ok: false, error: 'Archive Windows OpenCode introuvable sur GitHub (' + want + ').' };
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-oc-'));
+  try {
+    const zipPath = path.join(tmpDir, 'opencode.zip');
+    const extDir = path.join(tmpDir, 'out');
+    fs.mkdirSync(extDir, { recursive: true });
+    await updDownloadFile(asset.browser_download_url, zipPath, 8 * 60000);
+    const ps = 'Expand-Archive -LiteralPath \'' + zipPath.replace(/'/g, "''") + '\' -DestinationPath \'' + extDir.replace(/'/g, "''") + '\' -Force';
+    const ex = await updExec('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps], { timeout: 3 * 60000 });
+    if (!ex.ok) return { ok: false, error: 'Extraction ZIP OpenCode échouée : ' + (ex.err || ex.out || ex.msg).trim().slice(-200) };
+    const findExe = dir => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) { const r = findExe(p); if (r) return r; }
+        else if (/^opencode\.exe$/i.test(e.name)) return p;
+      }
+      return null;
+    };
+    const found = findExe(extDir);
+    if (!found) return { ok: false, error: 'opencode.exe introuvable dans ' + want + '.' };
+    const binDir = path.join(HOME, '.opencode', 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const dst = path.join(binDir, 'opencode.exe');
+    const tmp = path.join(binDir, 'opencode.new.' + process.pid + '.exe');
+    fs.copyFileSync(found, tmp);
+    try { fs.renameSync(tmp, dst); } catch (e) {
+      try { fs.copyFileSync(tmp, dst); fs.unlinkSync(tmp); } catch (e2) { try { fs.unlinkSync(tmp); } catch (x) { /* tmp */ } return { ok: false, error: 'Impossible de remplacer opencode.exe (fermer les sessions OpenCode en cours ?) : ' + e2.message }; }
+    }
+    return { ok: true, version: updVer(rel.tag_name), path: dst };
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* tmp */ }
+  }
+}
 function updAgyPlatform() {
   const p = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'darwin' : 'linux';
   const a = process.arch === 'arm64' ? 'arm64' : 'amd64';
@@ -248,14 +305,8 @@ async function updDetectOpencode(fetchLatest) {
   const isNpm = !!(bin && /[\\/]npm[\\/]/i.test(bin));
   let latest = '';
   if (fetchLatest || !updCache) {
-    if (isNpm) {
-      const j = await updFetchJson('https://registry.npmjs.org/opencode-ai/latest', 12000);
-      if (j && j.version) latest = updVer(j.version);
-    }
-    if (!latest) {
-      const j = await updFetchJson('https://api.github.com/repos/anomalyco/opencode/releases/latest', 12000);
-      if (j && j.tag_name) latest = updVer(j.tag_name);
-    }
+    const j = await updFetchJson('https://api.github.com/repos/anomalyco/opencode/releases/latest', 12000);
+    if (j && j.tag_name) latest = updVer(j.tag_name);
   }
   if (!latest) { const prev = updCache && (updCache.tools || []).find(t => t.id === 'opencode'); if (prev) latest = prev.latest || ''; }
   const outdated = !!(installed && current && latest && updCmp(latest, current) > 0);
@@ -264,7 +315,7 @@ async function updDetectOpencode(fetchLatest) {
     installed, path: bin || '', method: installed ? (isNpm ? 'npm' : 'natif') : 'absent', current, latest, outdated,
     canInstall: !installed, canUpdate: installed,
     busy: updBusy.has('opencode'),
-    note: installed ? '' : 'Requis pour la colonne OpenCode (quota Google AI Ultra séparé, modèles gratuits).'
+    note: installed ? (isNpm && outdated ? 'Copie npm 1.x ancienne : Mettre à jour installe le binaire natif v2+.' : '') : 'Requis pour la colonne OpenCode (quota Google AI Ultra séparé, modèles gratuits).'
   };
 }
 
@@ -444,15 +495,17 @@ async function updToolRun(id, action) {
     if (id === 'opencode') {
       const before = await updDetectOpencode(true);
       log('maj outils', (before.installed ? 'mise a jour' : 'installation') + ' OpenCode');
-      let r;
-      if (before.installed) {
-        if (before.method === 'npm') r = await updNpmCmd(['install', '-g', 'opencode-ai@latest'], 8 * 60000);
-        else {
+      let r = { ok: false, error: '' };
+      if (IS_WIN) {
+        if (before.installed && before.method === 'natif' && action !== 'install') {
           const sp = typeof ocExecSpec === 'function' ? ocExecSpec(before.path, ['upgrade']) : { cmd: before.path, args: ['upgrade'], opts: {} };
-          r = await updExec(sp.cmd, sp.args, Object.assign({ timeout: 8 * 60000 }, sp.opts));
+          const rUp = await updExec(sp.cmd, sp.args, Object.assign({ timeout: 8 * 60000 }, sp.opts));
+          if (rUp.ok) r = rUp;
         }
-      } else if (IS_WIN) {
-        r = await updNpmCmd(['install', '-g', 'opencode-ai@latest'], 8 * 60000);
+        if (!r.ok) r = await updInstallOpencodeWin();
+      } else if (before.installed) {
+        const sp = typeof ocExecSpec === 'function' ? ocExecSpec(before.path, ['upgrade']) : { cmd: before.path, args: ['upgrade'], opts: {} };
+        r = await updExec(sp.cmd, sp.args, Object.assign({ timeout: 8 * 60000 }, sp.opts));
       } else {
         r = await updExec('bash', ['-c', 'curl -fsSL https://opencode.ai/install | bash'], { timeout: 8 * 60000 });
       }
@@ -460,7 +513,7 @@ async function updToolRun(id, action) {
       try { if (typeof findOpencode === 'function') OC = findOpencode(); } catch (e) { /* garde */ }
       const after = await updDetectOpencode(true);
       updCacheAt = 0;
-      if (!r.ok && !(after.current && before.current !== after.current)) return { ok: false, error: 'OpenCode : échec — ' + (r.err || r.out || r.msg).trim().slice(-200) };
+      if (!r.ok && !(after.current && before.current !== after.current)) return { ok: false, error: r.error || ('OpenCode : échec — ' + (r.err || r.out || r.msg).trim().slice(-200)) };
       if (!after.installed) return { ok: false, error: 'Installation terminée mais binaire opencode introuvable.' };
       const changed = before.current && after.current && before.current !== after.current;
       return { ok: true, from: before.current, to: after.current, installed: true, message: !before.installed ? 'OpenCode installé (' + after.current + ').' : changed ? 'OpenCode mis à jour : ' + before.current + ' -> ' + after.current + '.' : 'OpenCode déjà à jour (' + (after.current || '?') + ').' };

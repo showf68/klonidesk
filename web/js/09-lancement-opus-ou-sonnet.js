@@ -459,7 +459,7 @@ function welcomeAccountsHtml() {
       const bars = prov === 'google'
         ? bar('G 5h', a.gem && a.gem.h5) + bar('G 7j', a.gem && a.gem.d7) + (a.cl ? bar('C 7j', a.cl.d7) : '')
         : bar('5 h', a.h5) + bar('7 j', a.d7);
-      return '<div class="wacard wcchip' + (on ? ' on' : '') + '" data-wcprov="' + prov + '" data-wcalias="' + esc(a.alias) + '">'
+      return '<div class="wacard wcchip' + (on ? ' on' : '') + '" data-wcprov="' + prov + '" data-wcalias="' + esc(a.alias) + '" title="' + esc(on ? 'Compte actif' : 'Cliquer pour activer ce compte') + '">'
         + '<div class="wahd"><button type="button" class="wcchip-sel" title="' + esc(on ? 'Compte actif' : 'Activer ce compte') + '"><i></i><span data-noi18n>' + esc(a.alias) + '</span>' + (on ? '<em class="waact">actif</em>' : '') + '</button>'
         + '<button type="button" class="wcchip-ic wcchip-ren" title="Renommer">&#9998;</button>'
         + '<button type="button" class="wcchip-ic wcchip-del" title="Supprimer (2 clics)">&#10005;</button></div>'
@@ -561,18 +561,24 @@ function bindWelcomeEngines(root) {
   root.querySelectorAll('[data-wset]').forEach(b => { b.onclick = () => { if (typeof openSettings === 'function') openSettings(b.dataset.wset || ''); }; });
   root.querySelectorAll('[data-wcosts]').forEach(b => { b.onclick = () => { if (typeof openCosts === 'function') openCosts(false); }; });
   root.querySelectorAll('[data-wtasks]').forEach(b => { b.onclick = () => { if (typeof openTasks === 'function') openTasks(); }; });
-  // Gestion directe des comptes dans l'onglet Comptes (changer actif, renommer, supprimer 2 clics)
+  // Gestion directe des comptes dans l'onglet Comptes (changer actif en cliquant n'importe ou sur la carte, renommer, supprimer 2 clics)
   root.querySelectorAll('.wcchip').forEach(chip => {
     const prov = chip.dataset.wcprov, alias = chip.dataset.wcalias;
-    const sel = chip.querySelector('.wcchip-sel');
-    if (sel) sel.onclick = async () => {
+    const activate = async () => {
       if (chip.classList.contains('on')) return;
       const op = prov === 'claude' ? 'use' : prov === 'codex' ? 'cx-use' : 'gg-use';
       const r = await api('/api/account', { op, alias }).catch(e => ({ error: e.message }));
       if (r && r.error) return toast(r.error);
+      if (prov === 'claude' && typeof setClaudeVia === 'function') setClaudeVia('anthropic');
       toast('Compte actif : ' + alias);
       if (typeof loadAcc === 'function') loadAcc();
     };
+    chip.onclick = e => {
+      if (e.target && e.target.closest && e.target.closest('.wcchip-ren, .wcchip-del, input')) return;
+      activate();
+    };
+    const sel = chip.querySelector('.wcchip-sel');
+    if (sel) sel.onclick = e => { e.stopPropagation(); activate(); };
     const ren = chip.querySelector('.wcchip-ren');
     if (ren) ren.onclick = async e => {
       e.stopPropagation();

@@ -238,7 +238,23 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/costs-kind') return json(res, 200, await costsByKind()); // 24-couts-par-type.js // garde memoire (22-garde-memoire.js)
     if (u.pathname === '/api/accounts') return json(res, 200, await accountsView());
     if (u.pathname === '/api/account/gg-login') { const L = ggLogins.get(u.searchParams.get('alias')); return json(res, 200, L ? { done: L.done, ok: L.ok, tail: L.done && !L.ok ? L.out.slice(-300) : '' } : { none: true }); } // 44-comptes-google.js
-    if (u.pathname === '/api/account/cx-login') { const L = cxLogins.get(u.searchParams.get('alias')); return json(res, 200, L ? { url: L.url, code: L.code, done: L.done, ok: L.ok, tail: L.done && !L.ok ? L.out.slice(-400) : '' } : { none: true }); }
+    if (u.pathname === '/api/account/cx-login') {
+      const alias = u.searchParams.get('alias') || '';
+      const L = cxLogins.get(alias);
+      const a = cxGet(alias);
+      if (L && !L.done && a && cxAuth(a) && ((cxAuth(a).tokens && cxAuth(a).tokens.access_token) || cxAuth(a).OPENAI_API_KEY)) {
+        cxFinishLogin(a, L);
+        setTimeout(() => { try { killTree(L.p); } catch (e) { /* fini */ } }, 500);
+      }
+      if (!L) {
+        if (a && cxAuth(a) && ((cxAuth(a).tokens && cxAuth(a).tokens.access_token) || cxAuth(a).OPENAI_API_KEY)) {
+          if (a.pending) cxFinishLogin(a, null);
+          return json(res, 200, { done: true, ok: true });
+        }
+        return json(res, 200, { none: true, done: true, ok: false, tail: 'Connexion interrompue (serveur relancé). Cliquez sur Annuler puis réessayez.' });
+      }
+      return json(res, 200, { url: L.url, code: L.code, done: L.done, ok: L.ok, tail: L.done && !L.ok ? L.out.slice(-400) : '' });
+    }
     if (u.pathname === '/api/account/login') {
       const L = logins.get(u.searchParams.get('alias'));
       return json(res, 200, L ? { url: L.url, done: L.done, ok: L.ok, tail: L.done && !L.ok ? L.out.replace(ANSI_RE, '').slice(-400) : '' } : { none: true });

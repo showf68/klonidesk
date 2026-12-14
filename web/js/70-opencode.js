@@ -90,7 +90,15 @@ function ocForm() {
       post('/api/account', { op: 'oc-add' }).catch(e => ({ error: e.message || 'erreur réseau' })),
     ]);
     if (!alive()) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.id) api('/api/account', { op: 'oc-cancel', id: r.id }).catch(() => {}); return; }
-    if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
+    if (r.error) {
+      if (w) w.close();
+      const canUpd = /trop ancien|Outils/i.test(r.error) && typeof openUpdatesPanel === 'function';
+      f.innerHTML = '<div class="msg err"></div><div class="row">' + (canUpd ? '<button type="button" id="ocopenupd" class="go">Ouvrir Outils</button>' : '') + '<button id="acccancel">Fermer</button></div>';
+      f.querySelector('#acccancel').onclick = close;
+      const ubtn = f.querySelector('#ocopenupd');
+      if (ubtn) ubtn.onclick = () => { close(); openUpdatesPanel('opencode'); };
+      return msg(esc(r.error), true);
+    }
     const lid = r.id;
     const autoChrome = !!r.autoChrome;
     if (autoChrome) { try { if (w && !w.closed) w.close(); } catch (e) { /* ouvert par l'extension */ } }

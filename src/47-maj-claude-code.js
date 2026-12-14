@@ -29,12 +29,28 @@ function ccuLatest() {
   });
 }
 // Essai de bout en bout, comme une vraie session KloniDesk (memes options de flux) : { ok, ms, why, version }
+function ccuPickAccount() {
+  if (typeof accActive !== 'function') return null;
+  const act = accActive();
+  const isFree = a => {
+    if (!a || a.pending || a.kind === 'routerlab') return false;
+    const r = typeof rateOf === 'function' ? rateOf(a.alias) : null;
+    const uw = r && r.unifiedWindows;
+    const h5 = uw && uw.five_hour && typeof uw.five_hour.utilization === 'number' ? uw.five_hour.utilization * 100 : 0;
+    const d7 = uw && uw.seven_day && typeof uw.seven_day.utilization === 'number' ? uw.seven_day.utilization * 100 : 0;
+    return h5 < 95 && d7 < 95;
+  };
+  if (isFree(act)) return act;
+  const alt = typeof ACC !== 'undefined' && Array.isArray(ACC.list) && ACC.list.find(a => isFree(a) && (typeof accHasCreds !== 'function' || accHasCreds(a)));
+  return alt || act;
+}
 function ccuSmoke(bin, want) {
   return new Promise(done => {
     const t0 = Date.now(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-ccu-'));
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--replay-user-messages', '--model', 'haiku'];
     // 10/12 : accEnv attend le COMPTE, pas son alias (avec la chaine « yossef68e » : jeton vide -> « Not logged in » -> chaque version refusee)
-    const env = Object.assign({}, process.env, typeof accEnv === 'function' && typeof accActive === 'function' ? accEnv(accActive()) : {}, { KLONIDESK: '1' });
+    const testAcc = ccuPickAccount();
+    const env = Object.assign({}, process.env, typeof accEnv === 'function' && testAcc ? accEnv(testAcc) : {}, { KLONIDESK: '1' });
     for (const k of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT']) delete env[k];
     for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
     let p; try { p = spawn(bin, args, { cwd: dir, windowsHide: true, env, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { return done({ ok: false, why: 'lancement : ' + e.message }); }
@@ -52,7 +68,11 @@ function ccuSmoke(bin, want) {
         if (o.type === 'result') {
           if (!init) return end({ ok: false, why: 'pas d’evenement init' });
           if (want && init.claude_code_version && init.claude_code_version !== want) return end({ ok: false, why: 'version lancee ' + init.claude_code_version + ' au lieu de ' + want });
-          return end(o.subtype === 'success' && !o.is_error ? { ok: true } : { ok: false, why: 'reponse en erreur : ' + String(o.result || o.subtype).slice(0, 160) });
+          if (o.subtype === 'success' && !o.is_error) return end({ ok: true });
+          const msg = String(o.result || o.subtype || '');
+          // Quota plein != bug de Claude Code : init + flux stream-json + API ont bien repondu avec la bonne version
+          if (/hit your.*limit|rate.?limit|quota|resets\s+\w+|overloaded/i.test(msg)) return end({ ok: true, quotaSkip: true, note: msg.slice(0, 120) });
+          return end({ ok: false, why: 'reponse en erreur : ' + msg.slice(0, 160) });
         }
       }
     });
@@ -81,7 +101,8 @@ async function claudeAutoUpdate(force) {
     if (inst === null || now !== latest) { CCU.note = 'installation de ' + latest + ' echouee (toujours ' + (now || '?') + ')'; log('maj claude', CCU.note); return CCU; }
     const sm = await ccuSmoke(CLAUDE, latest);
     if (sm.ok) {
-      Object.assign(CCU, { at: Date.now(), from, to: latest, ok: true, current: latest, note: 'mis a jour ' + from + ' -> ' + latest + ' (essai OK en ' + Math.round(sm.ms / 100) / 10 + ' s)' });
+      const detail = sm.quotaSkip ? 'protocole OK, quota du compte plein' : ('essai OK en ' + Math.round(sm.ms / 100) / 10 + ' s');
+      Object.assign(CCU, { at: Date.now(), from, to: latest, ok: true, current: latest, note: 'mis a jour ' + from + ' -> ' + latest + ' (' + detail + ')' });
       CCU.bad = CCU.bad.filter(v => v !== latest);
       log('maj claude', CCU.note);
       return CCU;

@@ -566,7 +566,7 @@ function ocStartLogin() {
   }
   const id = crypto.randomBytes(6).toString('hex');
   const env = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1', BROWSER: 'true' });
-  const sp = ocExecSpec(OC, ['auth', 'login', 'Google AI Ultra plan']);
+  const sp = ocExecSpec(OC, ['auth', 'login', 'google-ai-plan']);
   const p = spawn(sp.cmd, sp.args, Object.assign({ cwd: DEFAULT_CWD, env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] }, sp.opts));
   const L = { id, p, url: '', port: 0, state: '', used: false, done: false, ok: false, out: '', at: Date.now(), canceled: false, extBrowserId: '', extSess: null, timer: null };
   ocLogins.set(id, L);
@@ -628,7 +628,13 @@ async function ocOp(b, here) {
   if (b.op === 'oc-add') {
     const L = ocStartLogin();
     for (let i = 0; i < 50 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 200));
-    if (!L.url) return [500, { error: 'Lien Google introuvable : ' + (L.out.replace(/\s+/g, ' ').slice(-220) || 'opencode n’a pas répondu (' + (OC || '?') + ')') }];
+    if (!L.url) {
+      const tail = L.out.replace(/\s+/g, ' ').slice(-220) || ('opencode n’a pas répondu (' + (OC || '?') + ')');
+      const errMsg = /Integration not found/i.test(tail)
+        ? 'OpenCode est trop ancien (version 1.x sans Google AI Ultra). Ouvre « Outils » et mets OpenCode à jour vers la v2.5+.'
+        : 'Lien Google introuvable : ' + tail;
+      return [500, { error: errMsg }];
+    }
     let autoChrome = false, browserName = '';
     const br = ocExtPick();
     if (br) {

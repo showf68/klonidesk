@@ -65,13 +65,29 @@ async function cxView() {
 
 // ---- connexion d'un compte de plus : codex login --device-auth (lien + code) ----
 const cxLogins = new Map();
+function cxFinishLogin(a, L) {
+  if (!a || (L && L._finished)) return !!cxAuth(a);
+  if (L) L._finished = true;
+  const ok = !!(cxAuth(a) && ((cxAuth(a).tokens && cxAuth(a).tokens.access_token) || cxAuth(a).OPENAI_API_KEY));
+  if (L) { L.done = true; L.ok = ok; }
+  if (ok) {
+    delete a.pending;
+    cxSave();
+    log('compte codex connecte', a.alias);
+    if (typeof cxLoginAdopt === 'function') cxLoginAdopt(a);
+    cxUsage(a, true).then(() => autoRename(a)).catch(() => {});
+  }
+  return ok;
+}
 function cxLogin(a) {
-  const old = cxLogins.get(a.alias); if (old && !old.done) { try { old.p.kill(); } catch (e) { /* fini */ } }
+  const old = cxLogins.get(a.alias);
+  if (old && !old.done) { try { killTree(old.p); } catch (e) { /* fini */ } }
   const home = cxHome(a); fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  if (a.pending) { try { fs.unlinkSync(path.join(home, 'auth.json')); } catch (e) { /* neuf */ } }
   // reglages du compte principal (modele, raisonnement...) : copies, jamais l'identite
   try { if (!fs.existsSync(path.join(home, 'config.toml'))) fs.copyFileSync(path.join(CX_MAIN, 'config.toml'), path.join(home, 'config.toml')); } catch (e) { /* pas de config */ }
-  const p = spawn(CODEX[0], CODEX.slice(1).concat(['login', '--device-auth']), { cwd: HOME, env: Object.assign({}, process.env, { CODEX_HOME: home, NO_COLOR: '1' }), windowsHide: true });
-  const L = { p, out: '', url: '', code: '', done: false, ok: false };
+  const p = spawn(CODEX[0], CODEX.slice(1).concat(['login', '--device-auth']), { cwd: HOME, env: Object.assign({}, process.env, { CODEX_HOME: home, NO_COLOR: '1' }), detached: !IS_WIN, windowsHide: true });
+  const L = { p, out: '', url: '', code: '', done: false, ok: false, _finished: false };
   cxLogins.set(a.alias, L);
   const onData = d => {
     L.out = (L.out + String(d).replace(ANSI_RE, '')).slice(-20000);
@@ -79,8 +95,9 @@ function cxLogin(a) {
     const c = L.out.match(/\b([A-Z0-9]{4,5}-[A-Z0-9]{4,6})\b/); if (c && !L.code) L.code = c[1];
   };
   p.stdout.on('data', onData); p.stderr.on('data', onData);
-  const tmo = setTimeout(() => { if (!L.done) { try { p.kill(); } catch (e) { /* fini */ } } }, 15 * 60 * 1000); // code jamais tape
-  p.on('exit', () => { clearTimeout(tmo); L.done = true; L.ok = !!cxAuth(a); if (L.ok) { delete a.pending; cxSave(); log('compte codex connecte', a.alias); cxLoginAdopt(a); cxUsage(a, true).then(() => autoRename(a)); } });
+  const tmo = setTimeout(() => { if (!L.done) { try { killTree(p); } catch (e) { /* fini */ } } }, 15 * 60 * 1000); // code jamais tape
+  p.on('error', err => { clearTimeout(tmo); L.out = (L.out + '\n' + (err && err.message || 'erreur spawn codex')).slice(-20000); if (cxLogins.get(a.alias) === L) { L.done = true; L.ok = false; } });
+  p.on('exit', () => { clearTimeout(tmo); if (cxLogins.get(a.alias) !== L) return; cxFinishLogin(a, L); });
   return L;
 }
 
@@ -117,7 +134,10 @@ function cxOnLine(s, o) {
     const it = o.item, mid = 'cx-' + s.id + '-' + s.cxTurn + '-' + it.id;
     if (it.type === 'agent_message') { if (o.type === 'item.completed' && it.text) { s.cxLast = it.text; cxEmit(s, { type: 'assistant', message: { id: mid, role: 'assistant', model: 'codex', content: [{ type: 'text', text: it.text }] } }); } return; }
     if (it.type === 'reasoning' || it.type === 'todo_list' || it.type === 'error') {
-      if (it.type === 'error' && it.message) cxEmit(s, { type: 'kloni', subtype: 'notice', text: 'Codex : ' + it.message });
+      if (it.type === 'error' && it.message) {
+        if (/is deprecated|multi_agent_v2/i.test(it.message)) log('codex notice filtree', it.message.slice(0, 160));
+        else cxEmit(s, { type: 'kloni', subtype: 'notice', text: 'Codex : ' + it.message });
+      }
       return;
     }
     // outil : carte « en cours » au debut, resultat a la fin (comme Claude)
@@ -240,9 +260,50 @@ const CX_MODELS_FALLBACK = [
   { slug: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
   { slug: 'gpt-6-luna', name: 'GPT-6-Luna' },
 ];
+let cxRemoteModels = null, cxCliVer = '';
+async function cxRefreshModelsCache() {
+  if (!CODEX) return null;
+  if (!cxCliVer && typeof execFileP === 'function') {
+    try {
+      const v = await execFileP(CODEX[0], CODEX.slice(1).concat(['--version']), { timeout: 8000 });
+      const m = String(v || '').match(/(\d+\.\d+\.\d+)/);
+      if (m) cxCliVer = m[1];
+    } catch (e) { /* repli */ }
+  }
+  const ver = cxCliVer || '0.177.4';
+  const accs = [cxActive()].concat(CX.list).filter(Boolean);
+  const seen = new Set();
+  for (const a of accs) {
+    if (seen.has(a.id)) continue;
+    seen.add(a.id);
+    const au = cxAuth(a), t = au && au.tokens;
+    if (!t || !t.access_token) continue;
+    try {
+      const r = await fetch('https://chatgpt.com/backend-api/codex/models?client_version=' + encodeURIComponent(ver), {
+        headers: { Authorization: 'Bearer ' + t.access_token, 'ChatGPT-Account-Id': t.account_id || '', 'User-Agent': 'codex_cli_rs/' + ver },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!r.ok) continue;
+      const j = await r.json();
+      if (!j || !Array.isArray(j.models) || !j.models.length) continue;
+      const list = j.models.filter(m => m.visibility === 'list').map(m => ({ slug: m.slug, name: m.display_name || m.slug }));
+      if (list.length) cxRemoteModels = list;
+      try {
+        const dst = path.join(cxHome(a), 'models_cache.json');
+        fs.mkdirSync(cxHome(a), { recursive: true });
+        writeLater(dst, JSON.stringify({ fetched_at: new Date().toISOString(), client_version: ver, models: j.models }, null, 2));
+      } catch (e) { /* cache optionnel */ }
+      if (typeof broadcastList === 'function') broadcastList();
+      return cxRemoteModels;
+    } catch (e) { /* compte suivant */ }
+  }
+  return null;
+}
+if (CODEX && !process.env.KLONIDESK_NO_ALERTS) setTimeout(() => { cxRefreshModelsCache().catch(() => {}); }, 15000).unref();
+
 function cxModels() {
   const dirs = [cxHome(cxActive()), CX_MAIN].concat(CX.list.map(a => cxHome(a)));
-  let best = null, bestScore = -1;
+  let best = cxRemoteModels && cxRemoteModels.length ? cxRemoteModels : null, bestScore = -1;
   const verScore = list => {
     let s = 0;
     for (const m of list) {
@@ -251,6 +312,7 @@ function cxModels() {
     }
     return s;
   };
+  if (best) bestScore = verScore(best);
   for (const d of dirs) {
     try {
       const j = JSON.parse(fs.readFileSync(path.join(d, 'models_cache.json'), 'utf8'));

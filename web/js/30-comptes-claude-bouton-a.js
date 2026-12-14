@@ -487,9 +487,11 @@ function cxForm() {
     for (let i = 0; i < 180 && seq === accFormSeq && f.classList.contains('on'); i++) {
       await new Promise(res => setTimeout(res, 2000));
       if (seq !== accFormSeq) return;
-      const st = await api('/api/account/cx-login?alias=' + encodeURIComponent(alias)).catch(() => ({}));
+      const get = typeof apiHttp === 'function' ? apiHttp : api;
+      const st = await get('/api/account/cx-login?alias=' + encodeURIComponent(alias)).catch(() => ({}));
       if (seq !== accFormSeq) return;
       if (st.done) { if (st.ok) { try { if (w && !w.closed) w.close(); } catch (e) { /* deja ferme */ } toast('Compte Codex connecté'); close(); loadAcc(); if (typeof loginGateCheck === 'function') loginGateCheck(); return; } return msg('Échec de la connexion : ' + esc(st.tail || '?'), true); }
+      if (st.none) return msg('Connexion interrompue : cliquez sur Annuler puis réessayez.', true);
     }
     if (seq === accFormSeq && f.classList.contains('on')) msg('Délai de connexion dépassé. Cliquez sur Annuler puis réessayez.', true);
   })();
