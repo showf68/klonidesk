@@ -82,7 +82,10 @@ function findAgy() {
 }
 let AGY = findAgy();
 let GG = { list: [], active: '' };
-try { const a = JSON.parse(fs.readFileSync(GG_FILE, 'utf8')); if (a && Array.isArray(a.list)) GG = Object.assign({ active: '' }, a); } catch (e) { /* 1er lancement */ }
+try { const a = JSON.parse(fs.readFileSync(GG_FILE, 'utf8')); if (a && Array.isArray(a.list)) GG = Object.assign({ active: '' }, a); }
+catch (e) { // 1er lancement (fichier absent) ; fichier ILLISIBLE = on reprend la copie de secours au lieu de repartir a vide (14/12)
+  if (fs.existsSync(GG_FILE)) { try { const a = JSON.parse(fs.readFileSync(GG_FILE + '.bak', 'utf8')); if (a && Array.isArray(a.list)) { GG = Object.assign({ active: '' }, a); log('comptes google : fichier illisible, copie de secours reprise'); } } catch (e2) { log('comptes google : fichier illisible et pas de copie de secours'); } }
+}
 const GG_RATES = path.join(DATA_DIR, 'google-rates.json');
 // 14/12 : un compte Google a disparu sans trace. Copie de secours avant chaque ecriture + journal (avec la pile d'appel) quand la liste RETRECIT.
 let ggLastN = GG.list.length;
