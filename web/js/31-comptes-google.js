@@ -85,6 +85,7 @@ function ggForm() {
   const alive = () => typeof accFormSeq === 'undefined' || seq === accFormSeq;
   f.dataset.prov = 'google';
   f.classList.add('on');
+  f.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   const spin = typeof ACC_SPIN !== 'undefined' ? ACC_SPIN : '<span class="acc-spin" aria-hidden="true"></span>';
   const gLogo = typeof PROVIDER_LOGOS !== 'undefined' && PROVIDER_LOGOS.google ? PROVIDER_LOGOS.google : 'G';
   f.innerHTML = '<div class="msg acc-wait">' + spin + '<span>Préparation de la connexion Google…</span></div>';

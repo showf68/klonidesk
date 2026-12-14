@@ -134,9 +134,9 @@ function launchHtml(big) {
         )
       : '';
     return '<div class="wlgrid' + (hasOc ? ' n4' : '') + '">'
-      + card('claude', 'pc-claude', 'Claude', clAcc, clList.length, clAcc ? qPill(clAcc.d7 || clAcc.h5, clAcc.d7 ? '7j' : '5h') : '', 'Claude', 'Connecter Claude')
-      + card('codex', 'pc-codex', 'Codex', cxAcc, cxList.length, cxAcc ? qPill(cxAcc.d7 || cxAcc.h5, cxAcc.d7 ? '7j' : '5h') : '', 'Codex', 'Connecter ChatGPT')
-      + card('google', 'pc-google', 'Gemini', ggAcc, ggList.length, ggAcc ? qPill((ggAcc.gem && (ggAcc.gem.d7 || ggAcc.gem.h5)) || (ggAcc.cl && ggAcc.cl.d7), '7j') : '', 'Google', 'Connecter Google')
+      + card('claude', 'pc-claude', 'Claude', clAcc, clList.length, clAcc ? qPill(clAcc.d7 || clAcc.h5, clAcc.d7 ? '7j' : '5h') : '', 'Claude', 'Connecter Claude', 'claude')
+      + card('codex', 'pc-codex', 'Codex', cxAcc, cxList.length, cxAcc ? qPill(cxAcc.d7 || cxAcc.h5, cxAcc.d7 ? '7j' : '5h') : '', 'Codex', 'Connecter ChatGPT', 'codex')
+      + card('google', 'pc-google', 'Gemini', ggAcc, ggList.length, ggAcc ? qPill((ggAcc.gem && (ggAcc.gem.d7 || ggAcc.gem.h5)) || (ggAcc.cl && ggAcc.cl.d7), '7j') : '', 'Google', 'Connecter Google', 'google')
       + ocCard
       + '</div>';
   }
@@ -470,7 +470,7 @@ function welcomeAccountsHtml() {
       + '<div class="wct"><b>' + esc(title) + '</b><small>' + esc(sub) + '</small></div>'
       + '<button type="button" class="wrgbtn" data-wreg="' + esc(prov) + '" title="Réglages de ' + esc(title) + '" aria-label="Réglages">&#9881;</button></header>'
       + '<div class="walist">' + rows + '</div>'
-      + '<button type="button" class="wmconn" data-wadd="1">' + esc(cta) + '</button>'
+      + '<button type="button" class="wmconn" data-wadd="' + esc(prov) + '">' + esc(cta) + '</button>'
       + '</section>';
   };
   const ocCol = (() => {
@@ -552,7 +552,7 @@ function bindWelcomeEngines(root) {
       e.stopPropagation();
       const target = add.dataset.wadd && add.dataset.wadd !== '1' ? add.dataset.wadd : '';
       if (typeof openAccountsHub === 'function') return openAccountsHub(target);
-      if (typeof accPanel !== 'undefined') { accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc(); if (target === 'opencode' && typeof ocForm === 'function') ocForm(); else if (typeof accChooser === 'function') accChooser(); }
+      if (typeof accPanel !== 'undefined') { accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc(); if (target === 'opencode' && typeof ocForm === 'function') ocForm(); else if (typeof accChooser === 'function') accChooser(target); }
     };
   });
   root.querySelectorAll('[data-wreg]').forEach(b => { b.onclick = e => { e.stopPropagation(); if (typeof openEngineSettings === 'function') openEngineSettings(b.dataset.wreg); }; });

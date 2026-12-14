@@ -48,8 +48,8 @@ function ocHtml(oc) {
 
 function ocForm() {
   const inGate = typeof loginGateOn !== 'undefined' && loginGateOn && document.querySelector('#logingate #accform');
-  if (!inGate) {
-    if (typeof accPanel !== 'undefined' && accPanel) accPanel.classList.remove('on');
+  const inAccPanel = typeof accPanel !== 'undefined' && accPanel && accPanel.classList.contains('on') && accPanel.querySelector('#accform');
+  if (!inGate && !inAccPanel) {
     if (typeof openAccountsHub === 'function') return openAccountsHub('opencode');
   }
   const f = document.querySelector('#logingate #accform') || (typeof accFormEl === 'function' ? accFormEl() : $('#accform'));

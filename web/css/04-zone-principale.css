@@ -107,6 +107,7 @@
 #accform[data-prov="claude"] { --ap: #c96442; }
 #accform[data-prov="codex"] { --ap: #10a37f; }
 #accform[data-prov="google"] { --ap: #4f6ef7; }
+#accform[data-prov="opencode"] { --ap: #7c3aed; }
 #accform .acc-wait , #cxform .acc-wait { display: flex; align-items: center; gap: 11px; color: var(--text); }
 #accform .acc-title , #cxform .acc-title { display: block; font-size: 14px; font-weight: 700; color: var(--text); margin: 0 0 2px; }
 #accform .acc-box { display: flex; flex-direction: column; gap: 12px; }

@@ -53,7 +53,13 @@ const ACC_COPY_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none
 const ACC_CHECK_SVG = '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5l4 4 8-9"/></svg>';
 
 function renderAcc() {
-  const d = accData; if (!d) return;
+  const d = accData;
+  if (!d) {
+    if (accPanel.classList.contains('on') && !accPanel.querySelector('#accform')) {
+      accPanel.innerHTML = '<div class="acctop"><b>Comptes &amp; quotas</b></div><div id="accform"></div>';
+    }
+    return;
+  }
   const act = d.list.find(a => a.alias === d.active) || d.list[0];
   $('#accname').textContent = act ? act.alias : 'compte';
   const top = act && Math.max(act.h5 ? act.h5.pct : 0, act.d7 ? act.d7.pct : 0);
@@ -83,7 +89,7 @@ function renderAcc() {
     h += gClaudeCards;
     h += '</div></section>';
   }
-  h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + (typeof ocHtml === 'function' ? ocHtml(d.opencode) : '') + '<div class="add one"><button id="accadd"><span class="pl">→</span><b>Gérer / connecter dans Accueil</b><small>Claude, Codex, Google ou OpenCode</small></button></div>';
+  h += cxHtml(d.codex) + (typeof ggHtml === 'function' ? ggHtml(d.google) : '') + (typeof ocHtml === 'function' ? ocHtml(d.opencode) : '') + '<div class="add one"><button id="accadd"><span class="pl">→</span><b>Gérer / connecter dans Accueil</b><small>Claude, Codex, Google ou OpenCode</small></button></div><div id="accform"></div>';
   accPanel.innerHTML = h;
   // Liste = noms + petites jauges ; clic sur un compte = sa fiche (e-mail, grandes jauges, reinitialisations, utiliser / renommer / retirer)
   const open = accOpen && [...accPanel.querySelectorAll('.acc')].find(c => (c.classList.contains('ocx') ? 'oc:' : c.classList.contains('cx') ? 'x:' : c.classList.contains('gxc') ? 'gc:' : c.classList.contains('gx') ? 'g:' : 'c:') + c.dataset.a === accOpen);
@@ -123,13 +129,19 @@ function openAccountsHub(focusProv) {
   // (le gestionnaire complet = l'onglet Comptes de l'Accueil, qu'on affiche si on est sur l'Accueil).
   if (!cur && typeof switchHomeTab === 'function') { try { switchHomeTab('accounts'); } catch (e) { /* rien */ } }
   accOpen = null; accPanel.classList.add('on'); if (typeof renderAcc === 'function') renderAcc();
+  if (!accPanel.querySelector('#accform')) {
+    const f0 = document.createElement('div'); f0.id = 'accform'; accPanel.appendChild(f0);
+  }
+  const d0 = accData || { list: [] };
   if (focusProv === 'opencode' && typeof ocForm === 'function') { ocForm(); return; }
-  accChooser();
+  if (focusProv === 'codex' && (!d0.codex || d0.codex.available !== false) && typeof cxForm === 'function') { cxForm(); return; }
+  if (focusProv === 'google' && d0.google && d0.google.available && !(d0.google.discover && d0.google.discover.length) && typeof ggForm === 'function') { ggForm(); return; }
+  accChooser(focusProv);
 }
-function accChooser() {
-  const f = $('#accform');
+function accChooser(focusProv) {
+  const f = accFormEl();
   if (!f) { accPanel.classList.remove('on'); if (typeof goHome === 'function') goHome(false, 'accounts'); return; }
-  f.classList.add('on'); const d0 = accData || { list: [] };
+  f.classList.add('on'); delete f.dataset.prov; const d0 = accData || { list: [] };
   const hasRl = d0.list.some(a => a.kind === 'routerlab'), hasG = d0.google && d0.google.available, hasCx = !d0.codex || d0.codex.available !== false;
   const hasCl = !(typeof meta !== 'undefined' && meta && meta.claude === false);
   const gDisc = (hasG && d0.google.discover && d0.google.discover.length)
@@ -138,32 +150,34 @@ function accChooser() {
   // 05/12 + 09/12 : un bloc symetrique par FOURNISSEUR (Claude, Codex, Gemini) avec install CLI 1 clic si absent
   const prov = (cls, logo, name, what, main, alts) => '<section class="prov ' + cls + '"><header><i class="pv">' + logo + '</i><div><b>' + name + '</b><small>' + what + '</small></div></header>'
     + '<div class="po">' + main + (alts ? '<span class="pa">' + alts + '</span>' : '') + '</div></section>';
+  const showAll = !focusProv || !/^(claude|codex|google|opencode)$/.test(focusProv);
   f.innerHTML = '<div class="provs">'
-    + (hasCl
+    + (showAll || focusProv === 'claude' ? (hasCl
       ? prov('p-claude', PROVIDER_LOGOS.claude, 'Anthropic \u00b7 Claude', 'Fable, Opus, Sonnet \u2014 abonnement claude.ai', '<button id="acc-c" class="main">Se connecter avec claude.ai</button>',
         '<button id="acc-t" title="Avance : jeton claude setup-token">Coller un jeton</button>' + (hasRl ? '' : '<button id="acc-r" title="Claude Code par RouterLab, payé à l’usage, Haiku seulement">Secours RouterLab</button>'))
       : prov('p-claude', PROVIDER_LOGOS.claude, 'Anthropic \u00b7 Claude', 'Claude Code CLI manquant sur cette machine', '<button id="acc-c-inst" class="main">Installer Claude Code</button>',
-        '<button id="acc-t" title="Avance : jeton claude setup-token">Coller un jeton</button>'))
-    + (hasCx
+        '<button id="acc-t" title="Avance : jeton claude setup-token">Coller un jeton</button>')) : '')
+    + (showAll || focusProv === 'codex' ? (hasCx
       ? prov('p-codex', PROVIDER_LOGOS.codex, 'OpenAI \u00b7 Codex', 'Astra, Sol, Terra \u2014 compte ChatGPT', '<button id="acc-x" class="main">Se connecter avec ChatGPT</button>', '')
-      : prov('p-codex', PROVIDER_LOGOS.codex, 'OpenAI \u00b7 Codex', 'Codex CLI manquant sur cette machine', '<button id="acc-x-inst" class="main">Installer Codex</button>', ''))
-    + (hasG
+      : prov('p-codex', PROVIDER_LOGOS.codex, 'OpenAI \u00b7 Codex', 'Codex CLI manquant sur cette machine', '<button id="acc-x-inst" class="main">Installer Codex</button>', '')) : '')
+    + (showAll || focusProv === 'google' ? (hasG
       ? prov('p-google', PROVIDER_LOGOS.google, 'Google \u00b7 Gemini', 'Neon, Hydrogen, et Claude Opus / Sonnet 5.5 \u2014 AI Pro ou Ultra', '<button id="acc-g" class="main">Se connecter avec Google</button>', gDisc)
-      : prov('p-google', PROVIDER_LOGOS.google, 'Google \u00b7 Gemini', 'Antigravity (agy) manquant sur cette machine', '<button id="acc-g-inst" class="main">Installer Antigravity</button>', ''))
-    + (d0.opencode && d0.opencode.available
+      : prov('p-google', PROVIDER_LOGOS.google, 'Google \u00b7 Gemini', 'Antigravity (agy) manquant sur cette machine', '<button id="acc-g-inst" class="main">Installer Antigravity</button>', '')) : '')
+    + ((showAll || focusProv === 'opencode') && d0.opencode && d0.opencode.available
       ? prov('p-opencode', PROVIDER_LOGOS.opencode, 'OpenCode \u00b7 Pilote Ultra', 'Quota mensuel bonus séparé (Neon, Carbon, Hydrogen)', '<button id="acc-oc" class="main">Connecter Google AI Ultra</button>', '')
       : '')
-    + '</div><div class="row"><button id="acccancel">Annuler</button></div>';
-  $('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
-  { const ocb = $('#acc-oc'); if (ocb && typeof ocForm === 'function') ocb.onclick = () => ocForm(); }
-  { const cb = $('#acc-c'); if (cb) cb.onclick = () => accForm('login'); }
-  { const ci = $('#acc-c-inst'); if (ci) ci.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('claude'); }; }
-  { const xb = $('#acc-x'); if (xb) xb.onclick = () => cxForm(); }
-  { const xi = $('#acc-x-inst'); if (xi) xi.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('codex'); }; }
-  { const gb = $('#acc-g'); if (gb) gb.onclick = () => ggForm(); }
-  { const gi = $('#acc-g-inst'); if (gi) gi.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('agy'); }; }
-  { const tb = $('#acc-t'); if (tb) tb.onclick = () => accForm('token'); }
-  const rb = $('#acc-r'); if (rb) rb.onclick = async () => { const r = await api('/api/account', { op: 'add-routerlab' }); if (r.error) return toast(r.error); toast('Secours RouterLab ajouté (Haiku, payé à l’usage) : « Utiliser ce compte » quand tous les quotas sont pleins'); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); };
+    + '</div><div class="row">' + (showAll ? '' : '<button type="button" id="accallprovs">Tous les moteurs</button>') + '<button type="button" id="acccancel">Annuler</button></div>';
+  f.querySelector('#acccancel').onclick = () => { f.classList.remove('on'); f.innerHTML = ''; };
+  { const ap = f.querySelector('#accallprovs'); if (ap) ap.onclick = () => accChooser(); }
+  { const ocb = f.querySelector('#acc-oc'); if (ocb && typeof ocForm === 'function') ocb.onclick = () => ocForm(); }
+  { const cb = f.querySelector('#acc-c'); if (cb) cb.onclick = () => accForm('login'); }
+  { const ci = f.querySelector('#acc-c-inst'); if (ci) ci.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('claude'); }; }
+  { const xb = f.querySelector('#acc-x'); if (xb) xb.onclick = () => cxForm(); }
+  { const xi = f.querySelector('#acc-x-inst'); if (xi) xi.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('codex'); }; }
+  { const gb = f.querySelector('#acc-g'); if (gb) gb.onclick = () => ggForm(); }
+  { const gi = f.querySelector('#acc-g-inst'); if (gi) gi.onclick = () => { accPanel.classList.remove('on'); if (typeof openUpdatesPanel === 'function') openUpdatesPanel('agy'); }; }
+  { const tb = f.querySelector('#acc-t'); if (tb) tb.onclick = () => accForm('token'); }
+  const rb = f.querySelector('#acc-r'); if (rb) rb.onclick = async () => { const r = await api('/api/account', { op: 'add-routerlab' }); if (r.error) return toast(r.error); toast('Secours RouterLab ajouté (Haiku, payé à l’usage) : « Utiliser ce compte » quand tous les quotas sont pleins'); f.classList.remove('on'); f.innerHTML = ''; loadAcc(); };
   f.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 // ouvre l'onglet tout de suite (pendant le clic : sinon le navigateur bloque la fenetre), l'adresse arrive apres
@@ -178,6 +192,7 @@ function accForm(kind) {
   const seq = ++accFormSeq;
   f.dataset.prov = 'claude';
   f.classList.add('on');
+  f.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   const msg = (t, err) => { if (seq !== accFormSeq) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = t; } };
   const close = () => { if (seq === accFormSeq) accFormSeq++; f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = ''; };
   const back = '<div class="row"><button id="acccancel">Annuler</button></div><div class="msg"></div>';
@@ -373,6 +388,7 @@ function cxForm() {
   const seq = ++accFormSeq;
   f.dataset.prov = 'codex';
   f.classList.add('on');
+  f.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   const w = preOpen();
   const close = () => { if (seq === accFormSeq) accFormSeq++; f.classList.remove('on'); delete f.dataset.prov; f.innerHTML = ''; };
   f.innerHTML = '<div class="msg acc-wait">' + ACC_SPIN + '<span>Préparation du code ChatGPT / Codex…</span></div>';
