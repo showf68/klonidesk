@@ -99,10 +99,17 @@ const CLOSE_KEY = 'kloni.closing';
 function closeStore(o) { try { if (o) localStorage.setItem(CLOSE_KEY, JSON.stringify(o)); else return JSON.parse(localStorage.getItem(CLOSE_KEY) || '{}') || {}; } catch (e) { return {}; } }
 async function flushCloses(all) {
   const o = closeStore(), now = Date.now();
-  for (const [id, due] of Object.entries(o)) {
+  for (const [id, entry] of Object.entries(o)) {
+    const due = typeof entry === 'object' && entry ? Number(entry.due || 0) : Number(entry || 0);
+    const force = !!(typeof entry === 'object' && entry && entry.force);
     if (!all && due > now) continue;
-    if (!sessions.some(s => s.id === id) && sessions.length) { delete o[id]; closing.delete(id); continue; } // deja fermee
-    let ok = false; try { const r = await api('/api/close', { id }); ok = !!(r && r.ok); } catch (e) { /* serveur en relance : on reessaiera */ }
+    const sObj = sessions.find(s => s.id === id);
+    if (!sObj && sessions.length) { delete o[id]; closing.delete(id); continue; } // deja fermee
+    // 14/12 : jamais fermer en differe une session qui travaille ou a recu un message entre-temps (sauf clic explicite sur ✕)
+    if (!force && sObj && (sObj.status === 'working' || sObj.status === 'starting' || (sObj.queue && sObj.queue.length))) {
+      delete o[id]; closing.delete(id); closeStore(o); sigOpen = ''; renderLive(); continue;
+    }
+    let ok = false; try { const r = await api('/api/close', { id, force }); ok = !!(r && r.ok); if (r && r.busy) { delete o[id]; closing.delete(id); closeStore(o); sigOpen = ''; renderLive(); continue; } } catch (e) { /* serveur en relance : on reessaiera */ }
     if (ok) { const o2 = closeStore(); delete o2[id]; closeStore(o2); }
   }
   const o3 = closeStore(); for (const id of Object.keys(o3)) if (sessions.length && !sessions.some(s => s.id === id)) { delete o3[id]; closing.delete(id); } closeStore(o3);
@@ -112,13 +119,24 @@ for (const id of Object.keys(closeStore())) closing.add(id);
 setInterval(() => { if (Object.keys(closeStore()).length) flushCloses(); }, 4000);
 // on quitte / recharge la page pendant les 5 s : la fermeture part tout de suite (keepalive = survit au rechargement)
 addEventListener('pagehide', () => {
-  for (const id of Object.keys(closeStore())) { try { fetch('/api/close', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: JSON.stringify({ id }) }); } catch (e) { /* rien */ } }
+  for (const [id, entry] of Object.entries(closeStore())) {
+    const force = !!(typeof entry === 'object' && entry && entry.force);
+    try { fetch('/api/close', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: JSON.stringify({ id, force }) }); } catch (e) { /* rien */ }
+  }
 });
-function closeLater(ids) {
-  ids = ids.filter(id => !closing.has(id));
+function closeLater(ids, force) {
+  ids = ids.filter(id => {
+    if (closing.has(id)) return false;
+    if (!force) {
+      const sObj = sessions.find(s => s.id === id);
+      if (sObj && (sObj.status === 'working' || sObj.status === 'starting' || sObj.status === 'waiting' || (sObj.queue && sObj.queue.length))) return false;
+      if (id === cur && (window._sendingMsg || Date.now() - (window._lastSendAt || 0) < 5000)) return false;
+    }
+    return true;
+  });
   if (!ids.length) return;
   ids.forEach(id => closing.add(id));
-  { const o = closeStore(), due = Date.now() + 5000; ids.forEach(id => { o[id] = due; }); closeStore(o); }
+  { const o = closeStore(), due = Date.now() + 5000; ids.forEach(id => { o[id] = force ? { due, force: true } : due; }); closeStore(o); }
   const pos = openOrder.indexOf(cur), nextId = openOrder.slice(pos + 1).concat(openOrder.slice(0, pos).reverse()).find(id => !closing.has(id));
   if (ids.includes(cur)) { if (nextId) openSession(nextId); else showWelcome(); }
   sigOpen = ''; renderLive();
@@ -129,7 +147,7 @@ function closeLater(ids) {
   closeLater.t = timer;
   u.querySelector('button').onclick = () => { clearTimeout(timer); const o = closeStore(); ids.forEach(id => { closing.delete(id); delete o[id]; }); closeStore(o); u.classList.remove('on'); sigOpen = ''; renderLive(); toast('Fermeture annulee'); };
 }
-$('#selclose').onclick = () => { const ids = [...picked]; picked.clear(); updateSelbar(); closeLater(ids); };
+$('#selclose').onclick = () => { const ids = [...picked]; picked.clear(); updateSelbar(); closeLater(ids, true); };
 $('#selnone').onclick = () => { picked.clear(); updateSelbar(); sigOpen = ''; renderLive(); };
 let actsOn = {}; // session dont les boutons sont montres par un clic droit (3 s)
 function renderLive() {
@@ -200,7 +218,7 @@ function renderLive() {
         ev.stopPropagation();
         const x = ev.currentTarget;
         if (!x.classList.contains('armed')) { x.classList.add('armed'); x.textContent = 'Fermer ?'; setTimeout(() => { x.classList.remove('armed'); x.textContent = '\u2715'; }, 3000); return; }
-        closeLater([s.id]);
+        closeLater([s.id], true);
       };
       // Clic molette sur la ligne : « Fermer ? » apparait ; un 2e clic molette (ou un clic dessus) ferme (5 s pour annuler)
       it.addEventListener('mousedown', ev => { if (ev.button === 1) ev.preventDefault(); });

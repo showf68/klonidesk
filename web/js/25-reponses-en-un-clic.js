@@ -53,8 +53,11 @@ function clearFin(id) { setFinOf(id, null); }
 // GO l'emporte sur Fermer (Claude attend quelque chose) ; ecrire, dicter ou joindre une image remet « Envoyer »
 function sendMode() {
   if (!cur || input.value.trim() || rec || atts.length) return 'send';
-  if (st && (st.status === 'working' || document.body.classList.contains('working'))) return 'send';
+  if (window._sendingMsg || Date.now() - (window._lastSendAt || 0) < 5000) return 'send';
+  if (st && (st.status === 'working' || st.status === 'starting' || st.status === 'waiting')) return 'send';
+  if (document.body.classList.contains('working')) return 'send';
   const me = typeof sessions !== 'undefined' && sessions.find(x => x.id === cur);
+  if (me && (me.status === 'working' || me.status === 'starting' || me.status === 'waiting' || (me.queue && me.queue.length))) return 'send';
   if (me && me.bg && !goAsk.has(cur)) return 'send'; // un agent travaille encore : pas « Fermer » (ca le tuerait)
   return goAsk.has(cur) ? 'go' : pickAsk.has(cur) ? 'pick' : (canClose.has(cur) || domSaysClose()) ? 'close' : 'send';
 }

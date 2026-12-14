@@ -101,6 +101,43 @@
 #accmodal .accdlg-x { border: 1px solid var(--line); background: var(--bg); color: var(--muted); width: 28px; height: 28px; border-radius: 8px; cursor: pointer; display: grid; place-items: center; font: 600 13px var(--sans); }
 #accmodal .accdlg-x:hover { color: var(--text); border-color: var(--muted); }
 #accmodal #accform { border: 0; padding: 0; margin: 0; }
+.qcard { margin: 12px 0; padding: 13px 15px; border-radius: 14px; border: 1px solid color-mix(in srgb, #d97706 40%, var(--line)); background: color-mix(in srgb, #d97706 6%, var(--panel)); display: flex; flex-direction: column; gap: 10px; }
+.qcard .qc-hd { display: flex; align-items: flex-start; gap: 10px; }
+.qcard .qc-ico { width: 28px; height: 28px; border-radius: 9px; background: color-mix(in srgb, #d97706 16%, var(--panel)); color: #b45309; display: grid; place-items: center; font-size: 15px; flex: none; }
+.qcard .qc-ttl { flex: 1; min-width: 0; }
+.qcard .qc-ttl b { font: 700 13.5px var(--sans); color: var(--text); }
+.qcard .qc-ttl b small { font-weight: 500; color: var(--muted); }
+.qcard .qc-msg { margin-top: 3px; font-size: 12px; color: var(--muted); line-height: 1.4; word-break: break-word; }
+.qcard .qc-waitrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+.qcard .qc-tline { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text); }
+.qcard .qc-tline small { color: var(--muted); }
+.qcard .qc-dot { width: 7px; height: 7px; border-radius: 50%; background: #d97706; flex: none; animation: qcPulse 1.4s ease-in-out infinite; }
+@keyframes qcPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.qcard .qc-waitbtns, .qcard .qc-acts { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.qcard .qc-btn { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 9px; padding: 6px 11px; font: 600 12px var(--sans); cursor: pointer; transition: border-color .13s, background .13s; }
+.qcard .qc-btn:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.qcard .qc-btn.qc-prim { background: var(--accent); border-color: var(--accent); color: #fff; }
+.qcard .qc-btn.qc-prim:hover { opacity: .92; }
+.qcard .qc-btn.qc-pick-btn.on { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+.qcard .qc-picker { display: flex; flex-direction: column; gap: 9px; padding-top: 8px; border-top: 1px solid var(--line); }
+.qcard .qc-grp { border: 1px solid var(--line); border-radius: 11px; padding: 9px 10px; background: var(--bg); display: flex; flex-direction: column; gap: 7px; }
+.qcard .qc-grp.is-full { opacity: .7; }
+.qcard .qc-grp header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.qcard .qc-grp header b { font-size: 12.5px; }
+.qcard .qc-oneacc { margin-left: 7px; color: var(--muted); font-size: 11px; }
+.qcard .qc-q { font: 650 11px var(--sans); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.qcard .qc-q.ok { color: #15803d; border-color: color-mix(in srgb, #16a34a 35%, var(--line)); background: color-mix(in srgb, #16a34a 10%, var(--panel)); }
+.qcard .qc-q.mid { color: #b45309; border-color: color-mix(in srgb, #d97706 35%, var(--line)); background: color-mix(in srgb, #d97706 10%, var(--panel)); }
+.qcard .qc-q.full { color: var(--err); border-color: color-mix(in srgb, var(--err) 35%, var(--line)); background: color-mix(in srgb, var(--err) 10%, var(--panel)); }
+.qcard .qc-accs { display: inline-flex; gap: 4px; flex-wrap: wrap; margin-left: 8px; }
+.qcard .qc-acc { border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 2px 8px; font: 600 10.5px var(--sans); cursor: pointer; }
+.qcard .qc-acc.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.qcard .qc-mods { display: grid; grid-template-columns: repeat(auto-fill, minmax(115px, 1fr)); gap: 6px; }
+.qcard .qc-mbtn { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 9px; padding: 7px 9px; cursor: pointer; text-align: start; font-family: var(--sans); }
+.qcard .qc-mbtn:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+.qcard .qc-mbtn b { font-size: 12.5px; }
+.qcard .qc-mbtn small { font-size: 10.5px; color: var(--muted); }
+.qcard .qc-mbtn.dim { opacity: .65; }
 #accform button , #cxform button { border: 1px dashed var(--line); background: none; color: var(--muted); border-radius: 9px; padding: 6px 10px; cursor: pointer; font: inherit; font-size: 12px; }
 #accform , #cxform { border: 1px solid var(--line); border-radius: 11px; padding: 10px; margin-top: 8px; display: none; }
 #accform.on , #cxform.on { display: block; }

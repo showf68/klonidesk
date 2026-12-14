@@ -13,10 +13,21 @@ async function engHandoff(key, account, opts) {
     return launchFrom(tmp.firstChild.dataset, null, account);
   }
   if (launchPending) { toast('Ouverture déjà en cours…'); return; }
-  let txt = '';
-  try { txt = ((await api('/api/session-text?id=' + encodeURIComponent(s.id))) || {}).text || ''; } catch (e) { /* pas de texte */ }
+  let stxt = {};
+  try { stxt = (await api('/api/session-text?id=' + encodeURIComponent(s.id))) || {}; } catch (e) { /* pas de texte */ }
+  let txt = String(stxt.text || '');
   const MAX = 60000; if (txt.length > MAX) txt = '[… début de la conversation coupé …]\n' + txt.slice(-MAX);
-  const prompt = txt ? 'Je reprends avec toi une discussion commencée avec un autre modèle (« ' + s.title + ' »). Voici la conversation jusqu’ici. Lis-la pour reprendre le contexte, puis résume en deux lignes où on en est et attends ma prochaine demande, sans rien modifier.\n\n' + txt : null;
+  const oldCwd = stxt.cwd || s.cwd || startCwd();
+  const refLine = '[Session source KloniDesk : ' + s.id
+    + (stxt.sid && stxt.sid !== s.id ? ' · ID moteur : ' + stxt.sid : '')
+    + (stxt.file ? ' · fichier : ' + stxt.file : '')
+    + ' · dossier : ' + oldCwd + ']';
+  const prompt = (opts && opts.fromQuota)
+    ? ('Reprise immédiate d’une discussion interrompue par une limite de quota (« ' + (s.title || s.id) + ' »).\n'
+      + refLine + '\n\n'
+      + (txt ? 'Voici la conversation jusqu’ici :\n\n' + txt + '\n\n' : '')
+      + 'Reprends directement le travail là où il s’est arrêté.')
+    : (txt ? 'Je reprends avec toi une discussion commencée avec un autre modèle (« ' + s.title + ' »).\n' + refLine + '\nVoici la conversation jusqu’ici. Lis-la pour reprendre le contexte, puis résume en deux lignes où on en est et attends ma prochaine demande, sans rien modifier.\n\n' + txt : null);
   const tmp = document.createElement('div'); tmp.innerHTML = '<b ' + it.attrs + '></b>';
   let d = Object.assign({}, tmp.firstChild.dataset);
   if (!account) {
@@ -25,7 +36,6 @@ async function engHandoff(key, account, opts) {
   }
   noteRecent(d.key);
   document.querySelectorAll('#top .tpop.open').forEach(p => p.classList.remove('open'));
-  const oldCwd = s.cwd || startCwd();
   const oldTitle = s.title && s.title !== 'Nouvelle session' ? s.title : '';
   const modelFinal = (opts && opts.modelOverride) || d.model;
   const labelFinal = (opts && opts.labelOverride) || it.label;

@@ -182,6 +182,7 @@ function restoreOpen() {
       if (Array.isArray(x.queue) && x.queue.length) s.queue = x.queue; // messages en attente : gardes a travers une relance (18/11)
       if (x.relay && relayOn()) relayReattach(s, x); // Claude a continue pendant la relance : on se rebranche
       if (x.quotaAt > Date.now()) quotaArm(s, x.quotaAt); // reprise apres quota : survit a une relance du serveur
+      else if (x.quotaAt > 0) quotaArm(s, Date.now() + 3000); // heure passee pendant l'arret : reprend tout de suite
       if (s.claudeSession) { try { s.lastTurnAt = fs.statSync(path.join(PROJECTS_DIR, slugOf(s.cwd), s.claudeSession + '.jsonl')).mtimeMs; } catch (e) { /* pas de fichier */ } }
       if (s.claudeSession) { const t = lastAiText(path.join(PROJECTS_DIR, slugOf(s.cwd), s.claudeSession + '.jsonl')); if (t) { setFin(s, t); if (s.canClose || s.askGo) s.done = true; } }
       // titre : celui ecrit dans la conversation s'il existe ; sinon il sera genere apres la prochaine reponse
@@ -377,7 +378,7 @@ function onEvent(s, o) {
     if (s.queue && s.queue.length && !o.is_error && s.engine !== 'codex') { const m = s.queue.shift(); setTimeout(() => { if (sessions.get(s.id) === s) send(s, m.text, m.images); }, 400); }
     s.done = !o.is_error;
     s.lastError = o.is_error ? String(o.result || 'erreur').slice(0, 300) : '';
-    if (o.is_error) quotaGuard(s, o); // quota atteint : autre compte ou reprise a la remise a zero (12-codex.js)
+    quotaGuard(s, o); // quota atteint (is_error ou texte quota Google « Individual quota reached ») : autre compte ou carte reprise/relai (12-codex.js)
     if (s.switchPending && !o.is_error) applyPendingAccount(s); // compte choisi PENDANT le tour : pris maintenant (12-codex.js)
     if (s.later) setTimeout(() => stopIdle(s), 800);
     if (s.titleFrom !== undefined && !o.is_error) {

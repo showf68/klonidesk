@@ -20,7 +20,7 @@ function renderLater() {
     const it = itemEl({ title: s.title, metaHtml: mb + '<span>éteinte' + (s.laterAt ? ' · ' + (ago < 1 ? 'a l’instant' : ago < 24 ? 'il y a ' + ago + ' h' : 'il y a ' + Math.round(ago / 24) + ' j') : '') + '</span>', dot: 'later', sel: false,
       onclick: () => setLater(s.id, false), extra: '<button class="rea" title="Reactiver (relance Claude et ouvre la session)">Reactiver</button><button class="x" title="Fermer la session">✕</button>' });
     it.classList.add('st-later'); it.dataset.id = s.id; it.title = s.title + '\nClic : reactiver';
-    it.querySelector('.x').onclick = ev => { ev.stopPropagation(); const x = ev.currentTarget; if (!x.classList.contains('armed')) { x.classList.add('armed'); x.textContent = 'Fermer ?'; setTimeout(() => { x.classList.remove('armed'); x.textContent = '✕'; }, 3000); return; } closeLater([s.id]); };
+    it.querySelector('.x').onclick = ev => { ev.stopPropagation(); const x = ev.currentTarget; if (!x.classList.contains('armed')) { x.classList.add('armed'); x.textContent = 'Fermer ?'; setTimeout(() => { x.classList.remove('armed'); x.textContent = '✕'; }, 3000); return; } closeLater([s.id], true); };
     it.draggable = true; it.addEventListener('dragstart', ev => { ev.dataTransfer.setData('text/kloni-session', s.id); ev.dataTransfer.effectAllowed = 'move'; document.body.classList.add('dragging-sess'); });
     it.addEventListener('dragend', () => document.body.classList.remove('dragging-sess'));
     box.appendChild(it);

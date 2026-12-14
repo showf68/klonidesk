@@ -194,7 +194,7 @@ function onEv(o) {
             e.appendChild(cb);
           }
           conv.appendChild(e);
-        }); st.lastAi = null; if (!st.replaying) setWorking(true); break;
+        }); st.lastAi = null; if (!st.replaying) { setWorking(true); if (typeof updateQuotaCards === 'function') updateQuotaCards({ canceled: true }); } break;
       case 'perm': st.replayResult = null; conv.querySelectorAll('.replybar').forEach(b => b.remove()); stick(() => renderPerm(o.reqId, o.req)); break;
       case 'user_uuid': { const us = [...conv.querySelectorAll('.msg-user')].reverse().find(x => !x.dataset.uuid); if (us) us.dataset.uuid = o.uuid; break; }
       case 'perm_done': permDone(o.reqId, o.decision, o.answers); break;
@@ -202,6 +202,8 @@ function onEv(o) {
       case 'error': st.replayResult = null; conv.querySelectorAll('.replybar').forEach(b => b.remove()); note(o.text, 'err'); setWorking(false); break;
       case 'exit': st.replayResult = null; conv.querySelectorAll('.replybar').forEach(b => b.remove()); note('Processus Claude terminé (code ' + o.code + '). Le prochain message le relance en reprenant la conversation.', o.code ? 'warn' : ''); setWorking(false); break;
       case 'notice': note(o.text); break;
+      case 'quota': if (typeof renderQuotaCard === 'function') renderQuotaCard(o); else note(o.msg || 'Quota atteint'); break;
+      case 'quota_state': if (typeof updateQuotaCards === 'function') updateQuotaCards(o); break;
       case 'review': note(o.text); if (cur && typeof canClose !== 'undefined') { canClose.delete(cur); if (!st.replaying) updateSendBtn(); } break; // 29/11 : relecteur (src/41-relecteur.js) retire « Fermer »
       case 'recap': loadRecap(); break; // fil de la session mis a jour (Haiku)
       case 'more': {

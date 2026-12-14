@@ -278,14 +278,28 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/session-text') { // texte de la conversation sans les actions (bouton « Copier le texte », 23/11)
       const s = sessions.get(u.searchParams.get('id'));
       if (!s) return json(res, 404, { error: 'session inconnue' });
-      if (s.engine === 'codex') { // Codex / Google (agy) : journal propre, pas de fichier Claude
+      const onlyId = u.searchParams.get('only') === 'id';
+      const bufText = () => {
+        const out = [];
+        for (const ev of (s.buffer || [])) {
+          if (ev.type === 'kloni' && ev.subtype === 'user' && ev.text) out.push('--- Moi :\n' + String(ev.text).trim());
+          else if (ev.type === 'assistant' && !ev.parent_tool_use_id && ev.message && Array.isArray(ev.message.content)) {
+            const t = ev.message.content.filter(b => b && b.type === 'text').map(b => b.text || '').join('\n\n').trim();
+            if (t) out.push('--- Assistant :\n' + t);
+          }
+        }
+        return out.join('\n\n');
+      };
+      if (s.engine === 'codex') { // Codex / Google (agy) / OpenCode : journal propre, pas de fichier Claude
         const cfile = path.join(CX_LOG, s.id + '.jsonl');
-        if (!fs.existsSync(cfile)) return json(res, 200, { sid: '', text: '' });
-        return json(res, 200, { sid: s.codexThread || s.id, file: cfile, text: u.searchParams.get('only') === 'id' ? '' : await codexConversationText(cfile) });
+        let text = '';
+        if (!onlyId) text = fs.existsSync(cfile) ? await codexConversationText(cfile) : bufText();
+        return json(res, 200, { sid: s.codexThread || s.id, kloniId: s.id, cwd: s.cwd, file: fs.existsSync(cfile) ? cfile : '', text });
       }
-      if (!s.claudeSession) return json(res, 200, { sid: '', text: '' });
-      const file = path.join(PROJECTS_DIR, slugOf(s.cwd), s.claudeSession + '.jsonl');
-      return json(res, 200, { sid: s.claudeSession, file, text: u.searchParams.get('only') === 'id' ? '' : await conversationText(file) });
+      const file = s.claudeSession ? path.join(PROJECTS_DIR, slugOf(s.cwd), s.claudeSession + '.jsonl') : '';
+      let text = '';
+      if (!onlyId) text = file && fs.existsSync(file) ? await conversationText(file) : bufText();
+      return json(res, 200, { sid: s.claudeSession || s.id, kloniId: s.id, cwd: s.cwd, file, text });
     }
     if (u.pathname === '/api/costs') return json(res, 200, await costReport(u.searchParams.get('force') === '1'));
     if (u.pathname === '/api/status') {
@@ -708,6 +722,18 @@ const server = http.createServer(async (req, res) => {
       if (u.pathname === '/api/mem-test' && process.env.KLONIDESK_MEM_TEST) { if (b.resume) SETTINGS.memResume = b.resume; if (b.hold) SETTINGS.memHold = b.hold; return json(res, 200, { ok: true }); } // test/memoire.js seulement
       if (u.pathname === '/api/quit') { json(res, 200, { ok: true }); shutdown(!!(b && b.keep)); return; }
       if (!s) return json(res, 404, { error: 'session inconnue' });
+      if (u.pathname === '/api/quota-action') {
+        const act = String(b.action || '');
+        clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0;
+        saveOpen(); broadcastList();
+        if (act === 'retry') {
+          emit(s, { type: 'kloni', subtype: 'quota_state', at: 0, resumed: true });
+          send(s, 'continue');
+          return json(res, 200, { ok: true, retried: true });
+        }
+        emit(s, { type: 'kloni', subtype: 'quota_state', at: 0, canceled: true });
+        return json(res, 200, { ok: true, canceled: true });
+      }
       // passer le relais a l'autre moteur (Claude <-> Codex) : nouvelle session, meme dossier, contexte transmis
       if (u.pathname === '/api/handoff') {
         const to = String(b.to || '');
@@ -912,7 +938,12 @@ const server = http.createServer(async (req, res) => {
         saveOpen(); broadcastList();
         return json(res, 200, { ok: true });
       }
-      if (u.pathname === '/api/close') { closeSession(s); return json(res, 200, { ok: true }); }
+      if (u.pathname === '/api/close') {
+        if (!b.force && (s.status === 'working' || s.status === 'starting') && Date.now() - (s.turnStart || 0) < 20000) {
+          return json(res, 409, { ok: false, busy: true, error: 'session active (envoi en cours)' });
+        }
+        closeSession(s); return json(res, 200, { ok: true });
+      }
       if (u.pathname === '/api/rewind') {
         if (!UUID_RE.test(String(b.uuid || ''))) return json(res, 400, { error: 'message inconnu' });
         if (!s.proc) startProcess(s);

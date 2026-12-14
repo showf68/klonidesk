@@ -176,8 +176,10 @@ async function sendMsg() {
   const sentAtts = atts.slice(), images = atts.filter(a => !a.kind).map(a => ({ type: a.type, data: a.data, thumb: a.thumb || '' }));
   if (text) { sent = sent.filter(x => x !== text); sent.push(text); if (sent.length > 100) sent.shift(); try { localStorage.setItem('kloni.sent', JSON.stringify(sent)); } catch (e) { /* rien */ } }
   if (rec) voiceOff(); // un envoi arrete la dictee (sinon sa transcription finale reremplissait la saisie)
+  window._sendingMsg = true; window._lastSendAt = Date.now();
+  clearFin(cur); // des l'envoi (AVANT de vider input.value) : empeche un double Entree/clic droit de voir sendMode() === 'close'
   histPos = -1; drafts[cur] = ''; sendSeq++; lastRestoredSend = null;
-  input.value = ''; draftDirty = true; saveDraft(); autosize(); hideSlash(); atts = []; renderAtts(); showReplies('');
+  input.value = ''; draftDirty = true; saveDraft(); autosize(); hideSlash(); atts = []; renderAtts(); showReplies(''); updateSendBtn();
   // Claude travaille : le message attend la fin de son tour (Entree une 2e fois, saisie vide = tout de suite)
   const busy = st && (st.status === 'working' || document.body.classList.contains('working'));
   // ⛔ Envoi rate (serveur en train de redemarrer, reseau) : le texte REVIENT dans la saisie (18/11 : « des messages
@@ -192,7 +194,10 @@ async function sendMsg() {
   }
   // Echo LOCAL immediat (0 ms, y compris images seules) : la bulle s'affiche tout de suite, le vrai message du serveur la remplace
   if (!busy) localUserEcho(text, images);
-  let r = null; try { r = await api('/api/send', { id: sid, text, images, browser: myMachine(), queue: !!busy, mid }); } catch (e) { r = { error: e.message || 'serveur injoignable' }; }
+  let r = null;
+  try { r = await api('/api/send', { id: sid, text, images, browser: myMachine(), queue: !!busy, mid }); }
+  catch (e) { r = { error: e.message || 'serveur injoignable' }; }
+  finally { window._sendingMsg = false; window._lastSendAt = Date.now(); }
   if (!r || !r.ok) {
     // 09/12 : pendant un gel serveur, le POST peut expirer cote navigateur/Cloudflare APRES que le serveur l'a mis en file.
     // Ne pas remettre le message dans la saisie s'il est deja visible dans la file d'attente de la session !

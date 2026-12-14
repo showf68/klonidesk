@@ -409,10 +409,55 @@ function handoff(s, to) {
 // Claude : un autre compte Claude a de la marge -> la session repart dessus tout de suite (« continue »).
 // Sinon (ou Codex, dont le fil reste lie a son compte) : « continue » envoye tout seul a la remise a zero.
 const QUOTA_RE = /usage limit|rate.?limit|limit reached|hit your (weekly |usage |session |5.hour )?limit|weekly limit|quota|resource_exhausted|too many requests|\b429\b|exceeded.*limit|capacity.*exhausted/i; // 03/12 : weekly limit ; 09/12 : erreurs quota Google/ACP
+const QUOTA_TEXT_ONLY_RE = /^(?:⚠\uFE0F?\s*)?(?:individual quota reached|quota reached|you(?:'|’)ve hit your [^\n]{0,40}limit|usage limit|rate.?limit|limit reached|resource_exhausted|capacity.?exhausted)/i;
+function quotaParseTextTime(txt) {
+  const s = String(txt || '');
+  const mTs = s.match(/\|(\d{10})\b/);
+  if (mTs) return Number(mTs[1]) * 1000;
+  // ex: "Resets in 22h30m13s", "in 1h 15m", "dans 45m", "in 30s"
+  const mHms = s.match(/\b(?:in|dans)\s+(?:(\d+)\s*d(?:ays?|j)?\s*)?(?:(\d+)\s*h(?:ours?|eures?)?\s*)?(?:(\d+)\s*m(?:in(?:utes?)?)?\s*)?(?:(\d+)\s*s(?:ec(?:onds?)?)?)?\b/i);
+  if (mHms && (mHms[1] || mHms[2] || mHms[3] || mHms[4])) {
+    const ms = ((Number(mHms[1]) || 0) * 86400 + (Number(mHms[2]) || 0) * 3600 + (Number(mHms[3]) || 0) * 60 + (Number(mHms[4]) || 0)) * 1000;
+    if (ms > 0) return Date.now() + ms;
+  }
+  const mIn = s.match(/\b(?:in|dans)\s+(\d+)\s*(s|sec|seconds?|m|min|minutes?|h|hours?|heures?)\b/i);
+  if (mIn) {
+    const n = Number(mIn[1]) || 0, u = mIn[2][0].toLowerCase();
+    return Date.now() + n * (u === 'h' ? 3600e3 : u === 'm' ? 60e3 : 1000);
+  }
+  // ex: "resets Dec 17, 9am (Europe/Paris)" ou "resets 11pm"
+  const mDate = s.match(/resets?\s+(?:([A-Za-z]{3,9}\s+\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (mDate) {
+    const now = new Date();
+    let hr = Number(mDate[2]) || 0, mn = Number(mDate[3] || 0);
+    const ap = (mDate[4] || '').toLowerCase();
+    if (ap === 'pm' && hr < 12) hr += 12;
+    if (ap === 'am' && hr === 12) hr = 0;
+    let d;
+    if (mDate[1]) {
+      d = new Date(mDate[1] + ' ' + now.getFullYear() + ' ' + String(hr).padStart(2, '0') + ':' + String(mn).padStart(2, '0') + ':00');
+      if (Number.isFinite(d.getTime()) && d.getTime() < Date.now() - 86400e3) {
+        d.setFullYear(now.getFullYear() + 1);
+      }
+    } else {
+      d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hr, mn, 0, 0);
+      if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+    }
+    if (Number.isFinite(d.getTime()) && d.getTime() > Date.now()) return d.getTime();
+  }
+  return 0;
+}
 function quotaArm(s, at) {
   clearTimeout(s.quotaTimer);
   s.quotaAt = at;
-  s.quotaTimer = setTimeout(() => { s.quotaTimer = null; s.quotaAt = 0; if (sessions.get(s.id) === s && s.status !== 'working' && s.status !== 'waiting') { log('quota', s.id, 'reprise automatique'); send(s, 'continue'); } }, Math.max(1000, at - Date.now()));
+  s.quotaTimer = setTimeout(() => {
+    s.quotaTimer = null; s.quotaAt = 0;
+    if (sessions.get(s.id) === s && s.status !== 'working' && s.status !== 'waiting') {
+      log('quota', s.id, 'reprise automatique');
+      emit(s, { type: 'kloni', subtype: 'quota_state', at: 0, resumed: true });
+      send(s, 'continue');
+    }
+  }, Math.max(1000, at - Date.now()));
 }
 // Compte choisi PENDANT un tour (menu Moteur) : le tour finit tranquillement, puis le processus s'arrete et repart sur ce compte au message suivant
 function applyPendingAccount(s) {
@@ -420,7 +465,10 @@ function applyPendingAccount(s) {
   setTimeout(() => { if (sessions.get(s.id) === s && s.status !== 'working' && s.status !== 'waiting' && s.status !== 'starting') { s.switchPending = null; s.forceAccount = al; stopIdle(s); emit(s, { type: 'kloni', subtype: 'notice', text: 'Compte change : la discussion continue sur ' + al + ' (au prochain message).' }); s.account = al; saveOpen(); broadcastList(); } }, 1500);
 }
 function quotaGuard(s, o) {
-  if (!o || !o.is_error || !QUOTA_RE.test(String(o.result || '')) || s.quotaTimer) return;
+  if (!o || s.quotaTimer) return;
+  const rawTxt = String(o.result || '').trim();
+  const isQuota = o.is_error ? QUOTA_RE.test(rawTxt) : (rawTxt.length > 0 && rawTxt.length < 400 && QUOTA_TEXT_ONLY_RE.test(rawTxt));
+  if (!isQuota) return;
   if (s.taskId && typeof taskOnQuota === 'function' && taskOnQuota(s, o)) return;
   if (s.engine !== 'codex') {
     const room = a => { const r = rateOf(a.alias), w = r && r.unifiedWindows, p = x => x ? x.utilization : 0; return !!w && p(w.five_hour) < 0.9 && p(w.seven_day) < 0.95; };
@@ -437,18 +485,24 @@ function quotaGuard(s, o) {
     }
   }
   let at = 0;
-  if (s.agy && typeof ggRates !== 'undefined') { const r = ggRates.get(s.account) || {}, fam = /claude|gpt/i.test(s.model || '') ? r.cl : r.gem; const w = fam ? [fam.h5, fam.d7].filter(x => x && x.pct >= 95 && x.resetsAt) : []; at = w.length ? Math.max(...w.map(x => x.resetsAt * 1000)) : 0; }
+  if (s.opencode && typeof ocState !== 'undefined' && ocState.quota && ocState.quota.resetsAt) {
+    at = ocState.quota.resetsAt * 1000;
+  } else if (s.agy && typeof ggRates !== 'undefined') { const r = ggRates.get(s.account) || {}, fam = /claude|gpt/i.test(s.model || '') ? r.cl : r.gem; const w = fam ? [fam.h5, fam.d7].filter(x => x && x.pct >= 95 && x.resetsAt) : []; at = w.length ? Math.max(...w.map(x => x.resetsAt * 1000)) : 0; }
   else if (s.engine === 'codex') { const r = cxRates.get(s.account) || {}; const w = [r.h5, r.d7].filter(x => x && x.pct >= 99 && x.resetsAt); at = w.length ? Math.max(...w.map(x => x.resetsAt * 1000)) : 0; }
   else { const r = rateOf(s.account), w = r && r.unifiedWindows; const c = [w && w.five_hour, w && w.seven_day].filter(x => x && x.utilization >= 0.99 && x.resetsAt); at = c.length ? Math.max(...c.map(x => x.resetsAt * 1000)) : 0; }
-  const m = String(o.result).match(/\|(\d{10})\b/); if (m) at = Number(m[1]) * 1000; // « ...limit reached|1763380800 » de Claude
+  const parsedAt = quotaParseTextTime(o.result);
+  if (parsedAt > Date.now()) at = parsedAt;
   if (!(at > Date.now())) at = Date.now() + 30 * 60000; // echeance inconnue : nouvel essai dans 30 min
   at = Math.min(at + 60000, Date.now() + 8 * 86400000);
   quotaArm(s, at);
-  let ggHint = '';
-  if (s.engine !== 'codex' && typeof GG !== 'undefined' && typeof ggRates !== 'undefined') {
-    const gf = GG.list.find(a => !a.pending && typeof ggConnected === 'function' && ggConnected(a) && (() => { const r = ggRates.get(a.alias), f = r && r.cl; return f && (!f.d7 || f.d7.pct < 95) && (!f.h5 || f.h5.pct < 95); })());
-    if (gf) ggHint = ' Ton compte Google « ' + gf.alias + ' » a du quota Claude dispo : clique sur le modèle en haut → compte → ' + gf.alias + ' (via Google) pour continuer tout de suite.';
-  }
-  emit(s, { type: 'kloni', subtype: 'notice', text: 'Quota atteint : je reprends tout seul ' + new Date(at).toLocaleString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) + ' (message « continue »). Ecrire un message annule cette reprise.' + ggHint });
+  const qEv = {
+    type: 'kloni', subtype: 'quota', at,
+    msg: String(o.result || '').replace(/\|\d{10}\b/g, '').trim().slice(0, 260),
+    engine: s.opencode ? 'opencode' : s.agy ? 'agy' : (s.engine || 'claude'),
+    account: s.account || '',
+    model: s.model || '',
+  };
+  emit(s, qEv);
+  if (s.engine === 'codex') cxLogEvent(s, qEv);
   saveOpen(); broadcastList();
 }

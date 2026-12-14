@@ -171,7 +171,7 @@ const RC_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stro
     else if (a === 'fav') { const s0 = sessions.find(x => x.id === cur); if (!s0) return; const k = s0.claudeSession || s0.id; pins.has(k) ? pins.delete(k) : pins.add(k); savePins(); sigOpen = ''; renderLive(); renderInfo(); toast(pins.has(k) ? 'Session en favori' : 'Favori retiré'); }
     else if (a === 'rename') $('#ttl').dispatchEvent(new MouseEvent('dblclick'));
     else if (a === 'later') setLater(cur, true);
-    else if (a === 'close') closeLater([cur]);
+    else if (a === 'close') closeLater([cur], true);
   });
   const ia = $('#infoacc'); if (ia) ia.onclick = () => $('#accbtn').click();
   const irc = $('#inforc'); if (irc) irc.onclick = () => { const b = $('#rcbtn'); if (b) b.click(); };
