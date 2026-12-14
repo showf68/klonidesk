@@ -24,8 +24,8 @@ android {
         applicationId 'io.klonidesk.app'
         minSdk 26
         targetSdk 36
-        versionCode 101
-        versionName '1.39.0'
+        versionCode 102
+        versionName '1.39.1'
         buildConfigField 'String', 'SERVER_URL', '"' + (project.findProperty('serverUrl') ?: '') + '"'
         buildConfigField 'String', 'GOOGLE_WEB_CLIENT_ID', '""'
         buildConfigField 'String', 'CF_CLIENT_ID', '""'

@@ -84,7 +84,16 @@ let AGY = findAgy();
 let GG = { list: [], active: '' };
 try { const a = JSON.parse(fs.readFileSync(GG_FILE, 'utf8')); if (a && Array.isArray(a.list)) GG = Object.assign({ active: '' }, a); } catch (e) { /* 1er lancement */ }
 const GG_RATES = path.join(DATA_DIR, 'google-rates.json');
-function ggSave() { try { fs.writeFileSync(GG_FILE, JSON.stringify(GG, null, 1), { mode: 0o600 }); } catch (e) { log('comptes google', e.message); } }
+// 14/12 : un compte Google a disparu sans trace. Copie de secours avant chaque ecriture + journal (avec la pile d'appel) quand la liste RETRECIT.
+let ggLastN = GG.list.length;
+function ggSave() {
+  try {
+    if (GG.list.length < ggLastN) log('comptes google RETRECIT', ggLastN, '->', GG.list.length, String(new Error().stack).split('\n').slice(2, 5).map(x => x.trim()).join(' < '));
+    ggLastN = GG.list.length;
+    try { if (fs.existsSync(GG_FILE) && JSON.parse(fs.readFileSync(GG_FILE, 'utf8')).list.length) fs.copyFileSync(GG_FILE, GG_FILE + '.bak'); } catch (e) { /* pas de copie, on ecrit quand meme */ }
+    fs.writeFileSync(GG_FILE, JSON.stringify(GG, null, 1), { mode: 0o600 });
+  } catch (e) { log('comptes google', e.message); }
+}
 function ggGet(alias) { return GG.list.find(a => a.alias === alias); }
 function ggHome(a) { return path.join(GG_DIR, a.id); }
 function ggTokFile(a) { return path.join(ggHome(a), GG_TOK); }
@@ -317,6 +326,7 @@ async function ggOp(b, here) {
   if (b.op === 'gg-use') { if (!a || a.pending || !ggConnected(a)) return [400, { error: 'compte inconnu ou pas encore connecte' }]; GG.active = a.alias; ggSave(); return [200, { ok: true }]; }
   if (b.op === 'gg-rename') { const nv = String(b.to || '').trim(); if (!a || !ALIAS_RE.test(nv) || ggGet(nv)) return [400, { error: 'nom invalide ou deja pris' }]; const r = ggRates.get(a.alias); ggRates.delete(a.alias); if (r) ggRates.set(nv, r); if (GG.active === a.alias) GG.active = nv; a.alias = nv; ggSave(); ggRatesSave(); return [200, { ok: true }]; }
   if (b.op === 'gg-remove') {
+    log('compte google retrait demande', b.alias, b.onlyPending ? '(pending)' : '');
     if (!a) return [400, { error: 'compte inconnu' }];
     if (b.onlyPending && !a.pending) return [200, { ok: true, skipped: true }];
     { const L = ggLogins.get(a.alias); if (L && !L.done) { if (L.clipWatch) { clearInterval(L.clipWatch); L.clipWatch = null; } try { killTree(L.p); } catch (e) { /* fini */ } } }
