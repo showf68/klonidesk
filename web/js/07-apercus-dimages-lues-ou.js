@@ -119,9 +119,22 @@ function setStatus(html, spin) {
 }
 function note(text, cls) { stick(() => conv.appendChild(el('div', 'note ' + (cls || ''), esc(text)))); }
 
+function showRecoveredQuota() {
+  if (!cur || !st.quotaText || st.quotaHandled || typeof renderQuotaCard !== 'function') return;
+  const s = sessions.find(x => x.id === cur);
+  if (!s) return;
+  renderQuotaCard({ engine: s.opencode ? 'opencode' : s.agy ? 'agy' : s.engine || 'claude',
+    account: s.account, msg: st.quotaText, at: s.quotaAt || 0, recovered: true });
+  st.quotaText = ''; st.quotaHandled = true;
+}
 function onEv(o) {
   if (st.pendingClear && !(o && o.type === 'kloni' && o.subtype === 'reset')) { if (typeof unmountInlineSettings === 'function') unmountInlineSettings(); conv.innerHTML = ''; st = newState(); st.gotReset = true; } // vidage differe (cf. « reset »)
-  if (st.replaying && typeof qcReplayText === 'function') st.quotaText = qcReplayText(st.quotaText, o);
+  // Un événement quota explicite précède parfois le résultat. Une seule carte par tour.
+  if (o.type === 'kloni' && ['reset', 'user'].includes(o.subtype)) st.quotaHandled = false;
+  if (o.type === 'kloni' && ['quota', 'quota_state'].includes(o.subtype)) {
+    st.quotaHandled = true; st.quotaText = '';
+  }
+  if (!st.quotaHandled && typeof qcReplayText === 'function') st.quotaText = qcReplayText(st.quotaText, o);
   if (o.type === 'kloni') {
     switch (o.subtype) {
       case 'reset':
@@ -139,12 +152,7 @@ function onEv(o) {
         const last = [...conv.querySelectorAll('.msg-ai, .msg-user')].pop();
         const rr = st.replayResult; st.replayResult = null; // dernier resultat relu : barre de reponses une seule fois, seulement si le tour est fini et rien n'a suivi
         const idle = o.status !== 'working' && o.status !== 'starting' && o.status !== 'waiting';
-        if (cur && idle && st.quotaText && typeof renderQuotaCard === 'function') {
-          const s = sessions.find(x => x.id === cur);
-          if (s) renderQuotaCard({ engine: s.opencode ? 'opencode' : s.agy ? 'agy' : s.engine || 'claude',
-            account: s.account, msg: st.quotaText, at: s.quotaAt || 0, recovered: true });
-          st.quotaText = '';
-        }
+        if (idle) showRecoveredQuota();
         if (cur && idle) {
           if (o.fin && (o.fin.close || o.fin.go || o.fin.pick || !(last && last.classList.contains('msg-ai')))) setFinOf(cur, { pick: o.fin.pick || '', close: o.fin.close, go: o.fin.go ? { send: o.fin.go, label: goLabel(o.fin.go), store: !!o.fin.store, ici: !!o.fin.ici, amp: !!o.fin.amp } : null });
           else if (last && last.classList.contains('msg-ai')) setFinOf(cur, finDeTour(last.innerText || last.textContent || ''));
@@ -311,6 +319,7 @@ function onEv(o) {
     // 10/12 : pendant la RELECTURE, chaque ancien tour basculait le bouton GO/Envoyer et la barre de reponses (clignotement
     // a l'ouverture d'une grosse session) : on garde seulement le dernier resultat, applique une fois a replay_end.
     if (st.replaying) { st.replayResult = o; return; }
+    showRecoveredQuota();
     if (cur) setFinOf(cur, o.is_error ? null : finDeTour(o.result || ''));
     updateSendBtn();
     showReplies(o.is_error ? '' : o.result || ''); // la derniere reponse gagne

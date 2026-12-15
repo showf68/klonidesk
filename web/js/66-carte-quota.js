@@ -25,13 +25,25 @@ function qcFmtClock(ms) {
 
 // Le JSONL Claude conserve parfois uniquement le texte de la limite, sans result ni quota.
 // Ne reconstruire que la dernière réponse, sans inventer de minuterie ni provoquer un envoi.
+function qcLimitText(value, error = false) {
+  const text = String(value || '').trim().replace(/^(?:Codex|Erreur|Error)\s*:\s*/i, '');
+  const credit = /^(?:your (?:workspace|account) is )?(?:out of credits|insufficient credits|credit balance is too low)\b/i;
+  const limit = /^(?:⚠️?\s*)?(?:you['’]ve hit your (?:weekly |usage |session |5.hour )?limit|individual quota reached|quota reached|usage limit|rate.?limit|limit reached|resource_exhausted|capacity.?exhausted)(?:$|[ .·,:(—-])/i;
+  const failure = /out of credits|insufficient[_ ](?:credits|quota)|credit balance is too low|usage limit|rate.?limit|limit reached|weekly limit|quota|resource_exhausted|too many requests|\b429\b|exceeded.*limit|capacity.*exhausted/i;
+  return ((error && failure.test(text)) || (text.length < 400 && (limit.test(text) || credit.test(text)))) ? text.slice(0, 300) : '';
+}
 function qcReplayText(previous, ev) {
-  if (ev.type === 'kloni' && ['reset', 'user', 'quota', 'quota_state'].includes(ev.subtype)) return '';
+  if (ev.type === 'kloni') {
+    if (['reset', 'user', 'quota', 'quota_state'].includes(ev.subtype)) return '';
+    if (ev.subtype === 'notice') return qcLimitText(ev.text) || previous;
+  }
+  if (ev.type === 'result') {
+    if (ev.terminal_reason === 'aborted_streaming') return '';
+    return qcLimitText(ev.result, ev.is_error) || (!ev.result && previous) || '';
+  }
   if (ev.type !== 'assistant' || ev.parent_tool_use_id) return previous;
   const content = ev.message?.content;
-  if (!Array.isArray(content)) return '';
-  const text = content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
-  return text.length < 400 && /^(?:⚠️?\s*)?(?:you['’]ve hit your (?:weekly |usage |session |5.hour )?limit|individual quota reached|quota reached|usage limit reached|rate limit reached)(?:$|[ .·,:(—-])/i.test(text) ? text : '';
+  return Array.isArray(content) ? qcLimitText(content.filter(b => b.type === 'text').map(b => b.text).join('\n')) : '';
 }
 
 function qcProviderUsage() {
@@ -64,7 +76,7 @@ function qcTickAll() {
     if (!tEl) continue;
     const activeAt = at;
     if (card.dataset.state === 'manual') {
-      tEl.textContent = 'Limite signalée lors du dernier échange. Aucune reprise programmée.';
+      tEl.textContent = '';
       continue;
     }
     if (card.dataset.state === 'canceled') {
@@ -111,73 +123,53 @@ function updateQuotaCards(o) {
 function qcBuildPicker(box, card) {
   const sid = cur;
   const items = typeof launchItems !== 'undefined' ? launchItems : [];
-  if (!items.length) {
-    box.innerHTML = '<div class="qc-empty">Aucun autre modèle disponible pour le moment.</div>';
+  const usage = qcProviderUsage();
+  if ((!items.length || !Object.keys(usage).length) && !box.dataset.loading && typeof loadAcc === 'function') {
+    box.dataset.loading = '1'; box.textContent = 'Chargement des comptes…';
+    Promise.resolve(loadAcc()).then(() => { if (sid === cur && box.isConnected) qcBuildPicker(box, card); }).catch(() => { box.textContent = 'Comptes indisponibles'; });
     return;
   }
-  const usage = qcProviderUsage();
-  if (!Object.keys(usage).length && !box.dataset.loading && typeof loadAcc === 'function') {
-    box.dataset.loading = '1';
-    Promise.resolve(loadAcc()).then(() => { if (sid === cur && box.isConnected) qcBuildPicker(box, card); }).catch(() => {});
-  }
   const chosenAcc = {};
-  const grpMeta = [
-    ['Claude', 'Claude · Anthropic'],
-    ['Codex', 'Codex · ChatGPT'],
-    ['Gemini', 'Gemini · Google'],
-    ['GClaude', 'Claude via Google'],
-    ['OpenCode', 'OpenCode · Google AI Ultra'],
-    ['OpenCodeFree', 'OpenCode · Gratuits'],
-  ];
-  const itemGrp = i => i.group === 'ClaudeG' ? 'GClaude' : i.group === 'Google' ? 'Gemini' : i.group === 'OpenCodeFree' ? 'OpenCodeFree' : i.group;
-
+  const family = i => i.group === 'ClaudeG' ? 'GClaude' : i.group === 'Google' ? 'Gemini' : i.group;
+  const provider = g => g === 'GClaude' ? 'Gemini' : g === 'OpenCodeFree' ? 'OpenCode' : g;
+  const remaining = (a, group) => card.dataset.credit && group === card.dataset.provider && a?.alias === card.dataset.account
+    ? 'Crédits épuisés' : a?.pct == null ? '—' : Math.max(0, Math.min(100, Math.round(100 - a.pct))) + ' %';
+  const tabs = ['Claude', 'Codex', 'Gemini', 'OpenCode'].filter(g =>
+    items.some(i => provider(family(i)) === g) && (g === 'OpenCode' || usage[g]?.accs.length));
+  if (!tabs.length) { box.textContent = 'Aucun compte disponible'; return; }
+  const eligible = g => usage[g]?.accs.some(a => a.pct != null && a.pct < 100 && !(g === card.dataset.provider && a.alias === card.dataset.account));
+  let active = tabs.find(eligible) || tabs.find(g => g !== card.dataset.provider) || tabs[0];
   function paint() {
-    const groups = grpMeta.map(([g, label]) => {
-      const its = items.filter(i => itemGrp(i) === g);
-      if (!its.length) return null;
-      const u = usage[g] || { accs: [], active: '' };
-      if (!g.startsWith('OpenCode') && !u.accs.length) return null;
-      const bestAcc = (u.accs || []).slice().sort((x, y) => (x.pct == null ? 50 : x.pct) - (y.pct == null ? 50 : y.pct))[0];
-      const curAccAlias = chosenAcc[g] || (bestAcc && bestAcc.alias) || u.active || '';
-      const curAcc = (u.accs || []).find(x => x.alias === curAccAlias) || bestAcc || null;
-      const pct = curAcc && typeof curAcc.pct === 'number' ? curAcc.pct : null;
-      const full = pct !== null && pct >= 98;
-      return { g, label, its, u, curAccAlias, pct, full, free: !!u.free };
-    }).filter(Boolean).sort((a, b) => (a.full === b.full ? 0 : a.full ? 1 : -1));
-
-    if (!groups.length) { box.innerHTML = '<div>Chargement des comptes…</div>'; return; }
-    box.innerHTML = '<div>Choisis un compte puis un modèle. Le fournisseur choisi pourra lire le texte de cette discussion et reprendre ici.</div>' + groups.map(gr => {
-      const pill = gr.free
-        ? '<span class="qc-q ok">Gratuit</span>'
-        : gr.pct === null
-          ? '<span class="qc-q na">—</span>'
-          : '<span class="qc-q ' + (gr.pct >= 95 ? 'full' : gr.pct >= 75 ? 'mid' : 'ok') + '">' + gr.pct + ' % utilisé' + (gr.pct >= 98 ? ' (plein)' : '') + '</span>';
-      const accPills = gr.u.accs && gr.u.accs.length > 1
-        ? '<div class="qc-accs">' + gr.u.accs.map(a => {
-            const on = a.alias === gr.curAccAlias;
-            const ap = typeof a.pct === 'number' ? ' · ' + a.pct + '%' : '';
-            return '<button type="button" class="qc-acc' + (on ? ' on' : '') + (a.pct >= 98 ? ' full' : '') + '" data-qcg="' + esc(gr.g) + '" data-qca="' + esc(a.alias) + '">' + esc(a.alias) + esc(ap) + '</button>';
-          }).join('') + '</div>'
-        : (gr.curAccAlias && !gr.free ? '<small class="qc-oneacc">' + esc(gr.curAccAlias) + '</small>' : '');
-      const btns = gr.its.map(i =>
-        '<button type="button" class="qc-mbtn' + (gr.full ? ' dim' : '') + '" data-qckey="' + esc(i.key) + '" data-qcg="' + esc(gr.g) + '" title="' + esc('Continuer ici avec ' + i.label) + '">'
-        + '<b>' + esc(i.label) + '</b>'
-        + (i.desc ? '<small>' + esc(String(i.desc).split('·')[0].trim()) + '</small>' : '')
-        + '</button>'
-      ).join('');
-      return '<section class="qc-grp' + (gr.full ? ' is-full' : '') + '">'
-        + '<header><div><b>' + esc(gr.label) + '</b>' + accPills + '</div>' + pill + '</header>'
-        + '<div class="qc-mods">' + btns + '</div></section>';
-    }).join('');
-
+    const models = items.filter(i => provider(family(i)) === active);
+    const accounts = usage[active]?.accs || [];
+    const rank = a => active === card.dataset.provider && a.alias === card.dataset.account ? 101 : a.pct ?? 50;
+    const best = accounts.slice().sort((a,b) => rank(a) - rank(b))[0];
+    const account = accounts.find(a => a.alias === chosenAcc[active]) || best;
+    const row = (label, body) => '<div class="qc-line"><small>' + label + '</small>' + body + '</div>';
+    const button = (cls, attrs, label, on) => '<button type="button" class="' + cls + '" ' + attrs +
+      (on == null ? '' : ' aria-pressed="' + on + '"') + '>' + label + '</button>';
+    box.innerHTML = row('Fournisseur', tabs.map(g => button('qc-tab', 'data-provider="' + g + '"', g, g === active)).join(''))
+      + (accounts.length > 1 ? row('Restant', accounts.map(a =>
+        button('qc-acc', 'data-qca="' + esc(a.alias) + '" data-qcg="' + active + '" data-noi18n',
+          esc(a.alias) + ' · <b>' + remaining(a, active) + '</b>', a === account)).join('')) : '')
+      + row('Modèle', models.map(i => {
+        const g = family(i), other = g !== active;
+        const quota = other ? usage[g]?.accs.find(a => a.alias === account?.alias) : account;
+        const extra = g === 'OpenCodeFree' ? 'gratuit' : other || accounts.length === 1 ? remaining(quota, g) : '';
+        return button('qc-mbtn', 'data-qckey="' + esc(i.key) + '" data-qcg="' + g +
+          '" title="' + esc('Reprendre ici avec ' + i.label + (account && g !== 'OpenCodeFree' ? ' · ' + account.alias : '') + '. Le fournisseur pourra lire la discussion.') + '"',
+          '<b data-noi18n>' + esc(i.label) + '</b>' + (extra ? ' <span>' + extra + '</span>' : ''));
+      }).join(''));
+    box.querySelectorAll('.qc-tab').forEach(b => {
+      b.onclick = () => { active = b.dataset.provider; paint(); };
+    });
     box.querySelectorAll('.qc-acc').forEach(b => {
-      b.onclick = () => { chosenAcc[b.dataset.qcg] = b.dataset.qca; paint(); };
+      b.onclick = () => { chosenAcc[active] = b.dataset.qca; paint(); };
     });
     box.querySelectorAll('.qc-mbtn').forEach(b => {
       b.onclick = async () => {
         const g = b.dataset.qcg, key = b.dataset.qckey;
-        const selected = groups.find(gr => gr.g === g);
-        const acc = g === 'OpenCode' || g === 'OpenCodeFree' ? undefined : (selected && selected.curAccAlias || undefined);
+        const acc = active === 'OpenCode' ? undefined : account?.alias;
         if (sid !== cur || box.dataset.busy) return;
         const item = items.find(i => i.key === key);
         if (!item) return;
@@ -204,24 +196,19 @@ function renderQuotaCard(o) {
   const who = eng + (o && o.account ? ' · ' + o.account : '');
 
   const card = el('div', 'qcard', '');
+  card.dataset.provider = ({ codex: 'Codex', claude: 'Claude', agy: 'Gemini', opencode: 'OpenCode' })[o.engine] || '';
+  card.dataset.account = o.account || '';
+  if (/out of credits|insufficient credits|credit balance is too low/i.test(o.msg || '')) card.dataset.credit = '1';
   card.dataset.at = String(activeAt || 0);
   if (o.recovered && !activeAt) card.dataset.state = 'manual';
   else if (!(activeAt > Date.now())) card.dataset.state = s && s.quotaAt ? '' : 'resumed';
   card.innerHTML = ''
-    + '<div class="qc-hd">'
-    + '<span class="qc-ico" aria-hidden="true">&#9203;</span>'
-    + '<div class="qc-ttl"><b>Quota atteint <small data-noi18n>(' + esc(who) + ')</small></b>'
-    + (o && o.msg ? '<div class="qc-msg">' + esc(o.msg) + '</div>' : '')
-    + '</div></div>'
-    + '<div class="qc-waitrow"><div class="qc-tline"></div>'
-    + '<div class="qc-waitbtns">'
-    + '<button type="button" class="qc-btn qc-retry">Réessayer maintenant</button>'
+    + '<details><summary title="' + esc(o.msg || who) + '">' + (card.dataset.credit ? 'Crédits épuisés' : 'Quota atteint') + ' · ' + esc(who) + '</summary>'
+    + '<div class="qc-waitbtns"><button type="button" class="qc-btn qc-retry">Réessayer</button>'
     + (activeAt > Date.now() ? '<button type="button" class="qc-btn qc-cancel">Annuler l’attente</button>' : '')
-    + '</div></div>'
-    + '<div class="qc-acts">'
-    + '<button type="button" class="qc-btn qc-prim qc-pick-btn">Compte et modèle pour continuer ici</button>'
-    + '<button type="button" class="qc-btn qc-copy-btn" title="Copier l’ID de session et le contexte pour reprendre ailleurs">Copier ID + reprise</button>'
-    + '</div>'
+    + '<button type="button" class="qc-btn qc-pick-btn">Changer de modèle</button>'
+    + '<button type="button" class="qc-btn qc-copy-btn">Copier ID + reprise</button></div></details>'
+    + '<div class="qc-tline"></div>'
     + '<div class="qc-picker" style="display:none"></div>';
 
   stick(() => conv.appendChild(card));
