@@ -1,7 +1,7 @@
 'use strict';
 // ---------- Menu du modele = « Moteur » : fournisseur, compte, modele (03/12/2026) ----------
 let engView = null, engLastCur = null; const engAcc = {}; // fournisseur regarde dans le menu ; compte choisi pour un AUTRE fournisseur
-const ENG = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Gemini', 'Gemini'], ['GClaude', 'Claude·Google'], ['OpenCode', 'OpenCode']]; // 03/12 + 11/12 : Google natif, Claude par Google et OpenCode separes
+const ENG = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Gemini', 'Gemini'], ['GClaude', 'Claude-G'], ['OpenCode', 'OpenCode']]; // 03/12 + 11/12 : Google natif, Claude par Google et OpenCode separes
 const engIsG = g => g === 'Gemini' || g === 'GClaude';
 const engItemGrp = i => i.group === 'ClaudeG' ? 'GClaude' : i.group === 'Google' ? 'Gemini' : i.group === 'OpenCodeFree' ? 'OpenCode' : i.group;
 const engCurGrp = s => s.opencode ? 'OpenCode' : s.agy ? (/claude|gpt/i.test(s.model || '') ? 'GClaude' : 'Gemini') : s.engine === 'codex' ? 'Codex' : 'Claude';
@@ -65,7 +65,7 @@ function engPaint() {
     seg.style.display = ''; er.style.display = 'none';
     if (seg.dataset.ev === vg + ':' + engAcc[vg] && seg.querySelector('[data-key]')) { if (!$('#swnote')) { const n0 = el('div', 'swnote', ''); n0.id = 'swnote'; seg.after(n0); n0.innerHTML = engNote(vg); } return; }
     seg.dataset.ev = vg + ':' + engAcc[vg];
-    seg.innerHTML = its.map(i => '<button type="button" class="' + i.cls + '" data-key="' + esc(i.key) + '" data-sub="' + esc((i.desc || '').split(':').pop().trim()) + '" title="' + esc('Continuer ici avec ' + i.label) + '">' + esc(i.label) + '</button>').join('');
+    seg.innerHTML = its.map(i => '<button type="button" class="' + i.cls + '" data-key="' + esc(i.key) + '" data-sub="' + esc((i.desc || '').split(':').pop().trim()) + '" title="' + esc('Continuer ici avec ' + i.label) + '">' + modelTile(i.label, i.attrs, i.desc) + '</button>').join('');
     seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
       e => { e.stopPropagation(); engContinueHere(b.dataset.key, engAcc[vg]); },
       e => { e.stopPropagation(); engHandoff(b.dataset.key, engAcc[vg] || undefined); }

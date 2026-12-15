@@ -335,6 +335,17 @@ function setWorking(w) {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) document.title = APP_NAME; });
 
+// Un espace avant le numéro conserve le libellé complet dans la barre du haut (textContent).
+function modelTile(label, id, description) {
+  const name = String(label).trim();
+  const suffix = name.match(/\s+v?(\d+(?:\.\d+)*)(?: G)?$/i);
+  const number = suffix?.[1] || String(id || '').match(/(?:gpt|gemini)-(\d+(?:\.\d+)?)/i)?.[1]
+    || String(description || '').match(/\b(\d+\.\d+)\b/)?.[1]
+    || String(id || '').match(/(?:opus|sonnet|haiku|fable)-(\d+)-(\d{1,2})\b/i)?.slice(1).join('.');
+  const title = suffix ? name.slice(0, suffix.index) : name;
+  return '<span class="model-name" data-noi18n>' + esc(title) + '</span>' +
+    (number ? '<small class="model-version" data-noi18n> ' + esc(number) + '</small>' : '');
+}
 function updateTop(info) {
   const hb = $('#homebtn'); if (hb) hb.classList.toggle('on', !cur && !liveSid);
   const s = info || sessions.find(x => x.id === cur) || {};
@@ -359,7 +370,7 @@ function updateTop(info) {
   if (cur && isOc) {
     const cm = s.model || '';
     const ocMs = (meta.opencodeModels && meta.opencodeModels.length) ? meta.opencodeModels : [{ id: cm || 'opencode/big-pickle', label: 'OpenCode', name: cm || 'OpenCode', tier: 2 }];
-    seg.innerHTML = ocMs.map(m => '<button class="codex ' + (m.tier === 1 ? 'gg-neon' : m.tier === 3 ? 'gg-hydrogen' : 'cx-sol') + (m.id === cm ? ' on' : '') + '" data-id="' + esc(m.id) + '" data-sub="' + esc(m.isGoogle ? 'Ultra bonus' : 'OpenCode') + '" title="' + esc(m.name || m.id) + '">' + esc(m.label || m.id) + '</button>').join('');
+    seg.innerHTML = ocMs.map(m => '<button class="codex ' + (m.tier === 1 ? 'gg-neon' : m.tier === 3 ? 'gg-hydrogen' : 'cx-sol') + (m.id === cm ? ' on' : '') + '" data-id="' + esc(m.id) + '" data-sub="' + esc(m.isGoogle ? 'Ultra bonus' : 'OpenCode') + '" title="' + esc(m.name || m.id) + '">' + modelTile(m.label || m.id, m.id, m.name) + '</button>').join('');
     seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
       async () => {
         if (b.classList.contains('on')) return;
@@ -375,7 +386,7 @@ function updateTop(info) {
     const cm = s.model || '', isGCl = /claude|gpt/i.test(cm);
     const ggFam = m => /orchestrator/i.test(m) ? 'orch' : /neon/i.test(m) ? 'neon' : /carbon/i.test(m) ? 'carbon' : /hydrogen/i.test(m) ? 'hydrogen' : /opus/i.test(m) ? 'opus' : /sonnet/i.test(m) ? 'sonnet' : m;
     const cf = ggFam(cm);
-    seg.innerHTML = ggShown(isGCl ? 'cl' : 'gem').map(([cls, lbl, mid, tip, sub2]) => '<button class="codex ' + cls + (ggFam(mid) === cf ? ' on' : '') + '" data-id="' + esc(mid) + '" data-sub="' + esc(sub2 || '') + '" title="' + esc(tip) + '">' + esc(lbl) + '</button>').join('');
+    seg.innerHTML = ggShown(isGCl ? 'cl' : 'gem').map(([cls, lbl, mid, tip, sub2]) => '<button class="codex ' + cls + (ggFam(mid) === cf ? ' on' : '') + '" data-id="' + esc(mid) + '" data-sub="' + esc(sub2 || '') + '" title="' + esc(tip) + '">' + modelTile(lbl, mid, tip) + '</button>').join('');
     seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
       async () => {
         if (b.classList.contains('on')) return;
@@ -394,7 +405,7 @@ function updateTop(info) {
     const FAM = [['astra', 'le plus fort'], ['sol', 'puissant'], ['terra', 'équilibré'], ['luna', 'rapide']];
     const pick = FAM.map(([f, sub]) => { const m = (meta.codexModels || []).filter(x => new RegExp('-' + f + '$', 'i').test(x.slug)).sort((a, b) => ver(b) - ver(a))[0]; return m && { f, sub, m }; }).filter(Boolean);
     const curFam = (FAM.find(([f]) => new RegExp('-' + f + '$', 'i').test(curM)) || [''])[0];
-    seg.innerHTML = pick.map(({ f, sub, m }) => '<button class="codex cx-' + f + (f === curFam ? ' on' : '') + '" data-id="' + esc(m.slug) + '" data-sub="' + sub + '" title="' + esc(m.name) + '">' + esc(f[0].toUpperCase() + f.slice(1)) + ' ' + esc((m.slug.match(/(\d+(?:\.\d+)?)/) || ['', ''])[1]) + '</button>').join('');
+    seg.innerHTML = pick.map(({ f, sub, m }) => '<button class="codex cx-' + f + (f === curFam ? ' on' : '') + '" data-id="' + esc(m.slug) + '" data-sub="' + sub + '" title="' + esc(m.name) + '">' + modelTile(f[0].toUpperCase() + f.slice(1), m.slug, m.name) + '</button>').join('');
     seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
       async () => {
         if (b.classList.contains('on')) return;
@@ -415,7 +426,7 @@ function updateTop(info) {
   if (cur && !isCx) {
     const curModel = (s.model || (initInfo && initInfo.model) || '').toLowerCase();
     const order = { fable: 0, opus: 1, sonnet: 2, haiku: 3 }; // du plus fort a gauche au plus leger a droite
-    seg.innerHTML = (meta.models || []).slice().sort((a, b) => (order[a.key] ?? 9) - (order[b.key] ?? 9)).map(m => '<button class="' + m.key + (curModel.includes(m.key) ? ' on' : '') + '" data-id="' + esc(m.id) + '" data-sub="' + ({ fable: 'le plus fort', opus: 'puissant', sonnet: 'équilibré', haiku: 'rapide' }[m.key] || '') + '" title="' + esc(m.name) + '">' + esc(m.name.split(' ')[0]) + '</button>').join('');
+    seg.innerHTML = (meta.models || []).slice().sort((a, b) => (order[a.key] ?? 9) - (order[b.key] ?? 9)).map(m => '<button class="' + m.key + (curModel.includes(m.key) ? ' on' : '') + '" data-id="' + esc(m.id) + '" data-sub="' + ({ fable: 'le plus fort', opus: 'puissant', sonnet: 'équilibré', haiku: 'rapide' }[m.key] || '') + '" title="' + esc(m.name) + '">' + modelTile(m.name.split(' ')[0], m.id, m.name) + '</button>').join('');
     seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
       async () => {
         if (b.classList.contains('on')) return;
