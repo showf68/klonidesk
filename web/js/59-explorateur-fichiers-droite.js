@@ -53,13 +53,6 @@ function fpCode(text, ext) {
 const fp = { stack: [], i: -1, src: false };
 const fpExt = p => (p.split('.').pop() || '').toLowerCase();
 const fpSize = n => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' Mo' : n >= 1024 ? Math.round(n / 1024) + ' Ko' : n + ' o';
-function fpParse(raw) { // « file:///a/b.md:12 », « /a/b.md#L12-L20 », « file:///C:/... », %20...
-  let s = String(raw || '').replace(/^file:\/\//, '');
-  try { s = decodeURIComponent(s); } catch (e) { /* tel quel */ }
-  s = s.replace(/^\/([A-Za-z]:[\\/])/, '$1');
-  let line = 0; const m = s.match(/(?::|#L)(\d+)(?:[-:]L?\d+)?$/i); if (m) { line = +m[1]; s = s.slice(0, m.index); }
-  return { p: s, line };
-}
 window._openFilePane = function (raw, kind) {
   const { p, line } = typeof raw === 'string' ? fpParse(raw) : raw;
   if (!p) return;
@@ -140,7 +133,7 @@ async function fpRender() {
       const isMd = ext === 'md' || ext === 'markdown', sb = $('#fpsrc');
       const draw = () => {
         // markdown : commentaires HTML (KB-TRIGGER...) masques, paragraphes recolles (mdSoft)
-    if (isMd && !fp.src) { const d = el('div', 'fpdoc msg-ai'); mdRelBase = p.slice(0, p.lastIndexOf('/')) || '/'; mdSoft = true; try { d.innerHTML = md(t.replace(/<!--[\s\S]*?-->/g, '')); } finally { mdRelBase = ''; mdSoft = false; } d.dir = 'auto'; bd.innerHTML = ''; bd.appendChild(d); return; }
+    if (isMd && !fp.src) { const d = el('div', 'fpdoc msg-ai'); d.innerHTML = mdDocument(t, p); d.dir = 'auto'; bd.innerHTML = ''; bd.appendChild(d); return; }
         let src = t; if (ext === 'json') { try { src = JSON.stringify(JSON.parse(t), null, 2); } catch (e) { /* tel quel */ } }
         const lines = src.split('\n').length, html = (isMd ? null : fpCode(src, ext)) || esc(src.length > 2e6 ? src.slice(0, 2e6) + '\n[…]' : src);
         bd.innerHTML = '<div class="fpcode"><pre class="fpg">' + Array.from({ length: lines }, (_, i) => i + 1).join('\n') + '</pre><pre class="fpc">' + html + '</pre><div class="fphl" style="display:none"></div></div>';

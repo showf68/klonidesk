@@ -114,7 +114,7 @@ async function run() {
 
     // fpParse : plages #L10-L20 et file:///C:/...
     const fpSrc = fs.readFileSync(path.join(ROOT, 'web', 'js', '59-explorateur-fichiers-droite.js'), 'utf8');
-    const fnSrc = fpSrc.match(/function fpParse\(raw\)[\s\S]*?\n\}/)[0];
+    const fnSrc = fs.readFileSync(path.join(ROOT, 'web', 'js', '03-markdown-petit-moteur-maison.js'), 'utf8').match(/function fpParse\(raw\)[\s\S]*?\n\}/)[0];
     const fpParse = new Function(fnSrc + '; return fpParse;')();
     const pRange = fpParse('file:///home/klonidesk/dev/ICALL/CLAUDE.md#L10-L20');
     check('fpParse #L10-L20 -> chemin propre + ligne 10', pRange.p === '/home/klonidesk/dev/ICALL/CLAUDE.md' && pRange.line === 10, pRange);

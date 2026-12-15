@@ -6,13 +6,43 @@ const RE_MDLINK = new RegExp('\\[([^\\]\\n\\u0000\\u0001]{1,300})\\]\\((https?:/
 // (**https://...**), a des guillemets « » ou suivi d'un point n'etait pas reconnu (seulement apres un espace ou une parenthese).
 // Le lien commence apres tout caractere qui n'est pas lettre/chiffre/'/'/':'/'@'/'.'/'-' ; la ponctuation finale reste dehors.
 // lien de FICHIER : [texte](file:///chemin) ou [texte](/home/...) -> pastille qui s'ouvre dans le panneau de droite (30/11)
-const RE_FILELINK = /\[([^\]\n\u0001]{1,300})\]\((file:\/\/[^)\s]{1,2000}|(?:~|\/(?:home|tmp|var|srv|mnt|opt))\/[^)\s]{1,2000})\)/g;
-// dans un fichier ouvert du panneau de droite, [texte](autre.md) = lien relatif a son dossier (mdRelBase, 59-explorateur-fichiers-droite.js)
-let mdRelBase = '';
-// document (fichier .md ouvert dans le panneau) : un retour a la ligne dans un paragraphe est une simple espace, le gras ou l'italique peut s'etendre sur 2 lignes (le chat garde un <br> par ligne)
-let mdSoft = false;
-const RE_RELLINK = /\[([^\]\n\u0001]{1,300})\]\(((?!\/|[a-z]+:)[^)\s#]{1,300}\.(?:md|txt|json|php|js|html?|pdf|csv|log|sh|py|css|yml|yaml))\)/g;
-function mdResolve(base, rel) { const out = base.split('/').filter(Boolean); for (const seg of rel.split('/')) { if (seg === '..') out.pop(); else if (seg && seg !== '.') out.push(seg); } return '/' + out.join('/'); }
+function fpParse(raw) { // « file:///a/b.md:12 », « /a/b.md#L12-L20 », « file:///C:/... », %20...
+  let s = String(raw || '').replace(/^file:\/\//, '');
+  try { s = decodeURIComponent(s); } catch (e) { /* tel quel */ }
+  s = s.replace(/^\/([A-Za-z]:[\\/])/, '$1');
+  let line = 0; const m = s.match(/(?::|#L)(\d+)(?:[-:]L?\d+)?$/i); if (m) { line = +m[1]; s = s.slice(0, m.index); }
+  return { p: s, line };
+}
+// Les liens locaux sont relatifs au document ouvert ou au dossier du fil.
+// Conserver l'encodage jusqu'à fpParse, commun au lecteur et aux cartes.
+let mdRelBase = '', mdSoft = false;
+function mdDocument(text, path) {
+  const base = mdRelBase, soft = mdSoft;
+  const file = path.replace(/\\/g, '/');
+  mdRelBase = file.slice(0, file.lastIndexOf('/')) || '/';
+  mdSoft = true;
+  try { return md(text.replace(/<!--[\s\S]*?-->/g, '')); }
+  finally { mdRelBase = base; mdSoft = soft; }
+}
+const RE_FILELINK = /!?\[([^\]\n\u0001]{1,300})\]\(((?:[^()\n\u0000\u0001]|\([^()\n]*\)){1,2000})\)/g;
+const RE_DELIVERY = /\.(?:png|jpe?g|gif|webp|pdf|mp3|wav|m4a|ogg|opus|mp4|webm|mov|zip|apk|docx|xlsx|pptx|csv)$/i;
+function mdFilePath(raw) {
+  let rel = raw.trim().replace(/^<(.+)>$/, '$1').replace(/^sandbox:(?=\/)/i, '').replace(/\\/g, '/');
+  if (/^(?:file:\/\/\/|[a-z]:\/|~\/|\/(?:home|tmp|var|srv|mnt|opt)\/)/i.test(rel)) return rel;
+  if (/^(?:\/|[a-z][\w+.-]*:)/i.test(rel) || /[<>|?]/.test(rel)) return '';
+  const name = rel.replace(/(?::|#L)\d+(?:[-:]L?\d+)?$/i, '');
+  if (!RE_DELIVERY.test(name) && !/\.(?:md|txt|json|php|js|ts|jsx|tsx|py|html?|css|yml|yaml|xml|sh|log)$/i.test(name)) return '';
+  const base = mdRelBase || (typeof sessions !== 'undefined' && typeof cur !== 'undefined' && sessions.find(x => x.id === cur)?.cwd);
+  if (!base) return '';
+  const root = base.replace(/\\/g, '/');
+  const drive = root.match(/^(?:[a-z]:|~)(?=\/)/i)?.[0] || '';
+  const out = root.slice(drive.length).split('/').filter(Boolean);
+  for (const part of rel.split('/')) {
+    if (part === '..') out.pop();
+    else if (part && part !== '.') out.push(part);
+  }
+  return drive + '/' + out.join('/');
+}
 const RE_AUTOLINK = new RegExp('(^|[^\\w/:@.\\-])(https?://' + URL_CH + '{1,2000})', 'g');
 const RE_URL_TAIL = /[*_.,;:!?\u00bb\u201d\u2019'"\]]+$/;
 // Coupe une URL trouvee en [url propre, ponctuation finale a laisser en texte].
@@ -72,8 +102,10 @@ function inline(s) {
   const codes = [], links = [];
   s = s.replace(/`([^`\n]+)`/g, (m, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
   const keep = (label, url) => { links.push([label, url]); return '\u0001' + (links.length - 1) + '\u0001'; };
-  s = s.replace(RE_FILELINK, (m, label, url) => keep(label.replace(/\u0000(\d+)\u0000/g, (mm, i) => codes[+i]), 'kfile:' + url));
-  if (mdRelBase) s = s.replace(RE_RELLINK, (m, label, rel) => keep(label.replace(/\u0000(\d+)\u0000/g, (mm, i) => codes[+i]), 'kfile:' + mdResolve(mdRelBase, rel)));
+  s = s.replace(RE_FILELINK, (m, label, url) => {
+    const path = mdFilePath(url);
+    return path ? keep(label.replace(/\u0000(\d+)\u0000/g, (mm, i) => codes[+i]), 'kfile:' + path) : m;
+  });
   s = s.replace(RE_MDLINK, (m, label, url) => keep(label, url));
   s = s.replace(RE_AUTOLINK, (m, pre, url) => { const [u, tail] = urlSplit(url); return /^https?:\/\/./.test(u) ? pre + keep(u, u) + tail : m; });
   s = esc(s);

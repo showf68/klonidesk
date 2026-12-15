@@ -16,17 +16,33 @@ const fileUrl = (p, dl, raw) => '/api/file?t=' + TOKEN + '&p=' + encodeURICompon
 const fileKind = p => FILE_KIND[p.split('.').pop().toLowerCase()] || 'doc';
 const fileName = p => p.split(/[\\/]/).pop();
 
-function aiFiles(b) {
-  const wrap = b.e.parentNode; if (!wrap) return;
-  // 08/12 : ignorer les chemins deja dans un lien [nom](file:///...) (ils ont deja leur pastille cliquable dans le texte) et les fichiers internes (.claude, .gemini, CLAUDE.md, settings.json)
-  const clean = String(b.text || '').replace(/\[[^\]\n]{1,200}\]\((?:file:\/\/\/?[^\s)]+|\/[^\s)]+)\)/g, '');
-  const paths = [...new Set((clean.match(FILE_RE) || []))].filter(p => {
+function messageFiles(text, root) {
+  const links = [...root.querySelectorAll('a.flink')].map(a => fpParse(a.dataset.fp).p).filter(p => RE_DELIVERY.test(p));
+  const clean = String(text || '').replace(RE_FILELINK, '');
+  // Un chemin entre backticks peut contenir des espaces, y compris dans un nom de dossier.
+  const quoted = [];
+  const plain = clean.replace(/`([^`\n]+)`/g, (m, raw) => {
+    if (!RE_DELIVERY.test(raw) || !/[\\/]/.test(raw) || /^[^/\\]*\s+[-/]/.test(raw)) return m;
+    const path = mdFilePath(raw);
+    if (!path) return m;
+    quoted.push(fpParse(path).p);
+    return '';
+  });
+  return [...new Set([...links, ...quoted, ...(plain.match(FILE_RE) || []).map(p => fpParse(p).p)])].filter(p => {
     if (/(?:^|[\\/])(?:\.claude|CLAUDE\.md|anti-patterns\.md|settings\.json|\.system_generated|\.user_uploaded)(?:$|[\\/])/i.test(p)) return false;
     if (/(?:^|[\\/])\.gemini(?:$|[\\/])/i.test(p) && !/[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]/i.test(p)) return false;
     return true;
   }).slice(0, 6);
-  if (!paths.length) return;
+}
+function aiFiles(b) {
+  const wrap = b.e.parentNode; if (!wrap) return;
+  const paths = messageFiles(b.text, b.e);
+  if (!paths.length) {
+    if (b.fl) { b.fl.remove(); b.fl = null; }
+    return;
+  }
   if (!b.fl) { b.fl = el('div', 'fcards'); wrap.insertBefore(b.fl, (b.th || b.e).nextSibling); }
+  for (const c of b.fl.querySelectorAll('.fcard')) if (!paths.includes(c.dataset.p)) c.remove();
   addFileCards(b.fl, paths);
 }
 // Outil SendUserFile (Claude « t'envoie » un fichier) : la carte sort des actions repliees, dans la conversation
@@ -36,7 +52,7 @@ function sentFiles(t, inp) {
   t.fsent = el('div', 'fcards fsent');
   if (inp.caption) t.fsent.appendChild(el('div', 'fcap', esc(String(inp.caption))));
   stick(() => { if (top.parentNode === conv) conv.insertBefore(t.fsent, top.nextSibling); else conv.appendChild(t.fsent); });
-  addFileCards(t.fsent, inp.files.map(String).slice(0, 10));
+  addFileCards(t.fsent, inp.files.map(f => fpParse(mdFilePath(String(f)) || f).p).slice(0, 10));
 }
 function addFileCards(box, paths) {
   for (const p of paths) {
@@ -111,7 +127,7 @@ function fileViewer(list, i) {
       body.innerHTML = '<div class="fvload">Chargement…</div>';
       fetch(fileUrl(p)).then(r => { if (!r.ok) throw new Error(r.status === 404 ? 'Fichier introuvable sur le serveur (efface ?)' : 'Erreur ' + r.status); return r.text(); }).then(t => {
         if (list[i] !== p) return;
-        if (kind === 'md') { const d = el('div', 'fvdoc msg-ai'); d.innerHTML = md(t); d.dir = 'auto'; body.innerHTML = ''; body.appendChild(d); }
+        if (kind === 'md') { const d = el('div', 'fvdoc msg-ai'); d.innerHTML = mdDocument(t, p); d.dir = 'auto'; body.innerHTML = ''; body.appendChild(d); }
         else { let s = t; if (/\.json$/i.test(p)) { try { s = JSON.stringify(JSON.parse(t), null, 2); } catch (e) { /* tel quel */ } } const pre = el('pre', 'fvtext'); pre.textContent = s.length > 2e6 ? s.slice(0, 2e6) + '\n[…]' : s; body.innerHTML = ''; body.appendChild(pre); }
       }).catch(e => { body.innerHTML = '<div class="fvload err">' + esc(e.message) + '</div>'; });
     }
