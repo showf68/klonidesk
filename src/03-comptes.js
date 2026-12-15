@@ -36,16 +36,17 @@ function rlKey() { try { const m = fs.readFileSync(RL_KEY_FILE, 'utf8').match(/^
 // Verifie le 24/11 : solde du tableau de bord 147,47 = 150 - 2,53 depenses. Mesure par un appel Haiku d'1 jeton (~0,00001 $), au plus toutes les 10 min.
 const RL_CREDITS = 155, rlSpend = { v: null, at: 0, busy: false };
 function rlRefreshSpend() {
-  const key = rlKey(); if (!key || rlSpend.busy || Date.now() - rlSpend.at < 600000) return;
-  rlSpend.busy = true;
+  const key = rlKey(); if (!key || rlSpend.busy || Date.now() - (rlSpend.checked || 0) < 600000) return;
+  rlSpend.busy = true; rlSpend.checked = Date.now();
   const r = require('https').request('https://api.routerlab.ch/v1/messages', { method: 'POST', timeout: 20000, headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' } }, res => {
+    rlSpend.haiku = res.statusCode === 200;
     const v = parseFloat(res.headers['x-litellm-key-spend']); if (isFinite(v)) { rlSpend.v = v; rlSpend.at = Date.now(); }
     res.resume(); res.on('end', () => { rlSpend.busy = false; });
   });
-  r.on('error', e => { rlSpend.busy = false; log('routerlab solde', e.message); }); r.on('timeout', () => r.destroy(new Error('delai')));
+  r.on('error', e => { rlSpend.haiku = false; rlSpend.busy = false; log('routerlab solde', e.message); }); r.on('timeout', () => r.destroy(new Error('delai')));
   r.end(JSON.stringify({ model: RL_MODEL, max_tokens: 1, messages: [{ role: 'user', content: 'OK' }] }));
 }
-function rlCredit(a) { rlRefreshSpend(); const total = Number(a.credits) || RL_CREDITS; return rlSpend.v === null ? { total } : { total, spent: rlSpend.v, left: total - rlSpend.v, at: rlSpend.at }; }
+function rlCredit(a) { rlRefreshSpend(); const total = Number(a.credits) || RL_CREDITS; return rlSpend.v === null ? { total, haiku: rlSpend.haiku } : { total, haiku: rlSpend.haiku, spent: rlSpend.v, left: total - rlSpend.v, at: rlSpend.at }; }
 function accTokenFile(a) { return path.join(ACC_DIR, a.id + '.token'); }
 // Liens vers ~/.claude, refaits a chaque lancement (une entree nee depuis dans ~/.claude est rattrapee)
 // 06/12/2026 (PC-A) : sous Windows sans « mode developpeur », symlinkSync = EPERM (553 refus au journal) => un compte

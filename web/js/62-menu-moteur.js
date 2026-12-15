@@ -1,7 +1,8 @@
 'use strict';
 // ---------- Menu du modele = « Moteur » : fournisseur, compte, modele (03/12/2026) ----------
-let engView = null, engLastCur = null; const engAcc = {}; // fournisseur regarde dans le menu ; compte choisi pour un AUTRE fournisseur
-const ENG = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Gemini', 'Gemini'], ['GClaude', 'Claude-G'], ['OpenCode', 'OpenCode']]; // 03/12 + 11/12 : Google natif, Claude par Google et OpenCode separes
+let engView = null, engLastCur = null, engRelay = ''; const engAcc = {}; // fournisseur regarde dans le menu ; compte choisi pour un AUTRE fournisseur
+const ENG = [['Claude', 'Anthropic'], ['Codex', 'OpenAI'], ['Gemini', 'Gemini'], ['OpenCode', 'OpenCode']];
+const engTab = g => g === 'GClaude' ? 'Claude' : g;
 const engIsG = g => g === 'Gemini' || g === 'GClaude';
 const engItemGrp = i => i.group === 'ClaudeG' ? 'GClaude' : i.group === 'Google' ? 'Gemini' : i.group === 'OpenCodeFree' ? 'OpenCode' : i.group;
 const engCurGrp = s => s.opencode ? 'OpenCode' : s.agy ? (/claude|gpt/i.test(s.model || '') ? 'GClaude' : 'Gemini') : s.engine === 'codex' ? 'Codex' : 'Claude';
@@ -10,10 +11,10 @@ function engAccounts(g) {
   const a = typeof accData !== 'undefined' && accData; if (!a) return [];
   const mx = (...w) => { const v = w.filter(Boolean).map(x => x.pct); return v.length ? Math.max(...v) : null; };
   if (g === 'Claude') {
-    const base = (a.list || []).filter(x => !x.pending).map(x => ({ alias: x.alias, pct: x.d7 ? x.d7.pct : null, sub: x.kind === 'routerlab' ? 'crédit de secours' : x.d7 ? 'semaine · ' + engWhen(x.d7.resetsAt) : 'pas de limite lue', sec: x.kind === 'routerlab', lock: !!x.askFirst }));
+    const base = (a.list || []).filter(x => !x.pending).map(x => ({ alias: x.alias, pct: x.d7 ? x.d7.pct : null, sub: x.kind === 'routerlab' ? (x.credit?.left != null ? '≈ ' + x.credit.left.toFixed(2) + ' $ · ' : '') + (x.credit?.haiku === false ? 'Haiku indisponible' : x.credit?.haiku ? 'Haiku disponible' : 'relais payant') : x.d7 ? 'semaine · ' + engWhen(x.d7.resetsAt) : 'pas de limite lue', sec: x.kind === 'routerlab', lock: !!x.askFirst }));
     const win = w => !w ? '' : (w.d7 ? 'semaine ' + w.d7.pct + ' %' : '') + (w.d7 && w.h5 ? ' · ' : '') + (w.h5 ? '5 h ' + w.h5.pct + ' %' : '');
     const gCl = ((a.google || {}).list || []).filter(x => !x.pending).map(x => { const w = x.cl; return { alias: x.alias, pct: w ? mx(w.d7, w.h5) : null, sub: 'Claude via Google : ' + (win(w) || 'pas de limite lue'), viaG: true }; });
-    return base.concat(gCl);
+    return [...base.filter(x => !x.sec), ...gCl, ...base.filter(x => x.sec)];
   }
   if (g === 'Codex') return ((a.codex || {}).list || []).filter(x => !x.pending).map(x => { const w = x.d7 || x.h5; return { alias: x.alias, pct: mx(x.d7, x.h5), sub: w ? (x.d7 ? 'semaine' : '5 h') + ' · ' + engWhen(w.resetsAt) : 'pas de limite lue' }; });
   if (g === 'OpenCode') {
@@ -24,7 +25,7 @@ function engAccounts(g) {
   return ((a.google || {}).list || []).filter(x => !x.pending).map(x => { const w = x[fam]; return { alias: x.alias, pct: w ? mx(w.d7, w.h5) : null, sub: (g === 'GClaude' ? 'Claude + GPT' : 'Gemini') + ' : ' + (win(w) || 'pas de limite lue'), off: x.on === false }; });
 }
 let engAccOpen = false, engSig = '', engAsk = ''; // engAsk : compte a permission en attente de confirmation
-const engNote = vg => 'Continuer ici avec <b>' + esc(ENG.find(x => x[0] === vg)[1]) + '</b>. Le compte choisi pourra lire le texte de la discussion.';
+const engNote = vg => 'Continuer ici avec <b>' + esc(vg === 'GClaude' ? 'Claude via Google' : ENG.find(x => x[0] === vg)[1]) + '</b>. Le compte choisi pourra lire le texte de la discussion.';
 async function engContinueHere(key, alias) {
   const item = launchItems.find(i => i.key === key), id = cur;
   if (!item || !id) return;
@@ -45,21 +46,38 @@ function engPaint() {
   tabs.style.display = row.style.display = s ? '' : 'none';
   let note = $('#swnote'); if (note) note.remove();
   if (!s) return;
-  if (engLastCur !== cur) { engLastCur = cur; engView = null; engAccOpen = false; }
+  if (engLastCur !== cur) { engLastCur = cur; engView = null; engRelay = ''; engAccOpen = false; }
   const cg = engCurGrp(s), vg = engView || cg, other = vg !== cg, seg = $('#seg'), er = $('#effrow');
-  const accs0 = engAccounts(vg), now0 = other ? engAcc[vg] : (s.account || (typeof lastStatus !== 'undefined' && lastStatus && lastStatus.account) || (typeof accData !== 'undefined' && accData && cg === 'Claude' ? accData.active : '') || '');
-  const sig = JSON.stringify([cur, cg, vg, engAccOpen, now0, accs0, engAcc[vg] || '', engAsk]);
+  const accs = engAccounts(engTab(vg)), now = engRelay || (other ? engAcc[vg] : (s.account || (typeof lastStatus !== 'undefined' && lastStatus && lastStatus.account) || (typeof accData !== 'undefined' && accData && cg === 'Claude' ? accData.active : '') || ''));
+  const sig = JSON.stringify([cur, cg, vg, engAccOpen, now, accs, engRelay, engAcc[vg] || '', engAsk]);
   const same = sig === engSig && tabs.childElementCount > 0; engSig = sig; // pas de redessin identique : la liste des comptes clignotait a chaque rafraichissement du statut
-  if (!same) tabs.innerHTML = ENG.map(([g, n]) => '<button type="button" role="tab" class="ptab' + (g === vg ? ' on' : '') + (g === cg ? ' cur' : '') + '" data-g="' + g + '" title="' + (g === cg ? 'Fournisseur de cette discussion' : 'Voir ' + n) + '"><span>' + n + '</span></button>').join('');
-  const accs = engAccounts(vg), now = other ? engAcc[vg] : (s.account || (typeof lastStatus !== 'undefined' && lastStatus && lastStatus.account) || (typeof accData !== 'undefined' && accData && cg === 'Claude' ? accData.active : '') || '');
+  if (!same) tabs.innerHTML = ENG.map(([g, n]) => '<button type="button" role="tab" class="ptab' + (g === engTab(vg) ? ' on' : '') + (g === engTab(cg) ? ' cur' : '') + '" data-g="' + g + '" title="' + (g === engTab(cg) ? 'Fournisseur de cette discussion' : 'Voir ' + n) + '"><span>' + n + '</span></button>').join('');
   const lv = p => p == null ? '' : p >= 90 ? ' bad' : p >= 70 ? ' mid' : '';
-  const curA = accs.find(a => a.alias === now) || (accs.length ? null : null);
+  const selected = a => a.alias === now && !!a.viaG === (vg === 'GClaude');
+  const curA = accs.find(selected);
+  row.classList.toggle('claude-pair', engTab(vg) === 'Claude');
   const bar = a => a.pct == null ? '' : '<span class="abar"><i class="' + lv(a.pct).trim() + '" style="width:' + Math.max(2, Math.min(100, a.pct)) + '%"></i></span>';
   if (!same) row.innerHTML = accs.length
-    ? '<button type="button" class="acctrig' + (engAccOpen ? ' open' : '') + '" aria-expanded="' + engAccOpen + '"><span class="ai">\uD83D\uDC64</span><span class="an" data-noi18n>' + esc(curA ? curA.alias : (now || (other ? 'automatique' : 'compte actif'))) + '</span>' + (curA ? bar(curA) + (curA.pct != null ? '<b class="' + lv(curA.pct).trim() + '">' + curA.pct + ' %</b>' : '') : (other ? '<small>le moins entamé</small>' : '')) + '<i>\u25BE</i></button>'
-      + (engAccOpen ? '<div class="accdrop">' + accs.map(a => '<button type="button" class="arow' + (a.alias === now && !a.viaG ? ' on' : '') + (a.off ? ' off' : '') + '" data-a="' + esc(a.alias) + '"' + (a.viaG ? ' data-viag="1"' : '') + '><span class="an" data-noi18n>' + esc(a.alias) + (a.sec ? ' <em>secours</em>' : '') + (a.viaG ? ' <em class="vg">via Google</em>' : '') + (a.lock ? ' <em class="lk" title="Compte prêté : il faut la permission de son propriétaire">🔒 sur permission</em>' : '') + '</span>' + (a.pct != null ? '<b class="' + lv(a.pct).trim() + '">' + a.pct + ' %</b>' : '<b>—</b>') + bar(a) + '<small>' + esc(a.sub || '') + '</small>' + (a.alias === now && !a.viaG ? '<i class="ck">\u2713</i>' : '') + '</button>').join('') + '</div>' : '')
+    ? '<button type="button" class="acctrig' + (engAccOpen ? ' open' : '') + '" aria-expanded="' + engAccOpen + '"><span class="ai">\uD83D\uDC64</span><span class="an" data-noi18n>' + esc(curA ? curA.alias + (curA.viaG ? ' · via Google' : '') : (now || (other ? 'automatique' : 'compte actif'))) + '</span>' + (curA ? bar(curA) + (curA.pct != null ? '<b class="' + lv(curA.pct).trim() + '">' + curA.pct + ' %</b>' : '') : (other ? '<small>le moins entamé</small>' : '')) + '<i>\u25BE</i></button>'
+      + (engAccOpen ? '<div class="accdrop">' + accs.map(a => '<button type="button" class="arow' + (a.sec ? ' routerlab' : '') + (selected(a) ? ' on' : '') + (a.off ? ' off' : '') + '" data-a="' + esc(a.alias) + '"' + (a.viaG ? ' data-viag="1"' : '') + '><span class="an" data-noi18n>' + esc(a.alias) + (a.sec ? ' <em>secours</em>' : '') + (a.viaG ? ' <em class="vg">via Google</em>' : '') + (a.lock ? ' <em class="lk" title="Compte prêté : il faut la permission de son propriétaire">🔒 sur permission</em>' : '') + '</span>' + (a.pct != null ? '<b class="' + lv(a.pct).trim() + '">' + a.pct + ' %</b>' : '<b>—</b>') + bar(a) + '<small>' + esc(a.sub || '') + '</small>' + (selected(a) ? '<i class="ck">\u2713</i>' : '') + '</button>').join('') + '</div>' : '')
     : '<span class="al">Aucun compte connecté</span>';
   if (!same && engAsk) row.insertAdjacentHTML('beforeend', '<div class="askbox"><b>Ce compte n’est pas à toi.</b><span>' + esc(engAsk) + ' est prêté : n’y touche que si son propriétaire t’a donné la permission maintenant.</span><div><button type="button" class="askyes">Oui, il m’a autorisé</button><button type="button" class="askno">Annuler</button></div></div>');
+  if (engRelay && curA?.sec) {
+    seg.style.display = ''; er.style.display = 'none';
+    delete seg.dataset.ev;
+    const models = accData.rlModels || [];
+    if (!models.length) { seg.textContent = 'Modèles de secours indisponibles'; return; }
+    seg.innerHTML = models.map(m => '<button type="button" data-rl="' + esc(m.id) + '" title="' + esc('Nouvelle discussion RouterLab · ' + m.price) + '">' + modelTile(m.name, m.id, m.id) + '</button>').join('');
+    for (const b of seg.querySelectorAll('[data-rl]')) b.onclick = () => {
+      const preset = meta.presets?.[0];
+      if (!preset || !models.some(m => m.id === b.dataset.rl)) return toast('Modèle de secours indisponible');
+      if (!accData.list.some(a => a.kind === 'routerlab' && !a.pending && a.alias === curA.alias)) return toast('Compte de secours indisponible');
+      launchLabelNext = b.textContent.trim();
+      newSessions(preset.id, 1, null, b.dataset.rl, curA.alias);
+    };
+    const n = el('div', 'swnote', 'RouterLab · relais tiers payant. Choisir un modèle ouvre une nouvelle discussion sans transférer ce fil.');
+    n.id = 'swnote'; seg.after(n); return;
+  }
   if (other) {
     const its = launchItems.filter(i => engItemGrp(i) === vg);
     seg.style.display = ''; er.style.display = 'none';
@@ -73,10 +91,19 @@ function engPaint() {
     const n = el('div', 'swnote', engNote(vg)); n.id = 'swnote';
     seg.after(n);
   } else { delete seg.dataset.ev; }
+  if (vg === 'OpenCode' && !seg.querySelector('.oc-model-row')) {
+    const google = el('div', 'oc-model-row', ''), others = el('div', 'oc-model-row', '');
+    for (const b of seg.querySelectorAll('button')) {
+      const id = b.dataset.id || (b.dataset.key || '').slice(3);
+      const viaGoogle = meta.opencodeModels?.find(m => m.id === id)?.isGoogle ?? id.startsWith('google-ai-plan/');
+      (viaGoogle ? google : others).appendChild(b);
+    }
+    for (const r of [google, others]) if (r.childElementCount) seg.appendChild(r);
+  }
 }
 document.addEventListener('click', async e => {
   const t = e.target.closest && e.target.closest('#provtabs .ptab');
-  if (t) { e.stopPropagation(); engAccOpen = false; engView = t.dataset.g; if (typeof updateTop === 'function') updateTop(); engPaint(); return; }
+  if (t) { e.stopPropagation(); engAccOpen = false; engRelay = ''; engView = t.dataset.g === 'Claude' && engCurGrp(sessions.find(x => x.id === cur) || {}) === 'GClaude' ? 'GClaude' : t.dataset.g; if (typeof updateTop === 'function') updateTop(); engPaint(); return; }
   const tg = e.target.closest && e.target.closest('#accrow .acctrig');
   if (tg) { e.stopPropagation(); engAccOpen = !engAccOpen; engPaint(); return; }
   if (e.target.closest && e.target.closest('#accrow .askno')) { e.stopPropagation(); engAsk = ''; engPaint(); return; }
@@ -86,22 +113,20 @@ document.addEventListener('click', async e => {
   if (!c) return;
   e.stopPropagation();
   const s = sessions.find(x => x.id === cur); if (!s) return;
-  const cg = engCurGrp(s), vg = engView || cg, alias = c.dataset.a;
-  if (vg === cg && cg === 'Claude' && c.querySelector('.lk') && alias !== s.account) { engAccOpen = false; engAsk = alias; engPaint(); return; } // compte prete : confirmation d'abord
+  const cg = engCurGrp(s), tab = engTab(engView || cg), alias = c.dataset.a;
+  const vg = tab === 'Claude' && c.dataset.viag === '1' ? 'GClaude' : tab;
   engAccOpen = false;
+  engView = vg;
+  engRelay = c.classList.contains('routerlab') ? alias : '';
+  if (engRelay) { updateTop(); return; }
   if (vg !== cg) {
-    if (vg === 'Claude' && c.dataset.viag === '1') { engView = 'GClaude'; engAcc.GClaude = alias; engPaint(); return; }
-    engAcc[vg] = engAcc[vg] === alias ? null : alias; engPaint(); return;
+    engAcc[vg] = alias;
+    updateTop();
+    return;
   }
-  if (cg === 'Claude') {
-    if (c.dataset.viag === '1') {
-      const wantSonnet = /sonnet|haiku/i.test(s.model || '');
-      const it = launchItems.find(i => engItemGrp(i) === 'GClaude' && new RegExp(wantSonnet ? 'sonnet' : 'opus', 'i').test(i.attrs)) || launchItems.find(i => engItemGrp(i) === 'GClaude');
-      if (it) return engContinueHere(it.key, alias);
-      return toast('Aucun modèle Claude disponible sur ce compte Google');
-    }
-    return engSwitchTo(alias, false);
-  }
+  if (cg === 'Claude' && c.querySelector('.lk') && alias !== s.account) { engAsk = alias; engPaint(); return; }
+  if (cg === 'Claude') { updateTop(); return engSwitchTo(alias, false); }
+  if (cg === 'GClaude') updateTop();
   if (cg === 'Codex') return engSwitchTo(alias, false);
   // Google : reprendre dans le même fil.
   const it = launchItems.find(i => engItemGrp(i) === cg && i.attrs.includes('data-model="' + s.model + '"')) || launchItems.find(i => engItemGrp(i) === cg);

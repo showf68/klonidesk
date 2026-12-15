@@ -5,6 +5,9 @@
 'use strict';
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
 const { spawn } = require('child_process');
+// --glm teste explicitement GLM, sans modifier le modèle de secours par défaut.
+const expected = process.argv.includes('--glm') ? 'glm-5.3-flash' : 'aws-claude-haiku-5-5';
+const requested = process.argv.includes('--glm') ? expected : 'claude-sonnet-5-5';
 const ROOT = path.join(__dirname, '..');
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-work-'));
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-data-'));
@@ -47,17 +50,18 @@ function events(id) {
     assert(use.code === 200, 'activation : ' + JSON.stringify(use.body));
     const acc = (await req('GET', '/api/accounts')).body.list.find(a => a.kind === 'routerlab');
     assert(acc && acc.h5 === null && acc.d7 === null, 'le secours ne doit pas avoir de jauges : ' + JSON.stringify(acc));
-    id = (await req('POST', '/api/new', { cwd: WORK, model: 'claude-sonnet-5-5', mode: 'bypassPermissions' })).body.id;
+    id = (await req('POST', '/api/new', { cwd: WORK, model: requested, mode: 'bypassPermissions' })).body.id;
     const ev = events(id);
     await req('POST', '/api/send', { id, text: 'Lis le fichier temoin.txt avec ton outil Read et reponds uniquement son contenu.' });
     const res = await ev.wait(e => e.type === 'result', 240000, 'fin du tour');
     const inits = ev.evs.filter(e => e.type === 'kloni' && e.subtype === 'init' && e.init).map(e => e.init.model); // le dernier = celui annonce par Claude
     const used = Object.keys(res.modelUsage || {});
     console.log('modele annonce :', inits.join(' -> '), '| modeles factures :', used.join(','), '| resultat :', JSON.stringify(String(res.result).slice(0, 80)));
-    assert(inits[inits.length - 1] === 'aws-claude-haiku-5-5', 'session pas forcee sur Haiku RouterLab : ' + inits.join(','));
-    assert(used.length && used.every(m => m === 'aws-claude-haiku-5-5'), 'un autre modele a ete appele : ' + used.join(','));
-    assert(!res.is_error && String(res.result).includes('SECOURS-' + process.pid), 'reponse fausse ou en erreur');
-    console.log('OK   secours RouterLab : session demandee en claude-sonnet-5-5 servie par Haiku RouterLab, fichier lu, pas de jauges');
+    assert(!res.is_error, 'erreur du relais : ' + String(res.result).slice(0, 130));
+    assert(inits[inits.length - 1] === expected, 'modèle inattendu : ' + inits.join(','));
+    assert(used.length && used.every(m => m === expected), 'modèle facturé absent ou différent : ' + used.join(','));
+    assert(String(res.result).includes('SECOURS-' + process.pid), 'contenu du témoin incorrect');
+    console.log('OK   secours RouterLab : ' + requested + ' servi par ' + expected + ', fichier lu, pas de jauges');
     ok = true; ev.close();
   } catch (e) { console.log('ECHEC secours RouterLab : ' + e.message); }
   try { if (id) await req('POST', '/api/close', { id }); } catch (e) { /* deja arrete */ }
