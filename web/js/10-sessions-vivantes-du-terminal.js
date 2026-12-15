@@ -6,6 +6,15 @@ function famOf(m) { return /codex|gpt/i.test(m || '') ? 'codex' : /fable/i.test(
 function badge(m) { const f = famOf(m); return f ? '<span class="mb ' + f + '">' + f[0].toUpperCase() + f.slice(1) + '</span>' : ''; }
 // Modele affiche d'une session (19/11) : choisi (s.model) sinon celui qui a vraiment repondu (s.modelId, serveur)
 function modelOf(s) { return (s && (s.model || s.modelId)) || ''; }
+function sidebarModel(s, fam) {
+  const model = /^(codex|google|opencode)$/i.test(s.model || '') ? s.modelId || '' : modelOf(s);
+  const full = infoModelLabel(s, { model }, s.engine === 'codex', fam);
+  const item = s.opencode && typeof meta !== 'undefined' && meta?.opencodeModels?.find(m => m.id === model);
+  let short = full.replace(/^(Claude|Google|OpenCode|Codex) · /, '');
+  if (/orchestrator/i.test(model)) short = 'Orchestrator';
+  else if (item?.label && !/^(?:Neon|Carbon|Hydrogen)$/i.test(short)) short = item.label;
+  return { full, short };
+}
 // Petite jauge de contexte d'une session (19/11) : anneau + %, couleur selon le remplissage ; rien si inconnu
 function ctxRing(s) {
   // 19/11 : une session Claude sans mesure encore (nouvelle) = 0 % tout de suite, au lieu de rien
@@ -185,9 +194,9 @@ function renderLive() {
         : bgOn ? ['bg', bgText(s.bg)] : empty ? ['empty', 'Vide'] : s.askGo ? ['go', 'Attend ton ' + goLabel(s.askGo)] : s.canClose ? ['done', 'Fini · tu peux fermer'] : s.unread && s.id !== cur ? ['new', 'Nouvelle réponse']
         : s.status === 'stopped' ? ['pause', 'En pause'] : ['ready', '']; // au repos et deja lue : rien a dire (18/11 : « Prete » partout = bruit)
       const when = s.status === 'working' || s.status === 'waiting' ? '' : ago(s.idleSince || s.created || Date.now());
-      const fam = s.opencode ? 'opencode' : (famOf(modelOf(s)) || (s.engine === 'codex' ? (s.agy ? 'google' : 'codex') : ''));
-      const famTxt = fam === 'opencode' ? 'OpenCode' : (fam ? fam[0].toUpperCase() + fam.slice(1) : '');
-      const metaHtml = (fam ? '<span class="mdl ' + fam + '">' + famTxt + '</span>' : '') + ctxRing(s) + (fam && st2[1] ? '<span class="msep">·</span>' : '')
+      const fam = s.opencode ? 'opencode' : s.agy ? 'google' : s.engine === 'codex' ? 'codex' : famOf(modelOf(s));
+      const label = sidebarModel(s, fam);
+      const metaHtml = (fam ? '<span data-noi18n class="mdl ' + fam + '" title="' + esc(label.full) + '">' + esc(label.short) + '</span>' : '') + ctxRing(s) + (fam && st2[1] ? '<span class="msep">·</span>' : '')
         + (st2[1] ? '<span class="stx ' + st2[0] + '">' + esc(st2[1]) + '</span>' : '') + (s.queue && s.queue.length ? '<span class="msep">·</span><span class="qn">' + s.queue.length + ' en attente</span>' : '');
       const extra = '<span class="when">' + esc(when) + '</span>' + pinBtn + (idx < 9 ? '<kbd title="Alt+' + (idx + 1) + '">' + (idx + 1) + '</kbd>' : '')
         + '<button class="lt" title="Plus tard : mettre de côté en bas (éteinte, sans mémoire)">' + LATER_ICO + '</button><button class="x" title="Fermer la session">\u2715</button>'
