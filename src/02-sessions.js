@@ -48,6 +48,7 @@ function trimEvent(o) {
 }
 
 function emit(s, ev, keep = true) {
+  if (s.kdReplaced) return;
   if (ev.type === 'stream_event') { // texte en cours : envoye tel quel, sans toucher a la liste des sessions
     const line = 'data: ' + JSON.stringify(ev) + '\n\n';
     for (const res of s.clients) { try { res.write(line); } catch (e) { /* parti */ } }
@@ -56,6 +57,8 @@ function emit(s, ev, keep = true) {
   ev._seq = ++s.seq;
   if (keep) {
     s.buffer.push(ev);
+    if (s.kdMixed && s.engine !== 'codex' && (ev.type === 'assistant' || ev.type === 'result' || ev.type === 'kloni'))
+      cxLogEvent(s, { ...ev, images: [] });
     if (s.buffer.length > MAX_BUFFER_EVENTS) s.buffer.splice(0, s.buffer.length - MAX_BUFFER_EVENTS);
   }
   const line = 'data: ' + JSON.stringify(ev) + '\n\n';
@@ -107,7 +110,7 @@ function sessionInfo(s) {
   const clDef = !s.agy && !s.opencode && s.engine !== 'codex' ? effortFor(s.model || (s.init && s.init.model) || '') : '';
   const isEmpty = s.opencode
     ? (!s._ocHadTurn && !s.pending && !s.lastUserText && !s.hist)
-    : (!s.claudeSession && !s.codexThread && !s.cxCarry && !s.pending && !s.lastUserText && !s.hist);
+    : (!s.claudeSession && !s.codexThread && !s.cxCarry && !s.kdCarry && !s.pending && !s.lastUserText && !s.hist);
   return { id: s.id, cwd: s.cwd, title: s.title, status: s.status, model: s.model || (s.engine === 'codex' ? 'codex' : ''), modelId: s.lastModelId || (s.init && s.init.model) || '', ctx: ctxOf(s), mode: s.permissionMode || s.mode, effort: s.agy ? (ggEff || 'auto') : (s.effort || cxDef || clDef || 'auto'), effortOwn: !!s.effort, effortDefault: s.agy ? (ggDef || 'auto') : (cxDef || clDef || 'auto'),
     claudeSession: s.claudeSession, codexThread: s.codexThread || undefined, account: s.switchPending || s.account || s.cxAccount || (s.opencode ? ((typeof ocState !== 'undefined' && ocState.email) || 'OpenCode') : s.engine === 'codex' ? undefined : (s.forceAccount && accGet(s.forceAccount) ? s.forceAccount : (accActive() || {}).alias) || undefined), empty: isEmpty, engine: s.engine || 'claude', agy: s.agy || undefined, opencode: s.opencode || undefined, cost: s.cost, ask: askOf(s), unread: s.unread, rc: s.rc || null, created: s.created, done: !!s.done, canClose: !!s.canClose, askGo: s.askGo || '', askGoStore: !!s.askGoStore, bg: bgInfo(s), fin: finView(s), napped: !!s.napped || undefined, ext: typeof extInfo === 'function' ? extInfo(s) : undefined, later: !!s.later, laterAt: s.laterAt || 0, memWait: !!s.memWait, ramMB: s.proc ? s.ramMB || 0 : 0, quotaAt: s.quotaAt || 0, queue: (s.queue || []).map(m => m.text.slice(0, 160) + (m.images && m.images.length ? ' [+' + m.images.length + ' image(s)]' : '')), idleSince: s.status === 'idle' || s.status === 'stopped' ? s.lastTurnAt || s.created || 0 : 0 };
 }
@@ -141,8 +144,8 @@ const OPEN_FILE = path.join(DATA_DIR, 'sessions.json');
 // 05/12 : ecriture ASYNCHRONE (tmp + rename), coalescee ; saveOpen(true) = ecriture synchrone (relance, sortie du processus).
 let saveBusy = false, savePending = false;
 function saveOpen(now) {
-  const list = [...sessions.values()].filter(s => s.claudeSession || s.codexThread || s.cxCarry)
-    .map(s => ({ queue: s.queue && s.queue.length ? s.queue : undefined, relay: s.proc && s.proc.sock || undefined, status: s.proc && s.proc.sock ? s.status : undefined, pending: s.proc && s.proc.sock ? !!s.pending : undefined, perms: s.proc && s.proc.sock && s.perms.size ? [...s.perms] : undefined, tasks: s.proc && s.proc.sock && s.tasks && s.tasks.size ? [...s.tasks] : undefined, rc: s.proc && s.proc.sock && s.rc && s.rc.url ? { url: s.rc.url } : undefined, engine: s.engine || undefined, agy: s.agy || undefined, opencode: s.opencode || undefined, codexThread: s.codexThread || undefined, cxCarry: s.cxCarry || undefined, cxAccount: s.cxAccount || undefined, quotaAt: s.quotaAt || undefined, forceAccount: s.forceAccount || undefined, taskId: s.taskId || undefined, id: s.id, cwd: s.cwd, model: s.model, mode: s.mode, env: s.env || null, resume: s.claudeSession, fork: !!s.fork, title: s.title, cost: s.cost, autoTitle: false, created: s.created, renamed: !!s.renamed, rcOff: !!s.rcOff, rcOn: s.rcOn === true || undefined, effort: s.effort || undefined, later: !!s.later, laterAt: s.laterAt || 0, napped: !!s.napped || undefined, reviewNote: s.reviewNote || undefined, reviewAt: s.reviewNote ? s.lastTurnAt : undefined })); // napped : au repos (pause auto / Liberer la memoire), reste dans En cours, pas reveillee a la relance
+  const list = [...sessions.values()].filter(s => s.claudeSession || s.codexThread || s.cxCarry || s.kdCarry)
+    .map(s => ({ queue: s.queue && s.queue.length ? s.queue : undefined, relay: s.proc && s.proc.sock || undefined, status: s.proc && s.proc.sock ? s.status : undefined, pending: s.proc && s.proc.sock ? !!s.pending : undefined, perms: s.proc && s.proc.sock && s.perms.size ? [...s.perms] : undefined, tasks: s.proc && s.proc.sock && s.tasks && s.tasks.size ? [...s.tasks] : undefined, rc: s.proc && s.proc.sock && s.rc && s.rc.url ? { url: s.rc.url } : undefined, engine: s.engine || undefined, agy: s.agy || undefined, opencode: s.opencode || undefined, codexThread: s.codexThread || undefined, kdMixed: s.kdMixed || undefined, kdCarry: s.kdCarry || undefined, cxCarry: s.cxCarry || undefined, cxAccount: s.cxAccount || undefined, quotaAt: s.quotaAt || undefined, forceAccount: s.forceAccount || undefined, taskId: s.taskId || undefined, id: s.id, cwd: s.cwd, model: s.model, mode: s.mode, env: s.env || null, resume: s.claudeSession, fork: !!s.fork, title: s.title, cost: s.cost, autoTitle: false, created: s.created, renamed: !!s.renamed, rcOff: !!s.rcOff, rcOn: s.rcOn === true || undefined, effort: s.effort || undefined, later: !!s.later, laterAt: s.laterAt || 0, napped: !!s.napped || undefined, reviewNote: s.reviewNote || undefined, reviewAt: s.reviewNote ? s.lastTurnAt : undefined })); // napped : au repos (pause auto / Liberer la memoire), reste dans En cours, pas reveillee a la relance
   const data = JSON.stringify(list);
   if (now) { try { fs.writeFileSync(OPEN_FILE, data); } catch (e) { log('saveOpen', e.message); } return; }
   if (saveBusy) { savePending = true; return; }
@@ -272,6 +275,7 @@ function wireProc(s, p) {
 }
 
 function onEvent(s, o) {
+  if (s.kdReplaced) return;
   // Claude Code 2.1.333+ : lignes `keep_alive` du flux (hote vivant ?) : ni activite, ni evenement a afficher, ni « relance quand plus rien ne travaille » retardee
   if (o && o.type === 'keep_alive') return;
   lastActivity = Date.now();
@@ -378,7 +382,8 @@ function onEvent(s, o) {
     if (s.queue && s.queue.length && !o.is_error && s.engine !== 'codex') { const m = s.queue.shift(); setTimeout(() => { if (sessions.get(s.id) === s) send(s, m.text, m.images); }, 400); }
     s.done = !o.is_error;
     s.lastError = o.is_error ? String(o.result || 'erreur').slice(0, 300) : '';
-    quotaGuard(s, o); // quota atteint (is_error ou texte quota Google « Individual quota reached ») : autre compte ou carte reprise/relai (12-codex.js)
+    quotaGuard(s, o);
+    if (s.kdCarry && !o.is_error && !s.quotaAt && !o.terminal_reason) { s.kdCarry = false; saveOpen(); }
     if (s.switchPending && !o.is_error) applyPendingAccount(s); // compte choisi PENDANT le tour : pris maintenant (12-codex.js)
     if (s.later) setTimeout(() => stopIdle(s), 800);
     if (s.titleFrom !== undefined && !o.is_error) {
@@ -394,16 +399,23 @@ function onEvent(s, o) {
   emit(s, trimEvent(o));
 }
 
-function createSession({ cwd, model, mode, resume, title, id, fork = true, cost = 0, env = null, lazy = false, autoTitle, created, resumeAt = null, engine, codexThread, cxCarry, cxAccount, agy, opencode }) {
+function createSession({ cwd, model, mode, resume, title, id, fork = true, cost = 0, env = null, lazy = false, autoTitle, created, resumeAt = null, engine, codexThread, cxCarry, cxAccount, agy, opencode, previous, kdMixed, kdCarry }) {
   const s = {
     id: id || crypto.randomBytes(6).toString('hex'), cwd: cwd || DEFAULT_CWD, model: model || '', mode: mode || '', env,
     autoTitle: autoTitle !== undefined ? autoTitle : !title,
     claudeSession: resume || null, fork: !!resume && fork, title: title || 'Nouvelle session', status: 'stopped', buffer: [], clients: new Set(),
     seq: 0, cost: cost || 0, created: created || Date.now(), updated: Date.now(), unread: false, pending: false, proc: null, init: null, perms: new Map(),
   };
+  s.kdMixed = !!kdMixed; s.kdCarry = !!kdCarry;
+  if (previous) {
+    s.clients = previous.clients; s.seq = previous.seq; s.buffer = previous.buffer;
+    previous.kdReplaced = true; previous.buffer = [];
+    s.renamed = true; s.rcOff = previous.rcOff; s.rcOn = previous.rcOn;
+  }
   s.resumeAt = resume && resumeAt && UUID_RE.test(resumeAt) ? resumeAt : null;
-  if (engine === 'codex') { s.engine = 'codex'; if (agy) s.agy = true; if (opencode) s.opencode = true; s.codexThread = codexThread || null; s.cxAccount = cxAccount || null; s.cxPin = !!cxAccount; s.cxCarry = !!cxCarry; s.status = 'idle'; s.claudeSession = null; s.hist = null; cxRestore(s); sessions.set(s.id, s); broadcastList(); return s; }
+  if (engine === 'codex') { s.engine = 'codex'; if (agy) s.agy = true; if (opencode) s.opencode = true; s.codexThread = codexThread || null; s.cxAccount = cxAccount || null; s.cxPin = !!cxAccount; s.cxCarry = !!cxCarry; s.status = 'idle'; s.claudeSession = null; s.hist = null; if (!previous) cxRestore(s); sessions.set(s.id, s); broadcastList(); return s; }
   sessions.set(s.id, s);
+  if (kdMixed) { if (!previous) cxRestore(s); broadcastList(); return s; }
   if (resume && !s.model) {
     const f = path.join(PROJECTS_DIR, slugOf(s.cwd), resume + '.jsonl');
     try { s.model = lastModel(f, fs.statSync(f).size); } catch (e) { /* pas de fichier */ }

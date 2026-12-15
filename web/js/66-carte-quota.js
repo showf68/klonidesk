@@ -28,7 +28,7 @@ function qcProviderUsage() {
   const mx = (...w) => { const v = w.filter(x => x && typeof x.pct === 'number').map(x => x.pct); return v.length ? Math.max(...v) : null; };
   const out = {};
   if (a) {
-    const clAccs = (a.list || []).filter(x => !x.pending && x.kind !== 'routerlab').map(x => ({ alias: x.alias, pct: mx(x.h5, x.d7) }));
+    const clAccs = (a.list || []).filter(x => !x.pending && x.kind !== 'routerlab' && !x.askFirst).map(x => ({ alias: x.alias, pct: mx(x.h5, x.d7) }));
     const cxAccs = ((a.codex || {}).list || []).filter(x => !x.pending).map(x => ({ alias: x.alias, pct: mx(x.h5, x.d7) }));
     const ggAccs = ((a.google || {}).list || []).filter(x => !x.pending).map(x => ({ alias: x.alias, pct: x.gem ? mx(x.gem.h5, x.gem.d7) : null, off: x.on === false }));
     const gcAccs = ((a.google || {}).list || []).filter(x => !x.pending).map(x => ({ alias: x.alias, pct: x.cl ? mx(x.cl.h5, x.cl.d7) : null, off: x.on === false }));
@@ -47,17 +47,16 @@ function qcProviderUsage() {
 function qcTickAll() {
   const cards = document.querySelectorAll('#conv .qcard[data-at]');
   let live = 0;
-  const sess = typeof sessions !== 'undefined' ? sessions.find(x => x.id === cur) : null;
   for (const card of cards) {
     const at = Number(card.dataset.at || 0);
     const tEl = card.querySelector('.qc-tline');
     if (!tEl) continue;
-    const activeAt = sess && sess.quotaAt ? sess.quotaAt : at;
+    const activeAt = at;
     if (card.dataset.state === 'canceled') {
       tEl.innerHTML = '<span>Attente annulée — choisis un autre modèle ou clique Réessayer.</span>';
       continue;
     }
-    if (card.dataset.state === 'resumed' || (at > 0 && activeAt <= 0 && sess && !sess.quotaAt)) {
+    if (card.dataset.state === 'resumed') {
       tEl.innerHTML = '<span>Reprise envoyée.</span>';
       continue;
     }
@@ -76,6 +75,10 @@ function updateQuotaCards(o) {
   const cards = document.querySelectorAll('#conv .qcard');
   if (!cards.length) return;
   const last = cards[cards.length - 1];
+  if (last.dataset.state === 'resumed') return;
+  const picker = last.querySelector('.qc-picker');
+  if (o?.resumed) last.querySelectorAll('.qc-retry,.qc-pick-btn').forEach(b => b.hidden = true);
+  if (picker && (o?.resumed || o?.canceled)) picker.style.display = 'none';
   if (o && o.canceled) {
     last.dataset.state = 'canceled';
     last.dataset.at = '0';
@@ -91,12 +94,17 @@ function updateQuotaCards(o) {
 }
 
 function qcBuildPicker(box, card) {
+  const sid = cur;
   const items = typeof launchItems !== 'undefined' ? launchItems : [];
   if (!items.length) {
     box.innerHTML = '<div class="qc-empty">Aucun autre modèle disponible pour le moment.</div>';
     return;
   }
   const usage = qcProviderUsage();
+  if (!Object.keys(usage).length && !box.dataset.loading && typeof loadAcc === 'function') {
+    box.dataset.loading = '1';
+    Promise.resolve(loadAcc()).then(() => { if (sid === cur && box.isConnected) qcBuildPicker(box, card); }).catch(() => {});
+  }
   const chosenAcc = {};
   const grpMeta = [
     ['Claude', 'Claude · Anthropic'],
@@ -113,6 +121,7 @@ function qcBuildPicker(box, card) {
       const its = items.filter(i => itemGrp(i) === g);
       if (!its.length) return null;
       const u = usage[g] || { accs: [], active: '' };
+      if (!g.startsWith('OpenCode') && !u.accs.length) return null;
       const bestAcc = (u.accs || []).slice().sort((x, y) => (x.pct == null ? 50 : x.pct) - (y.pct == null ? 50 : y.pct))[0];
       const curAccAlias = chosenAcc[g] || (bestAcc && bestAcc.alias) || u.active || '';
       const curAcc = (u.accs || []).find(x => x.alias === curAccAlias) || bestAcc || null;
@@ -121,7 +130,8 @@ function qcBuildPicker(box, card) {
       return { g, label, its, u, curAccAlias, pct, full, free: !!u.free };
     }).filter(Boolean).sort((a, b) => (a.full === b.full ? 0 : a.full ? 1 : -1));
 
-    box.innerHTML = groups.map(gr => {
+    if (!groups.length) { box.innerHTML = '<div>Chargement des comptes…</div>'; return; }
+    box.innerHTML = '<div>Choisis un compte puis un modèle. Le fournisseur choisi pourra lire le texte de cette discussion et reprendre ici.</div>' + groups.map(gr => {
       const pill = gr.free
         ? '<span class="qc-q ok">Gratuit</span>'
         : gr.pct === null
@@ -135,7 +145,7 @@ function qcBuildPicker(box, card) {
           }).join('') + '</div>'
         : (gr.curAccAlias && !gr.free ? '<small class="qc-oneacc">' + esc(gr.curAccAlias) + '</small>' : '');
       const btns = gr.its.map(i =>
-        '<button type="button" class="qc-mbtn' + (gr.full ? ' dim' : '') + '" data-qckey="' + esc(i.key) + '" data-qcg="' + esc(gr.g) + '" title="' + esc(i.title || i.label) + '">'
+        '<button type="button" class="qc-mbtn' + (gr.full ? ' dim' : '') + '" data-qckey="' + esc(i.key) + '" data-qcg="' + esc(gr.g) + '" title="' + esc('Continuer ici avec ' + i.label) + '">'
         + '<b>' + esc(i.label) + '</b>'
         + (i.desc ? '<small>' + esc(String(i.desc).split('·')[0].trim()) + '</small>' : '')
         + '</button>'
@@ -153,20 +163,18 @@ function qcBuildPicker(box, card) {
         const g = b.dataset.qcg, key = b.dataset.qckey;
         const selected = groups.find(gr => gr.g === g);
         const acc = g === 'OpenCode' || g === 'OpenCodeFree' ? undefined : (selected && selected.curAccAlias || undefined);
+        if (sid !== cur || box.dataset.busy) return;
+        const item = items.find(i => i.key === key);
+        if (!item) return;
+        const tmp = document.createElement('div'); tmp.innerHTML = '<b ' + item.attrs + '></b>';
+        const d = tmp.firstChild.dataset;
+        box.dataset.busy = '1';
+        const r = await api('/api/continue-here', { id: sid, at: Number(card.dataset.at), retry: true, engine: d.engine || 'claude',
+          preset: d.p, account: acc, model: d.model }).catch(e => ({ error: e.message }));
+        delete box.dataset.busy;
+        if (r.error) return toast(r.error);
         box.style.display = 'none';
-        const current = sessions.find(x => x.id === cur);
-        if (g === 'Codex' && acc && current && engCurGrp(current) === 'Codex') {
-          const item = launchItems.find(i => i.key === key);
-          const model = item && /data-model="([^"]+)"/.exec(item.attrs);
-          const r = await api('/api/session-account', { id: current.id, account: acc, retry: true, model: model && model[1] }).catch(e => ({ error: e.message }));
-          if (r.error) { box.style.display = ''; toast(r.error); }
-          return;
-        }
-        if (typeof engHandoff === 'function') {
-          await engHandoff(key, acc, { fromQuota: true });
-        } else {
-          toast('Relais indisponible');
-        }
+        toast('Reprise ici avec ' + item.label + (acc ? ' · ' + acc : ''));
       };
     });
   }
@@ -175,19 +183,10 @@ function qcBuildPicker(box, card) {
 
 function renderQuotaCard(o) {
   const s = typeof sessions !== 'undefined' ? sessions.find(x => x.id === cur) : null;
-  const activeAt = (s && s.quotaAt) ? s.quotaAt : (Number(o && o.at) || 0);
+  const activeAt = Number(o && o.at) || 0;
   const engNames = { claude: 'Claude', codex: 'Codex', agy: 'Google', opencode: 'OpenCode' };
   const eng = engNames[o && o.engine] || 'IA';
   const who = eng + (o && o.account ? ' · ' + o.account : '');
-
-  // Alt account quick switch for Claude when another Claude account is free
-  let altClaude = null;
-  if ((!o || o.engine === 'claude') && typeof accData !== 'undefined' && accData && Array.isArray(accData.list)) {
-    const mx = a => Math.max(a.h5 ? a.h5.pct : 0, a.d7 ? a.d7.pct : 0);
-    altClaude = accData.list
-      .filter(a => !a.pending && a.kind !== 'routerlab' && a.alias !== (o && o.account) && (!a.h5 || a.h5.pct < 92) && (!a.d7 || a.d7.pct < 95))
-      .sort((x, y) => mx(x) - mx(y))[0] || null;
-  }
 
   const card = el('div', 'qcard', '');
   card.dataset.at = String(activeAt || 0);
@@ -204,8 +203,7 @@ function renderQuotaCard(o) {
     + (activeAt > Date.now() ? '<button type="button" class="qc-btn qc-cancel">Annuler l’attente</button>' : '')
     + '</div></div>'
     + '<div class="qc-acts">'
-    + (altClaude ? '<button type="button" class="qc-btn qc-prim qc-swacc">Basculer sur ' + esc(altClaude.alias) + ' (' + Math.max(altClaude.h5 ? altClaude.h5.pct : 0, altClaude.d7 ? altClaude.d7.pct : 0) + ' %)</button>' : '')
-    + '<button type="button" class="qc-btn qc-prim qc-pick-btn">Continuer dans une autre session…</button>'
+    + '<button type="button" class="qc-btn qc-prim qc-pick-btn">Compte et modèle pour continuer ici</button>'
     + '<button type="button" class="qc-btn qc-copy-btn" title="Copier l’ID de session et le contexte pour reprendre ailleurs">Copier ID + reprise</button>'
     + '</div>'
     + '<div class="qc-picker" style="display:none"></div>';
@@ -227,15 +225,11 @@ function renderQuotaCard(o) {
   const bCancel = card.querySelector('.qc-cancel');
   if (bCancel) bCancel.onclick = () => act('cancel');
 
-  const bSw = card.querySelector('.qc-swacc');
-  if (bSw && altClaude) bSw.onclick = async () => {
-    bSw.disabled = true;
-    if (typeof engSwitchTo === 'function') await engSwitchTo(altClaude.alias, false);
-    await act('retry');
-  };
-
   const picker = card.querySelector('.qc-picker');
   const bPick = card.querySelector('.qc-pick-btn');
+  if (picker && bPick && activeAt > Date.now() && (typeof st === 'undefined' || !st?.replaying || s?.quotaAt === activeAt)) {
+    qcBuildPicker(picker, card); picker.style.display = ''; bPick.classList.add('on');
+  }
   if (bPick && picker) bPick.onclick = () => {
     const open = picker.style.display === 'none';
     if (open) { qcBuildPicker(picker, card); picker.style.display = ''; bPick.classList.add('on'); picker.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }

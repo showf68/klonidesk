@@ -127,6 +127,7 @@ function send(s, text, images) {
   s.unread = false; s.done = false; s.canClose = false; s.reviewNote = ''; s.askGo = ''; s.askGoStore = false; s.askGoIci = false; s.askGoAmp = false; s.finChoices = []; s.finPick = ''; s.lastTurnAt = Date.now(); s.turnStart = Date.now();
   const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(imgPreview).filter(Boolean), nimg: images.length };
   emit(s, uev);
+  if (s.kdCarry) text = kdResumePrompt(s, text);
   if (s.engine === 'codex') { cxLogEvent(s, Object.assign({}, uev, { images: [] })); cxSend(s, text, images); return; }
   const content = images.length
     ? images.map(im => ({ type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } })).concat(text ? [{ type: 'text', text }] : [])

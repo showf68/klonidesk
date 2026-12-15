@@ -221,22 +221,33 @@ function waitFor(fn, ms) {
   ok('5. Stop debloque immediatement une session coincée avec processus deja mort (et vide la file)');
 
   vm.runInContext("CX.list.push(...['b','c','d'].map(alias => ({ alias, id: alias })))", e1.ctx);
-  assert(e1.ctx.cxSwitchAccount(s1, 'inconnu').error);
-  assert(e1.ctx.cxSwitchAccount({ ...s1, cxBusy: true }, 'b').error);
+  const ctx = e1.ctx;
+  ctx.appendQ = new Map();
+  ctx.stopIdle = s => { if (s.cxApp) s.cxApp.kill(); };
+  ctx.createSession = opts => {
+    const next = { ...opts, cxPin: true, seq: 0, status: 'idle', perms: new Map(), buffer: opts.previous.buffer };
+    ctx.sessions.set(next.id, next); return next;
+  };
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/56-reprise-discussion.js'), 'utf8'), ctx);
+  const change = alias => ctx.kdContinue(ctx.sessions.get('s1'), { engine: 'codex', account: alias, model: 'test' });
+  assert((await change('inconnu')).error);
+  s1.cxBusy = true; assert((await change('b')).error); s1.cxBusy = false;
   s1.buffer.push({ type: 'kloni', subtype: 'user', text: 'Projet lilas' });
   for (const alias of ['b', 'c', 'd', 'codex']) {
-    const old = s1.cxApp;
-    assert(e1.ctx.cxSwitchAccount(s1, alias).ok);
-    assert.strictEqual(s1.codexThread, null);
-    s1.buffer.push({ type: 'kloni', subtype: 'user', text: 'suite' });
-    e1.ctx.send(s1, 'suite', []);
-    await waitFor(() => !s1.cxBusy, 4000);
-    assert.strictEqual(e1.sessions.get('s1'), s1);
-    assert.notStrictEqual(s1.cxApp, old);
-    assert.strictEqual(s1.cxAppHome, e1.ctx.cxHome(e1.ctx.cxGet(alias)));
-    assert(s1.cxLast.includes('Projet lilas') && s1.cxLast.endsWith('suite'), s1.cxLast);
-    assert.strictEqual(s1.cxCarry, false);
+    const old = ctx.sessions.get('s1').cxApp;
+    const r = await change(alias);
+    assert(r.ok, r.error);
+    const next = ctx.sessions.get('s1');
+    assert(!next.codexThread);
+    ctx.send(next, ctx.kdResumePrompt(next, 'suite'), []);
+    await waitFor(() => !next.cxBusy, 4000);
+    assert.notStrictEqual(next.cxApp, old);
+    assert.strictEqual(next.cxAppHome, ctx.cxHome(ctx.cxGet(alias)));
+    const file = ctx.kdDiscussionFile(next);
+    assert(next.cxLast.includes(file) && next.cxLast.endsWith('suite'), next.cxLast);
+    assert(fs.readFileSync(file, 'utf8').includes('Projet lilas'));
   }
+  ctx.sessions.get('s1').cxApp.kill();
   ok('Quatre comptes Codex puis retour au premier dans le même fil');
   // Nettoyer le processus chaud s1
   if (s1.cxApp) s1.cxApp.kill('SIGKILL');

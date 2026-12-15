@@ -102,7 +102,7 @@ function cxLogin(a) {
 }
 
 // ---- sessions Codex ----
-function cxLogEvent(s, ev) { try { if (!cxLogEvent.dir) { fs.mkdirSync(CX_LOG, { recursive: true }); cxLogEvent.dir = true; } appendLater(path.join(CX_LOG, s.id + '.jsonl'), JSON.stringify(ev) + '\n'); } catch (e) { /* journal best effort */ } }
+function cxLogEvent(s, ev) { if (s.kdReplaced) return; try { if (!cxLogEvent.dir) { fs.mkdirSync(CX_LOG, { recursive: true }); cxLogEvent.dir = true; } appendLater(path.join(CX_LOG, s.id + '.jsonl'), JSON.stringify(ev) + '\n'); } catch (e) { /* journal best effort */ } }
 // Session Codex rouverte (serveur relance) : sa conversation telle qu'affichee, relue de notre journal
 function cxRestore(s) {
   try {
@@ -161,6 +161,7 @@ function cxOnLine(s, o) {
 // Fin d'un tour : meme chemin que le « result » de Claude (fil Haiku, notification, file d'attente, « tu peux fermer »)
 function cxFinish(s, err, msg, aborted) {
   if (!s.agy && !s.opencode && !s.cxApp) s.proc = null; // Codex exec : processus termine ; app-server / ACP (Google / OpenCode) : le processus reste chaud entre les tours (arrete par stopIdle)
+  if (s.kdReplaced) return;
   if (s.cxCarry && !err && !aborted) { s.cxCarry = false; saveOpen(); }
   delete s.titleFrom; // le titre de Claude (generate_session_title) n'existe pas chez Codex : on garde le 1er message
   const res = { type: 'result', subtype: err ? 'error' : 'success', is_error: !!err, result: err ? msg : (s.cxLast || ''), terminal_reason: aborted ? 'aborted_streaming' : undefined, total_cost_usd: 0 };
@@ -168,23 +169,7 @@ function cxFinish(s, err, msg, aborted) {
   cxLogEvent(s, res);
   if (!s.agy && !s.opencode) cxUsage(cxGet(s.account) || cxActive(), true).then(() => broadcastList()).catch(() => {});
 }
-// Le journal visible reste celui de s.id. Seul le texte des échanges passe au nouveau compte.
-function cxSwitchAccount(s, alias) {
-  const a = cxGet(alias);
-  if (!a || a.pending) return { error: 'Compte Codex inconnu ou non connecté.' };
-  if (s.cxBusy || s.cxStarting || ['working', 'waiting', 'starting'].includes(s.status) || (s.queue && s.queue.length))
-    return { error: 'Attends la fin du tour ou arrête-le avant de changer de compte.' };
-  if (s.cxAccount === alias && (s.codexThread || s.cxPin)) return { ok: true, same: true };
-  clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0;
-  s.cxCarry = true;
-  s.codexThread = null;
-  s.cxRollout = s.cxCtxLast = s.cxUsage = s.cxLastUsage = null;
-  s.cxRolloutTry = 0;
-  s.cxPin = true; s.cxAccount = s.account = alias;
-  emit(s, { type: 'kloni', subtype: 'quota_state', at: 0, canceled: true });
-  saveOpen(); broadcastList();
-  return { ok: true };
-}
+// Compatibilité avec les changements de compte en attente avant la migration.
 function cxCarryText(s, text) {
   const a = cxGet(s.cxAccount);
   if (!a || a.pending) return null;
@@ -197,7 +182,7 @@ function cxCarryText(s, text) {
       if (t) turns.push('Assistant : ' + t);
     }
   }
-  return turns.length ? 'Historique de la discussion (contexte uniquement) :\n' + turns.join('\n\n').slice(-60000)
+  return turns.length ? 'Historique de la discussion (contexte uniquement) :\n' + turns.join('\n\n')
     + '\n\nDemande actuelle :\n' + text : text;
 }
 function cxSend(s, text, images) {
@@ -507,20 +492,6 @@ function quotaGuard(s, o) {
   const isQuota = o.is_error ? QUOTA_RE.test(rawTxt) : (rawTxt.length > 0 && rawTxt.length < 400 && QUOTA_TEXT_ONLY_RE.test(rawTxt));
   if (!isQuota) return;
   if (s.taskId && typeof taskOnQuota === 'function' && taskOnQuota(s, o)) return;
-  if (s.engine !== 'codex') {
-    const room = a => { const r = rateOf(a.alias), w = r && r.unifiedWindows, p = x => x ? x.utilization : 0; return !!w && p(w.five_hour) < 0.9 && p(w.seven_day) < 0.95; };
-    const curA = s.account || (accActive() || {}).alias, util = a => { const r = rateOf(a.alias), w = r && r.unifiedWindows; return Math.max(w && w.five_hour ? w.five_hour.utilization : 0, w && w.seven_day ? w.seven_day.utilization : 0); };
-    // 03/12 : le MOINS entame (avant : le premier de la liste qui avait de la place) ; compte choisi a la main pendant le tour = prioritaire s'il a de la place
-    const pend = s.switchPending && accGet(s.switchPending) && room(accGet(s.switchPending)) ? accGet(s.switchPending) : null;
-    const free = pend || ACC.list.filter(a => a.alias !== curA && !a.pending && a.kind !== 'routerlab' && !ASK_FIRST.has(a.alias) && room(a)).sort((x, y) => util(x) - util(y))[0];
-    if (free) {
-      s.forceAccount = free.alias; s.switchPending = null; stopIdle(s);
-      emit(s, { type: 'kloni', subtype: 'notice', text: 'Quota du compte ' + curA + ' atteint : la session continue sur le compte ' + free.alias + '.' });
-      log('quota', s.id, curA, '->', free.alias);
-      setTimeout(() => { if (sessions.get(s.id) === s) send(s, 'continue'); }, 2500);
-      return;
-    }
-  }
   let at = 0;
   if (s.opencode && typeof ocState !== 'undefined' && ocState.quota && ocState.quota.resetsAt) {
     at = ocState.quota.resetsAt * 1000;

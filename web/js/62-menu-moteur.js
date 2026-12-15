@@ -24,7 +24,21 @@ function engAccounts(g) {
   return ((a.google || {}).list || []).filter(x => !x.pending).map(x => { const w = x[fam]; return { alias: x.alias, pct: w ? mx(w.d7, w.h5) : null, sub: (g === 'GClaude' ? 'Claude + GPT' : 'Gemini') + ' : ' + (win(w) || 'pas de limite lue'), off: x.on === false }; });
 }
 let engAccOpen = false, engSig = '', engAsk = ''; // engAsk : compte a permission en attente de confirmation
-const engNote = vg => 'Choisir un modèle <b>' + esc(ENG.find(x => x[0] === vg)[1]) + '</b> ouvre une <b>nouvelle discussion</b> avec la conversation jusqu’ici (sans fermer celle-ci).' + (engAcc[vg] ? '' : ' Compte : le moins entamé.');
+const engNote = vg => 'Continuer ici avec <b>' + esc(ENG.find(x => x[0] === vg)[1]) + '</b>. Le compte choisi pourra lire le texte de la discussion.';
+async function engContinueHere(key, alias) {
+  const item = launchItems.find(i => i.key === key), id = cur;
+  if (!item || !id) return;
+  const tmp = document.createElement('div'); tmp.innerHTML = '<b ' + item.attrs + '></b>';
+  const d = tmp.firstChild.dataset, group = engItemGrp(item);
+  const a = engAccounts(group).filter(x => !x.lock && !x.viaG && !x.sec).sort((a,b) => (a.pct ?? 50) - (b.pct ?? 50))[0];
+  const account = alias || a?.alias;
+  if (!account && d.engine !== 'opencode') return toast('Choisis un compte connecté.');
+  const s = sessions.find(x => x.id === id);
+  const r = await api('/api/continue-here', { id, account, model: d.model, preset: d.p, engine: d.engine || 'claude', at: s?.quotaAt || 0 }).catch(e => ({ error: e.message }));
+  if (r.error) return toast(r.error);
+  if (id === cur) { engView = null; engAccOpen = false; engSig = ''; }
+  toast('Même discussion · ' + item.label + (account ? ' · ' + account : '') + (s?.quotaAt ? ' · reprise envoyée' : ' · au prochain message'));
+}
 function engPaint() {
   const tabs = $('#provtabs'), row = $('#accrow'); if (!tabs || !row) return;
   const s = sessions.find(x => x.id === cur);
@@ -51,9 +65,9 @@ function engPaint() {
     seg.style.display = ''; er.style.display = 'none';
     if (seg.dataset.ev === vg + ':' + engAcc[vg] && seg.querySelector('[data-key]')) { if (!$('#swnote')) { const n0 = el('div', 'swnote', ''); n0.id = 'swnote'; seg.after(n0); n0.innerHTML = engNote(vg); } return; }
     seg.dataset.ev = vg + ':' + engAcc[vg];
-    seg.innerHTML = its.map(i => '<button type="button" class="' + i.cls + '" data-key="' + esc(i.key) + '" data-sub="' + esc((i.desc || '').split(':').pop().trim()) + '" title="' + esc(i.title) + '">' + esc(i.label) + '</button>').join('');
+    seg.innerHTML = its.map(i => '<button type="button" class="' + i.cls + '" data-key="' + esc(i.key) + '" data-sub="' + esc((i.desc || '').split(':').pop().trim()) + '" title="' + esc('Continuer ici avec ' + i.label) + '">' + esc(i.label) + '</button>').join('');
     seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
-      e => { e.stopPropagation(); engHandoff(b.dataset.key, engAcc[vg] || undefined); },
+      e => { e.stopPropagation(); engContinueHere(b.dataset.key, engAcc[vg]); },
       e => { e.stopPropagation(); engHandoff(b.dataset.key, engAcc[vg] || undefined); }
     ));
     const n = el('div', 'swnote', engNote(vg)); n.id = 'swnote';
@@ -83,15 +97,15 @@ document.addEventListener('click', async e => {
     if (c.dataset.viag === '1') {
       const wantSonnet = /sonnet|haiku/i.test(s.model || '');
       const it = launchItems.find(i => engItemGrp(i) === 'GClaude' && new RegExp(wantSonnet ? 'sonnet' : 'opus', 'i').test(i.attrs)) || launchItems.find(i => engItemGrp(i) === 'GClaude');
-      if (it) return engHandoff(it.key, alias);
+      if (it) return engContinueHere(it.key, alias);
       return toast('Aucun modèle Claude disponible sur ce compte Google');
     }
     return engSwitchTo(alias, false);
   }
   if (cg === 'Codex') return engSwitchTo(alias, false);
-  // Google : un fil vit dans le dossier de SON compte => nouvelle discussion avec le meme modele sur l'autre compte
+  // Google : reprendre dans le même fil.
   const it = launchItems.find(i => engItemGrp(i) === cg && i.attrs.includes('data-model="' + s.model + '"')) || launchItems.find(i => engItemGrp(i) === cg);
-  if (it) engHandoff(it.key, alias);
+  if (it) engContinueHere(it.key, alias);
 });
 if (typeof updateTop === 'function') { const _ut = updateTop; updateTop = function () { const r = _ut.apply(this, arguments); try { engPaint(); } catch (e) { /* menu pas pret */ } return r; }; }
 

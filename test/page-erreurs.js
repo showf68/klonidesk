@@ -76,7 +76,7 @@ async function browser(errors) {
     await br.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await br.send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/?t=' + TOKEN });
     await sleep(2500);
-    const gate = await br.ev('(() => { const g = document.querySelector("#logingate"); if (!g) return "absent"; const r = g.getBoundingClientRect(); if (r.width < innerWidth || r.height < innerHeight) return "ne couvre pas la page"; const top = document.elementFromPoint(innerWidth - 20, 20); if (!g.contains(top)) return "un autre element passe au-dessus"; document.querySelector("#lg-t").click(); return document.querySelector("#logingate #acctok") ? "ok" : "formulaire du jeton absent"; })()');
+    const gate = await br.ev('(() => { const g = document.querySelector("#logingate"); if (!g) return "absent"; const r = g.getBoundingClientRect(); if (r.width < innerWidth || r.height < innerHeight) return "ne couvre pas la page"; const top = document.elementFromPoint(innerWidth - 20, 20); if (!g.contains(top)) return "un autre element passe au-dessus"; return ["claude","codex","google"].every(p => g.querySelector("#lg-cards .p-" + p + " .lg-cta")) && g.querySelector("#lg-start:disabled") ? "ok" : "choix des fournisseurs ou verrou absent"; })()');
     if (gate !== 'ok') errors.push('connexion obligatoire : ecran ' + gate);
     const nw = await fetch('http://127.0.0.1:' + PORT + '/api/new', { method: 'POST', headers: { 'X-Kloni-Token': TOKEN, 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:' + PORT }, body: '{}' });
     const nb = await nw.json().catch(() => ({}));

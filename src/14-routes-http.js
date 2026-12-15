@@ -487,7 +487,7 @@ const server = http.createServer(async (req, res) => {
         if (b.resumeEngine) { // session Codex / Google fermee, rouverte depuis « Recentes » sur le meme fil (08-historique.js)
           const x = closedEngPeek(String(b.resumeEngine)); // retire de Recentes seulement apres createSession reussi (relecture /brain 10/12)
           if (!x) return json(res, 404, { error: 'session introuvable dans Recentes' });
-          const s = createSession({ id: sessions.has(x.sid) ? undefined : x.sid, cwd: okDir(x.cwd) ? x.cwd : cwd, model: x.model, mode: x.mode, engine: 'codex', agy: x.agy, opencode: x.opencode, codexThread: x.cxCarry ? null : x.thread, cxCarry: x.cxCarry, cxAccount: x.account, title: x.title, autoTitle: false });
+          const s = createSession({ id: sessions.has(x.sid) ? undefined : x.sid, cwd: okDir(x.cwd) ? x.cwd : cwd, model: x.model, mode: x.mode, engine: 'codex', agy: x.agy, opencode: x.opencode, kdMixed: x.kdMixed, kdCarry: x.kdCarry, codexThread: x.cxCarry || x.kdCarry ? null : x.thread, cxCarry: x.cxCarry, cxAccount: x.account, title: x.title, autoTitle: false });
           if (x.agy || x.opencode) s.permissionMode = x.mode || 'bypassPermissions';
           if (x.effort) s.effort = x.effort; // Codex aussi lit s.effort (12-codex.js)
           closedEngTake(x.thread); saveOpen();
@@ -722,6 +722,10 @@ const server = http.createServer(async (req, res) => {
       if (u.pathname === '/api/mem-test' && process.env.KLONIDESK_MEM_TEST) { if (b.resume) SETTINGS.memResume = b.resume; if (b.hold) SETTINGS.memHold = b.hold; return json(res, 200, { ok: true }); } // test/memoire.js seulement
       if (u.pathname === '/api/quit') { json(res, 200, { ok: true }); shutdown(!!(b && b.keep)); return; }
       if (!s) return json(res, 404, { error: 'session inconnue' });
+      if (u.pathname === '/api/continue-here') {
+        const r = await kdContinue(s, { ...b, retry: !!b.at || b.retry === true });
+        return json(res, r.ok ? 200 : 409, r);
+      }
       if (u.pathname === '/api/quota-action') {
         const act = String(b.action || '');
         clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0;
@@ -906,11 +910,9 @@ const server = http.createServer(async (req, res) => {
       // et repart sur le nouveau compte au prochain message (meme mecanisme que la bascule automatique sur quota plein, 12-codex.js).
       if (u.pathname === '/api/session-account') {
         if (s.engine === 'codex' && !s.agy && !s.opencode) {
-          const r = cxSwitchAccount(s, String(b.account || ''));
-          if (r.ok && b.retry === true) {
-            if (b.model && typeof b.model === 'string') s.model = b.model;
-            send(s, 'continue');
-          }
+          const account = String(b.account || '');
+          const r = !b.retry && account === s.cxAccount ? { ok: true, same: true }
+            : await kdContinue(s, { engine: 'codex', account, model: b.model || s.model || 'codex', retry: b.retry === true });
           return json(res, r.ok ? 200 : 409, r);
         }
         if (s.engine === 'codex') return json(res, 409, { error: 'session Codex ou Google : change de moteur par « Moteur de la discussion »' });
