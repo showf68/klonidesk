@@ -36,6 +36,38 @@ function linkifyInto(parent, text) {
   if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
   return parent;
 }
+// Les marqueurs restent littéraux tant qu'ils ne sont pas appariés.
+// Une fermeture *** peut terminer l'italique puis le gras, ou l'inverse.
+function mdStars(s) {
+  const parts = [], stack = [];
+  let pos = 0;
+  for (const m of s.matchAll(/\\\*|\*+|\n/g)) {
+    const i = m.index;
+    parts.push(s.slice(pos, i));
+    pos = i + m[0].length;
+    if (m[0] === '\n') { stack.length = 0; parts.push('\n'); continue; }
+    if (m[0] === '\\*') { parts.push('*'); continue; }
+    let n = m[0].length;
+    if (n > 3) { parts.push(m[0]); continue; }
+    if (i && !/\s/.test(s[i - 1])) {
+      while (stack.length && stack[stack.length - 1].size <= n) {
+        const { index, size } = stack.pop();
+        parts[index] = size === 2 ? '<strong>' : '<em>';
+        parts.push(size === 2 ? '</strong>' : '</em>');
+        n -= size;
+      }
+    }
+    if (n && pos < s.length && !/\s/.test(s[pos]) && !(n === 1 && i && /\w/.test(s[i - 1]))) {
+      while (n) {
+        const size = Math.min(n, 2);
+        stack.push({ index: parts.length, size });
+        parts.push('*'.repeat(size));
+        n -= size;
+      }
+    } else if (n) parts.push('*'.repeat(n));
+  }
+  return parts.join('') + s.slice(pos);
+}
 function inline(s) {
   const codes = [], links = [];
   s = s.replace(/`([^`\n]+)`/g, (m, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
@@ -45,8 +77,7 @@ function inline(s) {
   s = s.replace(RE_MDLINK, (m, label, url) => keep(label, url));
   s = s.replace(RE_AUTOLINK, (m, pre, url) => { const [u, tail] = urlSplit(url); return /^https?:\/\/./.test(u) ? pre + keep(u, u) + tail : m; });
   s = esc(s);
-  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
-  s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>');
+  s = mdStars(s).replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
   s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
   s = s.replace(/\u0000(\d+)\u0000/g, (m, i) => '<code>' + esc(codes[+i]) + '</code>');
   s = s.replace(/\u0001(\d+)\u0001/g, (m, i) => /^kfile:/.test(links[+i][1]) ? '<a href="#" class="flink" data-fp="' + esc(links[+i][1].slice(6)) + '" title="' + esc(links[+i][1].slice(6)) + '">' + esc(links[+i][0]) + '</a>' : '<a href="' + esc(links[+i][1]) + '" target="_blank" rel="noopener noreferrer">' + esc(links[+i][0]) + '</a>');

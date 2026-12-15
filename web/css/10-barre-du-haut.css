@@ -335,7 +335,7 @@ html:not(.embed) #top.fit2 #morepop .tmenu .tbtn.phonly { display: flex !importa
 #mdlpop #seg button.gg-neon { --c: #4285f4; } #mdlpop #seg button.gg-carbon { --c: #7c3aed; } #mdlpop #seg button.gg-orch { --c: #f59e0b; } #mdlpop #seg button.gg-hydrogen { --c: #1ea362; } #mdlpop #seg button.gg-opus { --c: var(--opus); } #mdlpop #seg button.gg-sonnet { --c: var(--sonnet); }
 
 /* ---- Menu Moteur, 3e version (03/12) : fournisseurs sur UNE rangee (le courant = cadre plus marque, plus de mot « actuel »), comptes en cartes cote a cote ---- */
-#mdlpop .provtabs { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; }
+#mdlpop .provtabs { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
 #mdlpop .ptab { padding: 7px 2px; font-size: 12px; white-space: nowrap; border: 1.5px solid transparent; min-width: 0; }
 #mdlpop .ptab span { overflow: hidden; text-overflow: ellipsis; }
 #mdlpop .ptab.cur { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)); color: var(--text); }
@@ -378,3 +378,6 @@ html:not(.embed) #top.fit2 #morepop .tmenu .tbtn.phonly { display: flex !importa
 #top #mdlpop #seg:has(.oc-model-row) { flex-direction: column; }
 #top #mdlpop #seg .oc-model-row { display: flex; gap: 5px; width: 100%; }
 #top #mdlpop #seg:has([data-rl]) { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#mdlpop .acctrig.single { cursor: default; border-color: var(--line); font-size: 12px; }
+#mdlpop .acctrig.single .an { margin-inline-end: auto; }
+#mdlpop .acctrig.single b { white-space: nowrap; }
