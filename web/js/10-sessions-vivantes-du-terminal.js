@@ -189,7 +189,7 @@ function renderLive() {
       // Ligne de session v2 (18/11, « infos embrouillees ») : UNE phrase claire en couleur + le modele en petit + l'heure.
       // Memoire (Mo), Remote Control et details passent dans l'infobulle ; boutons au survol ; Fermer si fini OU vide.
       const empty = !!s.empty && s.status !== 'working' && s.status !== 'waiting'; // calcule par le serveur (Claude ET Codex)
-      const st2 = s.memWait ? ['quota', '⏳ Attend la RAM du serveur'] : s.quotaAt > Date.now() ? ['quota', 'Quota plein · reprend ' + new Date(s.quotaAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })]
+      const st2 = s.napped && s.status === 'stopped' && !s.quotaAt ? ['pause', 'En pause'] : s.memWait ? ['quota', '⏳ Attend la RAM du serveur'] : s.quotaAt > Date.now() ? ['quota', 'Quota plein · reprend ' + new Date(s.quotaAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })]
         : s.status === 'waiting' ? ['wait', 'T’attend'] : s.status === 'working' || s.status === 'starting' ? ['work', 'Travaille…']
         : bgOn ? ['bg', bgText(s.bg)] : empty ? ['empty', 'Vide'] : s.askGo ? ['go', 'Attend ton ' + goLabel(s.askGo)] : s.canClose ? ['done', 'Fini · tu peux fermer'] : s.unread && s.id !== cur ? ['new', 'Nouvelle réponse']
         : s.status === 'stopped' ? ['pause', 'En pause'] : ['ready', '']; // au repos et deja lue : rien a dire (18/11 : « Prete » partout = bruit)

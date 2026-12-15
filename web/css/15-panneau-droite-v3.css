@@ -246,3 +246,7 @@
 .kdraft .kdh { align-items: center; }
 .kdraft .kdh b { white-space: nowrap; } .kdraft .kdh small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .msg-user .ufiles { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 6px; }
+
+#info .iact button[data-act="nap"] i { display: grid; place-items: center; }
+#info .iact button[data-act="nap"]:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+#info .iact button[data-act="nap"]:disabled { opacity: .48; cursor: default; }

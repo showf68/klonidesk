@@ -61,7 +61,12 @@ function renderInfo() {
   const fmt$ = v => v >= 100 ? Math.round(v) + ' $' : (v || 0).toFixed(2).replace('.', ',') + ' $';
   const isCx = !!(s && s.engine === 'codex');
   // En-tete : titre, etat en clair (pastille de couleur), moteur, dossier et branche
-  const st = !s ? null : s.status === 'waiting' ? ['wait', 'attend ta réponse'] : (s.status === 'working' || s.status === 'starting') ? ['work', 'travaille'] : s.bg ? ['work', bgText(s.bg).toLowerCase()] : s.askGo ? ['wait', 'attend ton ' + goLabel(s.askGo)] : s.canClose ? ['done', 'fini : tu peux fermer'] : s.later ? ['later', 'plus tard'] : ['idle', s.status === 'stopped' ? 'en pause' : 'au repos'];
+  const paused = s?.napped && s.status === 'stopped' && !s.quotaAt;
+  const running = s && ['working', 'waiting', 'starting'].includes(s.status);
+  const napTitle = paused ? 'En pause · reprise au prochain message' : running
+    ? 'Interrompre le travail et libérer la mémoire sans fermer la session'
+    : 'Libérer la mémoire sans fermer la session · reprise au prochain message';
+  const st = !s ? null : paused ? ['idle', 'en pause'] : s.status === 'waiting' ? ['wait', 'attend ta réponse'] : (s.status === 'working' || s.status === 'starting') ? ['work', 'travaille'] : s.bg ? ['work', bgText(s.bg).toLowerCase()] : s.askGo ? ['wait', 'attend ton ' + goLabel(s.askGo)] : s.canClose ? ['done', 'fini : tu peux fermer'] : s.later ? ['later', 'plus tard'] : ['idle', s.status === 'stopped' ? 'en pause' : 'au repos'];
   const fam = isCx ? (s.opencode ? 'opencode' : s.agy ? 'google' : 'codex') : famOf(d.model || (s && s.model) || '');
   const mdlTxt = infoModelLabel(s, d, isCx, fam);
   const mdlTip = d.ocmodel || d.gmodel || d.model || (s && s.model) || '';
@@ -76,6 +81,7 @@ const RC_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stro
     + (() => { const fav = pins.has(s.claudeSession || s.id); return '<button data-act="fav" class="fav' + (fav ? ' on' : '') + '" aria-pressed="' + fav + '" title="' + (fav ? 'Favori : clic pour retirer' : 'Mettre en favori (epinglee en haut de la liste)') + '"><i>' + (fav ? '&#9733;' : '&#9734;') + '</i><span>Favori</span></button>'; })() // 23/11 : favori = epinglee (meme liste partagee page / appli)
     + '<button data-act="rename" title="Renommer la session (ou double-clic sur le titre)"><i>&#9998;</i><span>Renommer</span></button>'
     + '<button data-act="later" title="Mettre de côté en bas : éteinte, sans mémoire, reprise au prochain message"><i>' + LATER_ICO + '</i><span>Plus tard</span></button>'
+    + '<button type="button" data-act="nap" title="' + napTitle + '" aria-label="' + napTitle + '"' + (paused ? ' disabled' : '') + '><i><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg></i><span>Pause</span></button>'
     + '<button data-act="close" class="cl' + (closeReady(s) ? ' ready' : '') + '" title="' + (closeReady(s) ? 'Fini : tu peux fermer' : 'Fermer la session') + ' (5 s pour annuler)"><i>&#10005;</i><span>Fermer</span></button></div>';
   h += '</div>';
   if (typeof costTileHtml === 'function') h += costTileHtml(s, d, isCx); // cout de la session + part du quota (61-part-du-quota.js)
@@ -171,6 +177,14 @@ const RC_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stro
     else if (a === 'fav') { const s0 = sessions.find(x => x.id === cur); if (!s0) return; const k = s0.claudeSession || s0.id; pins.has(k) ? pins.delete(k) : pins.add(k); savePins(); sigOpen = ''; renderLive(); renderInfo(); toast(pins.has(k) ? 'Session en favori' : 'Favori retiré'); }
     else if (a === 'rename') $('#ttl').dispatchEvent(new MouseEvent('dblclick'));
     else if (a === 'later') setLater(cur, true);
+    else if (a === 'nap') {
+      if (!s || s.id !== cur) return;
+      btn.disabled = true;
+      const r = await api('/api/nap', { id: s.id, manual: true, interrupt: running }).catch(e => ({ error: e.message }));
+      if (!r?.ok) { btn.disabled = false; return toast(r?.error || 'Pause impossible'); }
+      toast('Session en pause · reprise au prochain message');
+      if (cur === s.id) setTimeout(infoSoon, 300);
+    }
     else if (a === 'close') closeLater([cur], true);
   });
   const ia = $('#infoacc'); if (ia) ia.onclick = () => $('#accbtn').click();

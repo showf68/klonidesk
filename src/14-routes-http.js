@@ -943,9 +943,29 @@ const server = http.createServer(async (req, res) => {
       // la session reste dans la liste « En cours » (pas « Plus tard ») et repart au prochain message (--resume). Sert aussi a
       // ramener dans « En cours », au repos, une session mise « Plus tard » par erreur.
       if (u.pathname === '/api/nap') {
-        if (s.status === 'working' || s.status === 'waiting') return json(res, 409, { error: 'session au travail ou qui attend une reponse : pas de mise au repos' });
-        s.later = false; s.laterAt = 0; s.napped = true;
-        if (s.proc) stopIdle(s); else if (s.status !== 'stopped') s.status = 'stopped';
+        const manual = b.manual === true;
+        const busy = () => ['working', 'waiting', 'starting'].includes(s.status) || s.acpBusy || s.acpStarting || s.cxBusy || s.cxStarting;
+        const blocked = () => s.queue?.length || s.memWait || s.kdSwitching || bgBusy(s);
+        if (manual && blocked()) return json(res, 409, { error: 'Une tâche de fond ou un message est en attente. Pause impossible pour le moment.' });
+        if (manual && busy() && b.interrupt === true && !s.napStopping) {
+          const turn = s.turnStart;
+          s.napStopping = true;
+          try {
+            interrupt(s);
+            for (let i = 0; i < 60 && busy() && s.turnStart === turn; i++) await new Promise(resolve => setTimeout(resolve, 100));
+          } finally { s.napStopping = false; }
+          if (sessions.get(s.id) !== s || s.turnStart !== turn || blocked()) return json(res, 409, { error: 'La session a changé pendant l’arrêt.' });
+        }
+        if (busy()) return json(res, 409, { error: 'Session encore active, mise en pause impossible.' });
+        if (manual) {
+          if (s.quotaTimer || s.quotaAt) {
+            clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0;
+            emit(s, { type: 'kloni', subtype: 'quota_state', canceled: true, at: 0 });
+          }
+        } else { s.later = false; s.laterAt = 0; }
+        s.napped = true;
+        stopIdle(s);
+        s.status = 'stopped'; s.ramMB = 0;
         saveOpen(); broadcastList();
         return json(res, 200, { ok: true });
       }
