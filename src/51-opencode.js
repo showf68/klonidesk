@@ -131,8 +131,43 @@ function ocSaveState() {
   } catch (e) { log('opencode save', e.message); }
 }
 
-function ocInstalled() { if (!OC) OC = findOpencode(); return !!OC; }
+let ocUserAgent = 'opencode/2.5.1';
+function ocRefreshUserAgent() {
+  if (!OC || typeof execFileP !== 'function') return;
+  const spv = ocExecSpec(OC, ['--version']);
+  execFileP(spv.cmd, spv.args, Object.assign({ timeout: 5000 }, spv.opts)).then(out => {
+    const m = String(out || '').match(/(\d+\.\d+\.\d+)/);
+    if (m) ocUserAgent = 'opencode/' + m[1];
+  }).catch(() => {});
+}
+function ocRefreshBin() {
+  const fresh = findOpencode();
+  if (fresh && fresh !== OC) {
+    OC = fresh;
+    ocRefreshUserAgent();
+  } else if (!fresh && OC && !fs.existsSync(OC)) {
+    OC = null;
+  }
+  return OC;
+}
+function ocInstalled() { if (!OC || !fs.existsSync(OC)) ocRefreshBin(); return !!OC; }
 function ocReady() { return ocInstalled(); }
+async function ocDetectVersion(bin) {
+  const b = bin || OC;
+  if (!b || !fs.existsSync(b) || typeof execFileP !== 'function') return '';
+  try {
+    const spv = ocExecSpec(b, ['--version']);
+    const out = await execFileP(spv.cmd, spv.args, Object.assign({ timeout: 5000 }, spv.opts));
+    const m = String(out || '').match(/(\d+\.\d+\.\d+)/);
+    return m ? m[1] : '';
+  } catch (e) { return ''; }
+}
+function ocIsOldVersion(ver) {
+  const m = String(ver || '').match(/^(\d+)\.(\d+)/);
+  if (!m) return false;
+  const maj = Number(m[1]), min = Number(m[2]);
+  return maj < 2 || (maj === 2 && min < 5);
+}
 
 // Lecture stricte en lecture seule du jeton OAuth `google-ai-plan` dans opencode.db (OpenCode v2) ou auth.json (repli)
 function ocReadGoogleCred() {
@@ -310,14 +345,7 @@ if (OC) setTimeout(() => ocRefreshStats(true), 8000);
 // ---------- Jauge mensuelle Google AI Ultra via OpenCode (`GET generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota`, 13/12/2026) ----------
 // Meme endpoint officiel que PR anomalyco/opencode #70283 : Bearer OAuth (sans DPoP) + User-Agent `opencode/<semver>`.
 // Cache 60 s en memoire + persistance dans opencode-state.json (si le jeton OAuth a expire entre deux tours, on garde la derniere jauge connue avec stale:true).
-let ocUserAgent = 'opencode/2.5.1';
-if (OC && typeof execFileP === 'function') {
-  const spv = ocExecSpec(OC, ['--version']);
-  execFileP(spv.cmd, spv.args, Object.assign({ timeout: 5000 }, spv.opts)).then(out => {
-    const m = String(out || '').match(/(\d+\.\d+\.\d+)/);
-    if (m) ocUserAgent = 'opencode/' + m[1];
-  }).catch(() => {});
-}
+if (OC) ocRefreshUserAgent();
 let ocQuotaBusy = null, ocQuotaCheckedAt = 0, ocQuotaStale = false, ocQuotaErr = '';
 function ocRound1(n) { return Math.min(100, Math.max(0, Math.round(n * 10) / 10)); }
 function ocParseQuotaPayload(body) {
@@ -555,7 +583,7 @@ async function ocLaunchChromeAuto(L, br) {
   })();
   return true;
 }
-function ocStartLogin() {
+function ocStartLogin(standalone) {
   // Ferme une ancienne tentative encore ouverte
   for (const [k, L] of ocLogins.entries()) {
     L.canceled = true;
@@ -564,9 +592,11 @@ function ocStartLogin() {
     if (!L.done) { try { killTree(L.p); } catch (e) { /* fini */ } }
     ocLogins.delete(k);
   }
+  ocRefreshBin();
   const id = crypto.randomBytes(6).toString('hex');
-  const env = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1', BROWSER: 'true' });
-  const sp = ocExecSpec(OC, ['auth', 'login', 'google-ai-plan']);
+  const env = Object.assign({}, process.env, { HOME, USERPROFILE: HOME, NO_COLOR: '1', BROWSER: 'true', OPENCODE_DISABLE_AUTOUPDATE: '1' });
+  const args = standalone !== false ? ['auth', 'login', '--standalone', 'google-ai-plan'] : ['auth', 'login', 'google-ai-plan'];
+  const sp = ocExecSpec(OC, args);
   const p = spawn(sp.cmd, sp.args, Object.assign({ cwd: DEFAULT_CWD, env, windowsHide: true, detached: !IS_WIN, stdio: ['pipe', 'pipe', 'pipe'] }, sp.opts));
   const L = { id, p, url: '', port: 0, state: '', used: false, done: false, ok: false, out: '', at: Date.now(), canceled: false, extBrowserId: '', extSess: null, timer: null };
   ocLogins.set(id, L);
@@ -626,13 +656,21 @@ async function ocOp(b, here) {
     return [200, { ok: true, opencode: ocView() }];
   }
   if (b.op === 'oc-add') {
-    const L = ocStartLogin();
-    for (let i = 0; i < 50 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 200));
+    ocRefreshBin();
+    if (!OC) return [400, { error: 'OpenCode CLI non installe sur cette machine' }];
+    const ver = await ocDetectVersion(OC);
+    if (ver) ocUserAgent = 'opencode/' + ver;
+    if (ocIsOldVersion(ver)) {
+      return [500, { error: 'OpenCode est trop ancien (v' + ver + ' sans Google AI Ultra). Ouvre « Outils » et mets OpenCode à jour vers la v2.5+.' }];
+    }
+    const L = ocStartLogin(true);
+    for (let i = 0; i < 75 && !L.url && !L.done; i++) await new Promise(r => setTimeout(r, 200));
     if (!L.url) {
       const tail = L.out.replace(/\s+/g, ' ').slice(-220) || ('opencode n’a pas répondu (' + (OC || '?') + ')');
-      const errMsg = /Integration not found/i.test(tail)
-        ? 'OpenCode est trop ancien (version 1.x sans Google AI Ultra). Ouvre « Outils » et mets OpenCode à jour vers la v2.5+.'
-        : 'Lien Google introuvable : ' + tail;
+      if (!L.done) { L.canceled = true; if (L.timer) { clearTimeout(L.timer); L.timer = null; } try { killTree(L.p); } catch (e) { /* fini */ } L.done = true; }
+      const errMsg = /Integration not found/i.test(tail) && (!ver || ocIsOldVersion(ver))
+        ? 'OpenCode est trop ancien (' + (ver ? 'v' + ver : 'version 1.x') + ' sans Google AI Ultra). Ouvre « Outils » et mets OpenCode à jour vers la v2.5+.'
+        : 'Lien Google introuvable (' + (ver ? 'v' + ver + ' · ' : '') + (OC || '?') + ') : ' + tail;
       return [500, { error: errMsg }];
     }
     let autoChrome = false, browserName = '';

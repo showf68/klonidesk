@@ -127,6 +127,7 @@ function updRefreshBins() {
   try { CLAUDE = findClaude(); } catch (e) { /* garde */ }
   try { CODEX = findCodex(); } catch (e) { /* garde */ }
   try { AGY = findAgy(); } catch (e) { /* garde */ }
+  try { if (typeof ocRefreshBin === 'function') ocRefreshBin(); else if (typeof findOpencode === 'function') OC = findOpencode(); } catch (e) { /* garde */ }
 }
 
 // ---- 1. Etat et mise a jour de KloniDesk (git ff-only sur le depot courant) ----
@@ -294,7 +295,7 @@ async function updDetectAgy(fetchLatest) {
 }
 
 async function updDetectOpencode(fetchLatest) {
-  const bin = typeof findOpencode === 'function' ? findOpencode() : null;
+  const bin = typeof ocRefreshBin === 'function' ? ocRefreshBin() : (typeof findOpencode === 'function' ? findOpencode() : null);
   let installed = false, current = '';
   if (bin && fs.existsSync(bin)) {
     installed = true;
@@ -510,7 +511,6 @@ async function updToolRun(id, action) {
         r = await updExec('bash', ['-c', 'curl -fsSL https://opencode.ai/install | bash'], { timeout: 8 * 60000 });
       }
       updRefreshBins();
-      try { if (typeof findOpencode === 'function') OC = findOpencode(); } catch (e) { /* garde */ }
       const after = await updDetectOpencode(true);
       updCacheAt = 0;
       if (!r.ok && !(after.current && before.current !== after.current)) return { ok: false, error: r.error || ('OpenCode : échec — ' + (r.err || r.out || r.msg).trim().slice(-200)) };
