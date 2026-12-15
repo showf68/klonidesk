@@ -52,7 +52,7 @@ function qcProviderUsage() {
   const out = {};
   if (a) {
     const clAccs = (a.list || []).filter(x => !x.pending && x.kind !== 'routerlab' && !x.askFirst).map(x => ({ alias: x.alias, pct: mx(x.h5, x.d7) }));
-    const cxAccs = ((a.codex || {}).list || []).filter(x => !x.pending).map(x => ({ alias: x.alias, pct: mx(x.h5, x.d7) }));
+    const cxAccs = ((a.codex || {}).list || []).filter(x => !x.pending).map(x => ({ alias: x.alias, pct: x.error ? null : mx(x.h5, x.d7) }));
     const ggAccs = ((a.google || {}).list || []).filter(x => !x.pending).map(x => ({ alias: x.alias, pct: x.gem ? mx(x.gem.h5, x.gem.d7) : null, off: x.on === false }));
     const gcAccs = ((a.google || {}).list || []).filter(x => !x.pending).map(x => ({ alias: x.alias, pct: x.cl ? mx(x.cl.h5, x.cl.d7) : null, off: x.on === false }));
     out.Claude = { accs: clAccs, active: a.active };
@@ -120,6 +120,42 @@ function updateQuotaCards(o) {
   qcTickAll();
 }
 
+function qcAvailability(account, model, creditError) {
+  const info = account?.availability;
+  if (account?.error || !info) return 'unknown';
+  const family = String(model || '').replace(/^(gpt-\d+)\.\d+-/, '$1-');
+  const possible = info.models?.[model] ?? info.models?.[family];
+  if (info.blocked || info.allowed === false || possible === false) return 'blocked';
+  if (possible === true || (info.allowed === true && (!creditError || info.credits === true))) return 'available';
+  return 'unknown';
+}
+async function qcRefreshCodex(card, picker) {
+  const sid = cur, alias = card.dataset.account;
+  const summary = card.querySelector('summary');
+  card.checkedAt = Date.now();
+  const suffix = ' · Codex · ' + alias;
+  const seq = card.qcSeq = (card.qcSeq || 0) + 1;
+  summary.textContent = 'Vérification…' + suffix;
+  const data = await api('/api/codex-usage').catch(() => null);
+  if (sid !== cur || seq !== card.qcSeq || !card.isConnected || card.dataset.state === 'resumed') return;
+  const account = data?.list?.find(a => a.alias === alias);
+  const state = qcAvailability(account, card.dataset.model, card.dataset.credit);
+  card.dataset.check = state;
+  summary.textContent = ({ available: 'Disponible', blocked: 'Limite confirmée', unknown: 'Disponibilité à vérifier' })[state] + suffix;
+  if (data?.list && accData) {
+    accData.codex = data;
+    if (typeof renderAcc === 'function') renderAcc();
+  }
+  if (picker.style.display !== 'none' && !picker.dataset.busy) qcBuildPicker(picker, card);
+}
+// Retour sur un onglet resté ouvert, sans nouvelle lecture de l’historique.
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const cards = document.querySelectorAll('#conv .qcard');
+  const card = cards[cards.length - 1];
+  if (card?.dataset.provider === 'Codex' && card.dataset.state !== 'resumed' && Date.now() - (card.checkedAt || 0) > 15000)
+    qcRefreshCodex(card, card.querySelector('.qc-picker'));
+});
 function qcBuildPicker(box, card) {
   const sid = cur;
   const items = typeof launchItems !== 'undefined' ? launchItems : [];
@@ -129,22 +165,28 @@ function qcBuildPicker(box, card) {
     Promise.resolve(loadAcc()).then(() => { if (sid === cur && box.isConnected) qcBuildPicker(box, card); }).catch(() => { box.textContent = 'Comptes indisponibles'; });
     return;
   }
-  const chosenAcc = {};
+  const chosenAcc = box.chosenAcc || (box.chosenAcc = {});
   const family = i => i.group === 'ClaudeG' ? 'GClaude' : i.group === 'Google' ? 'Gemini' : i.group;
   const provider = g => g === 'GClaude' ? 'Gemini' : g === 'OpenCodeFree' ? 'OpenCode' : g;
-  const remaining = (a, group) => card.dataset.credit && group === card.dataset.provider && a?.alias === card.dataset.account
-    ? 'Crédits épuisés' : a?.pct == null ? '—' : Math.max(0, Math.min(100, Math.round(100 - a.pct))) + ' %';
+  const current = (a, group) => group === card.dataset.provider && a?.alias === card.dataset.account;
+  const remaining = (a, group) => {
+    if (current(a, group) && card.dataset.check && card.dataset.check !== 'available')
+      return ({ pending: '…', blocked: 'Limité', unknown: 'À vérifier' })[card.dataset.check];
+    if (current(a, group) && card.dataset.credit && !card.dataset.check) return 'Crédits épuisés';
+    return a?.pct == null ? '—' : Math.max(0, Math.min(100, Math.round(100 - a.pct))) + ' %';
+  };
   const tabs = ['Claude', 'Codex', 'Gemini', 'OpenCode'].filter(g =>
     items.some(i => provider(family(i)) === g) && (g === 'OpenCode' || usage[g]?.accs.length));
   if (!tabs.length) { box.textContent = 'Aucun compte disponible'; return; }
   const eligible = g => usage[g]?.accs.some(a => a.pct != null && a.pct < 100 && !(g === card.dataset.provider && a.alias === card.dataset.account));
-  let active = tabs.find(eligible) || tabs.find(g => g !== card.dataset.provider) || tabs[0];
+  const restored = card.dataset.check === 'available' && tabs.includes('Codex');
+  let active = (tabs.includes(box.dataset.choice) && box.dataset.choice) || (restored && 'Codex') || tabs.find(eligible) || tabs.find(g => g !== card.dataset.provider) || tabs[0];
   function paint() {
     const models = items.filter(i => provider(family(i)) === active);
     const accounts = usage[active]?.accs || [];
     const rank = a => active === card.dataset.provider && a.alias === card.dataset.account ? 101 : a.pct ?? 50;
     const best = accounts.slice().sort((a,b) => rank(a) - rank(b))[0];
-    const account = accounts.find(a => a.alias === chosenAcc[active]) || best;
+    const account = accounts.find(a => a.alias === (chosenAcc[active] || (restored && active === 'Codex' && card.dataset.account))) || best;
     const row = (label, body) => '<div class="qc-line"><small>' + label + '</small>' + body + '</div>';
     const button = (cls, attrs, label, on) => '<button type="button" class="' + cls + '" ' + attrs +
       (on == null ? '' : ' aria-pressed="' + on + '"') + '>' + label + '</button>';
@@ -161,10 +203,10 @@ function qcBuildPicker(box, card) {
           '<b data-noi18n>' + esc(i.label) + '</b>' + (extra ? ' <span>' + extra + '</span>' : ''));
       }).join(''));
     box.querySelectorAll('.qc-tab').forEach(b => {
-      b.onclick = () => { active = b.dataset.provider; paint(); };
+      b.onclick = () => { box.dataset.choice = active = b.dataset.provider; paint(); };
     });
     box.querySelectorAll('.qc-acc').forEach(b => {
-      b.onclick = () => { chosenAcc[active] = b.dataset.qca; paint(); };
+      b.onclick = () => { box.dataset.choice = active; chosenAcc[active] = b.dataset.qca; paint(); };
     });
     box.querySelectorAll('.qc-mbtn').forEach(b => {
       b.onclick = async () => {
@@ -198,6 +240,7 @@ function renderQuotaCard(o) {
   const card = el('div', 'qcard', '');
   card.dataset.provider = ({ codex: 'Codex', claude: 'Claude', agy: 'Gemini', opencode: 'OpenCode' })[o.engine] || '';
   card.dataset.account = o.account || '';
+  card.dataset.model = o.model || s?.model || '';
   if (/out of credits|insufficient credits|credit balance is too low/i.test(o.msg || '')) card.dataset.credit = '1';
   card.dataset.at = String(activeAt || 0);
   if (o.recovered && !activeAt) card.dataset.state = 'manual';
@@ -231,11 +274,15 @@ function renderQuotaCard(o) {
   const picker = card.querySelector('.qc-picker');
   const bPick = card.querySelector('.qc-pick-btn');
   if (picker && bPick && (o.recovered || (activeAt > Date.now() && (typeof st === 'undefined' || !st?.replaying || s?.quotaAt === activeAt)))) {
+    if (o.engine === 'codex' && (o.recovered || st?.replaying)) {
+      card.dataset.check = 'pending';
+      qcRefreshCodex(card, picker);
+    }
     qcBuildPicker(picker, card); picker.style.display = ''; bPick.classList.add('on');
   }
   if (bPick && picker) bPick.onclick = () => {
     const open = picker.style.display === 'none';
-    if (open) { qcBuildPicker(picker, card); picker.style.display = ''; bPick.classList.add('on'); picker.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+    if (open) { if (card.dataset.provider === 'Codex') qcRefreshCodex(card, picker); qcBuildPicker(picker, card); picker.style.display = ''; bPick.classList.add('on'); picker.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
     else { picker.style.display = 'none'; bPick.classList.remove('on'); }
   };
 

@@ -31,7 +31,23 @@ function cxAuth(a) { try { return JSON.parse(fs.readFileSync(path.join(cxHome(a)
 
 // ---- quotas (fenetres de 5 h et de 7 j, comme la jauge Claude) ----
 const cxRates = new Map(); // alias -> { at, h5, d7, plan, email, error }
+// Les crédits supplémentaires et l’accès inclus au modèle sont deux signaux distincts.
+function cxAvailability(j) {
+  const limits = j.rate_limit || {}, credits = j.credits || {};
+  const models = {};
+  for (const [name, info] of Object.entries(j.model_usage || {}))
+    if (typeof info?.available === 'boolean') models[name] = info.available;
+  return { allowed: limits.allowed ?? null, blocked: limits.limit_reached === true || j.spend_control?.reached === true,
+    credits: credits.unlimited === true || credits.has_credits === true ? true : credits.has_credits === false ? false : null, models };
+}
+const cxReading = new Map();
 async function cxUsage(a, force) {
+  if (cxReading.has(a.alias)) return cxReading.get(a.alias);
+  const read = cxReadUsage(a, force);
+  cxReading.set(a.alias, read);
+  try { return await read; } finally { cxReading.delete(a.alias); }
+}
+async function cxReadUsage(a, force) {
   const old = cxRates.get(a.alias);
   if (!force && old && Date.now() - old.at < 60000) return old;
   const au = cxAuth(a), t = au && au.tokens;
@@ -40,7 +56,7 @@ async function cxUsage(a, force) {
     const r = await fetch('https://chatgpt.com/backend-api/wham/usage', { headers: { Authorization: 'Bearer ' + t.access_token, 'ChatGPT-Account-Id': t.account_id || '', 'User-Agent': 'codex_cli_rs/KloniDesk' }, signal: AbortSignal.timeout(10000) });
     if (!r.ok) { const x = { at: Date.now(), error: r.status === 401 ? 'connexion expiree (relancer une session Codex la rafraichit)' : 'quota illisible (' + r.status + ')' }; cxRates.set(a.alias, Object.assign({}, old || {}, x)); return cxRates.get(a.alias); }
     const j = await r.json(), rl = j.rate_limit || {};
-    const out = { at: Date.now(), plan: j.plan_type || '', email: j.email || '', h5: null, d7: null, reached: !!rl.limit_reached };
+    const out = { at: Date.now(), plan: j.plan_type || '', email: j.email || '', h5: null, d7: null, reached: !!rl.limit_reached, availability: cxAvailability(j) };
     for (const w of [rl.primary_window, rl.secondary_window]) {
       if (!w) continue;
       const v = { pct: Math.round(Number(w.used_percent) || 0), resetsAt: w.reset_at ? Number(w.reset_at) : 0 };
@@ -51,15 +67,15 @@ async function cxUsage(a, force) {
 }
 // fenetre deja finie (remise a zero passee) = repartie de zero, pas l'ancien % (22/11)
 function cxFresh(w) { return w ? (w.resetsAt && w.resetsAt * 1000 < Date.now() ? Object.assign({}, w, { pct: 0 }) : w) : null; }
-async function cxView() {
+async function cxView(force = false) {
   const visible = CX.list.filter(a => {
     if (a.id !== 'main' || a.pending) return true;
     const au = cxAuth(a);
     return !!(au && ((au.tokens && au.tokens.access_token) || au.OPENAI_API_KEY));
   });
-  await Promise.all(visible.map(a => cxUsage(a)));
+  await Promise.all(visible.map(a => cxUsage(a, force)));
   return { active: visible.some(a => a.alias === CX.active) ? CX.active : (visible[0] ? visible[0].alias : ''), available: !!CODEX, list: visible.map(a => { const r = cxRates.get(a.alias) || {};
-    return { alias: a.alias, kind: a.id === 'main' ? 'main' : 'login', pending: !!a.pending, email: r.email || '', plan: r.plan || '', h5: cxFresh(r.h5), d7: cxFresh(r.d7), at: r.at || null, error: r.error || '', sub: typeof cxSubOf === 'function' ? cxSubOf(a) : null,
+    return { alias: a.alias, kind: a.id === 'main' ? 'main' : 'login', pending: !!a.pending, email: r.email || '', plan: r.plan || '', availability: r.error ? null : r.availability, h5: cxFresh(r.h5), d7: cxFresh(r.d7), at: r.at || null, error: r.error || '', sub: typeof cxSubOf === 'function' ? cxSubOf(a) : null,
       sessions: [...sessions.values()].filter(s => s.engine === 'codex' && s.proc && s.account === a.alias).length }; }) };
 }
 

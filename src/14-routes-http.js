@@ -236,6 +236,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (u.pathname === '/api/adb') return json(res, 200, adbView()); // ADB a distance (28-adb-relais.js)
     if (u.pathname === '/api/costs-kind') return json(res, 200, await costsByKind()); // 24-couts-par-type.js // garde memoire (22-garde-memoire.js)
+    if (u.pathname === '/api/codex-usage') return json(res, 200, await cxView(true));
     if (u.pathname === '/api/accounts') return json(res, 200, await accountsView());
     if (u.pathname === '/api/account/gg-login') { const L = ggLogins.get(u.searchParams.get('alias')); return json(res, 200, L ? { done: L.done, ok: L.ok, tail: L.done && !L.ok ? L.out.slice(-300) : '' } : { none: true }); } // 44-comptes-google.js
     if (u.pathname === '/api/account/cx-login') {

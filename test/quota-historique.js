@@ -23,3 +23,15 @@ assert.equal(replay(error, event('user'), assistant('OK')), '');
 assert.equal(replay({ ...error, result: 'Connection closed' }), '');
 assert.equal(replay({ ...error, terminal_reason: 'aborted_streaming' }), '');
 console.log('OK crédits Codex, ancienne discussion et reprise');
+// Le quota inclus peut être revenu même quand le solde de crédits supplémentaires est nul.
+const astra = 'gpt-6.3-astra';
+const status = (available, overrides = {}) => ctx.qcAvailability({
+  availability: { allowed: true, credits: false, models: { 'gpt-6-astra': available }, ...overrides }
+}, astra, true);
+assert.equal(status(false), 'blocked');
+assert.equal(status(true), 'available');
+assert.equal(status(true, { blocked: true }), 'blocked');
+assert.equal(status(undefined), 'unknown');
+assert.equal(status(undefined, { credits: true }), 'available');
+assert.equal(ctx.qcAvailability({ error: 'hors ligne', availability: { allowed: true } }, astra), 'unknown');
+console.log('OK modèle disponible sans crédits supplémentaires, limite et erreur de lecture');
