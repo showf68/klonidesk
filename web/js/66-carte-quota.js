@@ -23,6 +23,17 @@ function qcFmtClock(ms) {
   } catch (e) { return ''; }
 }
 
+// Le JSONL Claude conserve parfois uniquement le texte de la limite, sans result ni quota.
+// Ne reconstruire que la dernière réponse, sans inventer de minuterie ni provoquer un envoi.
+function qcReplayText(previous, ev) {
+  if (ev.type === 'kloni' && ['reset', 'user', 'quota', 'quota_state'].includes(ev.subtype)) return '';
+  if (ev.type !== 'assistant' || ev.parent_tool_use_id) return previous;
+  const content = ev.message?.content;
+  if (!Array.isArray(content)) return '';
+  const text = content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+  return text.length < 400 && /^(?:⚠️?\s*)?(?:you['’]ve hit your (?:weekly |usage |session |5.hour )?limit|individual quota reached|quota reached|usage limit reached|rate limit reached)(?:$|[ .·,:(—-])/i.test(text) ? text : '';
+}
+
 function qcProviderUsage() {
   const a = typeof accData !== 'undefined' ? accData : null;
   const mx = (...w) => { const v = w.filter(x => x && typeof x.pct === 'number').map(x => x.pct); return v.length ? Math.max(...v) : null; };
@@ -52,6 +63,10 @@ function qcTickAll() {
     const tEl = card.querySelector('.qc-tline');
     if (!tEl) continue;
     const activeAt = at;
+    if (card.dataset.state === 'manual') {
+      tEl.textContent = 'Limite signalée lors du dernier échange. Aucune reprise programmée.';
+      continue;
+    }
     if (card.dataset.state === 'canceled') {
       tEl.innerHTML = '<span>Attente annulée — choisis un autre modèle ou clique Réessayer.</span>';
       continue;
@@ -190,7 +205,8 @@ function renderQuotaCard(o) {
 
   const card = el('div', 'qcard', '');
   card.dataset.at = String(activeAt || 0);
-  if (!(activeAt > Date.now())) card.dataset.state = s && s.quotaAt ? '' : 'resumed';
+  if (o.recovered && !activeAt) card.dataset.state = 'manual';
+  else if (!(activeAt > Date.now())) card.dataset.state = s && s.quotaAt ? '' : 'resumed';
   card.innerHTML = ''
     + '<div class="qc-hd">'
     + '<span class="qc-ico" aria-hidden="true">&#9203;</span>'
@@ -227,7 +243,7 @@ function renderQuotaCard(o) {
 
   const picker = card.querySelector('.qc-picker');
   const bPick = card.querySelector('.qc-pick-btn');
-  if (picker && bPick && activeAt > Date.now() && (typeof st === 'undefined' || !st?.replaying || s?.quotaAt === activeAt)) {
+  if (picker && bPick && (o.recovered || (activeAt > Date.now() && (typeof st === 'undefined' || !st?.replaying || s?.quotaAt === activeAt)))) {
     qcBuildPicker(picker, card); picker.style.display = ''; bPick.classList.add('on');
   }
   if (bPick && picker) bPick.onclick = () => {
