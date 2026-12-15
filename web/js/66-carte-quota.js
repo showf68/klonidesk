@@ -25,8 +25,10 @@ function qcFmtClock(ms) {
 
 // Le JSONL Claude conserve parfois uniquement le texte de la limite, sans result ni quota.
 // Ne reconstruire que la dernière réponse, sans inventer de minuterie ni provoquer un envoi.
+const qcGoogleStartError = /^(?:agy acp arrete \(code -1\)|relais injoignable\s*:)/i;
 function qcLimitText(value, error = false) {
   const text = String(value || '').trim().replace(/^(?:Codex|Erreur|Error)\s*:\s*/i, '');
+  if (error && qcGoogleStartError.test(text)) return text.slice(0, 300);
   const credit = /^(?:your (?:workspace|account) is )?(?:out of credits|insufficient credits|credit balance is too low)\b/i;
   const limit = /^(?:⚠️?\s*)?(?:you['’]ve hit your (?:weekly |usage |session |5.hour )?limit|individual quota reached|quota reached|usage limit|rate.?limit|limit reached|resource_exhausted|capacity.?exhausted)(?:$|[ .·,:(—-])/i;
   const failure = /out of credits|insufficient[_ ](?:credits|quota)|credit balance is too low|usage limit|rate.?limit|limit reached|weekly limit|quota|resource_exhausted|too many requests|\b429\b|exceeded.*limit|capacity.*exhausted/i;
@@ -235,6 +237,7 @@ function renderQuotaCard(o) {
   const activeAt = Number(o && o.at) || 0;
   const engNames = { claude: 'Claude', codex: 'Codex', agy: 'Google', opencode: 'OpenCode' };
   const eng = engNames[o && o.engine] || 'IA';
+  const startup = qcGoogleStartError.test(o.msg || '');
   const who = eng + (o && o.account ? ' · ' + o.account : '');
 
   const card = el('div', 'qcard', '');
@@ -246,7 +249,7 @@ function renderQuotaCard(o) {
   if (o.recovered && !activeAt) card.dataset.state = 'manual';
   else if (!(activeAt > Date.now())) card.dataset.state = s && s.quotaAt ? '' : 'resumed';
   card.innerHTML = ''
-    + '<details><summary title="' + esc(o.msg || who) + '">' + (card.dataset.credit ? 'Crédits épuisés' : 'Quota atteint') + ' · ' + esc(who) + '</summary>'
+    + '<details><summary title="' + esc(o.msg || who) + '">' + (startup ? 'Échec du démarrage' : card.dataset.credit ? 'Crédits épuisés' : 'Quota atteint') + ' · ' + esc(who) + '</summary>'
     + '<div class="qc-waitbtns"><button type="button" class="qc-btn qc-retry">Réessayer</button>'
     + (activeAt > Date.now() ? '<button type="button" class="qc-btn qc-cancel">Annuler l’attente</button>' : '')
     + '<button type="button" class="qc-btn qc-pick-btn">Changer de modèle</button>'
@@ -267,7 +270,18 @@ function renderQuotaCard(o) {
   };
 
   const bRetry = card.querySelector('.qc-retry');
-  if (bRetry) bRetry.onclick = () => act('retry');
+  if (startup && bRetry) {
+    // Le premier prompt n’a pas forcément atteint le moteur. Reprendre avec le fichier du fil.
+    bRetry.hidden = o.engine !== 'agy' || !o.account || !s?.model;
+    bRetry.onclick = async () => {
+      if (cur !== s.id || bRetry.disabled) return;
+      bRetry.disabled = true;
+      const r = await api('/api/continue-here', { id: s.id, retry: true, engine: 'agy',
+        model: card.dataset.model, account: o.account }).catch(e => ({ error: e.message }));
+      bRetry.disabled = false;
+      if (r.error) toast(r.error);
+    };
+  } else if (bRetry) bRetry.onclick = () => act('retry');
   const bCancel = card.querySelector('.qc-cancel');
   if (bCancel) bCancel.onclick = () => act('cancel');
 
@@ -297,7 +311,7 @@ function renderQuotaCard(o) {
     const cwd = info.cwd || (s && s.cwd) || '';
     const rawTxt = String(info.text || '').trim();
     const tail = rawTxt.length > 16000 ? '[…]\n' + rawTxt.slice(-16000) : rawTxt;
-    const payload = 'Reprends cette discussion KloniDesk interrompue par une limite de quota et continue le travail :\n'
+    const payload = 'Reprends cette discussion KloniDesk interrompue et continue le travail :\n'
       + 'ID session KloniDesk : ' + sid
       + (info.sid && info.sid !== sid ? ' | ID moteur : ' + info.sid : '')
       + (cwd ? ' | Dossier : ' + cwd : '')

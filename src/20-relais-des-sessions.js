@@ -65,7 +65,9 @@ function relaySpawn(s, cmd, args, env) {
   const spec = path.join(RELAY_DIR, s.id + '-' + crypto.randomBytes(4).toString('hex') + '.json');
   fs.writeFileSync(spec, JSON.stringify({ cmd, args, cwd: s.cwd, env }), { mode: 0o600 }); // jetons du compte : efface par le relais
   spawn(process.execPath, [path.join(__dirname, 'tools', 'relay.js'), sock, spec], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-  return new RelayProc(sock).attach(8000);
+  // Un lancement simultané de plusieurs moteurs peut retarder la création du socket.
+  // Les reconnexions à un ancien relais gardent leur délai court.
+  return new RelayProc(sock).attach(45000);
 }
 // Relance du serveur : rebrancher une session dont le relais tourne encore (sauvee dans sessions.json)
 function relayReattach(s, x) {

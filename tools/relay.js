@@ -37,7 +37,11 @@ function finish() {
   if (!ending) ending = setTimeout(() => process.exit(0), 600e3); // 06/12 : 10 min (une relance du serveur prend quelques secondes ; 1 h = 32 Mo garde pour rien, 4 relais orphelins vus sur serveur)
 }
 
+// Si le serveur a déjà abandonné, ne pas garder un moteur neuf sans client en RAM.
+// Après la première connexion le relais doit survivre aux relances comme auparavant.
+const firstClient = setTimeout(() => { killTree(); process.exit(1); }, 90000);
 const server = net.createServer(c => {
+  clearTimeout(firstClient);
   if (client && client !== c) { try { client.destroy(); } catch (e) { /* parti */ } }
   client = c;
   c.write(JSON.stringify({ pid: p.pid }) + '\n');

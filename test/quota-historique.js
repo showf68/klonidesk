@@ -35,3 +35,8 @@ assert.equal(status(undefined), 'unknown');
 assert.equal(status(undefined, { credits: true }), 'available');
 assert.equal(ctx.qcAvailability({ error: 'hors ligne', availability: { allowed: true } }, astra), 'unknown');
 console.log('OK modèle disponible sans crédits supplémentaires, limite et erreur de lecture');
+const startError = { ...error, result: 'agy acp arrete (code -1)' };
+assert.equal(replay(event('user'), startError, event('history_end')), startError.result);
+assert.equal(replay(startError, event('user')), '');
+assert.equal(replay(assistant(startError.result)), '');
+assert.equal(replay({ ...startError, result: 'Interrompu.' }), '');
