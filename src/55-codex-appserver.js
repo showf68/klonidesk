@@ -324,6 +324,7 @@ async function cxAppEnsure(s, acc) {
     p.stderr.setEncoding('utf8');
     p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
     p.on('error', e => {
+      if (s.cxApp !== p) return;
       if (s.cxApp === p) { s.cxApp = null; s.cxAppReady = false; s.cxTurnId = null; }
       if (s.proc === p) s.proc = null;
       if (s.cxLive === p) s.cxLive = null;
@@ -339,7 +340,8 @@ async function cxAppEnsure(s, acc) {
       if (closedDone) return;
       closedDone = true;
       if (exitTmo) { clearTimeout(exitTmo); exitTmo = null; }
-      if (buf.trim() && s.cxApp === p) { try { cxAppOnMsg(s, JSON.parse(buf.trim())); } catch (e) { /* tronque */ } buf = ''; }
+      if (s.cxApp !== p) return; // ancien compte fermé pendant le démarrage du suivant
+      if (buf.trim()) { try { cxAppOnMsg(s, JSON.parse(buf.trim())); } catch (e) { /* tronque */ } buf = ''; }
       if (s.cxApp === p) { s.cxApp = null; s.cxAppReady = false; s.cxTurnId = null; }
       if (s.proc === p) s.proc = null;
       if (s.cxLive === p) s.cxLive = null;

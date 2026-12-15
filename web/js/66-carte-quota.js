@@ -151,9 +151,17 @@ function qcBuildPicker(box, card) {
     box.querySelectorAll('.qc-mbtn').forEach(b => {
       b.onclick = async () => {
         const g = b.dataset.qcg, key = b.dataset.qckey;
-        const u = usage[g] || {};
-        const acc = g === 'OpenCode' || g === 'OpenCodeFree' ? undefined : (chosenAcc[g] || (u.accs && u.accs[0] && u.accs[0].alias) || undefined);
+        const selected = groups.find(gr => gr.g === g);
+        const acc = g === 'OpenCode' || g === 'OpenCodeFree' ? undefined : (selected && selected.curAccAlias || undefined);
         box.style.display = 'none';
+        const current = sessions.find(x => x.id === cur);
+        if (g === 'Codex' && acc && current && engCurGrp(current) === 'Codex') {
+          const item = launchItems.find(i => i.key === key);
+          const model = item && /data-model="([^"]+)"/.exec(item.attrs);
+          const r = await api('/api/session-account', { id: current.id, account: acc, retry: true, model: model && model[1] }).catch(e => ({ error: e.message }));
+          if (r.error) { box.style.display = ''; toast(r.error); }
+          return;
+        }
         if (typeof engHandoff === 'function') {
           await engHandoff(key, acc, { fromQuota: true });
         } else {

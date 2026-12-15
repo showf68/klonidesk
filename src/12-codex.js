@@ -161,13 +161,50 @@ function cxOnLine(s, o) {
 // Fin d'un tour : meme chemin que le « result » de Claude (fil Haiku, notification, file d'attente, « tu peux fermer »)
 function cxFinish(s, err, msg, aborted) {
   if (!s.agy && !s.opencode && !s.cxApp) s.proc = null; // Codex exec : processus termine ; app-server / ACP (Google / OpenCode) : le processus reste chaud entre les tours (arrete par stopIdle)
+  if (s.cxCarry && !err && !aborted) { s.cxCarry = false; saveOpen(); }
   delete s.titleFrom; // le titre de Claude (generate_session_title) n'existe pas chez Codex : on garde le 1er message
   const res = { type: 'result', subtype: err ? 'error' : 'success', is_error: !!err, result: err ? msg : (s.cxLast || ''), terminal_reason: aborted ? 'aborted_streaming' : undefined, total_cost_usd: 0 };
   onEvent(s, res);
   cxLogEvent(s, res);
   if (!s.agy && !s.opencode) cxUsage(cxGet(s.account) || cxActive(), true).then(() => broadcastList()).catch(() => {});
 }
+// Le journal visible reste celui de s.id. Seul le texte des échanges passe au nouveau compte.
+function cxSwitchAccount(s, alias) {
+  const a = cxGet(alias);
+  if (!a || a.pending) return { error: 'Compte Codex inconnu ou non connecté.' };
+  if (s.cxBusy || s.cxStarting || ['working', 'waiting', 'starting'].includes(s.status) || (s.queue && s.queue.length))
+    return { error: 'Attends la fin du tour ou arrête-le avant de changer de compte.' };
+  if (s.cxAccount === alias && (s.codexThread || s.cxPin)) return { ok: true, same: true };
+  clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0;
+  s.cxCarry = true;
+  s.codexThread = null;
+  s.cxRollout = s.cxCtxLast = s.cxUsage = s.cxLastUsage = null;
+  s.cxRolloutTry = 0;
+  s.cxPin = true; s.cxAccount = s.account = alias;
+  emit(s, { type: 'kloni', subtype: 'quota_state', at: 0, canceled: true });
+  saveOpen(); broadcastList();
+  return { ok: true };
+}
+function cxCarryText(s, text) {
+  const a = cxGet(s.cxAccount);
+  if (!a || a.pending) return null;
+  const turns = [];
+  // send() vient d'ajouter la demande courante au journal.
+  for (const ev of s.buffer.slice(0, -1)) {
+    if (ev.type === 'kloni' && ev.subtype === 'user' && ev.text) turns.push('Moi : ' + ev.text);
+    if (ev.type === 'assistant' && !ev.parent_tool_use_id && Array.isArray(ev.message?.content)) {
+      const t = ev.message.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+      if (t) turns.push('Assistant : ' + t);
+    }
+  }
+  return turns.length ? 'Historique de la discussion (contexte uniquement) :\n' + turns.join('\n\n').slice(-60000)
+    + '\n\nDemande actuelle :\n' + text : text;
+}
 function cxSend(s, text, images) {
+  if (s.cxCarry) {
+    text = cxCarryText(s, text);
+    if (text === null) return cxFinish(s, true, 'Compte Codex indisponible. Choisis un autre compte.');
+  }
   if (s.agy) return agySend(s, text, images); // modeles Google par agy (44-comptes-google.js)
   if (s.opencode && typeof ocSend === 'function') return ocSend(s, text, images); // OpenCode ACP (51-opencode.js)
   if (typeof cxAppSend === 'function' && (typeof cxAppSupported === 'undefined' || cxAppSupported)) return cxAppSend(s, text, images); // Codex app-server (55-codex-appserver.js : turn/steer + streaming)

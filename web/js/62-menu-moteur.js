@@ -88,7 +88,8 @@ document.addEventListener('click', async e => {
     }
     return engSwitchTo(alias, false);
   }
-  // Codex / Google : un fil vit dans le dossier de SON compte => nouvelle discussion avec le meme modele sur l'autre compte
+  if (cg === 'Codex') return engSwitchTo(alias, false);
+  // Google : un fil vit dans le dossier de SON compte => nouvelle discussion avec le meme modele sur l'autre compte
   const it = launchItems.find(i => engItemGrp(i) === cg && i.attrs.includes('data-model="' + s.model + '"')) || launchItems.find(i => engItemGrp(i) === cg);
   if (it) engHandoff(it.key, alias);
 });

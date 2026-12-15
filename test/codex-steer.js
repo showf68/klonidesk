@@ -220,6 +220,24 @@ function waitFor(fn, ms) {
   await waitFor(() => e1.finishes.some(f => f.sid === 'sdead' && f.ev.terminal_reason === 'aborted_streaming'), 2000);
   ok('5. Stop debloque immediatement une session coincée avec processus deja mort (et vide la file)');
 
+  vm.runInContext("CX.list.push(...['b','c','d'].map(alias => ({ alias, id: alias })))", e1.ctx);
+  assert(e1.ctx.cxSwitchAccount(s1, 'inconnu').error);
+  assert(e1.ctx.cxSwitchAccount({ ...s1, cxBusy: true }, 'b').error);
+  s1.buffer.push({ type: 'kloni', subtype: 'user', text: 'Projet lilas' });
+  for (const alias of ['b', 'c', 'd', 'codex']) {
+    const old = s1.cxApp;
+    assert(e1.ctx.cxSwitchAccount(s1, alias).ok);
+    assert.strictEqual(s1.codexThread, null);
+    s1.buffer.push({ type: 'kloni', subtype: 'user', text: 'suite' });
+    e1.ctx.send(s1, 'suite', []);
+    await waitFor(() => !s1.cxBusy, 4000);
+    assert.strictEqual(e1.sessions.get('s1'), s1);
+    assert.notStrictEqual(s1.cxApp, old);
+    assert.strictEqual(s1.cxAppHome, e1.ctx.cxHome(e1.ctx.cxGet(alias)));
+    assert(s1.cxLast.includes('Projet lilas') && s1.cxLast.endsWith('suite'), s1.cxLast);
+    assert.strictEqual(s1.cxCarry, false);
+  }
+  ok('Quatre comptes Codex puis retour au premier dans le même fil');
   // Nettoyer le processus chaud s1
   if (s1.cxApp) s1.cxApp.kill('SIGKILL');
   if (sDead.cxApp) sDead.cxApp.kill('SIGKILL');
@@ -234,7 +252,7 @@ function waitFor(fn, ms) {
   ok('6. Repli automatique vers cxSendExec sur ancien binaire Codex');
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
-  console.log('ALL PASS (' + pass + '/6)');
+  console.log('ALL PASS (' + pass + '/7)');
   process.exit(0);
 })().catch(e => {
   console.error('FAIL:', e);

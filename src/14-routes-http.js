@@ -487,7 +487,7 @@ const server = http.createServer(async (req, res) => {
         if (b.resumeEngine) { // session Codex / Google fermee, rouverte depuis « Recentes » sur le meme fil (08-historique.js)
           const x = closedEngPeek(String(b.resumeEngine)); // retire de Recentes seulement apres createSession reussi (relecture /brain 10/12)
           if (!x) return json(res, 404, { error: 'session introuvable dans Recentes' });
-          const s = createSession({ id: sessions.has(x.sid) ? undefined : x.sid, cwd: okDir(x.cwd) ? x.cwd : cwd, model: x.model, mode: x.mode, engine: 'codex', agy: x.agy, opencode: x.opencode, codexThread: x.thread, cxAccount: x.account, title: x.title, autoTitle: false });
+          const s = createSession({ id: sessions.has(x.sid) ? undefined : x.sid, cwd: okDir(x.cwd) ? x.cwd : cwd, model: x.model, mode: x.mode, engine: 'codex', agy: x.agy, opencode: x.opencode, codexThread: x.cxCarry ? null : x.thread, cxCarry: x.cxCarry, cxAccount: x.account, title: x.title, autoTitle: false });
           if (x.agy || x.opencode) s.permissionMode = x.mode || 'bypassPermissions';
           if (x.effort) s.effort = x.effort; // Codex aussi lit s.effort (12-codex.js)
           closedEngTake(x.thread); saveOpen();
@@ -905,6 +905,14 @@ const server = http.createServer(async (req, res) => {
       // Changer de compte Claude EN PLEINE discussion (03/12) : meme conversation (--resume), autre compte ; le processus s'arrete au repos
       // et repart sur le nouveau compte au prochain message (meme mecanisme que la bascule automatique sur quota plein, 12-codex.js).
       if (u.pathname === '/api/session-account') {
+        if (s.engine === 'codex' && !s.agy && !s.opencode) {
+          const r = cxSwitchAccount(s, String(b.account || ''));
+          if (r.ok && b.retry === true) {
+            if (b.model && typeof b.model === 'string') s.model = b.model;
+            send(s, 'continue');
+          }
+          return json(res, r.ok ? 200 : 409, r);
+        }
         if (s.engine === 'codex') return json(res, 409, { error: 'session Codex ou Google : change de moteur par « Moteur de la discussion »' });
         const a = accGet(String(b.account || ''));
         if (!a || a.pending) return json(res, 404, { error: 'compte inconnu ou pas encore connecte' });
