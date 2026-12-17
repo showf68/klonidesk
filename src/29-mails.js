@@ -77,8 +77,8 @@ let mailLabelsCache = { t: 0, v: null };
 async function mailLabels() {
   if (mailLabelsCache.v && Date.now() - mailLabelsCache.t < 10 * 60000) return mailLabelsCache.v;
   const j = await mailCall('list_labels', {});
-  const user = (j.labels || []).filter(l => /^Label_/.test(l.id)).map(l => ({ id: l.name, name: l.name, sys: false })).sort((x, y) => x.name === MAIL_LABEL ? -1 : y.name === MAIL_LABEL ? 1 : x.name.localeCompare(y.name, 'fr'));
-  const v = user.concat(Object.entries(MAIL_SYS).map(([id, [name]]) => ({ id, name, sys: true })));
+  const user = (j.labels || []).filter(l => /^Label_/.test(l.id)).map(l => ({ id: l.name, rid: l.id, name: l.name, sys: false })).sort((x, y) => x.name === MAIL_LABEL ? -1 : y.name === MAIL_LABEL ? 1 : x.name.localeCompare(y.name, 'fr'));
+  const v = user.concat(Object.entries(MAIL_SYS).map(([id, [name]]) => ({ id, rid: id, name, sys: true })));
   mailLabelsCache = { t: Date.now(), v }; return v;
 }
 async function mailLabelOf(label) {
@@ -97,8 +97,9 @@ async function mailsList(n, label, fresh, q) { // fresh : « tirer pour actualis
   if (c && c.n >= n && Date.now() - c.t < (fresh ? 3000 : 45000)) return c.v;
   if (mailListBusy.has(key)) return mailListBusy.get(key);
   const job = (async () => {
-    const s = await mailCall('search', { q: q || (L.sys ? MAIL_SYS[L.id][1] : 'label:"' + L.name.replace(/"/g, '') + '"'), pageSize: n });
-    const th = (s.threads || []).slice(0, n);
+    // 17/12 : l'API classe les fils par leur PREMIER message portant le label, Gmail (site/appli) par le DERNIER : on en charge un peu plus puis on retrie
+    const s = await mailCall('search', { q: q || (L.sys ? MAIL_SYS[L.id][1] : 'label:"' + L.name.replace(/"/g, '') + '"'), pageSize: q ? n : Math.min(100, n + 20) });
+    const th = (s.threads || []).slice(0, q ? n : Math.min(100, n + 20));
     let next = 0;
     const work = async () => {
       while (next < th.length) {
@@ -111,13 +112,17 @@ async function mailsList(n, label, fresh, q) { // fresh : « tirer pour actualis
           const lab = m => String(m.labelIds || ''), ext = ms.filter(m => !mailIsMe(m.from)), lastExt = ext[ext.length - 1] || last;
           const who = []; for (const m of ms) { const nm = mailIsMe(m.from) ? 'moi' : mailShort(mailWho(m.from).name); if (nm && !who.includes(nm)) who.push(nm); }
           const wx = mailWho(lastExt.from);
-          mailMeta.set(t.id, { h: t.historyId, v: { id: t.id, subject: mailUnent(String(first.subject || '(sans objet)').replace(/^\s*((re|tr|fwd?|רע|הועבר)\s*:\s*)+/i, '')), from: wx.name, email: wx.email, date: Number(last.internalDate) || 0, n: ms.length, snippet: mailUnent(t.snippet),
+          mailMeta.set(t.id, { h: t.historyId, ms: ms.map(m => [Number(m.internalDate) || 0, lab(m)]), v: { id: t.id, subject: mailUnent(String(first.subject || '(sans objet)').replace(/^\s*((re|tr|fwd?|רע|הועבר)\s*:\s*)+/i, '')), from: wx.name, email: wx.email, date: Number(last.internalDate) || 0, n: ms.length, snippet: mailUnent(t.snippet),
             unread: ms.some(m => /\bUNREAD\b/.test(lab(m))), important: ms.some(m => /\bIMPORTANT\b/.test(lab(m))), replied: mailIsMe(last.from), who: who.slice(-3).join(', ') } });
         } catch (e) { mailMeta.set(t.id, { h: '', v: { id: t.id, subject: '(illisible : ' + e.message.slice(0, 60) + ')', from: '', email: '', date: 0, n: 0, snippet: mailUnent(t.snippet) } }); }
       }
     };
     await Promise.all([work(), work(), work(), work(), work()]);
-    const v = th.map(t => (mailMeta.get(t.id) || {}).v).filter(Boolean); // l'ordre de Gmail (le plus recent en haut) est garde
+    // date de ligne = dernier message portant le label (comme Gmail), tri decroissant ; recherche = ordre de l'API
+    const lt = t => { const m = mailMeta.get(t.id); if (!m || !m.ms || q || !L.rid) return 0; return m.ms.reduce((a, [d, l]) => l.split(',').includes(L.rid) && d > a ? d : a, 0); };
+    const rows = th.map(t => ({ t, k: lt(t), v: (mailMeta.get(t.id) || {}).v })).filter(r => r.v);
+    if (!q) rows.sort((a, b) => (b.k || b.v.date) - (a.k || a.v.date));
+    const v = rows.slice(0, n).map(r => r.k ? Object.assign({}, r.v, { date: r.k }) : r.v);
     const out = { label: L.id, labelName: L.name, sys: L.sys, labels: await mailLabels(), account: MAIL_ACCOUNT, mails: v, more: th.length >= n && n < 100 };
     mailListCache.set(key, { t: Date.now(), n, v: out });
     if (mailListCache.size > 40) mailListCache.delete(mailListCache.keys().next().value); // les recherches s'ajoutent : borne
