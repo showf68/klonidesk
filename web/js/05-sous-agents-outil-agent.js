@@ -136,15 +136,20 @@ function nearBottom() { return scrollEl.scrollHeight - scrollEl.scrollTop - scro
 // Molette vers le haut / doigt / touches = on lache le bas ; on ne recolle que si l'utilisateur est revenu tout en bas (ou clique ↓).
 let followBottom = true;
 const distBottom = () => scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
-scrollEl.addEventListener('wheel', e => { if (e.deltaY < 0) followBottom = false; }, { passive: true });
-scrollEl.addEventListener('touchmove', () => { if (distBottom() > 24) followBottom = false; }, { passive: true });
-scrollEl.addEventListener('keydown', e => { if (['PageUp', 'ArrowUp', 'Home'].includes(e.key)) followBottom = false; });
-// 17/12 : seul un geste de l'utilisateur (scrollTop qui DIMINUE) lache le bas : un contenu qui grandit, ou la saisie qui s'agrandit
-// (la zone se reduit), faisait croire a un « scroll vers le haut » et le texte continuait a s'ecrire sous la saisie.
+let userAt = 0; // dernier geste de l'utilisateur sur la zone (molette, doigt, clavier)
+scrollEl.addEventListener('wheel', e => { userAt = Date.now(); if (e.deltaY < 0) followBottom = false; }, { passive: true });
+scrollEl.addEventListener('touchmove', () => { userAt = Date.now(); if (distBottom() > 24) followBottom = false; }, { passive: true });
+scrollEl.addEventListener('keydown', e => { userAt = Date.now(); if (['PageUp', 'ArrowUp', 'Home'].includes(e.key)) followBottom = false; });
+// 17/12 : seul un geste de l'utilisateur (scrollTop qui DIMINUE) lache le bas, et on ne re-colle JAMAIS pendant qu'il remonte
+// (avant : les premiers pixels d'une remontee, a moins de 24 px du bas, re-activaient le suivi => retour force en bas).
 let lastTop = 0;
-scrollEl.addEventListener('scroll', () => { const d = distBottom(), t = scrollEl.scrollTop; if (d < 24) followBottom = true; else if (d > 80 && t < lastTop - 2) followBottom = false; lastTop = t; }, { passive: true });
+scrollEl.addEventListener('scroll', () => {
+  const d = distBottom(), t = scrollEl.scrollTop, up = t < lastTop - 1;
+  if (up && d > 4) followBottom = false; else if (d < 24 && !up && Date.now() - userAt > 250) followBottom = true; else if (d < 24 && !up && t > lastTop) followBottom = true;
+  lastTop = t;
+}, { passive: true });
 // Je suis en bas => je reste en bas quoi qui change (images qui chargent, saisie qui change de hauteur, blocs repliables)
-function pinBottom() { if (followBottom && !(typeof st !== 'undefined' && st && st.replaying)) scrollEl.scrollTop = scrollEl.scrollHeight; }
+function pinBottom() { if (followBottom && Date.now() - userAt > 400 && !(typeof st !== 'undefined' && st && st.replaying)) scrollEl.scrollTop = scrollEl.scrollHeight; }
 try { const ro = new ResizeObserver(() => pinBottom()); ro.observe(scrollEl); if (typeof conv !== 'undefined' && conv) ro.observe(conv); } catch (e) { /* rien */ }
 // envoi d'un message : on revient en bas, toujours
 function goBottomNow() { followBottom = true; scrollEl.scrollTop = scrollEl.scrollHeight; requestAnimationFrame(() => { scrollEl.scrollTop = scrollEl.scrollHeight; }); }
