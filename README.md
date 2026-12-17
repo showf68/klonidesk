@@ -19,6 +19,7 @@ Pure Node.js (**zero npm packages**, ~60 MB RAM, ~176 KB Brotli boot). Everythin
 - **Drives your real Chrome (`extension/`)** — Unlike headless browsers that start logged out, the built-in Chrome extension lets **any** session (Claude, Codex, or Gemini) control your real signed-in Chrome tabs, forms, console, network, and downloads, with **site notes** and **replayable recipes** (plus a customizable blocked-sites safety list).
 - **Zero dependencies, instant startup** — Pure Node.js + vanilla JS/CSS (no Electron, no Vite, no `node_modules`). Pre-compressed Brotli/Gzip bundles and lazy-loaded panels (~176 KB initial transfer).
 - **100% local & private** — Binds strictly to `127.0.0.1` by default, per-launch random token + strict nonce CSP. No third-party cloud relay, no machine limit.
+- **Watch your background sub-agents** — a panel per agent (live journal, silence alert, send an instruction, stop) and an `agent_watch` tool so the main session can answer "where is the agent?" in one call ([docs/agents-suivi.md](docs/agents-suivi.md)).
 - **Built for real daily work** — Guided first-launch onboarding with 1-click CLI install, readable foldable tool calls, file explorer, diffs & file rewind, scheduled tasks, voice dictation, command palette (`Ctrl+K`), light & dark themes, EN / FR / HE (RTL).
 
 ---

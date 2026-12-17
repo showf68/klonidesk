@@ -171,6 +171,14 @@ function onEv(o) {
       case 'user':
         // Fin d'une commande lancee en arriere-plan : Claude Code l'injecte comme un message « utilisateur »
         // (<task-notification>). Ce n'est PAS l’auteur qui parle : petite ligne grise a la place de la bulle.
+        // Compte rendu intermediaire d'un sous-agent (SendMessage {to:"main"}) : ligne distincte « Agent X : ... », jamais une bulle de l'auteur.
+        // Format suppose <teammate-message teammate_id=".." summary="..">texte</teammate-message> (non verifie sur un flux reel : si Claude Code
+        // l'injecte autrement, la ligne n'apparait pas et le message s'affiche comme avant).
+        if (/^\s*<teammate-message\b/.test(o.text || '')) {
+          const t = o.text, at = k => ((t.match(new RegExp(k + '="([^"]*)"')) || [])[1] || ''), body = ((t.match(/<teammate-message[^>]*>([\s\S]*?)<\/teammate-message>/) || [])[1] || t).trim();
+          stick(() => conv.appendChild(el('div', 'note agmsg', 'Agent ' + (at('teammate_id') || at('from') || '?') + ' : ' + (at('summary') ? at('summary') + '\n' : '') + body.slice(0, 1500))));
+          break;
+        }
         if (/^\s*<task-notification>/.test(o.text || '')) {
           const t = o.text, g = k => ((t.match(new RegExp('<' + k + '>([\\s\\S]*?)</' + k + '>')) || [])[1] || '').trim();
           const sum = g('summary').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
