@@ -149,8 +149,8 @@ scrollEl.addEventListener('scroll', () => {
   lastTop = t;
 }, { passive: true });
 // Je suis en bas => je reste en bas quoi qui change (images qui chargent, saisie qui change de hauteur, blocs repliables)
-function pinBottom() { if (followBottom && Date.now() - userAt > 400 && !(typeof st !== 'undefined' && st && st.replaying)) scrollEl.scrollTop = scrollEl.scrollHeight; }
-try { const ro = new ResizeObserver(() => pinBottom()); ro.observe(scrollEl); if (typeof conv !== 'undefined' && conv) ro.observe(conv); } catch (e) { /* rien */ }
+function keepBottom() { if (followBottom && Date.now() - userAt > 400 && !(typeof st !== 'undefined' && st && st.replaying)) scrollEl.scrollTop = scrollEl.scrollHeight; }
+try { const ro = new ResizeObserver(() => keepBottom()); ro.observe(scrollEl); if (typeof conv !== 'undefined' && conv) ro.observe(conv); } catch (e) { /* rien */ }
 // envoi d'un message : on revient en bas, toujours
 function goBottomNow() { followBottom = true; scrollEl.scrollTop = scrollEl.scrollHeight; requestAnimationFrame(() => { scrollEl.scrollTop = scrollEl.scrollHeight; }); }
 function stick(f) { if (st.replaying) { f(); return; } const b = followBottom && nearBottom(); f(); if (b) scrollEl.scrollTop = scrollEl.scrollHeight; }
