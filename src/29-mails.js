@@ -98,8 +98,8 @@ async function mailsList(n, label, fresh, q) { // fresh : « tirer pour actualis
   if (mailListBusy.has(key)) return mailListBusy.get(key);
   const job = (async () => {
     // 17/12 : l'API classe les fils par leur PREMIER message portant le label, Gmail (site/appli) par le DERNIER : on en charge un peu plus puis on retrie
-    const s = await mailCall('search', { q: q || (L.sys ? MAIL_SYS[L.id][1] : 'label:"' + L.name.replace(/"/g, '') + '"'), pageSize: q ? n : Math.min(100, n + 20) });
-    const th = (s.threads || []).slice(0, q ? n : Math.min(100, n + 20));
+    const s = await mailCall('search', { q: q || (L.sys ? MAIL_SYS[L.id][1] : 'label:"' + L.name.replace(/"/g, '') + '"'), pageSize: q ? n : Math.min(100, n + 10) });
+    const th = (s.threads || []).slice(0, q ? n : Math.min(100, n + 10));
     let next = 0;
     const work = async () => {
       while (next < th.length) {
@@ -357,3 +357,6 @@ setInterval(() => { // menage : pieces jointes de plus de 7 jours
   try { for (const d of fs.readdirSync(MAIL_ATT_DIR)) { const p = path.join(MAIL_ATT_DIR, d); if (Date.now() - fs.statSync(p).mtimeMs > 7 * 86400000) fs.rmSync(p, { recursive: true, force: true }); } } catch (e) { /* aucun dossier */ }
 }, 6 * 3600000).unref();
 
+
+// 17/12 : le label par defaut est lu a l'avance au demarrage (1er affichage de l'appli instantane, au lieu de ~9 s a froid)
+if (MAIL_API) setTimeout(() => { mailsList(30, MAIL_LABEL, true).catch(e => console.log('prechauffage mails : ' + e.message)); }, 8000);

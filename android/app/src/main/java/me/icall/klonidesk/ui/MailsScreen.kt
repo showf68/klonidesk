@@ -247,7 +247,8 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
         } catch (e: Exception) { error = e.message ?: "erreur" }
         loading = false
     }
-    LaunchedEffect(n, tick, label, globalQ) { while (true) { load(); delay(120000) } } // se remet a jour toute seule toutes les 2 min
+    // 17/12 : toutes les 2 min SEULEMENT quand le panneau Mails est affiche (batterie/reseau) ; un retour sur le panneau recharge tout de suite
+    LaunchedEffect(n, tick, label, globalQ, active) { if (!active) return@LaunchedEffect; while (true) { load(); delay(120000) } }
     if (refreshing) LaunchedEffect(true) { fresh = true; try { load() } finally { refreshing = false } }
 
     fun markDone(id: String, subj: String) {
