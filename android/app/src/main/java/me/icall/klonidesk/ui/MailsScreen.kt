@@ -251,8 +251,14 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
     if (refreshing) LaunchedEffect(true) { fresh = true; try { load() } finally { refreshing = false } }
 
     fun markDone(id: String, subj: String) {
+        val wasUnread = mails.firstOrNull { it.id == id }?.unread == true
         mails = mails.filter { it.id != id }; undo = id to subj
-        scope.launch { try { Net.post("/api/mail/label", JSONObject().put("id", id).put("done", true).put("label", label)) } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show(); tick++ } }
+        scope.launch {
+            try {
+                Net.post("/api/mail/label", JSONObject().put("id", id).put("done", true).put("label", label))
+                if (wasUnread) Net.post("/api/mail/read", JSONObject().put("id", id))
+            } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show(); tick++ }
+        }
     }
     fun launchAi(id: String, to: String, note: String = "", subject: String = "") {
         if (launching) return
