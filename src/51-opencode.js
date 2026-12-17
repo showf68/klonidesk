@@ -92,7 +92,7 @@ function ocRamInitAsync() {
   if (!migrated) return Promise.resolve();
   return new Promise(resolve => {
     try {
-      require('child_process').execFile('python3', [OC_RAM_SYNC, 'init', OC_DATA_DIR, OC_RAM_DIR, OC_SD_DIR], { timeout: 30000 }, err => {
+      require('child_process').execFile('python3', [OC_RAM_SYNC, 'init', OC_DATA_DIR, OC_RAM_DIR, OC_SD_DIR], { windowsHide: true, timeout: 30000 }, err => {
         if (err) log('opencode ram init', err.message);
         resolve();
       });

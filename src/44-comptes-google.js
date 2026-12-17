@@ -45,7 +45,7 @@ function agyRamInit(accId) {
   try { fs.mkdirSync(path.join(path.dirname(GG_RAM_DIR), 'chromium-cache-kdr'), { recursive: true }); } catch (e) { /* best effort */ }
   // 09/12 : en relance a chaud, /dev/shm/.ready est deja la -> ne PAS lancer python3 (evite le deadlock 120 s sur le lock d'un sync en cours)
   if (agyRamReady(accId)) return;
-  try { execFileSync('python3', [GG_RAM_SYNC, 'init', GG_DIR, GG_RAM_DIR].concat(accId ? [accId] : []), { stdio: 'ignore', timeout: 120000 }); } catch (e) { log('google ram init', e.message); }
+  try { execFileSync('python3', [GG_RAM_SYNC, 'init', GG_DIR, GG_RAM_DIR].concat(accId ? [accId] : []), { windowsHide: true, stdio: 'ignore', timeout: 120000 }); } catch (e) { log('google ram init', e.message); }
 }
 // 12/12 : version NON bloquante pour les sessions (agyEnsureAcp). execFileSync figeait TOUT le serveur jusqu'a 120 s quand python3
 // attendait le verrou d'une synchro en cours (18:18 UTC : « serveur fige 120663 ms », page 502, sessions « perdues »).
@@ -54,15 +54,15 @@ function agyRamInitAsync(accId) {
   try { fs.mkdirSync(path.join(path.dirname(GG_RAM_DIR), 'chromium-cache-kdr'), { recursive: true }); } catch (e) { /* best effort */ }
   if (agyRamReady(accId)) return Promise.resolve();
   return new Promise(resolve => {
-    try { require('child_process').execFile('python3', [GG_RAM_SYNC, 'init', GG_DIR, GG_RAM_DIR].concat(accId ? [accId] : []), { timeout: 120000 }, err => { if (err) log('google ram init', err.message); resolve(); }); }
+    try { require('child_process').execFile('python3', [GG_RAM_SYNC, 'init', GG_DIR, GG_RAM_DIR].concat(accId ? [accId] : []), { windowsHide: true, timeout: 120000 }, err => { if (err) log('google ram init', err.message); resolve(); }); }
     catch (e) { log('google ram init', e.message); resolve(); }
   });
 }
 function agyRamSyncNow(blocking) {
   if (!GG_RAM_DIR || !fs.existsSync(GG_RAM_SYNC)) return;
   try {
-    if (blocking) execFileSync('python3', [GG_RAM_SYNC, 'sync', GG_DIR, GG_RAM_DIR], { stdio: 'ignore', timeout: 15000 });
-    else spawn('python3', [GG_RAM_SYNC, 'sync', GG_DIR, GG_RAM_DIR], { detached: true, stdio: 'ignore' }).unref();
+    if (blocking) execFileSync('python3', [GG_RAM_SYNC, 'sync', GG_DIR, GG_RAM_DIR], { windowsHide: true, stdio: 'ignore', timeout: 15000 });
+    else spawn('python3', [GG_RAM_SYNC, 'sync', GG_DIR, GG_RAM_DIR], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
   } catch (e) { log('google ram sync', e.message); }
 }
 agyRamInitAsync(); // 12/12 : au demarrage aussi, jamais bloquant (le serveur restait sourd jusqu a 120 s apres chaque relance)

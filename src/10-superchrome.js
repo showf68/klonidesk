@@ -161,7 +161,7 @@ function scStart(url) {
   if (!SC_BIN) return;
   const u = /^https?:\/\//.test(String(url || '')) ? String(url) : '';
   if (IS_WIN) spawn('cmd', ['/c', path.join(SC_BIN, 'superchrome.cmd')].concat(u ? [u] : []), { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-  else spawn('bash', [path.join(SC_BIN, 'superchrome.sh')].concat(u ? [u] : []), { detached: true, stdio: 'ignore', env: Object.assign({}, process.env, { DISPLAY: process.env.DISPLAY || ':99' }) }).unref();
+  else spawn('bash', [path.join(SC_BIN, 'superchrome.sh')].concat(u ? [u] : []), { windowsHide: true, detached: true, stdio: 'ignore', env: Object.assign({}, process.env, { DISPLAY: process.env.DISPLAY || ':99' }) }).unref();
 }
 
 // Dossier glisse dans la saisie : le navigateur ne donne que son NOM ; on le cherche sur CE disque, en largeur,

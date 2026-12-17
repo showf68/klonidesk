@@ -76,7 +76,7 @@ const CLOK_FILE = path.join(DATA_DIR, 'clok-usage.json');
 let clokWarned = false;
 function clokRefresh() {
   if (IS_WIN) return;
-  require('child_process').execFile('php', [appTool('clok-usage.php')], { encoding: 'utf8', timeout: 25000, maxBuffer: 4 * 1048576 }, (e, out) => {
+  require('child_process').execFile('php', [appTool('clok-usage.php')], { windowsHide: true, encoding: 'utf8', timeout: 25000, maxBuffer: 4 * 1048576 }, (e, out) => {
     let j = null; try { j = JSON.parse(out); } catch (x) { /* sortie illisible */ }
     if (!j || !j.ok) { if (!clokWarned) { clokWarned = true; log('conso : usage de CLOK illisible', (j && j.error) || (e && e.message) || '?'); } return; }
     clokWarned = false;

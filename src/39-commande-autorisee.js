@@ -37,7 +37,7 @@ function cmdFinish(r) {
 }
 function cmdRun(r) {
   r.state = 'running'; r.out = '';
-  const p = spawn('bash', ['-lc', r.cmd], { cwd: r.cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5 * 60000 });
+  const p = spawn('bash', ['-lc', r.cmd], { windowsHide: true, cwd: r.cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5 * 60000 });
   const add = d => { if (r.out.length < 64000) r.out += d.toString('utf8'); };
   p.stdout.on('data', add); p.stderr.on('data', add);
   p.on('error', e => { if (r.state !== 'running') return; r.out += '\n[erreur de lancement] ' + e.message; r.rc = 127; r.state = 'done'; r.at = Date.now(); cmdFinish(r); });
