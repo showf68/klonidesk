@@ -9,6 +9,25 @@
   const items = () => [...conv.querySelectorAll('.msg-user')].filter(x => !x.closest('#agentview') && x.offsetParent !== null);
   const topOf = e => e.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
   const go = (e) => { followBottom = false; scrollEl.scrollTo({ top: scrollEl.scrollTop + topOf(e) - 8, behavior: 'smooth' }); };
-  up.onclick = () => { const l = items().filter(e => topOf(e) < -12); if (l.length) go(l[l.length - 1]); else scrollEl.scrollTo({ top: 0, behavior: 'smooth' }); };
+  // plus de message precedent charge : s'il reste un debut de conversation a charger, le bouton le charge LUI-MEME puis monte
+  const moreBtn = () => conv.querySelector('button.more');
+  let loadingUp = false;
+  const prevMine = () => { const l = items().filter(e => topOf(e) < -12); return l.length ? l[l.length - 1] : null; };
+  up.onclick = async () => {
+    if (loadingUp) return;
+    let e = prevMine();
+    if (!e && moreBtn()) {
+      loadingUp = true; up.style.opacity = '.5';
+      try {
+        for (let i = 0; i < 4 && !e && moreBtn(); i++) {
+          const n0 = items().length, h0 = scrollEl.scrollHeight;
+          moreBtn().click();
+          for (let t = 0; t < 80; t++) { await new Promise(r => setTimeout(r, 150)); if (!document.querySelector('.morecover') && (scrollEl.scrollHeight !== h0 || items().length !== n0)) break; }
+          e = prevMine();
+        }
+      } finally { loadingUp = false; up.style.opacity = ''; }
+    }
+    if (e) go(e); else scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   down.onclick = () => { const l = items().filter(e => topOf(e) > 12); if (l.length) go(l[0]); else { followBottom = true; scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: 'smooth' }); } };
 })();
