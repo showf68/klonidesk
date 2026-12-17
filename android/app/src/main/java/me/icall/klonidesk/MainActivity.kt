@@ -31,6 +31,10 @@ import me.icall.klonidesk.ui.SuperChromeScreen
 object PromptNav {
     @Volatile var active: Boolean = false
     @Volatile var onStep: ((Int) -> Boolean)? = null // -1 = plus ancien (Vol+), +1 = plus recent (Vol-)
+    // 17/12 : bouton du MILIEU du pave directionnel (clavier physique) = envoyer le message / la dictee, comme Entree
+    @Volatile var chatShown: Boolean = false // la conversation est le panneau affiche (pose par Home)
+    @Volatile var onCenter: (() -> Boolean)? = null // vrai = message envoye (touche consommee)
+    @Volatile var centerEaten: Boolean = false
 }
 
 /** Ecrans : connexion, accueil a trois panneaux (sessions · conversation · infos), parametres, SUPERCHROME. */
@@ -113,6 +117,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER && PromptNav.chatShown) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) { if (PromptNav.onCenter?.invoke() == true) { PromptNav.centerEaten = true; return true } }
+            else if (event.action == android.view.KeyEvent.ACTION_UP && PromptNav.centerEaten) { PromptNav.centerEaten = false; return true }
+            else if (PromptNav.centerEaten) return true // repetition de la touche tenue
+        }
         if (PromptNav.active && (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
             val handler = PromptNav.onStep
             if (handler != null) {

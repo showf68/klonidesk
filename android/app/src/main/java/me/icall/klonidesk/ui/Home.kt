@@ -86,7 +86,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     fun go(p: Int) = scope.launch { pager.animateScrollToPage(pageOf(p)) }
     // 13/12 : retenir la page courante sur settledPage (avant : currentPage rebondissait sur startPage lors d'un saut multi-pages)
     var reported by remember { androidx.compose.runtime.mutableIntStateOf(startPage) }
-    LaunchedEffect(pager.settledPage, lay) { val l = logicalOf(pager.settledPage); reported = l; onPageChange(l) }
+    LaunchedEffect(pager.settledPage, lay) { val l = logicalOf(pager.settledPage); reported = l; onPageChange(l); me.icall.klonidesk.PromptNav.chatShown = (l == 1) }
     // 12/12 : ordre « page n » du pilotage a distance (-1 mails, 0 sessions, 1 discussion, 2 infos, 3 accueil)
     val rPage by me.icall.klonidesk.RemoteCtl.page.collectAsState()
     androidx.compose.runtime.LaunchedEffect(rPage) { if (rPage != -99) { go(rPage); me.icall.klonidesk.RemoteCtl.page.value = -99 } }
@@ -95,9 +95,11 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     var lastBack by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     BackHandler(enabled = true) {
         val now = System.currentTimeMillis()
+        if (pager.currentPage == pageOf(-1)) { lastBack = 0L; scope.launch { pager.animateScrollToPage(pageOf(0)) }; return@BackHandler }
         if (now - lastBack < 600L) { (ctx as? android.app.Activity)?.finish(); return@BackHandler }
         lastBack = now
-        if (pager.currentPage > 0) scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
+        // 17/12 : liste des mails -> retour = liste des sessions (le mail ouvert se ferme avant, dans MailsScreen) ; sessions = on quitte
+        if (pager.currentPage > pageOf(0)) scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
         else android.widget.Toast.makeText(ctx, "Appuie encore une fois pour fermer", android.widget.Toast.LENGTH_SHORT).show()
     }
     // 22/11 + 08/12 + 13/12 : la session affichee a ete fermee => telephone : retour liste ; tablette : bascule sur la 1re restante

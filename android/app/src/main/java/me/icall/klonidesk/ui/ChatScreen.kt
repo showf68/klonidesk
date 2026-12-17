@@ -287,10 +287,14 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         if (!dictating && d != text) text = d
     }
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) VoiceHub.start(id, info0?.title ?: "Session", text)
+        if (ok) { focusMgr0.clearFocus(); kbd0?.hide(); VoiceHub.start(id, info0?.title ?: "Session", text) }
         else Toast.makeText(ctx, "Micro refusé : autorise-le dans les réglages", Toast.LENGTH_LONG).show()
     }
+    // 17/12 : « quand j'appuie sur dicter, ca ferme le clavier »
+    val focusMgr0 = androidx.compose.ui.platform.LocalFocusManager.current
+    val kbd0 = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val startDict: () -> Unit = {
+        focusMgr0.clearFocus(); kbd0?.hide()
         if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
             VoiceHub.start(id, info0?.title ?: "Session", text)
         else micPerm.launch(android.Manifest.permission.RECORD_AUDIO)
@@ -339,7 +343,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         PromptNav.onStep = if (on) { d -> stepHistory(d) } else null
     }
     DisposableEffect(id) {
-        onDispose { PromptNav.active = false; PromptNav.onStep = null }
+        onDispose { PromptNav.active = false; PromptNav.onStep = null; PromptNav.onCenter = null }
     }
     // n'importe quel fichier (PDF, document...) : depose sur le serveur, son chemin est ajoute au message (Claude le lira)
     // 12/12 : envoi PAR MORCEAUX (plus de plafond de 20 Mo, jamais tout en memoire), progression affichee ; aussi pour un fichier PARTAGE vers l'appli
@@ -725,6 +729,14 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         val activeInput = inputFocused || text.isNotEmpty() || dictating
         val needDualSend = chat.working && !canInject
         val hasContent = text.isNotBlank() || attach.isNotEmpty()
+        // 17/12 : bouton du milieu du clavier physique = bouton « Envoyer » (dictee en cours ou texte ecrit)
+        androidx.compose.runtime.SideEffect {
+            PromptNav.onCenter = {
+                if (dictating) { VoiceHub.stopAndSend(false); true }
+                else if (!sending && !finishing && hasContent) { if (needDualSend) sendDirectFromInput() else send(text, false, true); true }
+                else false
+            }
+        }
         var singleLineFieldW by remember(id) { mutableIntStateOf(0) }
         var multiline by remember(id) { mutableStateOf(text.contains('\n')) }
         var visualLines by remember(id) { mutableIntStateOf(1) }
