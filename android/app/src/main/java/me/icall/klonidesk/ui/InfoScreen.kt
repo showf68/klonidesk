@@ -607,7 +607,7 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
         Spacer(Modifier.height(24.dp))
     }
     viewFile?.let { f -> FileViewer(f) { viewFile = null } }
-    openAgentId?.let { aid -> chatObj?.agents?.firstOrNull { it.id == aid }?.let { AgentViewSheet(it) { openAgentId = null } } }
+    openAgentId?.let { aid -> chatObj?.agents?.firstOrNull { it.id == aid }?.let { AgentViewSheet(it, sessionId = chatObj?.id.orEmpty()) { openAgentId = null } } }
     if (renameDlg && s != null) {
         var t by remember { mutableStateOf(s.title) }
         androidx.compose.material3.AlertDialog(onDismissRequest = { renameDlg = false }, title = { Text("Renommer") },

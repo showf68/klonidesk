@@ -14,14 +14,22 @@ async function agPoll() {
     if (agentOpen !== a.id) return;
     agLive.data = r && r.detail; agRenderLive(a);
   } catch (e) { /* serveur occupe : au prochain tour */ }
-  if (agentBusy(a) || !agLive.data || !agLive.data.agent.finished) agLive.timer = setTimeout(agPoll, 5000); else agLive.timer = 0;
+  if (agentBusy(a) && (!agLive.data || !agLive.data.agent.done)) agLive.timer = setTimeout(agPoll, 5000); else agLive.timer = 0;
 }
 function agStopPoll() { clearTimeout(agLive.timer); agLive.timer = 0; }
 function agRenderLive(a) {
   const box = $('#aglive'), d = agLive.data;
   if (!d) { box.innerHTML = ''; return; }
   const ag = d.agent;
-  let h = '<div class="aglv' + (d.silent ? ' warn' : '') + '">' + (ag.finished ? 'Journal : fini' : d.silent ? '\u26a0 Aucune activit\u00e9 depuis ' + agAgo(ag.ageS) + ' (bloqu\u00e9 ?)' : 'Journal : \u00e9criture il y a ' + agAgo(ag.ageS))
+  const isStopped = !!(ag.stopped || a.status === 'stop');
+  const isFailed = !isStopped && !!(ag.failed || a.status === 'err');
+  const isFinished = !isStopped && !isFailed && !!(ag.finished || a.status === 'ok');
+  const isDone = isStopped || isFailed || isFinished || !!ag.done;
+  const isSilent = !isDone && !!d.silent;
+  const foot = $('#agfoot'); if (foot && isDone) foot.style.display = 'none';
+  const lbl = isStopped ? 'Journal : arr\u00eat\u00e9' : isFailed ? 'Journal : \u00e9chec' : isFinished ? 'Journal : fini'
+    : isSilent ? '\u26a0 Aucune activit\u00e9 depuis ' + agAgo(ag.ageS) + ' (bloqu\u00e9 ?)' : 'Journal : \u00e9criture il y a ' + agAgo(ag.ageS);
+  let h = '<div class="aglv' + (isSilent ? ' warn' : '') + '">' + lbl
     + ' \u00b7 ' + (d.cut ? '\u2265 ' : '') + d.tools + (d.tools > 1 ? ' outils' : ' outil') + '</div>';
   if (d.written.length) h += '<div class="aglw" dir="ltr">' + esc(d.written.map(f => f.split('/').pop()).join(', ')) + '</div>';
   for (const r of d.rows.slice(-8)) h += '<div class="agtool" dir="auto">' + (r.k === 'tool' ? '<b>' + esc(shortName(r.name)) + '</b> ' : '<i>dit</i> ') + esc(r.text) + '</div>';
@@ -54,7 +62,7 @@ if (typeof renderAgentView === 'function') {
     _rav.apply(this, arguments); agWire();
     const a = st.agents.get(agentOpen), foot = $('#agfoot'); if (!a) return;
     foot.style.display = agentBusy(a) ? '' : 'none';
-    if (agLive.key !== a.id) { agLive.key = a.id; agLive.data = null; $('#aglive').innerHTML = ''; }
+    if (agLive.key !== a.id) { agStopPoll(); agLive.key = a.id; agLive.data = null; $('#aglive').innerHTML = ''; }
     if (!agLive.timer) { agLive.timer = setTimeout(agPoll, 0); } // la classe « on » est posee APRES renderAgentView par le clic : on attend
   };
   $('#agx').addEventListener('click', agStopPoll);

@@ -45,8 +45,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import me.icall.klonidesk.AgentInfo
+import me.icall.klonidesk.Net
+import org.json.JSONObject
+import java.net.URLEncoder
 
 private val AgBlue = Color(0xFF3C6DB0)
 private val AgTnum = TextStyle(fontFeatureSettings = "tnum")
@@ -183,22 +194,122 @@ fun InfoAgentsList(agents: List<AgentInfo>, onOpen: (AgentInfo) -> Unit) {
     }
 }
 
-/** Vue detaillee d'un sous-agent en direct (comme #agentview sur le site : statut, consigne, outils, reflexions, resultat). */
+private fun agAgo(sec: Int): String = when {
+    sec < 90 -> "$sec s"
+    sec < 5400 -> "${(sec + 30) / 60} min"
+    else -> String.format(java.util.Locale.US, "%.1f h", sec / 3600.0)
+}
+
+private data class AgLiveRow(val k: String, val name: String, val text: String)
+private data class AgLiveDetail(
+    val id: String,
+    val finished: Boolean,
+    val stopped: Boolean,
+    val failed: Boolean,
+    val done: Boolean,
+    val silent: Boolean,
+    val ageS: Int,
+    val tools: Int,
+    val cut: Boolean,
+    val written: List<String>,
+    val rows: List<AgLiveRow>,
+)
+
+/** Vue detaillee d'un sous-agent en direct (comme #agentview sur le site : journal reel /api/agents, alerte silence, consigne et arret via le principal). */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun AgentViewSheet(agent: AgentInfo, onDismiss: () -> Unit) {
+fun AgentViewSheet(agent: AgentInfo, sessionId: String = "", onDismiss: () -> Unit) {
     val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var live by remember(agent.id) { mutableStateOf<AgLiveDetail?>(null) }
+    var nudgeText by remember(agent.id) { mutableStateOf("") }
+    var stopArmed by remember(agent.id) { mutableStateOf(false) }
+    var sending by remember(agent.id) { mutableStateOf(false) }
+
     LaunchedEffect(agent.busy) {
         if (!agent.busy) return@LaunchedEffect
         while (true) { delay(1000); nowMs = System.currentTimeMillis() }
     }
+    LaunchedEffect(sessionId, agent.id, agent.status) {
+        if (sessionId.isBlank()) return@LaunchedEffect
+        val qId = URLEncoder.encode(sessionId, "UTF-8")
+        val qAg = URLEncoder.encode(agent.id, "UTF-8")
+        while (true) {
+            try {
+                val r = Net.getJson("/api/agents?id=$qId&agent=$qAg")
+                val d = r.optJSONObject("detail")
+                if (d != null) {
+                    val ag = d.optJSONObject("agent") ?: JSONObject()
+                    val wArr = d.optJSONArray("written")
+                    val written = if (wArr == null) emptyList() else List(wArr.length()) { wArr.optString(it) }.filter { it.isNotBlank() }
+                    val rArr = d.optJSONArray("rows")
+                    val rows = if (rArr == null) emptyList() else List(rArr.length()) {
+                        val x = rArr.optJSONObject(it) ?: JSONObject()
+                        AgLiveRow(x.optString("k"), x.optString("name"), x.optString("text"))
+                    }
+                    val fin = ag.optBoolean("finished")
+                    val stp = ag.optBoolean("stopped")
+                    val fld = ag.optBoolean("failed")
+                    val dn = ag.optBoolean("done", fin || stp || fld)
+                    live = AgLiveDetail(
+                        id = ag.optString("id"), finished = fin, stopped = stp, failed = fld, done = dn,
+                        silent = d.optBoolean("silent") && !dn, ageS = ag.optInt("ageS"),
+                        tools = d.optInt("tools"), cut = d.optBoolean("cut"),
+                        written = written, rows = rows,
+                    )
+                    if (dn || !agent.busy) break
+                } else if (!agent.busy) break
+            } catch (_: Exception) {
+                if (!agent.busy) break
+            }
+            delay(5000)
+        }
+    }
+    LaunchedEffect(stopArmed) {
+        if (stopArmed) { delay(4000); stopArmed = false }
+    }
+
     var promptOpen by remember(agent.id) { mutableStateOf(false) }
     val col = agColor(agent.status)
     val meta = agMeta(agent, nowMs)
     val scroll = rememberScrollState()
     LaunchedEffect(agent.steps.size) {
         if (agent.busy && scroll.maxValue > 0) scroll.animateScrollTo(scroll.maxValue)
+    }
+
+    val isStopped = (live?.stopped == true) || agent.status == "stop"
+    val isFailed = !isStopped && ((live?.failed == true) || agent.status == "err")
+    val isFinished = !isStopped && !isFailed && ((live?.finished == true) || agent.status == "ok")
+    val isDone = isStopped || isFailed || isFinished || (live?.done == true)
+    val isSilent = !isDone && (live?.silent == true)
+
+    fun relayMain(kind: String, msg: String = "") {
+        if (sessionId.isBlank() || sending) return
+        val realId = live?.id?.ifBlank { agent.id } ?: agent.id
+        val who = agent.desc.ifBlank { agent.type.ifBlank { "agent" } } + if (realId.isNotBlank()) " (id $realId)" else ""
+        val body = if (kind == "stop") {
+            "Arrête le sous-agent « $who » maintenant avec TaskStop (id de la tâche = $realId), puis dis-moi ce qu’il avait fait."
+        } else {
+            "Consigne pour le sous-agent « $who » : $msg\nTransmets-la lui tout de suite avec SendMessage {to: \"$realId\"} (sans attendre la fin de ton tour), puis confirme-moi."
+        }
+        sending = true
+        scope.launch {
+            try {
+                Net.post("/api/send", JSONObject().put("id", sessionId).put("text", body))
+                if (kind == "nudge") {
+                    nudgeText = ""
+                    Toast.makeText(ctx, "Consigne transmise au principal", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(ctx, "Arrêt demandé au principal", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(ctx, "Envoi impossible : ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                sending = false
+            }
+        }
     }
 
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Kc.card) {
@@ -222,6 +333,66 @@ fun AgentViewSheet(agent: AgentInfo, onDismiss: () -> Unit) {
                         if (agent.type.isNotBlank()) Text(agent.type, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Kc.mute,
                             modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.bg).border(1.dp, Kc.line, RoundedCornerShape(999.dp)).padding(horizontal = 7.dp, vertical = 2.dp))
                         if (meta.isNotBlank()) Text(meta, fontSize = 11.sp, color = Kc.mute, style = AgTnum)
+                    }
+                }
+            }
+            // Journal reel serveur (/api/agents) + alerte silence + derniers evenements
+            live?.let { d ->
+                val liveLbl = when {
+                    isStopped -> "Journal : arrêté"
+                    isFailed -> "Journal : échec"
+                    isFinished -> "Journal : fini"
+                    isSilent -> "⚠ Aucune activité depuis ${agAgo(d.ageS)} (bloqué ?)"
+                    else -> "Journal : écriture il y a ${agAgo(d.ageS)}"
+                } + " · ${if (d.cut) "≥ " else ""}${d.tools} ${if (d.tools > 1) "outils" else "outil"}"
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(if (isSilent) Kc.warn.copy(alpha = 0.10f) else Kc.bg)
+                        .border(1.dp, if (isSilent) Kc.warn.copy(alpha = 0.55f) else Kc.line.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(liveLbl, fontSize = 11.5.sp, fontWeight = if (isSilent) FontWeight.Bold else FontWeight.SemiBold, color = if (isSilent) Kc.warn else Kc.mute, style = AgTnum)
+                    if (d.written.isNotEmpty()) {
+                        Text(d.written.joinToString(", ") { it.substringAfterLast('/') }, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Kc.mute, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    for (r in d.rows.takeLast(6)) {
+                        Text(
+                            if (r.k == "tool") "${r.name}  ${r.text}" else "dit : ${r.text}",
+                            fontSize = 11.5.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            // Consigne & arret via le principal (uniquement tant que l'agent travaille)
+            if (agent.busy && !isDone && sessionId.isNotBlank()) {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.65f), RoundedCornerShape(12.dp)).padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = nudgeText,
+                        onValueChange = { nudgeText = it },
+                        placeholder = { Text("Consigne pour cet agent (relayée par le principal)…", fontSize = 12.sp) },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 3,
+                        textStyle = TextStyle(fontSize = 13.sp, color = Kc.ink),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { val t = nudgeText.trim(); if (t.isNotEmpty()) relayMain("nudge", t) },
+                            enabled = nudgeText.isNotBlank() && !sending,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = Kc.clay),
+                        ) { Text("Envoyer", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                if (!stopArmed) stopArmed = true
+                                else { stopArmed = false; relayMain("stop") }
+                            },
+                            enabled = !sending,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Kc.err),
+                        ) { Text(if (stopArmed) "Confirmer l’arrêt" else "Arrêter", fontSize = 12.sp) }
                     }
                 }
             }

@@ -238,7 +238,16 @@ class Chat(val id: String, private val scope: CoroutineScope) {
             "sep" -> items.add(Item.Sep(k()))
             "more" -> items.add(Item.More(k()))
             "user" -> {
-                val txt = o.optString("text"); val u = Item.User(k(), txt, o.optInt("nimg"), o.optLong("ts"), strs(o, "imgs"), o.optString("uuid"))
+                val txt = o.optString("text")
+                if (Regex("^\\s*<teammate-message\\b").containsMatchIn(txt)) {
+                    fun attr(k: String) = Regex("""$k="([^"]*)"""").find(txt)?.groupValues?.getOrNull(1).orEmpty()
+                    val body = (Regex("<teammate-message[^>]*>([\\s\\S]*?)</teammate-message>").find(txt)?.groupValues?.getOrNull(1) ?: txt).trim()
+                    val who = listOf(attr("teammate_id"), attr("teammate-id"), attr("from"), attr("sender")).firstOrNull { it.isNotBlank() } ?: "?"
+                    val sum = attr("summary")
+                    items.add(Item.Note(k(), "Agent $who : ${if (sum.isNotBlank()) "$sum\n" else ""}${body.take(1500)}", "agmsg"))
+                    return
+                }
+                val u = Item.User(k(), txt, o.optInt("nimg"), o.optLong("ts"), strs(o, "imgs"), o.optString("uuid"))
                 val loc = if (!replaying) items.indexOfLast { it is Item.User && it.key.startsWith("local-") && it.text.trim() == txt.trim() } else -1
                 if (loc >= 0) items[loc] = u else items.add(u)
                 canClose = false; clearFin(); if (!replaying) { working = true; status = "Envoi a $ai…"; lastActAt = System.currentTimeMillis() }

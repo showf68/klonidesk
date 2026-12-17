@@ -176,7 +176,9 @@ function onEv(o) {
         // l'injecte autrement, la ligne n'apparait pas et le message s'affiche comme avant).
         if (/^\s*<teammate-message\b/.test(o.text || '')) {
           const t = o.text, at = k => ((t.match(new RegExp(k + '="([^"]*)"')) || [])[1] || ''), body = ((t.match(/<teammate-message[^>]*>([\s\S]*?)<\/teammate-message>/) || [])[1] || t).trim();
-          stick(() => conv.appendChild(el('div', 'note agmsg', 'Agent ' + (at('teammate_id') || at('from') || '?') + ' : ' + (at('summary') ? at('summary') + '\n' : '') + body.slice(0, 1500))));
+          const who = at('teammate_id') || at('teammate-id') || at('from') || at('sender') || '?';
+          const sum = at('summary');
+          stick(() => conv.appendChild(el('div', 'note agmsg', esc('Agent ' + who + ' : ' + (sum ? sum + '\n' : '') + body.slice(0, 1500)))));
           break;
         }
         if (/^\s*<task-notification>/.test(o.text || '')) {

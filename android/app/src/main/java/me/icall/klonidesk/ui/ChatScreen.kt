@@ -536,7 +536,15 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                                 else scope.launch { me.icall.klonidesk.Files.open(ctx, path) }
                             }
                             is Item.Tool -> ToolLine(it, id)
-                            is Item.Note -> Text(it.text, fontSize = 11.sp, color = when (it.lvl) { "err" -> Kc.err; "warn" -> Kc.warn; else -> Kc.mute }, modifier = Modifier.padding(horizontal = 6.dp))
+                            is Item.Note -> if (it.lvl == "agmsg") {
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                    Box(Modifier.width(3.dp).height(20.dp).background(Kc.clay, RoundedCornerShape(2.dp)))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(it.text, fontSize = 12.sp, lineHeight = 17.sp, color = Kc.ink, modifier = Modifier.weight(1f))
+                                }
+                            } else {
+                                Text(it.text, fontSize = 11.sp, color = when (it.lvl) { "err" -> Kc.err; "warn" -> Kc.warn; else -> Kc.mute }, modifier = Modifier.padding(horizontal = 6.dp))
+                            }
                             is Item.Perm -> PermCard(it, chat, size)
                             is Item.Peer -> PeerCard(it, size)
                             is Item.Sep -> Unit
@@ -1002,7 +1010,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         }
     }
     }
-    openAgentId?.let { aid -> chat.agents.firstOrNull { it.id == aid }?.let { AgentViewSheet(it) { openAgentId = null } } }
+    openAgentId?.let { aid -> chat.agents.firstOrNull { it.id == aid }?.let { AgentViewSheet(it, sessionId = id) { openAgentId = null } } }
     if (showPromptSheet) PromptHistorySheet(historyList.reversed(), onPick = { chosen ->
         histPos = -1; text = chosen; Store.setDraft(id, chosen); showPromptSheet = false
     }, onDismiss = { showPromptSheet = false })

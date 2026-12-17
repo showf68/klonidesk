@@ -6,7 +6,7 @@ Un sous-agent (outil `Agent`, `run_in_background`) peut travailler 30 a 90 min. 
 
 Chaque session Claude recoit un serveur MCP `agents` (`/mcp-agents/<session>`, local, meme cle que le MCP navigateur). Outil : `mcp__agents__agent_watch`.
 
-- Sans argument : liste `fini` / `vivant` / `SILENCE` (aucune ecriture depuis 5 min), age de la derniere ecriture.
+- Sans argument : liste `fini` / `arrete` / `echec` / `vivant` / `SILENCE` (aucune ecriture depuis 5 min), age de la derniere ecriture. Les agents arretes via `TaskStop` (`<status>killed</status>` dans le journal parent ou `stoppedByUser` dans `.meta.json`) apparaissent en `arrete`, jamais en `SILENCE`.
 - `{agent: "<id>"}` (id, prefixe, ou `tool_use_id`) : nombre d'appels d'outils, fichiers ecrits, outils lances sans resultat (commande longue ?), derniers evenements, `{events: N}` pour en voir plus (max 40).
 - Lecture seule ; seule la queue du journal (400 Ko) est lue ; lignes JSON incompletes ignorees.
 

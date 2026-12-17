@@ -35,10 +35,21 @@ put('ccc333', [use('t1', 'Grep', { pattern: 'foo' }, T), res('t1', T), say('Term
 put('ddd444', [use('t1', 'Bash', { command: 'make' }, T)].join('\n'), { description: 'Audit quatre', finished: false }, 600);
 // 5. gros journal (3 Mo) : seule la queue est lue
 const big = []; for (let i = 0; i < 20000; i++) big.push(use('b' + i, 'Read', { file_path: '/x/' + i }, T) + ' '.repeat(100)); put('eee555', big.join('\n'), { description: 'Gros', finished: false }, 10);
+// 6. agent arrete via TaskStop (meta sans finished:true, mais <task-notification><status>killed</status> dans le journal parent), silence > 5 min
+put('fff666', [use('t1', 'Bash', { command: 'sleep 999' }, T)].join('\n'), { description: 'Arrete TaskStop', toolUseId: 'toolu_F' }, 900);
+// 7. agent arrete par l'utilisateur (stoppedByUser:true dans .meta.json), silence > 5 min
+put('ggg777', [use('t1', 'Read', { file_path: '/x/y' }, T)].join('\n'), { description: 'Arrete user', stoppedByUser: true }, 900);
+// 8. agent en echec (<status>failed</status> dans le journal parent), silence > 5 min
+put('hhh888', [use('t1', 'Bash', { command: 'false' }, T)].join('\n'), { description: 'Echec', toolUseId: 'toolu_H' }, 900);
+// Journal parent avec les notifications TaskStop / failed (exact format Claude Code)
+fs.writeFileSync(path.join(tmp, slug, sess + '.jsonl'), [
+  JSON.stringify({ type: 'queue-operation', operation: 'remove', content: '<task-notification>\n<task-id>fff666</task-id>\n<tool-use-id>toolu_F</tool-use-id>\n<status>killed</status>\n<summary>Agent stopped</summary>\n</task-notification>' }),
+  JSON.stringify({ type: 'queue-operation', operation: 'remove', content: '<task-notification>\n<task-id>hhh888</task-id>\n<tool-use-id>toolu_H</tool-use-id>\n<status>failed</status>\n<summary>Agent failed</summary>\n</task-notification>' }),
+].join('\n'));
 
 const s = { id: 's1', cwd, claudeSession: sess };
 const l = X.agList(s);
-check('liste : 5 agents, le plus recent d\'abord', l.length === 5 && l[0].id === 'bbb222', l.map(x => x.id));
+check('liste : 8 agents, le plus recent d\'abord', l.length === 8 && l[0].id === 'bbb222', l.map(x => x.id));
 const a1 = X.agDetail(s, 'aaa111', 12);
 check('ligne tronquee ignoree, 3 outils comptes', a1 && a1.tools === 3, a1 && a1.tools);
 check('fichier ecrit releve', a1.written.length === 1 && a1.written[0] === '/x/b.php', a1.written);
@@ -56,7 +67,11 @@ check('rapport : POSSIBLEMENT BLOQUE', /^POSSIBLEMENT BLOQUE/.test(X.agReport(s,
 const a5 = X.agDetail(s, 'eee555', 40);
 const bytes = X.agReadTail(path.join(dir, 'agent-eee555.jsonl'), 400000);
 check('gros journal : fenetre plafonnee', a5.cut && bytes.text.length <= 400000 && fs.statSync(path.join(dir, 'agent-eee555.jsonl')).size > 2000000 && a5.rows.length === 40, [a5.cut, bytes.text.length, a5.rows.length]);
-check('liste texte : etats', /fini +ccc333/.test(X.agReport(s)) && /SILENCE +ddd444/.test(X.agReport(s)) && /vivant +aaa111/.test(X.agReport(s)), X.agReport(s));
+check('liste texte : etats', /fini +ccc333/.test(X.agReport(s)) && /SILENCE +ddd444/.test(X.agReport(s)) && /vivant +aaa111/.test(X.agReport(s)) && /arrete +fff666/.test(X.agReport(s)) && /arrete +ggg777/.test(X.agReport(s)) && /echec +hhh888/.test(X.agReport(s)), X.agReport(s));
+const a6 = X.agDetail(s, 'fff666'), a7 = X.agDetail(s, 'ggg777'), a8 = X.agDetail(s, 'hhh888');
+check('TaskStop (killed dans parent) : arrete, jamais SILENCE', a6 && a6.agent.stopped && a6.agent.done && !a6.silent && /^ARRETE/.test(X.agReport(s, 'fff666')), [a6 && a6.agent, a6 && a6.silent]);
+check('stoppedByUser dans meta : arrete, jamais SILENCE', a7 && a7.agent.stopped && a7.agent.done && !a7.silent && /^ARRETE/.test(X.agReport(s, 'ggg777')), [a7 && a7.agent, a7 && a7.silent]);
+check('echec (failed dans parent) : echec, jamais SILENCE', a8 && a8.agent.failed && a8.agent.done && !a8.silent && /^ECHEC/.test(X.agReport(s, 'hhh888')), [a8 && a8.agent, a8 && a8.silent]);
 check('agent inconnu', /introuvable/.test(X.agReport(s, 'zzz')), 0);
 check('session sans sous-agent', X.agReport({ id: 's2', cwd, claudeSession: 'autre' }) === 'Aucun sous-agent dans cette session.', 0);
 check('session sans id Claude : pas de plantage', X.agList({ id: 's3', cwd }).length === 0, 0);
