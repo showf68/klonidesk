@@ -1323,6 +1323,25 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
     var busy by remember { mutableStateOf(false) }
     var chosenProv by remember { mutableStateOf("") }
     val chosenAcc = remember { mutableStateMapOf<String, String>() }
+    var cxCheck by remember(q.key) { mutableStateOf("") }
+    LaunchedEffect(q.key, q.engine, q.state) {
+        if (q.engine == "codex" && q.state != "resumed" && q.account.isNotEmpty()) {
+            cxCheck = "Vérification…"
+            try {
+                val data = Net.getJson("/api/codex-usage")
+                val arr = data.optJSONArray("list")
+                val acc = if (arr != null) (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("alias") == q.account } else null
+                val info = acc?.optJSONObject("availability")
+                val err = acc?.optString("error").orEmpty()
+                cxCheck = when {
+                    err.isNotEmpty() || info == null -> "Disponibilité à vérifier"
+                    info.optBoolean("blocked") || info.optBoolean("allowed", true) == false -> "Limite confirmée"
+                    info.optBoolean("allowed") -> "Disponible"
+                    else -> "Disponibilité à vérifier"
+                }
+            } catch (_: Exception) { cxCheck = "" }
+        }
+    }
 
     LaunchedEffect(q.at, q.state) {
         if (q.at > System.currentTimeMillis() && q.state.isEmpty()) {
@@ -1341,7 +1360,10 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
     val curProv = when (q.engine) { "codex" -> "Codex"; "claude" -> "Claude"; "agy" -> "Gemini"; "opencode" -> "OpenCode"; else -> "" }
 
     Column(Modifier.fillMaxWidth().border(1.5.dp, Kc.warn, RoundedCornerShape(12.dp)).background(Kc.warn.copy(alpha = 0.08f), RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.weight(1f))
+            if (cxCheck.isNotEmpty()) Text(cxCheck, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = if (cxCheck == "Disponible") Kc.ok else if (cxCheck == "Limite confirmée") Kc.err else Kc.mute)
+        }
         if (q.msg.isNotBlank()) Text(q.msg, fontSize = 11.5.sp, color = Kc.mute, maxLines = 3, overflow = TextOverflow.Ellipsis)
 
         val statusTxt = when {

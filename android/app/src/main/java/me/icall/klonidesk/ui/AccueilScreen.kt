@@ -118,7 +118,27 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
         val twoCols = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 900
         @Composable fun Services() { if (a != null) {
             Title("Services connectés")
-            ServiceCard(Svc.CLAUDE, items(a), a.optString("active"), canAdd = a.optBoolean("canLogin", true), onAdd = { adding = Svc.CLAUDE }, onTap = { actionsFor = Svc.CLAUDE to it })
+            val clAll = items(a)
+            val clMain = clAll.filter { it.optString("kind") != "routerlab" }
+            val clRl = clAll.filter { it.optString("kind") == "routerlab" }
+            ServiceCard(Svc.CLAUDE, clMain, a.optString("active"), canAdd = a.optBoolean("canLogin", true), onAdd = { adding = Svc.CLAUDE }, onTap = { actionsFor = Svc.CLAUDE to it })
+            if (clRl.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(14.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(Kc.mute))
+                        Text("Secours RouterLab", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.weight(1f))
+                        Text("${clRl.size}", fontSize = 12.sp, color = Kc.mute)
+                    }
+                    for (x in clRl) {
+                        val al = x.optString("alias")
+                        val act = al == a.optString("active")
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (act) Kc.claySoft else Kc.bg).clickable { actionsFor = Svc.CLAUDE to x }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(al, fontSize = 13.sp, fontWeight = if (act) FontWeight.Bold else FontWeight.Medium, color = Kc.ink, modifier = Modifier.weight(1f))
+                            if (act) Text("actif", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.clay)
+                        }
+                    }
+                }
+            }
             if (gg != null && gg.optBoolean("available")) ServiceCard(Svc.GOOGLE, items(gg), gg.optString("active"), canAdd = true, onAdd = { adding = Svc.GOOGLE }, onTap = { actionsFor = Svc.GOOGLE to it })
             if (cx != null && cx.optBoolean("available")) ServiceCard(Svc.CODEX, items(cx), cx.optString("active"), canAdd = true, onAdd = { adding = Svc.CODEX }, onTap = { actionsFor = Svc.CODEX to it })
             // 12/12 : OpenCode (pilote Google AI Ultra + modeles gratuits), comme sur la page
