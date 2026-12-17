@@ -125,7 +125,15 @@ function renderAgentView() {
   if (atEnd) body.scrollTop = body.scrollHeight;
 }
 function nearBottom() { return scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 160; }
-function stick(f) { if (st.replaying) { f(); return; } const b = nearBottom(); f(); if (b) scrollEl.scrollTop = scrollEl.scrollHeight; }
+// 17/12 : « pendant qu'un message s'ecrit, je ne peux pas remonter, ca me ramene en bas » : l'intention de l'utilisateur prime.
+// Molette vers le haut / doigt / touches = on lache le bas ; on ne recolle que si l'utilisateur est revenu tout en bas (ou clique ↓).
+let followBottom = true;
+const distBottom = () => scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
+scrollEl.addEventListener('wheel', e => { if (e.deltaY < 0) followBottom = false; }, { passive: true });
+scrollEl.addEventListener('touchmove', () => { if (distBottom() > 24) followBottom = false; }, { passive: true });
+scrollEl.addEventListener('keydown', e => { if (['PageUp', 'ArrowUp', 'Home'].includes(e.key)) followBottom = false; });
+scrollEl.addEventListener('scroll', () => { const d = distBottom(); if (d < 24) followBottom = true; else if (d > 80) followBottom = false; }, { passive: true });
+function stick(f) { if (st.replaying) { f(); return; } const b = followBottom && nearBottom(); f(); if (b) scrollEl.scrollTop = scrollEl.scrollHeight; }
 
 function toolSummary(name, inp) {
   inp = inp || {};

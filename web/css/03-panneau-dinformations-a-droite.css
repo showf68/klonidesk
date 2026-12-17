@@ -359,3 +359,6 @@ a.flink::before { content: ''; width: 11px; height: 13px; flex: none; background
 a.flink:hover { background: color-mix(in srgb, var(--accent) 20%, var(--panel)); }
 #info .file[data-p]:hover { background: var(--accent-soft); border-radius: 6px; }
 body.fp-on #info > .pgrip { position: absolute; float: none; top: 0; left: -5px; margin: 0; height: 100%; }
+/* 17/12 : boutons debut du message precedent / suivant, a cote de la saisie */
+.navbtn { border: 0; border-radius: 50%; width: 30px; height: 30px; background: transparent; color: var(--muted); display: grid; place-items: center; flex: none; cursor: pointer; }
+.navbtn:hover { color: var(--text); background: var(--code-bg); }
