@@ -60,7 +60,7 @@ function extMcpKey(s) { return crypto.createHmac('sha256', extLoad().mcpSecret).
 // URL = id de session (pas un secret) ; la cle voyage en en-tete Authorization (jamais dans la ligne de commande : `ps` la montrerait)
 function extMcpUrl(s) { return 'http://127.0.0.1:' + PORT + '/mcp/' + encodeURIComponent(s.id); }
 function extSessionOfReq(req, u) {
-  const s = sessions.get(decodeURIComponent(u.pathname.slice(5)));
+  const s = sessions.get(decodeURIComponent(u.pathname.replace(/^\/mcp(-agents)?\//, '')));
   const m = /^Bearer\s+([0-9a-f]{40})$/.exec(String(req.headers.authorization || ''));
   return s && m && tokEq(extMcpKey(s), m[1]) ? s : null;
 }
@@ -887,7 +887,8 @@ function extMime(p) {
 // ---------- serveur MCP HTTP (Streamable HTTP, reponses JSON) : /mcp/<cle de session> ----------
 // Local seulement (jamais par Cloudflare) ; /mcp/<id de session> + Authorization: Bearer <HMAC(secret, id)>.
 async function extMcpRoute(req, res, u) {
-  if (!u.pathname.startsWith('/mcp/')) return false;
+  if (!u.pathname.startsWith('/mcp/') && !u.pathname.startsWith('/mcp-agents/')) return false;
+  const ag = u.pathname.startsWith('/mcp-agents/'); // 17/12 : meme serveur MCP, autre jeu d'outils (57-suivi-sous-agents.js)
   const local = /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || '') && !req.headers['cf-ray'] && !req.headers['cf-connecting-ip'];
   const s = local ? extSessionOfReq(req, u) : null;
   if (!s) { json(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'session inconnue' }, id: null }); return true; }
@@ -901,13 +902,13 @@ async function extMcpRoute(req, res, u) {
     try {
       if (m.method === 'initialize') {
         const want = m.params && m.params.protocolVersion;
-        return { jsonrpc: '2.0', id: m.id, result: { protocolVersion: typeof want === 'string' && want ? want : '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'klonidesk-chrome', version: '1.0.0' }, instructions: extPrompt(s) } };
+        return { jsonrpc: '2.0', id: m.id, result: { protocolVersion: typeof want === 'string' && want ? want : '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: ag ? 'klonidesk-agents' : 'klonidesk-chrome', version: '1.0.0' }, instructions: ag ? undefined : extPrompt(s) } };
       }
       if (m.method === 'ping') return { jsonrpc: '2.0', id: m.id, result: {} };
-      if (m.method === 'tools/list') return { jsonrpc: '2.0', id: m.id, result: { tools: EXT_TOOLS } };
+      if (m.method === 'tools/list') return { jsonrpc: '2.0', id: m.id, result: { tools: ag ? AGENT_TOOLS : EXT_TOOLS } };
       if (m.method === 'tools/call') {
         const p = m.params || {}, t0 = Date.now();
-        const r = await extCall(s, String(p.name || ''), p.arguments || {});
+        const r = ag ? agCall(s, String(p.name || ''), p.arguments || {}) : await extCall(s, String(p.name || ''), p.arguments || {});
         const ms = Date.now() - t0; if (r.isError || ms > 8000) log('chrome outil', s.id, p.name, (p.arguments && p.arguments.action) || '', ms + ' ms', r.isError ? 'ERREUR ' + String(r.content[r.content.length - 1].text || '').slice(0, 120) : '');
         return { jsonrpc: '2.0', id: m.id, result: r };
       }

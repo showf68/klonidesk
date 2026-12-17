@@ -114,7 +114,7 @@ const server = http.createServer(async (req, res) => {
   if (u.pathname.startsWith('/api/cmdok/') && req.headers['x-kloni-pin']) { try { await cmdHelper(req, res, u, readBody); } catch (e) { if (!res.headersSent) json(res, 500, { error: e.message }); } return; }
   // Extension KloniDesk Chrome (cle de navigateur) et serveur MCP des sessions (local, cle de session) : 47-extension-chrome.js
   if (typeof extRoute === 'function' && u.pathname.startsWith('/api/ext/') && req.headers['x-kloni-ext']) { try { if (await extRoute(req, res, u)) return; } catch (e) { if (!res.headersSent) json(res, 500, { error: e.message }); return; } }
-  if (typeof extMcpRoute === 'function' && u.pathname.startsWith('/mcp/')) { try { if (await extMcpRoute(req, res, u)) return; } catch (e) { if (!res.headersSent) json(res, 500, { error: e.message }); return; } }
+  if (typeof extMcpRoute === 'function' && (u.pathname.startsWith('/mcp/') || u.pathname.startsWith('/mcp-agents/'))) { try { if (await extMcpRoute(req, res, u)) return; } catch (e) { if (!res.headersSent) json(res, 500, { error: e.message }); return; } }
   let appDev = null;
   // Surveillance (cron d'projet-web) : etat du serveur avec le seul jeton de service Cloudflare, sans appareil
   if (u.pathname === '/api/health' && req.appService && !req.headers['x-kloni-app']) return json(res, 200, healthView());
@@ -200,6 +200,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true, bridge: bridgeClientView() });
     }
     if (u.pathname === '/api/push/key') return json(res, 200, { key: vapid().pub, subs: pushSubs.length });
+    if (u.pathname === '/api/agents') { const s = sessions.get(u.searchParams.get('id')); if (!s) return json(res, 404, { error: 'session inconnue' }); const k = u.searchParams.get('agent'); return json(res, 200, k ? { detail: agDetail(s, k, 10) } : { agents: agList(s) }); }
     if (u.pathname === '/api/recap') { const s = sessions.get(u.searchParams.get('id')); return s ? json(res, 200, recapGet(s)) : json(res, 404, { error: 'session inconnue' }); }
     if (u.pathname === '/api/findpath') return json(res, 200, { paths: findDir(String(u.searchParams.get('name') || '')) });
     if (u.pathname === '/api/settings' && req.method === 'GET') return json(res, 200, settingsView());
