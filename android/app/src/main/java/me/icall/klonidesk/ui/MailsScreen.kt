@@ -385,9 +385,17 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
             }
         }
         // 12/12 + 13/12 + 14/12 : deux boutons flottants en bas sur telephone courant (sur tablette et M5S < 380 dp, les icones sont dans l'en-tete)
-        if (!wide && !narrow) Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FloatBtn("☰", "Sessions", onClick = toSessions)
-            FloatBtn("⌂", "Accueil", onClick = toHome)
+        // 17/12 : recharger (a gauche) + haut/bas de liste (a droite) de part et d'autre des boutons flottants ; petit ecran : ces deux-la seuls ; tablette : rien (listes courtes)
+        val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40
+        val reload: () -> Unit = { if (!refreshing) refreshing = true }
+        val jump: () -> Unit = { scope.launch { if (atTop) listState.animateScrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1)) else listState.animateScrollToItem(0) } }
+        if (!wide) Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (narrow) 10.dp else 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundFloatBtn("↻", "Recharger", reload)
+            if (!narrow) {
+                FloatBtn("☰", "Sessions", onClick = toSessions)
+                FloatBtn("⌂", "Accueil", onClick = toHome)
+            }
+            RoundFloatBtn(if (atTop) "↓" else "↑", if (atTop) "Aller en bas" else "Revenir en haut", jump)
         }
         if (!(wide && openId.isNotEmpty())) AiBanner(aiNote, Modifier.align(Alignment.BottomCenter).padding(bottom = if (undo != null) (if (wide || narrow) 66.dp else 128.dp) else if (wide || narrow) 12.dp else 74.dp), open = { sid -> aiNote = null; openSession(sid) }, dismiss = { aiNote = null })
     }
@@ -828,6 +836,14 @@ private fun AiBanner(n: AiNote?, modifier: Modifier, open: (String) -> Unit, dis
         Text(n.text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (!n.busy && n.sid.isNotEmpty()) Text("OUVRIR", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp,
             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { open(n.sid) }.padding(horizontal = 12.dp, vertical = 10.dp))
+    }
+}
+
+/** 17/12 : bouton rond flottant (recharger, haut/bas de la liste) */
+@Composable
+private fun RoundFloatBtn(icon: String, label: String, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).shadow(8.dp, CircleShape).clip(CircleShape).background(Kc.ink).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(icon, color = Kc.bg, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
 }
 
