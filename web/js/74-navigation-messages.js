@@ -30,4 +30,21 @@
     if (e) go(e); else scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
   };
   down.onclick = () => { const l = items().filter(e => topOf(e) > 12); if (l.length) go(l[0]); else { followBottom = true; scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: 'smooth' }); } };
+
+  // 17/12 : clic LONG (0,35 s) = defilement continu tant que le bouton est maintenu (haut ou bas) ; relacher = stop ; pas de saut de message apres
+  const hold = (btn, dir) => {
+    let timer = 0, raf = 0, ran = false, lastLoad = 0;
+    const stop = () => { clearTimeout(timer); cancelAnimationFrame(raf); raf = 0; };
+    const step = () => {
+      scrollEl.scrollTop += dir * 22;
+      if (dir < 0) { followBottom = false; if (scrollEl.scrollTop <= 2 && moreBtn() && Date.now() - lastLoad > 1500) { lastLoad = Date.now(); moreBtn().click(); } }
+      else if (distBottom() < 4) followBottom = true;
+      raf = requestAnimationFrame(step);
+    };
+    btn.addEventListener('pointerdown', ev => { if (ev.button) return; ran = false; timer = setTimeout(() => { ran = true; if (dir > 0) followBottom = false; step(); }, 350); });
+    for (const t of ['pointerup', 'pointerleave', 'pointercancel']) btn.addEventListener(t, stop);
+    btn.addEventListener('click', ev => { if (ran) { ev.stopImmediatePropagation(); ev.preventDefault(); ran = false; } }, true);
+    btn.addEventListener('contextmenu', ev => ev.preventDefault());
+  };
+  hold(up, -1); hold(down, 1);
 })();
