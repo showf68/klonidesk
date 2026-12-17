@@ -250,6 +250,10 @@ pre:hover .copy { opacity: 1; }
 #lb .lbn { right: 16px; top: 50%; transform: translateY(-50%); }
 #lb.one .lbp, #lb.one .lbn { display: none; }
 .deny { border: 1px solid var(--warn); border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 13px; background: color-mix(in srgb, var(--warn) 10%, transparent); }
+details.deny { padding: 4px 10px; font-size: 12.5px; margin: 4px 0; }
+details.deny > summary { cursor: pointer; list-style: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+details.deny > summary::-webkit-details-marker { display: none; }
+details.deny[open] > summary { white-space: normal; margin-bottom: 6px; }
 .sep { text-align: center; color: var(--muted); font-size: 12px; margin: 16px 0; }
 .ai-wrap { position: relative; }
 .cpmsg { position: absolute; top: -2px; inset-inline-end: -34px; border: 0; background: transparent; color: var(--muted); font-size: 15px; opacity: 0; transition: opacity .15s; padding: 2px 6px; border-radius: 6px; }

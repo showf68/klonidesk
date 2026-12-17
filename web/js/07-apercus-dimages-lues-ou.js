@@ -306,7 +306,9 @@ function onEv(o) {
         : pm === 'bypassPermissions'
         ? 'Mode « tout autoriser » : ce refus vient d’une garde (hook du dépôt ou protection de Claude Code), pas du mode. Claude a vu la raison et contourne d’habitude avec un autre outil (Read / Grep).'
         : 'Mode actuel : ' + esc(pm) + '. Pour autoriser, ouvrez une nouvelle session avec un autre mode.';
-      stick(() => conv.appendChild(el('div', 'deny', '<b>Refusé :</b><br>' + names.map(esc).join('<br>') + '<br><span class="note">' + why + '</span>')));
+      // 17/12 : replie par defaut (une ligne) ; le detail et la raison s'ouvrent au clic
+      const first = names[0].length > 90 ? names[0].slice(0, 89) + '\u2026' : names[0];
+      stick(() => conv.appendChild(el('details', 'deny', '<summary><b>Refus\u00e9</b> \u00b7 ' + esc(first) + (names.length > 1 ? ' <i>+' + (names.length - 1) + '</i>' : '') + '</summary>' + names.map(esc).join('<br>') + '<br><span class="note">' + why + '</span>')));
     }
     if (o.is_error && o.terminal_reason !== 'aborted_streaming') { if (o.subtype === 'error_during_execution' && Date.now() - (window.intAt || 0) < 30000) note('Tour interrompu par toi. Écris « continue » pour reprendre.'); else note('Erreur : ' + (o.result || o.subtype || ''), 'err'); } // interruption voulue : pas d'« erreur »
     if (o.terminal_reason === 'aborted_streaming') note('Interrompu.');
