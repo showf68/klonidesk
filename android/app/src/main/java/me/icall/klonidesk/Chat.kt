@@ -28,6 +28,7 @@ sealed class Item(val key: String) {
     class Perm(key: String, val reqId: String, val tool: String, val title: String, val desc: String, val body: String, val always: Boolean, val questions: List<Question>, val done: String? = null) : Item(key)
     class Sep(key: String) : Item(key)
     class More(key: String) : Item(key)
+    class Quota(key: String, val at: Long, val engine: String, val account: String, val model: String, val msg: String, val recovered: Boolean, val state: String = "") : Item(key)
 }
 /** tableau de textes d'un element JSON (vide s'il manque) */
 fun strs(o: JSONObject, k: String): List<String> { val a = o.optJSONArray(k) ?: return emptyList(); return List(a.length()) { a.optString(it) }.filter { it.isNotBlank() } }
@@ -365,6 +366,20 @@ class Chat(val id: String, private val scope: CoroutineScope) {
                 }
             }
             "note" -> items.add(Item.Note(k(), o.optString("text"), o.optString("lvl")))
+            "quota" -> {
+                val at = o.optLong("at")
+                val rec = o.optBoolean("recovered")
+                val st0 = when { rec && at <= 0L -> "manual"; at > System.currentTimeMillis() -> ""; else -> "" }
+                items.add(Item.Quota(k(), at, o.optString("engine"), o.optString("account"), o.optString("model"), o.optString("msg"), rec, st0))
+            }
+            "quota_state" -> {
+                val i = items.indexOfLast { it is Item.Quota }
+                if (i >= 0) {
+                    val q = items[i] as Item.Quota
+                    val st0 = when { o.optBoolean("resumed") -> "resumed"; o.optBoolean("canceled") -> "canceled"; else -> q.state }
+                    items[i] = Item.Quota(q.key, if (o.optBoolean("resumed") || o.optBoolean("canceled")) 0L else o.optLong("at", q.at), q.engine, q.account, q.model, q.msg, q.recovered, st0)
+                }
+            }
             "perm" -> {
                 val qs = o.optJSONArray("questions")?.let { a -> List(a.length()) { qi -> val q = a.getJSONObject(qi); val op = q.optJSONArray("options") ?: JSONArray()
                     Question(q.optString("question"), q.optBoolean("multi"), List(op.length()) { val x = op.getJSONObject(it); x.optString("label") to x.optString("description") }) } } ?: emptyList()

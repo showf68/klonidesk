@@ -32,6 +32,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.TextStyle
@@ -53,7 +54,26 @@ private val RE_H = Regex("^(#{1,4})\\s+(.*)")
 private val RE_LI = Regex("^\\s*[-*]\\s+")
 private val RE_URL = Regex("^https?://[^\\s<>\"'`)\\]]+")
 private val RE_MDLINK = Regex("^\\[([^\\]\\n]{1,200})\\]\\((https?://[^\\s)]+)\\)")
-private val RE_FILELINK = Regex("^\\[([^\\]\\n]{1,200})\\]\\(((?:file://)?(?:/|[A-Za-z]:[\\\\/])[^\\s)]+)\\)")
+private val RE_FILELINK = Regex("^!?\\[([^\\]\\n]{1,300})\\]\\(((?:[^()\\n]|\\([^()\\n]*\\)){1,2000})\\)")
+private val RE_DELIVERY = Regex("\\.(?:png|jpe?g|gif|webp|pdf|mp3|wav|m4a|ogg|opus|mp4|webm|mov|zip|apk|docx|xlsx|pptx|csv|md|txt|json|php|js|ts|jsx|tsx|py|html?|css|yml|yaml|xml|sh|log)$", RegexOption.IGNORE_CASE)
+private fun resolveFilePath(raw: String, baseDir: String): String {
+    var rel = raw.trim().removeSurrounding("<", ">").replace(Regex("^sandbox:(?=/)", RegexOption.IGNORE_CASE), "").replace("\\", "/")
+    if (Regex("^(?:file:///|[a-z]:/|~/|/(?:home|tmp|var|srv|mnt|opt)/)", RegexOption.IGNORE_CASE).containsMatchIn(rel)) return cleanFilePath(rel)
+    if (Regex("^(?:/|[a-z][\\w+.-]*:)", RegexOption.IGNORE_CASE).containsMatchIn(rel) || rel.any { it in "<>|?" }) return ""
+    val name = rel.replace(Regex("(?::|#L)\\d+(?:[-:]L?\\d+)?$", RegexOption.IGNORE_CASE), "")
+    if (!RE_DELIVERY.containsMatchIn(name) || baseDir.isBlank()) return ""
+    val root = baseDir.replace("\\", "/")
+    val drive = Regex("^(?:[a-z]:|~)(?=/)", RegexOption.IGNORE_CASE).find(root)?.value.orEmpty()
+    val out = root.drop(drive.length).split("/").filter { it.isNotEmpty() }.toMutableList()
+    for (part in rel.split("/")) {
+        when (part) {
+            ".." -> if (out.isNotEmpty()) out.removeAt(out.lastIndex)
+            "", "." -> {}
+            else -> out.add(part)
+        }
+    }
+    return cleanFilePath(drive + "/" + out.joinToString("/"))
+}
 /** Ligne de verdict (comme la page, 22/11) : un paragraphe qui commence par l'un de ces signes recoit une teinte douce */
 private val HL = listOf("✅" to 1, "✔" to 1, "⚠" to 2, "⏳" to 4, "⛔" to 3, "❌" to 3, "🚫" to 3, "💡" to 4, "ℹ" to 4)
 private fun hlOf(t: CharSequence): Int { val x = t.trimStart(); for ((e, k) in HL) if (x.startsWith(e)) return k; return 0 }
@@ -82,35 +102,134 @@ fun linkText(s: String): AnnotatedString = buildAnnotatedString {
     while (i < s.length) { val u = urlAt(s, i); if (u != null) { pushLink(link(u)); append(u); pop(); i += u.length } else { append(s[i]); i++ } }
 }
 
-private fun inline(s: String, onFile: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
+private data class MdLinkTok(val label: String, val target: String, val isFile: Boolean)
+private val RE_STARS = Regex("\\\\\\*|\\*+|\\n")
+private val RE_CODE_SPAN = Regex("`([^`\\n]+)`")
+
+private fun mdStars(s: String): String {
+    val parts = ArrayList<String>()
+    val stack = ArrayList<Pair<Int, Int>>()
+    var pos = 0
+    for (m in RE_STARS.findAll(s)) {
+        val i = m.range.first
+        parts.add(s.substring(pos, i))
+        pos = m.range.last + 1
+        val v = m.value
+        if (v == "\n") { stack.clear(); parts.add("\n"); continue }
+        if (v == "\\*") { parts.add("*"); continue }
+        var n = v.length
+        if (n > 3) { parts.add(v); continue }
+        if (i > 0 && !s[i - 1].isWhitespace()) {
+            while (stack.isNotEmpty() && stack.last().second <= n) {
+                val (idx, sz) = stack.removeAt(stack.lastIndex)
+                parts[idx] = if (sz == 2) "\u0002B\u0002" else "\u0002I\u0002"
+                parts.add(if (sz == 2) "\u0002/B\u0002" else "\u0002/I\u0002")
+                n -= sz
+            }
+        }
+        val prevWord = i > 0 && (s[i - 1].isLetterOrDigit() || s[i - 1] == '_')
+        if (n > 0 && pos < s.length && !s[pos].isWhitespace() && !(n == 1 && prevWord)) {
+            while (n > 0) {
+                val sz = minOf(n, 2)
+                stack.add(parts.size to sz)
+                parts.add("*".repeat(sz))
+                n -= sz
+            }
+        } else if (n > 0) parts.add("*".repeat(n))
+    }
+    parts.add(s.substring(pos))
+    return parts.joinToString("")
+}
+
+private fun inline(raw: String, onFile: ((String) -> Unit)? = null, baseDir: String = ""): AnnotatedString {
+    val codes = ArrayList<String>()
+    val links = ArrayList<MdLinkTok>()
+    var s = RE_CODE_SPAN.replace(raw) { m -> codes.add(m.groupValues[1]); "\u0000${codes.size - 1}\u0000" }
+    val sb = StringBuilder()
     var i = 0
     while (i < s.length) {
+        val sub = if (s[i] == '[' || (s[i] == '!' && i + 1 < s.length && s[i + 1] == '[')) s.substring(i, minOf(s.length, i + 2300)) else null
+        val mf = if (sub != null) RE_FILELINK.find(sub) else null
+        val fp = if (mf != null && !mf.groupValues[2].startsWith("http://", true) && !mf.groupValues[2].startsWith("https://", true)) resolveFilePath(mf.groupValues[2], baseDir) else ""
+        val mw = if (sub != null && s[i] == '[' && fp.isEmpty()) RE_MDLINK.find(sub) else null
+        val u = if (mf == null && mw == null) urlAt(s, i) else null
         when {
-            s.startsWith("**", i) && s.indexOf("**", i + 2) > i + 2 -> { val e = s.indexOf("**", i + 2); pushStyle(SpanStyle(fontWeight = FontWeight.Bold)); append(inline(s.substring(i + 2, e), onFile)); pop(); i = e + 2 } // 26/11 : un lien en gras (**https://...**) reste cliquable
-            s[i] == '`' && s.indexOf('`', i + 1) > i + 1 -> { val e = s.indexOf('`', i + 1); pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = Kc.code)); append(s.substring(i + 1, e)); pop(); i = e + 1 }
-            // liens (25/11) : [texte](adresse) et adresse nue, ouverts dans le navigateur du telephone
-            s[i] == '[' && RE_MDLINK.find(s.substring(i, minOf(s.length, i + 2300))) != null -> { val m = RE_MDLINK.find(s.substring(i, minOf(s.length, i + 2300)))!!; pushLink(link(m.groupValues[2])); append(m.groupValues[1]); pop(); i += m.value.length }
-            // liens fichiers [nom](file:///...) ou [nom](/home/...) : pastille propre sans parentheses brutes (08/12)
-            s[i] == '[' && RE_FILELINK.find(s.substring(i, minOf(s.length, i + 2300))) != null -> {
-                val m = RE_FILELINK.find(s.substring(i, minOf(s.length, i + 2300)))!!
-                val path = cleanFilePath(m.groupValues[2])
-                val label = m.groupValues[1].trim().ifBlank { path.substringAfterLast('/').substringAfterLast('\\') }
-                if (onFile != null) { pushLink(fileLink(path, onFile)); append(" 📄 $label "); pop() }
-                else { pushStyle(SpanStyle(color = Kc.clay, fontWeight = FontWeight.SemiBold, background = Kc.claySoft)); append(" 📄 $label "); pop() }
-                i += m.value.length
+            fp.isNotEmpty() && mf != null -> {
+                val rawLbl = Regex("\\u0000(\\d+)\\u0000").replace(mf.groupValues[1]) { codes[it.groupValues[1].toInt()] }
+                val lbl = rawLbl.trim().ifBlank { fp.substringAfterLast('/').substringAfterLast('\\') }
+                links.add(MdLinkTok(lbl, fp, true))
+                sb.append("\u0001").append(links.size - 1).append("\u0001")
+                i += mf.value.length
             }
-            urlAt(s, i) != null -> { val u = urlAt(s, i)!!; pushLink(link(u)); append(u); pop(); i += u.length }
-            else -> { append(s[i]); i++ }
+            mw != null -> {
+                val rawLbl = Regex("\\u0000(\\d+)\\u0000").replace(mw.groupValues[1]) { codes[it.groupValues[1].toInt()] }
+                links.add(MdLinkTok(rawLbl, mw.groupValues[2], false))
+                sb.append("\u0001").append(links.size - 1).append("\u0001")
+                i += mw.value.length
+            }
+            u != null -> {
+                links.add(MdLinkTok(u, u, false))
+                sb.append("\u0001").append(links.size - 1).append("\u0001")
+                i += u.length
+            }
+            else -> { sb.append(s[i]); i++ }
+        }
+    }
+    var t = mdStars(sb.toString())
+    t = Regex("__([^_\\n]+)__").replace(t) { "\u0002B\u0002${it.groupValues[1]}\u0002/B\u0002" }
+    t = Regex("~~([^~\\n]+)~~").replace(t) { "\u0002S\u0002${it.groupValues[1]}\u0002/S\u0002" }
+    return buildAnnotatedString {
+        var j = 0
+        while (j < t.length) {
+            when (t[j]) {
+                '\u0002' -> {
+                    val e = t.indexOf('\u0002', j + 1)
+                    if (e > j) {
+                        when (t.substring(j + 1, e)) {
+                            "B" -> pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+                            "I" -> pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+                            "S" -> pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
+                            "/B", "/I", "/S" -> pop()
+                        }
+                        j = e + 1
+                    } else { append(t[j]); j++ }
+                }
+                '\u0000' -> {
+                    val e = t.indexOf('\u0000', j + 1)
+                    val idx = if (e > j) t.substring(j + 1, e).toIntOrNull() else null
+                    if (idx != null && idx in codes.indices) {
+                        pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = Kc.code))
+                        append(codes[idx])
+                        pop()
+                        j = e + 1
+                    } else { append(t[j]); j++ }
+                }
+                '\u0001' -> {
+                    val e = t.indexOf('\u0001', j + 1)
+                    val idx = if (e > j) t.substring(j + 1, e).toIntOrNull() else null
+                    if (idx != null && idx in links.indices) {
+                        val lk = links[idx]
+                        if (lk.isFile) {
+                            if (onFile != null) { pushLink(fileLink(lk.target, onFile)); append(" 📄 ${lk.label} "); pop() }
+                            else { pushStyle(SpanStyle(color = Kc.clay, fontWeight = FontWeight.SemiBold, background = Kc.claySoft)); append(" 📄 ${lk.label} "); pop() }
+                        } else {
+                            pushLink(link(lk.target)); append(lk.label); pop()
+                        }
+                        j = e + 1
+                    } else { append(t[j]); j++ }
+                }
+                else -> { append(t[j]); j++ }
+            }
         }
     }
 }
 
-private fun parse(md: String, onFile: ((String) -> Unit)? = null): List<Blk> {
+private fun parse(md: String, onFile: ((String) -> Unit)? = null, baseDir: String = ""): List<Blk> {
     val out = ArrayList<Blk>()
     val lines = md.replace("\r", "").split("\n")
     var i = 0
     val para = StringBuilder()
-    fun flush() { if (para.isNotEmpty()) { out.add(Blk.P(inline(para.toString().trimEnd(), onFile))); para.setLength(0) } }
+    fun flush() { if (para.isNotEmpty()) { out.add(Blk.P(inline(para.toString().trimEnd(), onFile, baseDir))); para.setLength(0) } }
     while (i < lines.size) {
         val l = lines[i]
         if (l.trimStart().startsWith("```")) {
@@ -126,7 +245,7 @@ private fun parse(md: String, onFile: ((String) -> Unit)? = null): List<Blk> {
             flush(); val rows = ArrayList<List<AnnotatedString>>()
             while (i < lines.size && lines[i].trimStart().startsWith("|")) {
                 val cells = lines[i].trim().trim('|').split("|").map { it.trim() }
-                if (!cells.all { RE_SEP.matches(it) }) rows.add(cells.map { inline(it, onFile) })
+                if (!cells.all { RE_SEP.matches(it) }) rows.add(cells.map { inline(it, onFile, baseDir) })
                 i++
             }
             if (rows.isNotEmpty()) out.add(Blk.Table(rows)); continue
@@ -134,11 +253,11 @@ private fun parse(md: String, onFile: ((String) -> Unit)? = null): List<Blk> {
         if (l.trimStart().startsWith(">")) {
             flush(); val q = StringBuilder()
             while (i < lines.size && lines[i].trimStart().startsWith(">")) { q.append(lines[i].trimStart().removePrefix(">").trimStart()).append('\n'); i++ }
-            out.add(Blk.Quote(inline(q.toString().trimEnd(), onFile))); continue
+            out.add(Blk.Quote(inline(q.toString().trimEnd(), onFile, baseDir))); continue
         }
         val h = RE_H.find(l)
         when {
-            h != null -> { flush(); out.add(Blk.P(buildAnnotatedString { pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = (19 - h.groupValues[1].length).sp)); append(inline(h.groupValues[2], onFile)); pop() })) }
+            h != null -> { flush(); out.add(Blk.P(buildAnnotatedString { pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = (19 - h.groupValues[1].length).sp)); append(inline(h.groupValues[2], onFile, baseDir)); pop() })) }
             RE_LI.containsMatchIn(l) -> { para.append("  • ").append(l.replaceFirst(RE_LI, "")).append('\n') }
             l.isBlank() -> flush()
             l.trim() == "---" -> { flush(); out.add(Blk.Hr) }
@@ -151,8 +270,8 @@ private fun parse(md: String, onFile: ((String) -> Unit)? = null): List<Blk> {
 }
 
 @Composable
-fun Markdown(md: String, size: Int, modifier: Modifier = Modifier, onFile: ((String) -> Unit)? = null) {
-    val blocks = remember(md, onFile) { parse(md, onFile) }
+fun Markdown(md: String, size: Int, modifier: Modifier = Modifier, baseDir: String = "", onFile: ((String) -> Unit)? = null) {
+    val blocks = remember(md, onFile, baseDir) { parse(md, onFile, baseDir) }
     val style = TextStyle(fontSize = size.sp, lineHeight = (size * 1.42).sp, color = Kc.ink, textDirection = TextDirection.Content)
     SelectionContainer(modifier) {
         Column {

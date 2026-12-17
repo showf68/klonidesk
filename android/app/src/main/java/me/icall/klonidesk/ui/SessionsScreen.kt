@@ -112,7 +112,7 @@ fun statusColor(s: SessionInfo): Color = when {
 val BgBlue = Color(0xFF2563EB)
 fun bgText(s: SessionInfo): String = if (s.bgAgents > 0) (if (s.bgAgents > 1) s.bgAgents.toString() + " agents en fond" else "Agent en fond") else (if (s.bgN > 1) s.bgN.toString() + " tâches de fond" else "Tâche de fond")
 fun statusLabel(s: SessionInfo): String = if (s.quotaAt > System.currentTimeMillis()) "quota plein : reprend " + java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.FRENCH).format(java.util.Date(s.quotaAt)) else when (s.status) {
-    "waiting" -> "attend ta réponse"; "working" -> "travaille"; "starting" -> "demarre"; "stopped" -> if (s.napped) "au repos" else "en pause"
+    "waiting" -> "attend ta réponse"; "working" -> "travaille"; "starting" -> "demarre"; "stopped" -> "en pause"
     else -> if (s.bgN > 0) bgText(s).lowercase() else if (s.goLabel.isNotEmpty()) "attend ton " + s.goLabel else if (s.canClose) "fini : tu peux fermer" else "au repos"
 }
 fun ago(t: Long): String {

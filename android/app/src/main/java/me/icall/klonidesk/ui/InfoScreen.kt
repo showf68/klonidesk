@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tag
@@ -182,21 +184,33 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
             }
             if (s != null) {
                 Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // 3 actions primaires en grille equilibree
+                    // 4 actions primaires en grille 2x2 equilibree (jamais tronquees)
                     val ready = (s.canClose || (s.empty && s.status != "waiting")) && !s.busy && s.bgN == 0
+                    val paused = s.napped && s.status == "stopped" && s.quotaAt == 0L
+                    val running = s.status in listOf("working", "waiting", "starting")
+                    @Composable fun RowScope.PriBtn(icon: ImageVector, label: String, tint: Color, fill: Boolean, enabled: Boolean = true, onClick: () -> Unit) =
+                        Row(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp)).background(if (fill) tint else tint.copy(alpha = if (enabled) 0.09f else 0.04f)).border(1.dp, if (fill) tint else tint.copy(alpha = if (enabled) 0.30f else 0.14f), RoundedCornerShape(10.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                            Icon(icon, null, tint = if (fill) Color.White else if (enabled) tint else Kc.mute, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (fill) Color.White else if (enabled) tint else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        @Composable fun PriBtn(icon: ImageVector, label: String, tint: Color, fill: Boolean, onClick: () -> Unit) =
-                            Row(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp)).background(if (fill) tint else tint.copy(alpha = 0.09f)).border(1.dp, if (fill) tint else tint.copy(alpha = 0.30f), RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                                Icon(icon, null, tint = if (fill) Color.White else tint, modifier = Modifier.size(12.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (fill) Color.White else tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
                         PriBtn(Icons.Default.Edit, "Renommer", Kc.ink.copy(alpha = 0.85f), false) { renameDlg = true }
                         PriBtn(Icons.Default.Schedule, if (s.later) "Réactiver" else "Plus tard", Kc.ink.copy(alpha = 0.85f), false) { scope.launch { try { Sessions.op("/api/later", s.id, JSONObject().put("on", !s.later)) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        PriBtn(Icons.Default.PowerSettingsNew, if (paused) "En pause" else "Pause", Kc.ink.copy(alpha = 0.85f), false, enabled = !paused) {
+                            scope.launch {
+                                try {
+                                    Sessions.op("/api/nap", s.id, JSONObject().put("manual", true).put("interrupt", running))
+                                    Toast.makeText(ctx, "Session en pause · reprise au prochain message", Toast.LENGTH_SHORT).show()
+                                } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                            }
+                        }
                         PriBtn(Icons.Default.Close, if (closeArm) "Confirmer" else "Fermer", Kc.err, ready || closeArm) {
                             if (closeArm) scope.launch {
-                                try { Sessions.op("/api/close", s.id); onClosed() }
+                                try { Sessions.op("/api/close", s.id, JSONObject().put("force", true)); onClosed() }
                                 catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                             } else closeArm = true
                         }

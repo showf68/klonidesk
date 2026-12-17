@@ -527,7 +527,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                         is Row0.Media -> MediaBlock(r.imgs, r.files)
                         is Row0.One -> when (val it = r.it) {
                             is Item.User -> UserBubble(it, size, id)
-                            is Item.Ai -> AiBlock(it, size, id) { path ->
+                            is Item.Ai -> AiBlock(it, size, id, info0?.cwd.orEmpty()) { path ->
                                 if (viewable(path)) viewFile = path
                                 else scope.launch { me.icall.klonidesk.Files.open(ctx, path) }
                             }
@@ -537,6 +537,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                             is Item.Peer -> PeerCard(it, size)
                             is Item.Sep -> Unit
                             is Item.More -> TextButton(onClick = { chat.loadAll() }) { Text("↑ Afficher le debut de la conversation", fontSize = 12.sp) }
+                            is Item.Quota -> QuotaCard(it, id, accounts, { scope.launch { try { accounts = Net.getJson("/api/accounts") } catch (_: Exception) {} } })
                         }
                     }
                 }
@@ -1149,7 +1150,7 @@ private fun AiBlock(it: Item.Ai, size: Int, sid: String, onFile: ((String) -> Un
         }) { Text("Renvoyer") } },
         dismissButton = { TextButton(onClick = { editing = false }) { Text("Annuler l'édition") } })
     Column(Modifier.fillMaxWidth().padding(start = 2.dp, top = 2.dp)) { // comme .msg-ai : pas de carte, le texte sur le fond
-        Markdown(it.text, size, onFile = onFile)
+        Markdown(it.text, size, baseDir = baseDir, onFile = onFile)
         // fichiers cites (24/11, comme sur PC) : images = vignettes (appui = plein ecran), autres = cartes qui ouvrent le lecteur
         val files = remember(it.text) { me.icall.klonidesk.Files.find(it.text) }
         if (files.isNotEmpty()) MediaBlock(files.filter { f -> isImg(f) }, files.filter { f -> !isImg(f) })
@@ -1290,5 +1291,203 @@ private fun quickTheme(text: String): Pair<Int, androidx.compose.ui.graphics.Col
         "reexplique", "chepa", "brain", "rereflechi", "design" -> 2 to androidx.compose.ui.graphics.Color(0xFF9333EA)
         "doc", "tonew", "tachlis", "jedoispartir" -> 3 to androidx.compose.ui.graphics.Color(0xFFC2603F)
         else -> 4 to Kc.mute
+    }
+}
+
+private fun fmtQuotaLeft(ms: Long): String {
+    val s = maxOf(0L, ms / 1000L)
+    val d = s / 86400L; val h = (s % 86400L) / 3600L; val m = (s % 3600L) / 60L; val sec = s % 60L
+    return when {
+        d > 0 -> "$d j $h h"
+        h > 0 -> "$h h ${m.toString().padStart(2, '0')} min"
+        m > 0 -> "$m min ${sec.toString().padStart(2, '0')} s"
+        else -> "$sec s"
+    }
+}
+
+private fun fmtQuotaClock(ms: Long): String = try {
+    val d = java.util.Date(ms)
+    val cal1 = java.util.Calendar.getInstance(); val cal2 = java.util.Calendar.getInstance().apply { time = d }
+    val same = cal1.get(java.util.Calendar.YEAR) == cal2.get(java.util.Calendar.YEAR) && cal1.get(java.util.Calendar.DAY_OF_YEAR) == cal2.get(java.util.Calendar.DAY_OF_YEAR)
+    java.text.SimpleDateFormat(if (same) "HH:mm" else "EEE d HH:mm", java.util.Locale.FRENCH).format(d)
+} catch (_: Exception) { "" }
+
+private data class QAcc(val alias: String, val pct: Int?)
+
+@Composable
+private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, reloadAcc: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var pickOpen by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var chosenProv by remember { mutableStateOf("") }
+    val chosenAcc = remember { mutableStateMapOf<String, String>() }
+
+    LaunchedEffect(q.at, q.state) {
+        if (q.at > System.currentTimeMillis() && q.state.isEmpty()) {
+            while (System.currentTimeMillis() < q.at + 2000L) {
+                nowMs = System.currentTimeMillis()
+                kotlinx.coroutines.delay(1000)
+            }
+        }
+    }
+
+    val isStartup = q.msg.startsWith("agy acp arrete (code -1)", true) || q.msg.startsWith("relais injoignable", true)
+    val isCredit = Regex("out of credits|insufficient credits|credit balance is too low", RegexOption.IGNORE_CASE).containsMatchIn(q.msg)
+    val engName = when (q.engine) { "claude" -> "Claude"; "codex" -> "Codex"; "agy" -> "Google"; "opencode" -> "OpenCode"; else -> "IA" }
+    val title = (if (isStartup) "Échec du démarrage" else if (isCredit) "Crédits épuisés" else "Quota atteint") +
+        " · $engName" + if (q.account.isNotEmpty()) " · ${q.account}" else ""
+    val curProv = when (q.engine) { "codex" -> "Codex"; "claude" -> "Claude"; "agy" -> "Gemini"; "opencode" -> "OpenCode"; else -> "" }
+
+    Column(Modifier.fillMaxWidth().border(1.5.dp, Kc.warn, RoundedCornerShape(12.dp)).background(Kc.warn.copy(alpha = 0.08f), RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+        if (q.msg.isNotBlank()) Text(q.msg, fontSize = 11.5.sp, color = Kc.mute, maxLines = 3, overflow = TextOverflow.Ellipsis)
+
+        val statusTxt = when {
+            q.state == "canceled" -> "Attente annulée — choisis un autre modèle ou clique Réessayer."
+            q.state == "resumed" -> "Reprise envoyée."
+            q.at > nowMs -> "Reprise auto dans ${fmtQuotaLeft(q.at - nowMs)} (${fmtQuotaClock(q.at)})"
+            q.at > 0L && q.state.isEmpty() -> "Heure de reprise atteinte : relance en cours…"
+            else -> ""
+        }
+        if (statusTxt.isNotEmpty()) Text(statusTxt, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (q.state == "resumed") Kc.ok else Kc.warn)
+
+        if (q.state != "resumed") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val showRetry = !isStartup || (q.engine == "agy" && q.account.isNotEmpty() && q.model.isNotEmpty())
+                if (showRetry) OutlinedButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            if (isStartup) Net.post("/api/continue-here", JSONObject().put("id", sessionId).put("retry", true).put("engine", "agy").put("model", q.model).put("account", q.account))
+                            else Net.post("/api/quota-action", JSONObject().put("id", sessionId).put("action", "retry"))
+                        } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                        busy = false
+                    }
+                }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Réessayer", fontSize = 12.sp, maxLines = 1) }
+
+                if (q.at > nowMs && q.state.isEmpty()) OutlinedButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try { Net.post("/api/quota-action", JSONObject().put("id", sessionId).put("action", "cancel")) }
+                        catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                        busy = false
+                    }
+                }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Annuler", fontSize = 12.sp, maxLines = 1) }
+
+                Button(enabled = !busy, onClick = { pickOpen = !pickOpen; if (pickOpen && accounts == null) reloadAcc() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Kc.clay),
+                    modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    Text(if (pickOpen) "Fermer choix" else "Changer de modèle", fontSize = 12.sp, maxLines = 1)
+                }
+            }
+        }
+
+        if (pickOpen && q.state != "resumed") {
+            fun maxPct(o1: JSONObject?, o2: JSONObject?): Int? {
+                val vals = listOfNotNull(o1, o2).filter { !it.isNull("pct") }.map { it.optInt("pct") }
+                return if (vals.isEmpty()) null else vals.maxOrNull()
+            }
+            val usage = remember(accounts) {
+                val m = mutableMapOf<String, List<QAcc>>()
+                if (accounts != null) {
+                    val clArr = accounts.optJSONArray("list")
+                    if (clArr != null) m["Claude"] = (0 until clArr.length()).map { clArr.getJSONObject(it) }
+                        .filter { !it.optBoolean("pending") && it.optString("kind") != "routerlab" && !it.optBoolean("askFirst") }
+                        .map { QAcc(it.optString("alias"), maxPct(it.optJSONObject("h5"), it.optJSONObject("d7"))) }
+                    val cxArr = accounts.optJSONObject("codex")?.optJSONArray("list")
+                    if (cxArr != null) m["Codex"] = (0 until cxArr.length()).map { cxArr.getJSONObject(it) }
+                        .filter { !it.optBoolean("pending") }
+                        .map { QAcc(it.optString("alias"), if (it.optString("error").isNotEmpty()) null else maxPct(it.optJSONObject("h5"), it.optJSONObject("d7"))) }
+                    val ggArr = accounts.optJSONObject("google")?.optJSONArray("list")
+                    if (ggArr != null) m["Gemini"] = (0 until ggArr.length()).map { ggArr.getJSONObject(it) }
+                        .filter { !it.optBoolean("pending") && it.optBoolean("on", true) }
+                        .map { val g = it.optJSONObject("gem"); QAcc(it.optString("alias"), maxPct(g?.optJSONObject("h5"), g?.optJSONObject("d7"))) }
+                    val oc = accounts.optJSONObject("opencode")
+                    val ocList = mutableListOf<QAcc>()
+                    if (oc != null && oc.optBoolean("ultra")) {
+                        val oq = oc.optJSONObject("quota")
+                        ocList.add(QAcc(oc.optString("email", "Ultra").ifBlank { "Ultra" }, if (oq != null && !oq.isNull("pct")) oq.optInt("pct") else null))
+                    }
+                    ocList.add(QAcc("Gratuit", 0))
+                    m["OpenCode"] = ocList
+                }
+                m
+            }
+            if (accounts == null) {
+                Text("Chargement des comptes…", fontSize = 11.5.sp, color = Kc.mute)
+            } else {
+                val tabs = listOf("Claude", "Codex", "Gemini", "OpenCode").filter { !usage[it].isNullOrEmpty() }
+                if (tabs.isEmpty()) {
+                    Text("Aucun compte disponible", fontSize = 11.5.sp, color = Kc.mute)
+                } else {
+                    val active = if (chosenProv in tabs) chosenProv else tabs.firstOrNull { g ->
+                        usage[g]?.any { a -> a.pct != null && a.pct < 100 && !(g == curProv && a.alias == q.account) } == true
+                    } ?: tabs.firstOrNull { it != curProv } ?: tabs.first()
+                    val accs = usage[active].orEmpty()
+                    val best = accs.minByOrNull { a -> if (active == curProv && a.alias == q.account) 101 else (a.pct ?: 50) }?.alias ?: ""
+                    val selAcc = chosenAcc[active]?.takeIf { ca -> accs.any { it.alias == ca } } ?: best
+
+                    Column(Modifier.fillMaxWidth().background(Kc.card, RoundedCornerShape(10.dp)).border(1.dp, Kc.line, RoundedCornerShape(10.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (t in tabs) {
+                                val on = t == active
+                                Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) Kc.clay else Kc.bg).clickable { chosenProv = t }.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                    Text(t, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (on) Color.White else Kc.ink, maxLines = 1)
+                                }
+                            }
+                        }
+                        if (accs.isNotEmpty() && active != "OpenCode") {
+                            for (row in accs.chunked(2)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    for (a in row) {
+                                        val on = a.alias == selAcc
+                                        val rem = a.pct?.let { p -> "${(100 - p).coerceIn(0, 100)}%" } ?: "—"
+                                        Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) Kc.claySoft else Kc.bg).border(1.dp, if (on) Kc.clay else Kc.line, RoundedCornerShape(8.dp)).clickable { chosenAcc[active] = a.alias }.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                                            Text("${a.alias} · $rem", fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                        val models = quickModelCatalog().filter {
+                            when (active) {
+                                "Claude" -> it.engine == "claude"
+                                "Codex" -> it.engine == "codex"
+                                "Gemini" -> it.engine == "google"
+                                "OpenCode" -> it.engine == "opencode"
+                                else -> false
+                            }
+                        }
+                        for (row in models.chunked(3)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for (m in row) {
+                                    Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(m.color.copy(alpha = 0.14f)).border(1.dp, m.color.copy(alpha = 0.5f), RoundedCornerShape(8.dp)).clickable(enabled = !busy) {
+                                        busy = true
+                                        scope.launch {
+                                            try {
+                                                val eng = if (m.engine == "google") "agy" else m.engine
+                                                val body = JSONObject().put("id", sessionId).put("at", q.at).put("retry", true).put("engine", eng).put("model", m.model)
+                                                if (m.engine == "claude") body.put("preset", m.key)
+                                                if (active != "OpenCode" && selAcc.isNotEmpty()) body.put("account", selAcc)
+                                                Net.post("/api/continue-here", body)
+                                                pickOpen = false
+                                                Toast.makeText(ctx, "Reprise ici avec ${m.short}" + if (active != "OpenCode" && selAcc.isNotEmpty()) " · $selAcc" else "", Toast.LENGTH_SHORT).show()
+                                            } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                                            busy = false
+                                        }
+                                    }.padding(vertical = 6.dp, horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                                        Text(m.short, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = m.color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

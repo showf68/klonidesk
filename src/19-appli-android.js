@@ -201,12 +201,21 @@ function appPermBody(r) {
   return JSON.stringify(i, null, 1).slice(0, 6000);
 }
 // Un evenement brut -> 0..n elements de l'appli. `st` = etat de CETTE connexion (messages deja recus en direct...)
+const APP_GOOGLE_START_ERR = /^(?:agy acp arrete \(code -1\)|relais injoignable\s*:)/i;
+function appQuotaLimitText(value, error = false) {
+  const text = String(value || "").trim().replace(/^(?:Codex|Erreur|Error)\s*:\s*/i, "");
+  if (error && APP_GOOGLE_START_ERR.test(text)) return text.slice(0, 300);
+  const credit = /^(?:your (?:workspace|account) is )?(?:out of credits|insufficient credits|credit balance is too low)\b/i;
+  const limit = /^(?:\u26a0\ufe0f?\s*)?(?:you['\u2019]ve hit your (?:weekly |usage |session |5.hour )?limit|individual quota reached|quota reached|usage limit|rate.?limit|limit reached|resource_exhausted|capacity.?exhausted)(?:$|[ .\xb7,:(—-])/i;
+  const failure = /out of credits|insufficient[_ ](?:credits|quota)|credit balance is too low|usage limit|rate.?limit|limit reached|weekly limit|quota|resource_exhausted|too many requests|\b429\b|exceeded.*limit|capacity.*exhausted/i;
+  return ((error && failure.test(text)) || (text.length < 400 && (limit.test(text) || credit.test(text)))) ? text.slice(0, 300) : "";
+}
 function appItems(o, st) {
   const out = [];
   if (!o || typeof o !== 'object') return out;
   if (o.type === 'kloni') {
     switch (o.subtype) {
-      case 'reset': out.push({ k: 'reset', info: o.info }); if (o.slash) out.push({ k: 'slash', list: o.slash }); break;
+      case 'reset': st.quotaShown = false; st.quotaLimit = ''; out.push({ k: 'reset', info: o.info }); if (o.slash) out.push({ k: 'slash', list: o.slash }); break;
       case 'init': if (o.init) out.push({ k: 'slash', list: slashView({ cwd: o.init.cwd, init: o.init }) }); break; // 36-commandes-slash.js
       case 'replay_end': out.push({ k: 'replay_end', status: o.status, fin: o.fin || null }); break;
       case 'history_end': out.push({ k: 'sep' }); break;
@@ -218,7 +227,7 @@ function appItems(o, st) {
           if (tid) out.push({ k: 'agent', id: tid, sub: 'task_notification', status: st2, summary: sum.slice(0, 1000) });
           out.push({ k: 'note', text: 'Tache de fond terminee : ' + sum.slice(0, 300) }); break;
         }
-        out.push({ k: 'user', text: String(o.text || '').slice(0, 20000), nimg: o.nimg || (o.images || []).length || 0, ts: o.ts ? Date.parse(o.ts) || 0 : 0, imgs: (o.images || []).map(appUImgPut).filter(Boolean).slice(0, 8), uuid: o.uuid || '' }); break; // heure d'envoi (23/11), vignettes (24/11)
+        st.quotaShown = false; st.quotaLimit = ''; out.push({ k: 'user', text: String(o.text || '').slice(0, 20000), nimg: o.nimg || (o.images || []).length || 0, ts: o.ts ? Date.parse(o.ts) || 0 : 0, imgs: (o.images || []).map(appUImgPut).filter(Boolean).slice(0, 8), uuid: o.uuid || '' }); break; // heure d'envoi (23/11), vignettes (24/11)
       case 'user_uuid': if (o.uuid) out.push({ k: 'uuid', uuid: String(o.uuid) }); break; // uuid du dernier message envoye (retour en arriere, 12/12)
       // message d'une AUTRE session (23/11) : carte « en attente » puis « lu » (meme cle), comme la page
       case 'peer': out.push({ k: 'peer', key: String(o.key || ''), from: String(o.from || ''), text: String(o.text || '').slice(0, 6000), state: o.state === 'lu' ? 'lu' : 'attente', ts: o.ts ? Date.parse(o.ts) || 0 : 0 }); break;
@@ -229,7 +238,9 @@ function appItems(o, st) {
         out.push(p); break;
       }
       case 'perm_done': out.push({ k: 'pdone', reqId: o.reqId, decision: o.decision, answers: o.answers || null }); break;
-      case 'notice': case 'raw': out.push({ k: 'note', text: String(o.text || '').slice(0, 2000) }); break;
+      case 'notice': case 'raw': { const ql = o.subtype === 'notice' ? appQuotaLimitText(o.text) : ''; if (ql) st.quotaLimit = ql; out.push({ k: 'note', text: String(o.text || '').slice(0, 2000) }); break; }
+      case 'quota': st.quotaShown = true; st.quotaLimit = ''; out.push({ k: 'quota', at: Number(o.at || 0), engine: String(o.engine || ''), account: String(o.account || ''), model: String(o.model || ''), msg: String(o.msg || '').slice(0, 400), recovered: !!o.recovered }); break;
+      case 'quota_state': out.push({ k: 'quota_state', at: Number(o.at || 0), canceled: !!o.canceled, resumed: !!o.resumed }); break;
       case 'error_note': case 'error': out.push({ k: 'note', lvl: 'err', text: String(o.text || '').slice(0, 2000) }); break;
       case 'stderr': if (String(o.text || '').trim()) out.push({ k: 'note', lvl: 'warn', text: String(o.text).slice(0, 1000) }); break;
       case 'exit': out.push({ k: 'note', lvl: o.code ? 'warn' : '', text: 'Processus Claude termine (code ' + o.code + '). Le prochain message le relance.' }); out.push({ k: 'status', working: false }); break;
@@ -303,6 +314,8 @@ function appItems(o, st) {
     return out;
   }
   if (o.type === 'result') {
+    if (o.terminal_reason === 'aborted_streaming') st.quotaLimit = '';
+    else st.quotaLimit = appQuotaLimitText(o.result, o.is_error) || (!o.result && st.quotaLimit) || '';
     if (o.is_error && o.terminal_reason !== 'aborted_streaming') out.push({ k: 'note', lvl: 'err', text: 'Erreur : ' + String(o.result || o.subtype || '').slice(0, 500) });
     if (o.terminal_reason === 'aborted_streaming') out.push({ k: 'note', text: 'Interrompu.' });
     { const f = o.is_error ? { close: false, go: null } : finDeTour(o.result || ''); const g = f.go ? { send: f.go.send, label: f.go.label, store: !!f.go.store, ici: !!f.go.ici, amp: !!f.go.amp } : null; out.push({ k: 'result', canClose: f.close, askGo: f.go ? f.go.send : '', fin: { close: f.close, go: g ? { label: g.label, text: goText(g, !!(st.slash && st.slash.includes('goafond'))), store: g.store } : null, choices: o.is_error ? [] : replyChoices(o.result || '').filter(c => !g || c.toLowerCase() !== g.send.toLowerCase()) }, cost: o.total_cost_usd || 0 }); }
@@ -333,7 +346,8 @@ function appEvents(req, res, s, full) {
     body = put({ type: 'kloni', subtype: 'more' }) + parts.slice(i).join('');
   }
   st.slash = (s.init && s.init.slash) || [];
-  res.write(head + body + put({ type: 'kloni', subtype: 'replay_end', status: s.status, fin: finView(s) }));
+  const recQuota = (!st.quotaShown && st.quotaLimit) ? put({ type: 'kloni', subtype: 'quota', at: s.quotaAt || 0, engine: s.agy ? 'agy' : s.opencode ? 'opencode' : (s.engine || 'claude'), account: s.account || '', model: s.modelId || s.model || '', msg: st.quotaLimit, recovered: true }) : '';
+  res.write(head + body + recQuota + put({ type: 'kloni', subtype: 'replay_end', status: s.status, fin: finView(s) }));
   // le direct passe par le meme ensemble de clients que la page : on enveloppe write() pour traduire
   const w = { write: line => { try { const m = /^data: (.*)\n\n$/s.exec(line); if (!m) return; const c = put(JSON.parse(m[1])); if (c) res.write(c); } catch (e) { /* ligne non JSON */ } }, appClient: true, end: () => { try { res.end(); } catch (e) { /* parti */ } } };
   s.clients.add(w);

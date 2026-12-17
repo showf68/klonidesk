@@ -282,7 +282,7 @@ private fun TextFile(path: String, kind: String) {
             }
         }, modifier = Modifier.fillMaxSize().padding(6.dp).clip(RoundedCornerShape(12.dp)))
         "md" -> Box(Modifier.fillMaxSize().padding(6.dp).clip(RoundedCornerShape(12.dp)).background(Kc.bg)) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp)) { Markdown(t, 15) }
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp)) { Markdown(t, 15, baseDir = path.replace('\\', '/').substringBeforeLast('/', "")) }
         }
         else -> Box(Modifier.fillMaxSize().padding(6.dp).clip(RoundedCornerShape(12.dp)).background(Kc.bg)) {
             val shown = if (path.endsWith(".json", true)) try { org.json.JSONObject(t).toString(2) } catch (e: Exception) { t } else t

@@ -24,6 +24,7 @@ object ItemsDisk {
                 is Item.Peer -> o.put("t", "m").put("pkey", it.pkey).put("from", it.from).put("text", it.text.take(6000)).put("lu", it.lu).put("ts", it.ts)
                 is Item.Sep -> o.put("t", "s")
                 is Item.More -> o.put("t", "x")
+                is Item.Quota -> o.put("t", "q").put("at", it.at).put("engine", it.engine).put("account", it.account).put("model", it.model).put("msg", it.msg.take(400)).put("recovered", it.recovered).put("state", it.state)
             }
             a.put(o)
         }
@@ -47,6 +48,7 @@ object ItemsDisk {
                 "m" -> out.add(Item.Peer(k, o.optString("pkey"), o.optString("from"), o.optString("text"), o.optBoolean("lu"), o.optLong("ts")))
                 "s" -> out.add(Item.Sep(k))
                 "x" -> out.add(Item.More(k))
+                "q" -> out.add(Item.Quota(k, o.optLong("at"), o.optString("engine"), o.optString("account"), o.optString("model"), o.optString("msg"), o.optBoolean("recovered"), o.optString("state")))
             }
         }
         return out
