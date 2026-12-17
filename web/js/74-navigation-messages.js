@@ -8,7 +8,7 @@
   box.insertBefore(up, mic); box.insertBefore(down, mic);
   const items = () => [...conv.querySelectorAll('.msg-user')].filter(x => !x.closest('#agentview') && x.offsetParent !== null);
   const topOf = e => e.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
-  const go = (e) => { followBottom = false; scrollEl.scrollTo({ top: scrollEl.scrollTop + topOf(e) - 8, behavior: 'smooth' }); };
+  const go = (e, smooth = true) => { followBottom = false; scrollEl.scrollTo({ top: scrollEl.scrollTop + topOf(e) - 8, behavior: smooth ? 'smooth' : 'auto' }); };
   // plus de message precedent charge : s'il reste un debut de conversation a charger, le bouton le charge LUI-MEME puis monte
   const moreBtn = () => conv.querySelector('button.more');
   let loadingUp = false;
@@ -29,19 +29,25 @@
     }
     if (e) go(e); else scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
   };
-  down.onclick = () => { const l = items().filter(e => topOf(e) > 12); if (l.length) go(l[0]); else { followBottom = true; scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: 'smooth' }); } };
-
-  // 17/12 : clic LONG (0,35 s) = defilement continu tant que le bouton est maintenu (haut ou bas) ; relacher = stop ; pas de saut de message apres
+  // 17/12 : clic = message precedent/suivant ; clic LONG = on enchaine, un message apres l'autre, tant que c'est maintenu ; Ctrl+clic = tout en haut / tout en bas
+  const nextMine = () => { const l = items().filter(e => topOf(e) > 12); return l.length ? l[0] : null; };
+  const toBottom = () => { followBottom = true; scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: 'smooth' }); };
+  const toTop = async () => { // charge tout le debut de la conversation s'il reste a charger, puis tout en haut
+    if (loadingUp) return; loadingUp = true; up.style.opacity = '.5'; followBottom = false;
+    try { for (let i = 0; i < 12 && moreBtn(); i++) { const h0 = scrollEl.scrollHeight; moreBtn().click(); for (let t = 0; t < 80; t++) { await new Promise(r => setTimeout(r, 150)); if (!document.querySelector('.morecover') && scrollEl.scrollHeight !== h0) break; } } }
+    finally { loadingUp = false; up.style.opacity = ''; }
+    scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  down.onclick = ev => { if (ev && (ev.ctrlKey || ev.metaKey)) return toBottom(); const e = nextMine(); if (e) go(e); else toBottom(); };
+  const upClick = up.onclick; up.onclick = ev => { if (ev && (ev.ctrlKey || ev.metaKey)) return toTop(); return upClick(); };
   const hold = (btn, dir) => {
-    let timer = 0, raf = 0, ran = false, lastLoad = 0;
-    const stop = () => { clearTimeout(timer); cancelAnimationFrame(raf); raf = 0; };
-    const step = () => {
-      scrollEl.scrollTop += dir * 22;
-      if (dir < 0) { followBottom = false; if (scrollEl.scrollTop <= 2 && moreBtn() && Date.now() - lastLoad > 1500) { lastLoad = Date.now(); moreBtn().click(); } }
-      else if (distBottom() < 4) followBottom = true;
-      raf = requestAnimationFrame(step);
+    let timer = 0, rep = 0, ran = false;
+    const stop = () => { clearTimeout(timer); clearInterval(rep); rep = 0; };
+    const tick = async () => {
+      if (dir > 0) { const e = nextMine(); if (e) go(e, false); else { toBottom(); stop(); } }
+      else { const e = prevMine(); if (e) go(e, false); else if (moreBtn() && !loadingUp) { stop(); await up.onclick(); } else { scrollEl.scrollTo({ top: 0 }); stop(); } }
     };
-    btn.addEventListener('pointerdown', ev => { if (ev.button) return; ran = false; timer = setTimeout(() => { ran = true; if (dir > 0) followBottom = false; step(); }, 350); });
+    btn.addEventListener('pointerdown', ev => { if (ev.button || ev.ctrlKey || ev.metaKey) return; ran = false; timer = setTimeout(() => { ran = true; tick(); rep = setInterval(tick, 320); }, 350); });
     for (const t of ['pointerup', 'pointerleave', 'pointercancel']) btn.addEventListener(t, stop);
     btn.addEventListener('click', ev => { if (ran) { ev.stopImmediatePropagation(); ev.preventDefault(); ran = false; } }, true);
     btn.addEventListener('contextmenu', ev => ev.preventDefault());
