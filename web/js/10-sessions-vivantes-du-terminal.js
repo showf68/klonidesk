@@ -298,13 +298,17 @@ function bgBanner() {
   if (!bar) { bar = document.createElement('div'); bar.id = 'bgbar'; const comp = document.getElementById('composer'); if (comp && comp.parentNode) comp.parentNode.insertBefore(bar, comp); else return; }
   const me = cur && sessions.find(x => x.id === cur);
   const idle = !!me && !['working', 'starting', 'waiting'].includes(me.status);
-  const on = !!(idle && me.bg);
+  const on = !!(idle && me.bg && !me.bg.agents); // 17/12 : agents en fond = deja visibles dans la barre compacte, pas de ligne bleue en plus
+  const bgOnly = !!(idle && me.bg);
   const wl = !on && idle && !(st && st.status === 'working') && !document.body.classList.contains('working') ? waitLineOf() : '';
   if (on) {
     const t = bgText(me.bg), d = me.bg.desc ? ' : ' + me.bg.desc : '';
     bar.innerHTML = '<span class="spin"></span><span><b>' + esc(t) + ' en cours</b>' + esc(d) + ' \u2014 ' + esc(aiName()) + ' reprend tout seul d\u00e8s que c\u2019est fini.</span>';
     bar.classList.add('on'); bar.classList.remove('wait');
     if (!topStatus || bgShown) { setStatus(esc(t) + ' en cours\u2026', true); bgShown = true; }
+  } else if (bgOnly) {
+    bar.classList.remove('on', 'wait'); bar.innerHTML = ''; delete bar.dataset.k;
+    if (!topStatus || bgShown) { setStatus(esc(bgText(me.bg)) + ' en cours\u2026', true); bgShown = true; }
   } else if (wl) {
     const key = 'w:' + wl; if (bar.dataset.k !== key) { bar.dataset.k = key; bar.innerHTML = '<span class="wico">\u23f3</span><span><b>En attente</b> \u2014 ' + esc(wl) + '<small>' + esc(aiName()) + ' ne travaille pas en ce moment : il attend cela. Pour qu\u2019il v\u00e9rifie, clique sur \u00ab O\u00f9 \u00e7a en est \u00bb.</small></span>'; }
     bar.classList.add('on', 'wait');

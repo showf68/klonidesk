@@ -23,6 +23,11 @@ function agentDur(a) {
   const s = Math.round(ms / 1000);
   return s < 60 ? s + ' s' : s < 3600 ? Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') : Math.floor(s / 3600) + ' h ' + String(Math.floor(s % 3600 / 60)).padStart(2, '0');
 }
+// libelle court : 2 mots (18 car. max) ; le titre complet est dans l'infobulle
+function agentShort(a) {
+  const w = String(a.desc || a.type || 'Agent').replace(/\s+/g, ' ').trim().split(' ').slice(0, 2).join(' ');
+  return w.length > 18 ? w.slice(0, 17) + '\u2026' : w;
+}
 function agentNTools(a) { return Math.max(a.tools || 0, a.items.filter(x => x.k === 'tool').length); }
 function agentMeta(a) {
   const n = agentNTools(a), d = agentDur(a);
@@ -76,23 +81,25 @@ function renderAgents(map) {
   const all = [...map.values()];
   if (st && st.replaying === false) for (const a of all) if (a.status === 'bg' && !a.seenTask && !a.live) a.status = 'unk'; // relu sans fin connue : pas de faux « travaille »
   const busy = all.filter(agentBusy), done = all.filter(a => !agentBusy(a)).reverse();
-  const showAll = bar.dataset.all === '1', keep = showAll ? done : done.slice(0, 3);
+  const showAll = bar.dataset.all === '1';
   bar.innerHTML = '';
   bar.classList.toggle('on', all.length > 0);
-  for (const a of busy.concat(keep)) {
+  // 17/12 : barre COMPACTE (une ligne) : en cours = 2 mots + duree ; termines = UNE pastille « ✓ N » qui se deplie
+  const chip = a => {
     const b = el('button', 'agchip ' + a.status);
     b.type = 'button';
-    const m = agentMeta(a);
-    b.innerHTML = '<span class="ags">' + agentIcon(a) + '</span><span class="agd" dir="auto">' + esc(a.desc || 'Sous-agent') + '</span>'
-      + (a.type ? '<span class="agt">' + esc(a.type) + '</span>' : '') + (m ? '<span class="agm">' + esc(m) + '</span>' : '');
-    b.title = (a.desc || 'Sous-agent') + ' : ' + (AG_LABEL[a.status] || '') + (a.summary ? '\n' + a.summary : '') + '\nClic = voir son travail';
+    const m = agentDur(a);
+    b.innerHTML = '<span class="ags">' + agentIcon(a) + '</span><span class="agd" dir="auto">' + esc(agentShort(a)) + '</span>' + (m ? '<span class="agm">' + esc(m) + '</span>' : '');
+    b.title = (a.desc || 'Sous-agent') + (a.type ? ' (' + a.type + ')' : '') + ' : ' + (AG_LABEL[a.status] || '') + (agentMeta(a) ? ' \u00b7 ' + agentMeta(a) : '') + (a.summary ? '\n' + a.summary : '') + '\nClic = voir son travail';
     b.onclick = () => { agentOpen = a.id; renderAgentView(); $('#agentview').classList.add('on'); };
-    bar.appendChild(b);
-  }
-  if (done.length > 3) {
-    const mo = el('button', 'agmore', showAll ? 'Moins' : '+' + (done.length - 3) + ' terminé' + (done.length - 3 > 1 ? 's' : ''));
-    mo.type = 'button'; mo.onclick = () => { bar.dataset.all = showAll ? '' : '1'; renderAgents(); };
+    return b;
+  };
+  for (const a of busy) bar.appendChild(chip(a));
+  if (done.length) {
+    const mo = el('button', 'agmore' + (showAll ? ' open' : ''), '\u2713 ' + done.length + ' termin\u00e9' + (done.length > 1 ? 's' : '') + (showAll ? ' \u25b4' : ' \u25be'));
+    mo.type = 'button'; mo.title = showAll ? 'Replier' : 'Voir les agents termin\u00e9s'; mo.onclick = () => { bar.dataset.all = showAll ? '' : '1'; renderAgents(); };
     bar.appendChild(mo);
+    if (showAll) for (const a of done) bar.appendChild(chip(a));
   }
   clearInterval(renderAgents.tick);
   if (busy.some(a => a.live || a.msAt)) renderAgents.tick = setInterval(() => { if (!document.hidden) renderAgentsTimes(); }, 1000);
@@ -101,7 +108,7 @@ function renderAgents(map) {
 function renderAgentsTimes() {
   const bar = $('#agentbar'); if (!bar || !st) return;
   const busy = [...st.agents.values()].filter(agentBusy), chips = bar.querySelectorAll('.agchip');
-  busy.forEach((a, i) => { const c = chips[i]; if (!c) return; let m = c.querySelector('.agm'); const v = agentMeta(a); if (!v) return; if (!m) { m = el('span', 'agm'); c.appendChild(m); } m.textContent = v; });
+  busy.forEach((a, i) => { const c = chips[i]; if (!c) return; let m = c.querySelector('.agm'); const v = agentDur(a); if (!v) return; if (!m) { m = el('span', 'agm'); c.appendChild(m); } m.textContent = v; });
   if (agentOpen && $('#agentview').classList.contains('on')) { const a = st.agents.get(agentOpen); if (a && agentBusy(a)) { const sm = $('#agentview header .agvm'); if (sm) sm.textContent = agentMeta(a); } }
 }
 // fin de la relecture : un agent d'arriere-plan relu SANS evenement de tache (historique du disque) = fin inconnue
@@ -132,7 +139,15 @@ const distBottom = () => scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.c
 scrollEl.addEventListener('wheel', e => { if (e.deltaY < 0) followBottom = false; }, { passive: true });
 scrollEl.addEventListener('touchmove', () => { if (distBottom() > 24) followBottom = false; }, { passive: true });
 scrollEl.addEventListener('keydown', e => { if (['PageUp', 'ArrowUp', 'Home'].includes(e.key)) followBottom = false; });
-scrollEl.addEventListener('scroll', () => { const d = distBottom(); if (d < 24) followBottom = true; else if (d > 80) followBottom = false; }, { passive: true });
+// 17/12 : seul un geste de l'utilisateur (scrollTop qui DIMINUE) lache le bas : un contenu qui grandit, ou la saisie qui s'agrandit
+// (la zone se reduit), faisait croire a un « scroll vers le haut » et le texte continuait a s'ecrire sous la saisie.
+let lastTop = 0;
+scrollEl.addEventListener('scroll', () => { const d = distBottom(), t = scrollEl.scrollTop; if (d < 24) followBottom = true; else if (d > 80 && t < lastTop - 2) followBottom = false; lastTop = t; }, { passive: true });
+// Je suis en bas => je reste en bas quoi qui change (images qui chargent, saisie qui change de hauteur, blocs repliables)
+function pinBottom() { if (followBottom && !(typeof st !== 'undefined' && st && st.replaying)) scrollEl.scrollTop = scrollEl.scrollHeight; }
+try { const ro = new ResizeObserver(() => pinBottom()); ro.observe(scrollEl); if (typeof conv !== 'undefined' && conv) ro.observe(conv); } catch (e) { /* rien */ }
+// envoi d'un message : on revient en bas, toujours
+function goBottomNow() { followBottom = true; scrollEl.scrollTop = scrollEl.scrollHeight; requestAnimationFrame(() => { scrollEl.scrollTop = scrollEl.scrollHeight; }); }
 function stick(f) { if (st.replaying) { f(); return; } const b = followBottom && nearBottom(); f(); if (b) scrollEl.scrollTop = scrollEl.scrollHeight; }
 
 function toolSummary(name, inp) {

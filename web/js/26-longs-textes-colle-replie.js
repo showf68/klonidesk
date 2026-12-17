@@ -122,12 +122,14 @@ function longText(text) {
 function localUserEcho(text, images) {
   if ((!text && !(images && images.length)) || typeof onEv !== 'function') return;
   try {
+    followBottom = true; // j'envoie : je veux voir la suite, meme si j'avais remonte lire
     onEv({
       type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text: text || '',
       images: (images || []).map(im => typeof im === 'string' ? im : (im.data.length < 600000 || !im.thumb ? 'data:' + im.type + ';base64,' + im.data : im.thumb)).filter(x => x.length < 600000),
       nimg: (images || []).length, localEcho: true
     });
     if (typeof setStatus === 'function') setStatus('Envoi…');
+    goBottomNow();
   } catch (e) { /* tant pis */ }
 }
 let lastRestoredSend = null;

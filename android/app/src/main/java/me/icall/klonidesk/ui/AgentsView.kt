@@ -75,6 +75,12 @@ private fun agMeta(a: AgentInfo, nowMs: Long): String {
     return listOf(if (n > 0) "$n ${if (n > 1) "outils" else "outil"}" else "", d).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
+/** 2 mots (18 car. max), comme agentShort sur le site (17/12). */
+private fun agShort(a: AgentInfo): String {
+    val w = a.desc.ifBlank { a.type.ifBlank { "Agent" } }.trim().split(Regex("\\s+")).take(2).joinToString(" ")
+    return if (w.length > 18) w.take(17) + "…" else w
+}
+
 /** Barre horizontale des sous-agents au-dessus des boutons rapides dans le chat (comme #agentbar sur le site, 13/12). */
 @Composable
 fun AgentBar(agents: List<AgentInfo>, onOpen: (AgentInfo) -> Unit) {
@@ -88,7 +94,7 @@ fun AgentBar(agents: List<AgentInfo>, onOpen: (AgentInfo) -> Unit) {
     }
     val busy = agents.filter { it.busy }
     val done = agents.filter { !it.busy }.reversed()
-    val shown = busy + if (showAll) done else done.take(3)
+    val shown = busy + if (showAll) done else emptyList()
 
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 3.dp),
@@ -97,15 +103,15 @@ fun AgentBar(agents: List<AgentInfo>, onOpen: (AgentInfo) -> Unit) {
     ) {
         for (a in shown) {
             val col = agColor(a.status)
-            val meta = agMeta(a, nowMs)
+            val meta = a.durationLabel(nowMs)
             Row(
-                Modifier.height(30.dp).clip(RoundedCornerShape(999.dp))
+                Modifier.height(26.dp).clip(RoundedCornerShape(999.dp))
                     .background(if (a.busy) col.copy(alpha = 0.12f) else Kc.card)
                     .border(1.dp, if (a.busy) col.copy(alpha = 0.5f) else Kc.line.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
                     .clickable { onOpen(a) }
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 when {
                     a.busy -> Spinner(11, col)
@@ -114,35 +120,25 @@ fun AgentBar(agents: List<AgentInfo>, onOpen: (AgentInfo) -> Unit) {
                     else -> Icon(Icons.Default.Close, null, tint = Kc.err, modifier = Modifier.size(12.dp))
                 }
                 Text(
-                    a.desc.ifBlank { "Sous-agent" },
-                    fontSize = 11.5.sp,
+                    agShort(a),
+                    fontSize = 11.sp,
                     fontWeight = if (a.busy) FontWeight.Bold else FontWeight.Medium,
                     color = Kc.ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (a.type.isNotBlank()) {
-                    Text(
-                        a.type,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = col,
-                        maxLines = 1,
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(col.copy(alpha = 0.12f)).padding(horizontal = 5.dp, vertical = 1.dp),
-                    )
-                }
                 if (meta.isNotBlank()) {
                     Text(meta, fontSize = 10.sp, color = Kc.mute, style = AgTnum, maxLines = 1)
                 }
             }
         }
-        if (done.size > 3) {
+        if (done.isNotEmpty()) {
             Text(
-                if (showAll) "Moins" else "+${done.size - 3} terminé${if (done.size - 3 > 1) "s" else ""}",
+                "✓ ${done.size} terminé${if (done.size > 1) "s" else ""} ${if (showAll) "▴" else "▾"}",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Kc.clay,
-                modifier = Modifier.height(28.dp).clip(RoundedCornerShape(999.dp)).background(Kc.claySoft).clickable { showAll = !showAll }.padding(horizontal = 10.dp, vertical = 5.dp),
+                color = Kc.mute,
+                modifier = Modifier.height(26.dp).clip(RoundedCornerShape(999.dp)).border(1.dp, Kc.line, RoundedCornerShape(999.dp)).clickable { showAll = !showAll }.padding(horizontal = 9.dp, vertical = 4.dp),
             )
         }
     }
