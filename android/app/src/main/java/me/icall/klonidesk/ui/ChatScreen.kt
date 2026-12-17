@@ -537,7 +537,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                             is Item.Peer -> PeerCard(it, size)
                             is Item.Sep -> Unit
                             is Item.More -> TextButton(onClick = { chat.loadAll() }) { Text("↑ Afficher le debut de la conversation", fontSize = 12.sp) }
-                            is Item.Quota -> QuotaCard(it, id, accounts, { scope.launch { try { accounts = Net.getJson("/api/accounts") } catch (_: Exception) {} } })
+                            is Item.Quota -> QuotaCard(it, id, accounts, { scope.launch { Sessions.refreshAccounts() } })
                         }
                     }
                 }
@@ -1135,7 +1135,7 @@ private fun PeerCard(p: Item.Peer, size: Int) {
 }
 
 @Composable
-private fun AiBlock(it: Item.Ai, size: Int, sid: String, onFile: ((String) -> Unit)? = null) {
+private fun AiBlock(it: Item.Ai, size: Int, sid: String, baseDir: String = "", onFile: ((String) -> Unit)? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
@@ -1322,7 +1322,7 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
     var pickOpen by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var chosenProv by remember { mutableStateOf("") }
-    val chosenAcc = remember { mutableStateMapOf<String, String>() }
+    val chosenAcc = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     var cxCheck by remember(q.key) { mutableStateOf("") }
     LaunchedEffect(q.key, q.engine, q.state) {
         if (q.engine == "codex" && q.state != "resumed" && q.account.isNotEmpty()) {
@@ -1476,10 +1476,10 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                         }
                         val models = quickModelCatalog().filter {
                             when (active) {
-                                "Claude" -> it.engine == "claude"
-                                "Codex" -> it.engine == "codex"
-                                "Gemini" -> it.engine == "google"
-                                "OpenCode" -> it.engine == "opencode"
+                                "Claude" -> it.kind == "claude"
+                                "Codex" -> it.kind == "codex"
+                                "Gemini" -> it.kind == "google"
+                                "OpenCode" -> it.kind == "opencode"
                                 else -> false
                             }
                         }
@@ -1490,9 +1490,9 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                                         busy = true
                                         scope.launch {
                                             try {
-                                                val eng = if (m.engine == "google") "agy" else m.engine
-                                                val body = JSONObject().put("id", sessionId).put("at", q.at).put("retry", true).put("engine", eng).put("model", m.model)
-                                                if (m.engine == "claude") body.put("preset", m.key)
+                                                val eng = if (m.kind == "google") "agy" else m.kind
+                                                val body = JSONObject().put("id", sessionId).put("at", q.at).put("retry", true).put("engine", eng).put("model", m.arg)
+                                                if (m.kind == "claude") body.put("preset", m.key)
                                                 if (active != "OpenCode" && selAcc.isNotEmpty()) body.put("account", selAcc)
                                                 Net.post("/api/continue-here", body)
                                                 pickOpen = false
