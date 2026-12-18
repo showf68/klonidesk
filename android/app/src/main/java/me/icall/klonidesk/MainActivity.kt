@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
             else if (event.action == android.view.KeyEvent.ACTION_UP && PromptNav.centerEaten) { PromptNav.centerEaten = false; return true }
             else if (PromptNav.centerEaten) return true // repetition de la touche tenue
         }
-        if ((event.keyCode == android.view.KeyEvent.KEYCODE_MENU || event.keyCode == android.view.KeyEvent.KEYCODE_SOFT_LEFT) && PromptNav.chatShown) {
+        if ((event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP || event.keyCode == android.view.KeyEvent.KEYCODE_MENU || event.keyCode == android.view.KeyEvent.KEYCODE_SOFT_LEFT) && PromptNav.chatShown) {
             if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) { if (PromptNav.onLeft?.invoke() == true) { PromptNav.leftEaten = true; return true } }
             else if (event.action == android.view.KeyEvent.ACTION_UP && PromptNav.leftEaten) { PromptNav.leftEaten = false; return true }
             else if (PromptNav.leftEaten) return true // repetition de la touche tenue
