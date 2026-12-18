@@ -359,6 +359,7 @@ function onEvent(s, o) {
   }
   if (o.type === 'system' && o.subtype === 'status' && o.status === 'requesting') s.status = 'working';
   if (o.type === 'result') {
+    effortOnceEnd(s); // remet la reflexion d'avant un tour releve (/ameliore)
     if (o.modelUsage) for (const k in o.modelUsage) if (o.modelUsage[k].contextWindow) s.ctxWin = o.modelUsage[k].contextWindow;
     s.status = 'idle';
     s.pending = false;

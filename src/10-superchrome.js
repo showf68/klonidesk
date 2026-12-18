@@ -253,6 +253,7 @@ function settingsApply(b) {
       out.push({ label, text });
     }
     next.quick = out;
+    next.quickSeen = Array.from(new Set((SETTINGS.quickSeen || []).concat(QUICK_DEFAULT.map(q => q.text)))); // un bouton retire ici ne revient pas (quickMigrate, 01-config.js)
   }
   if (b.keepAlive !== undefined) next.keepAlive = !!b.keepAlive;
   if (b.lockBypass !== undefined) next.lockBypass = !!b.lockBypass;
@@ -286,6 +287,23 @@ function effortFor(model) {
   const k = /fable/i.test(model || '') ? 'fable' : /opus/i.test(model || '') ? 'opus' : /sonnet/i.test(model || '') ? 'sonnet' : /haiku/i.test(model || '') ? 'haiku' : '';
   const m = k && Array.isArray(SETTINGS.models) && SETTINGS.models.find(x => x.key === k);
   return m && EFFORTS.includes(m.effort) ? m.effort : '';
+}
+// Reflexion RELEVEE POUR UN TOUR (18/12) : certaines skills demandent une reflexion elevee (/ameliore) ; le niveau de la session
+// est monte pour ce tour seulement, puis remis a la valeur d'avant a la fin du tour (effortOnceEnd, 02-sessions.js). Claude seulement.
+const EFFORT_ONCE = [[/^\/ameliore(\s|$)/i, 'high']];
+const EFFORT_RANK = { low: 1, medium: 2, high: 3, xhigh: 4, max: 5 };
+function effortCur(s) { return s.effort === 'auto' ? '' : s.effort || effortFor(s.model || (s.init && s.init.model) || ''); }
+function effortApply(s, lvl) { if (s.proc) control(s, { subtype: 'apply_flag_settings', settings: { effortLevel: lvl || null } }, () => {}, true); }
+function effortOnceBegin(s, text) {
+  if (s.engine === 'codex' || s.effortBack !== undefined) return;
+  const hit = EFFORT_ONCE.find(h => h[0].test(String(text || '').trim())); if (!hit) return;
+  if ((EFFORT_RANK[effortCur(s)] || 0) >= EFFORT_RANK[hit[1]] || s.effort === 'ultra') return; // deja au moins aussi eleve : rien a faire
+  s.effortBack = s.effort || ''; s.effort = hit[1]; effortApply(s, hit[1]);
+}
+function effortOnceEnd(s) {
+  if (s.effortBack === undefined) return;
+  const back = s.effortBack; delete s.effortBack; s.effort = back;
+  effortApply(s, back === 'auto' ? null : back || effortFor(s.model || (s.init && s.init.model) || ''));
 }
 function cxEffortFor(model) {
   const k = /astra/i.test(model || '') ? 'astra' : /sol/i.test(model || '') ? 'sol' : /terra/i.test(model || '') ? 'terra' : /luna/i.test(model || '') ? 'luna' : '';

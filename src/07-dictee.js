@@ -88,6 +88,7 @@ function voiceStop(v) {
 function imgPreview(im) { if (im.data.length < 600000) return 'data:' + im.type + ';base64,' + im.data; return typeof im.thumb === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(im.thumb) && im.thumb.length < 150000 ? im.thumb : null; }
 const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 function send(s, text, images) {
+  effortOnceBegin(s, text); // reflexion relevee pour ce tour (skills EFFORT_ONCE, 10-superchrome.js)
   if (s.quotaTimer) { clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0; } // on a ecrit : la reprise automatique est annulee
   // Google (agy acp) en plein tour : injection directe sans interrompre (comme Claude Code).
   // 13/12 : OpenCode (opencode acp) refuse un 2e session/prompt concurrent (perte silencieuse prouvee dans opencode.db) -> passe par la file s.queue et part des la fin du tour (ou tout de suite sur « Envoyer maintenant » via session/cancel).

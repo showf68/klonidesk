@@ -37,6 +37,25 @@ const QUICK_DEFAULT = Array.isArray(CONFIG.quick) && CONFIG.quick.length ? CONFI
   : [{ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }]; // relance un tour coupe (relance du serveur, interruption)
 let SETTINGS = {};
 try { SETTINGS = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) || {}; } catch (e) { /* defauts */ }
+// Boutons nouvellement proposes par les defauts (personal.json / config.json) : ajoutes UNE seule fois a la liste enregistree, apres
+// le bouton qui les precede dans les defauts. quickSeen = defauts deja proposes : un bouton supprime ne revient jamais.
+// Premiere passe (pas de quickSeen) : on note les defauts actuels sans rien ajouter (pas de surprise).
+function quickMigrate() {
+  if (!Array.isArray(SETTINGS.quick)) return false;
+  const defs = QUICK_DEFAULT.map(q => q.text);
+  if (!Array.isArray(SETTINGS.quickSeen)) { SETTINGS.quickSeen = defs; return true; }
+  const fresh = QUICK_DEFAULT.filter(q => !SETTINGS.quickSeen.includes(q.text));
+  if (!fresh.length) return false;
+  for (const q of fresh) {
+    if (SETTINGS.quick.length >= 24 || SETTINGS.quick.some(x => x.text === q.text)) continue;
+    let at = -1;
+    for (let i = QUICK_DEFAULT.indexOf(q) - 1; i >= 0 && at < 0; i--) at = SETTINGS.quick.findIndex(x => x.text === QUICK_DEFAULT[i].text);
+    SETTINGS.quick.splice(at < 0 ? SETTINGS.quick.length : at + 1, 0, { label: q.label, text: q.text });
+  }
+  SETTINGS.quickSeen = defs.concat(SETTINGS.quickSeen.filter(t => !defs.includes(t)));
+  return true;
+}
+try { if (quickMigrate()) fs.writeFileSync(SETTINGS_FILE, JSON.stringify(SETTINGS, null, 1)); } catch (e) { /* retente au prochain demarrage */ }
 function saveSettings() { try { writeLater(SETTINGS_FILE, JSON.stringify(SETTINGS, null, 1)); } catch (e) { log('reglages', e.message); } }
 // Session « eveillee » : processus Claude garde vivant (Remote Control toujours joignable depuis claude.ai / le telephone).
 // Par defaut sur le serveur (serveur : 16 Go, ~280 Mo par session) ; sur le PC, arret apres inactivite comme avant.
