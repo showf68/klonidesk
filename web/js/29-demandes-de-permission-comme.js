@@ -282,8 +282,8 @@ const QTHEME = [ // 19/11 : regroupes par USAGE (avancer · suivre · comprendre
   { k: 'think', label: 'Comprendre / réfléchir', keys: ['reexplique', 'chepa', 'brain', 'rereflechi', 'design'] },
   { k: 'end', label: 'Clore', keys: ['doc', 'tonew', 'tachlis', 'jedoispartir'] },
 ];
-const QNAME = { continue: 'Continue', alors: 'Alors ?', goafond: 'Go à fond', ameliore: 'Améliore', oucaenest: 'Où ça en est', reexplique: 'Réexplique', jepeuxfermer: 'Je peux fermer ?',
-  chepa: 'Chepa', brain: 'Brainstorm', rereflechi: 'Re-réfléchir', design: 'Design', doc: 'Documenter', tonew: 'Nouvelle session', notifyme: 'Notifie-moi', ilarepondu: 'Il a répondu ?' };
+const QNAME = { continue: 'Continue', alors: 'Alors ?', goafond: 'Go', ameliore: 'Améliore', oucaenest: 'Où ça en est', reexplique: 'Réexplique', jepeuxfermer: 'Fermer ?',
+  chepa: 'Chepa', brain: 'Brainstorm', rereflechi: 'Re-réfléchir', design: 'Design', doc: 'Documenter', tonew: 'ToNew', notifyme: 'Notifie', ilarepondu: 'Répondu ?' };
 function qKey(q) { const tx = (q.text || '').trim().toLowerCase(); return tx === 'continue' ? 'continue' : /^alors ?\??$/.test(tx) ? 'alors' : (((q.text || '').match(/^\/([\w-]+)/) || [])[1] || '').toLowerCase(); }
 function renderQuick(list) {
   $('#quick').querySelectorAll('button:not(.reply), .qg').forEach(b => b.remove());

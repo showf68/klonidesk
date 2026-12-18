@@ -660,10 +660,10 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                                 val (grp, c) = quickTheme(t)
                                 if (prevGroup != -1 && grp != prevGroup) Box(Modifier.padding(horizontal = 2.dp).size(width = 1.dp, height = 14.dp).background(Kc.line))
                                 prevGroup = grp
-                                Row(Modifier.height(28.dp).clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.85f), RoundedCornerShape(999.dp)).clickable { chat.clearFin(); send(t, chat.working) }.padding(horizontal = 10.dp),
+                                Row(Modifier.height(36.dp).clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.85f), RoundedCornerShape(999.dp)).clickable { chat.clearFin(); send(t, chat.working) }.padding(horizontal = 13.dp),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Box(Modifier.size(5.dp).background(c.copy(alpha = 0.85f), CircleShape))
-                                    Text(quickName(label, t), fontSize = 11.5.sp, color = Kc.ink.copy(alpha = 0.88f), fontWeight = FontWeight.Medium, maxLines = 1)
+                                    Box(Modifier.size(6.dp).background(c.copy(alpha = 0.85f), CircleShape))
+                                    Text(quickName(label, t), fontSize = 14.sp, color = Kc.ink.copy(alpha = 0.88f), fontWeight = FontWeight.Medium, maxLines = 1)
                                 }
                             }
                         }
@@ -994,16 +994,16 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 for ((label, t) in sortedQuick) {
                     val (_, c) = quickTheme(t)
                     Row(
-                        Modifier.height(31.dp).clip(RoundedCornerShape(999.dp))
+                        Modifier.height(40.dp).clip(RoundedCornerShape(999.dp))
                             .background(Kc.bg)
                             .border(1.dp, Kc.line.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
                             .clickable { quickTrayOpen = false; chat.clearFin(); send(t, chat.working) }
-                            .padding(horizontal = 11.dp),
+                            .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(Modifier.size(6.dp).background(c.copy(alpha = 0.9f), CircleShape))
-                        Text(quickName(label, t), fontSize = 12.sp, color = Kc.ink, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(quickName(label, t), fontSize = 14.5.sp, color = Kc.ink, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
             }
@@ -1293,8 +1293,8 @@ private fun PermCard(p: Item.Perm, chat: Chat, size: Int) {
 }
 
 /** Nom lisible d'un bouton rapide, sans « / » (memes noms que la page, 18/11) */
-private val QNAMES = mapOf("continue" to "Continue", "alors" to "Alors ?", "goafond" to "Go à fond", "ameliore" to "Améliore", "oucaenest" to "Où ça en est", "reexplique" to "Réexplique",
-    "jepeuxfermer" to "Je peux fermer ?", "ilarepondu" to "Il a répondu ?", "chepa" to "Chepa", "brain" to "Brainstorm", "rereflechi" to "Re-réfléchir", "design" to "Design", "doc" to "Documenter", "tonew" to "Nouvelle session", "notifyme" to "Notifie-moi")
+private val QNAMES = mapOf("continue" to "Continue", "alors" to "Alors ?", "goafond" to "Go", "ameliore" to "Améliore", "oucaenest" to "Où ça en est", "reexplique" to "Réexplique",
+    "jepeuxfermer" to "Fermer ?", "ilarepondu" to "Répondu ?", "chepa" to "Chepa", "brain" to "Brainstorm", "rereflechi" to "Re-réfléchir", "design" to "Design", "doc" to "Documenter", "tonew" to "ToNew", "notifyme" to "Notifie")
 private fun quickName(label: String, text: String): String {
     val t = text.trim().lowercase()
     val k = if (t == "continue") "continue" else if (Regex("^alors ?\\??$").matches(t)) "alors" else Regex("^/([\\w-]+)").find(text.trim())?.groupValues?.get(1)?.lowercase() ?: ""
