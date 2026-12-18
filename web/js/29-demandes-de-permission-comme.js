@@ -259,6 +259,7 @@ let serverSettings = null;
 const QICON = {
   oucaenest: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
   goafond: '<path d="M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2"/><path d="M9 15l-3-3c1-4 5-9 12-9 0 7-5 11-9 12z"/><circle cx="14.5" cy="9.5" r="1.5"/>',
+  ameliore: '<path d="M12 20V5M6 11l6-6 6 6"/><path d="M5 20h14"/>',
   jepeuxfermer: '<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M9 16l-4-4 4-4M5 12h10"/>',
   doc: '<path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h6M8 11h6"/>',
   design: '<path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2 0-1.5-1.5-2-1-3.5.4-1 1.5-1 3-1a5 5 0 0 0 5-5c0-3.5-4-6.5-9-6.5z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>',
@@ -276,12 +277,12 @@ const QICON = {
 function qIcon(q) { const tx = (q.text || '').trim().toLowerCase(), k = tx === 'continue' ? 'continue' : /^alors ?\??$/.test(tx) ? 'alors' : ((q.text || '').match(/^\/([\w-]+)/) || [])[1]; return '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (QICON[k] || QICON._) + '</svg>'; }
 // Boutons rapides RANGES PAR THEME (17/11) : noms lisibles sans « / », une teinte par groupe ; le texte envoye ne change pas
 const QTHEME = [ // 19/11 : regroupes par USAGE (avancer · suivre · comprendre · clore)
-  { k: 'go', label: 'Avancer', keys: ['continue', 'alors', 'goafond', 'vazy'] },
+  { k: 'go', label: 'Avancer', keys: ['continue', 'alors', 'goafond', 'ameliore', 'vazy'] },
   { k: 'point', label: 'Suivre', keys: ['oucaenest', 'ilarepondu', 'jepeuxfermer', 'notifyme', 'recap'] },
   { k: 'think', label: 'Comprendre / réfléchir', keys: ['reexplique', 'chepa', 'brain', 'rereflechi', 'design'] },
   { k: 'end', label: 'Clore', keys: ['doc', 'tonew', 'tachlis', 'jedoispartir'] },
 ];
-const QNAME = { continue: 'Continue', alors: 'Alors ?', goafond: 'Go à fond', oucaenest: 'Où ça en est', reexplique: 'Réexplique', jepeuxfermer: 'Je peux fermer ?',
+const QNAME = { continue: 'Continue', alors: 'Alors ?', goafond: 'Go à fond', ameliore: 'Améliore', oucaenest: 'Où ça en est', reexplique: 'Réexplique', jepeuxfermer: 'Je peux fermer ?',
   chepa: 'Chepa', brain: 'Brainstorm', rereflechi: 'Re-réfléchir', design: 'Design', doc: 'Documenter', tonew: 'Nouvelle session', notifyme: 'Notifie-moi', ilarepondu: 'Il a répondu ?' };
 function qKey(q) { const tx = (q.text || '').trim().toLowerCase(); return tx === 'continue' ? 'continue' : /^alors ?\??$/.test(tx) ? 'alors' : (((q.text || '').match(/^\/([\w-]+)/) || [])[1] || '').toLowerCase(); }
 function renderQuick(list) {

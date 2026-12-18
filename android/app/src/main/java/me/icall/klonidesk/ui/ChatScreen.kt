@@ -1293,7 +1293,7 @@ private fun PermCard(p: Item.Perm, chat: Chat, size: Int) {
 }
 
 /** Nom lisible d'un bouton rapide, sans « / » (memes noms que la page, 18/11) */
-private val QNAMES = mapOf("continue" to "Continue", "alors" to "Alors ?", "goafond" to "Go à fond", "oucaenest" to "Où ça en est", "reexplique" to "Réexplique",
+private val QNAMES = mapOf("continue" to "Continue", "alors" to "Alors ?", "goafond" to "Go à fond", "ameliore" to "Améliore", "oucaenest" to "Où ça en est", "reexplique" to "Réexplique",
     "jepeuxfermer" to "Je peux fermer ?", "ilarepondu" to "Il a répondu ?", "chepa" to "Chepa", "brain" to "Brainstorm", "rereflechi" to "Re-réfléchir", "design" to "Design", "doc" to "Documenter", "tonew" to "Nouvelle session", "notifyme" to "Notifie-moi")
 private fun quickName(label: String, text: String): String {
     val t = text.trim().lowercase()
@@ -1306,7 +1306,7 @@ private fun quickTheme(text: String): Pair<Int, androidx.compose.ui.graphics.Col
     val t = text.trim().lowercase()
     val k = if (t == "continue") "continue" else if (t.startsWith("alors")) "alors" else Regex("^/([\\w-]+)").find(t)?.groupValues?.get(1) ?: ""
     return when (k) {
-        "continue", "alors", "goafond", "vazy" -> 0 to androidx.compose.ui.graphics.Color(0xFF16A34A)
+        "continue", "alors", "goafond", "ameliore", "vazy" -> 0 to androidx.compose.ui.graphics.Color(0xFF16A34A)
         "oucaenest", "ilarepondu", "jepeuxfermer", "notifyme", "recap" -> 1 to androidx.compose.ui.graphics.Color(0xFF2563EB)
         "reexplique", "chepa", "brain", "rereflechi", "design" -> 2 to androidx.compose.ui.graphics.Color(0xFF9333EA)
         "doc", "tonew", "tachlis", "jedoispartir" -> 3 to androidx.compose.ui.graphics.Color(0xFFC2603F)

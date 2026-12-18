@@ -156,7 +156,7 @@ function drawQuick() {
   });
 }
 $('#qadd').onclick = () => { if (!setDraft) return; setDraft.quick.push({ label: '', text: '' }); drawQuick(); const ls = $('#setquick').querySelectorAll('.ql'); ls[ls.length - 1].focus(); };
-$('#qreset').onclick = () => { if (!setDraft) return; setDraft.quick = ['oucaenest', 'goafond', 'jepeuxfermer', 'doc', 'design', 'chepa', 'brain', 'reexplique', 'tonew', 'notifyme'].map(k => ({ label: '/' + k, text: '/' + k })); setDraft.quick.unshift({ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }); drawQuick(); };
+$('#qreset').onclick = () => { if (!setDraft) return; setDraft.quick = ['oucaenest', 'goafond', 'ameliore', 'jepeuxfermer', 'doc', 'design', 'chepa', 'brain', 'reexplique', 'tonew', 'notifyme'].map(k => ({ label: '/' + k, text: '/' + k })); setDraft.quick.unshift({ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }); drawQuick(); };
 $('#setsave').onclick = async () => {
   if (!setDraft) return;
   const m = $('#setmsg');
