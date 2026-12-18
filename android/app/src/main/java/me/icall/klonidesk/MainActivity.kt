@@ -35,6 +35,9 @@ object PromptNav {
     @Volatile var chatShown: Boolean = false // la conversation est le panneau affiche (pose par Home)
     @Volatile var onCenter: (() -> Boolean)? = null // vrai = message envoye (touche consommee)
     @Volatile var centerEaten: Boolean = false
+    // 18/12 : touche programmable GAUCHE sous l'ecran (MENU sur M5S/F21, SOFT_LEFT ailleurs) = lancer la dictee ; re-appui = couper et envoyer
+    @Volatile var onLeft: (() -> Boolean)? = null
+    @Volatile var leftEaten: Boolean = false
 }
 
 /** Ecrans : connexion, accueil a trois panneaux (sessions · conversation · infos), parametres, SUPERCHROME. */
@@ -121,6 +124,11 @@ class MainActivity : ComponentActivity() {
             if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) { if (PromptNav.onCenter?.invoke() == true) { PromptNav.centerEaten = true; return true } }
             else if (event.action == android.view.KeyEvent.ACTION_UP && PromptNav.centerEaten) { PromptNav.centerEaten = false; return true }
             else if (PromptNav.centerEaten) return true // repetition de la touche tenue
+        }
+        if ((event.keyCode == android.view.KeyEvent.KEYCODE_MENU || event.keyCode == android.view.KeyEvent.KEYCODE_SOFT_LEFT) && PromptNav.chatShown) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) { if (PromptNav.onLeft?.invoke() == true) { PromptNav.leftEaten = true; return true } }
+            else if (event.action == android.view.KeyEvent.ACTION_UP && PromptNav.leftEaten) { PromptNav.leftEaten = false; return true }
+            else if (PromptNav.leftEaten) return true // repetition de la touche tenue
         }
         if (PromptNav.active && (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
             val handler = PromptNav.onStep

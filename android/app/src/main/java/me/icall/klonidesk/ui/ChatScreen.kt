@@ -343,7 +343,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         PromptNav.onStep = if (on) { d -> stepHistory(d) } else null
     }
     DisposableEffect(id) {
-        onDispose { PromptNav.active = false; PromptNav.onStep = null; PromptNav.onCenter = null }
+        onDispose { PromptNav.active = false; PromptNav.onStep = null; PromptNav.onCenter = null; PromptNav.onLeft = null }
     }
     // n'importe quel fichier (PDF, document...) : depose sur le serveur, son chemin est ajoute au message (Claude le lira)
     // 12/12 : envoi PAR MORCEAUX (plus de plafond de 20 Mo, jamais tout en memoire), progression affichee ; aussi pour un fichier PARTAGE vers l'appli
@@ -742,6 +742,14 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             PromptNav.onCenter = {
                 if (dictating) { VoiceHub.stopAndSend(false); true }
                 else if (!sending && !finishing && hasContent) { if (needDualSend) sendDirectFromInput() else send(text, false, true); true }
+                else false
+            }
+        }
+        // 18/12 : touche gauche sous l'ecran = dicter ; re-appui = couper et envoyer (comme la touche du milieu pendant la dictee)
+        androidx.compose.runtime.SideEffect {
+            PromptNav.onLeft = {
+                if (dictating) { VoiceHub.stopAndSend(false); true }
+                else if (!sending && !finishing) { startDict(); true }
                 else false
             }
         }
