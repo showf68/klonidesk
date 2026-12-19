@@ -239,7 +239,7 @@ function ggView() {
   return { available: true, busy: ggBusy, active: act ? act.alias : '', models: am || null, /* modeles du compte ACTIF : les boutons de lancement n'en montrent pas d'autres (liste inconnue = null) */ discover: ggDiscover(), list: GG.list.map(a => { const r = ggRates.get(a.alias) || {};
     return { alias: a.alias, on: !!act && act.alias === a.alias, pending: !!a.pending, email: r.email || '', plan: r.plan || '', gem: ggFresh(r.gem), cl: ggFresh(r.cl), at: r.at || null, error: r.error || '' }; }) };
 }
-if (!process.env.KLONIDESK_NO_ALERTS && AGY) { setTimeout(() => ggMeasureAll(false), 4 * 1000); setInterval(() => ggMeasureAll(false), 15 * 60 * 1000); }
+if (!process.env.KLONIDESK_NO_ALERTS && AGY) { setTimeout(() => ggMeasureAll(false), 4 * 1000); setInterval(() => ggMeasureAll(false), 120 * 60 * 1000); } // 19/12 : 15 -> 120 min, chaque lancement d'agy.exe faisait clignoter une console sous Windows ; l'ecran des quotas relance deja une mesure si > 10 min
 
 // Lecture ponctuelle du presse-papiers local (uniquement pendant les 60 s d'un ggLogin local sur Windows/macOS)
 function readLocalClipboard() {
