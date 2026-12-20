@@ -52,7 +52,7 @@ fun modelColor(m: String): Color = when {
     m.contains("neon", true) -> Kc.gNeon
     m.contains("carbon", true) -> Kc.gCarbon
     m.contains("orchestrator", true) -> Kc.gOrch
-    m.contains("hydrogen", true) || m.contains("gemini", true) -> Kc.gHydrogen
+    m.contains("hydrogen", true) || m.contains("helium", true) || m.contains("gemini", true) -> Kc.gHydrogen
     m.contains("astra", true) -> Kc.cxAstra
     m.contains("terra", true) -> Kc.cxTerra
     m.contains("luna", true) -> Kc.cxLuna

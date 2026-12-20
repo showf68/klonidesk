@@ -128,6 +128,7 @@ const EXT_GG_MODELS = [
   ['gg:carbon', 'Carbon', 'gemini-4-carbon-high', 'Google', 1, 'Gemini 4 Carbon'],
   ['gg:orch', 'Orchestrator', 'gemini-pro-orchestrator-neon', 'Google', 2, 'Orchestrator'],
   ['gg:hydrogen', 'Hydrogen', 'gemini-4-hydrogen-medium', 'Google', 3, 'Gemini 4 Hydrogen'],
+  ['gg:helium', 'Helium', 'gemini-helium-medium', 'Google', 3, 'Gemini Helium'],
   ['gg:opus', 'Opus G', 'claude-opus-5-5-medium', 'ClaudeG', 2, 'Claude Opus 5.5 (Google)'],
   ['gg:sonnet', 'Sonnet G', 'claude-sonnet-5-5-medium', 'ClaudeG', 3, 'Claude Sonnet 5.5 (Google)'],
   ['gg:opus46', 'Opus 4.6 G', 'claude-opus-4-6-thinking', 'ClaudeG', 2, 'Claude Opus 4.6 (Google)'],
@@ -178,6 +179,21 @@ function extModelsView() {
       if (picked.has(famKey)) continue;
       picked.add(famKey);
       models.push({ key: famKey, label, group, engine: 'agy', model: useId, tier, ver: extVerNum(desc + ' ' + useId), desc });
+    }
+    // 20/12 : decouverte automatique. Tout modele Gemini que le compte Google propose et que la liste ci-dessus ne connait pas encore
+    // (ex. Helium a sa sortie) apparait tout seul dans la liste de l'extension, sans attendre une mise a jour du code.
+    if (ms) {
+      const lvl = x => (x.match(/-(low|medium|high|xhigh)$/) || [])[1] || '';
+      const baseOf = x => x.replace(/-(low|medium|high|xhigh)$/, '');
+      const have = new Set(models.filter(m => m.engine === 'agy').map(m => baseOf(m.model)));
+      const groups = new Map();
+      for (const id of ms) { if (!/^gemini-/.test(id) || /orchestrator/.test(id)) continue; const b = baseOf(id); if (!have.has(b)) { if (!groups.has(b)) groups.set(b, []); groups.get(b).push(id); } }
+      for (const [b, ids] of groups) {
+        const id = ids.find(x => lvl(x) === 'medium') || ids[0];
+        const name = b.replace(/^gemini-(\d+-)?/, '');
+        const label = name.charAt(0).toUpperCase() + name.slice(1);
+        models.push({ key: 'gg:' + name, label, group: 'Google', engine: 'agy', model: id, tier: 3, ver: extVerNum(b), desc: 'Gemini ' + label + ' (nouveau)' });
+      }
     }
   }
   const mx = (...ws) => { const vs = ws.filter(w => w && typeof w.pct === 'number').map(w => w.pct); return vs.length ? Math.max(...vs) : null; };

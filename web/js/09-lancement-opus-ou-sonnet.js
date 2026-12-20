@@ -15,6 +15,7 @@ const GG_MODELS = [
   ['gg-carbon', 'Carbon', 'gemini-4-carbon-high', 'Gemini 4 Carbon (projets longs)', 'projets longs'],
   ['gg-orch', 'Orchestrator', 'gemini-pro-orchestrator-neon', 'Orchestrator (planif. Neon + exéc. rapide)', 'planif. + exéc.'],
   ['gg-hydrogen', 'Hydrogen', 'gemini-4-hydrogen-medium', 'Gemini 4 Hydrogen (rapide)', 'rapide'],
+  ['gg-hydrogen', 'Helium', 'gemini-helium-medium', 'Gemini Helium', 'nouveau'],
   ['gg-opus', 'Opus G', 'claude-opus-5-5-medium', 'Claude Opus 5.5 via Google (quota Claude + GPT)', 'puissant'],
   ['gg-sonnet', 'Sonnet G', 'claude-sonnet-5-5-medium', 'Claude Sonnet 5.5 via Google (quota Claude + GPT)', 'équilibré'],
   ['gg-opus', 'Opus 4.6 G', 'claude-opus-4-6-thinking', 'Claude Opus 4.6 via Google (comptes sans Claude 5.5)', 'puissant'],
@@ -69,7 +70,7 @@ function launchHtml(big) {
   // 19/11 : Astra / Sol / Terra TOUJOURS affiches (meme compte Codex gratuit), sous Fable / Opus / Sonnet
   // 30/11 : modeles de l'abonnement Google (agy, 44-comptes-google.js) : Gemini 4 et le Claude de Google (quota separe, jauges du panneau Comptes)
   if (meta.google) for (const [cls, lbl, mid, tp] of ggShown())
-    add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + tip, /neon|carbon|hydrogen|orchestrator/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, ''));
+    add('gg:' + mid, 'codex ' + cls, lbl, 'data-engine="agy" data-model="' + mid + '"', 'Nouvelle session ' + tp + tip, /neon|carbon|hydrogen|helium|orchestrator/i.test(mid) ? 'Google' : 'ClaudeG', tp.replace(/ \(.*$/, ''));
   // 11/12 : OpenCode CLI (`opencode acp`, pilote Google AI Ultra quota bonus separe + top 3 gratuits OpenCode)
   if (meta.opencode) for (const m of (meta.opencodeModels || [])) {
     const cls = m.tier === 1 ? 'gg-neon' : m.tier === 3 ? 'gg-hydrogen' : 'cx-sol';
@@ -155,12 +156,12 @@ function launchHtml(big) {
 // REGLE DE COULEUR PAR PALIER DE PUISSANCE (05/12, l’auteur) : meme couleur pour le meme palier dans toutes les familles.
 // Palier 1 (le plus puissant, violet) : Fable, Astra, Neon. Palier 2 (terracotta) : Opus, Sol, Hydrogen. Palier 3 (bleu) : Sonnet, Terra.
 // Un nouveau modele = une entree ici (jamais une couleur propre). Couleurs : --t1 / --t2 / --t3 (02-barre-laterale.css).
-const TIER = { fable: 1, 'cx:astra': 1, 'gg:neon': 1, 'gg:carbon': 1, 'gg:orch': 2, opus: 2, 'cx:sol': 2, 'gg:hydrogen': 3, sonnet: 3, 'cx:terra': 3, haiku: 3, 'cx:luna': 3 };
+const TIER = { fable: 1, 'cx:astra': 1, 'gg:neon': 1, 'gg:carbon': 1, 'gg:orch': 2, opus: 2, 'cx:sol': 2, 'gg:hydrogen': 3, 'gg:helium': 3, sonnet: 3, 'cx:terra': 3, haiku: 3, 'cx:luna': 3 };
 const TIER_TXT = { 1: 'palier 1 sur 3 : le plus puissant', 2: 'palier 2 sur 3', 3: 'palier 3 sur 3 : le plus léger' };
 function tierOf(i) {
   if (i && (i.tier === 1 || i.tier === 2 || i.tier === 3)) return i.tier;
   if (i.key.startsWith('oc:')) return /neon|carbon/i.test(i.key) ? 1 : /hydrogen|flash-lite|mimo|big-pickle/i.test(i.key) ? 3 : 2;
-  const k = i.key.startsWith('gg:') ? (/orchestrator/.test(i.key) ? 'gg:orch' : /neon/.test(i.key) ? 'gg:neon' : /carbon/.test(i.key) ? 'gg:carbon' : /hydrogen/.test(i.key) ? 'gg:hydrogen' : /opus/.test(i.key) ? 'opus' : 'sonnet') : i.key;
+  const k = i.key.startsWith('gg:') ? (/orchestrator/.test(i.key) ? 'gg:orch' : /neon/.test(i.key) ? 'gg:neon' : /carbon/.test(i.key) ? 'gg:carbon' : /hydrogen/.test(i.key) ? 'gg:hydrogen' : /helium/.test(i.key) ? 'gg:helium' : /opus/.test(i.key) ? 'opus' : 'sonnet') : i.key;
   return TIER[k] || 3;
 }
 let launchItems = [];

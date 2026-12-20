@@ -152,6 +152,7 @@ fun ModelBadge(m: String, agy: Boolean = false) {
         m.contains("carbon", true) -> "Carbon"
         m.contains("orchestrator", true) -> "Orch"
         m.contains("hydrogen", true) -> "Hydrogen"
+        m.contains("helium", true) -> "Helium"
         agy && m.contains("opus", true) -> "Opus G"
         agy && m.contains("sonnet", true) -> "Sonnet G"
         m.contains("astra", true) -> "Astra"
@@ -573,9 +574,10 @@ fun quickModelCatalog(): List<QuickModel> = listOf(
     QuickModel("opus", "Opus", "Opus", "puissant", "CLAUDE", "claude", "opus", Kc.opus),
     QuickModel("sonnet", "Sonnet", "Sonnet", "rapide", "CLAUDE", "claude", "sonnet", Kc.sonnet),
     QuickModel("neon", "Neon", "Neon", "le + fort", "GEMINI", "google", "gemini-4-neon-high", Kc.gNeon),
-    QuickModel("carbon", "Carbon", "Carbon", "équilibré", "GEMINI", "google", "gemini-3-carbon-high", Kc.gCarbon),
-    QuickModel("orchestrator", "Orchestrator", "Orch", "routeur", "GEMINI", "google", "gemini-orchestrator", Kc.gOrch),
+    QuickModel("carbon", "Carbon", "Carbon", "équilibré", "GEMINI", "google", "gemini-4-carbon-high", Kc.gCarbon),
+    QuickModel("orchestrator", "Orchestrator", "Orch", "routeur", "GEMINI", "google", "gemini-pro-orchestrator-neon", Kc.gOrch),
     QuickModel("hydrogen", "Hydrogen", "Hydro", "rapide", "GEMINI", "google", "gemini-4-hydrogen-medium", Kc.gHydrogen),
+    QuickModel("helium", "Helium", "Helium", "rapide", "GEMINI", "google", "gemini-helium-medium", Kc.gHydrogen),
     QuickModel("opus-g", "Opus G", "Opus G", "via Google", "CLAUDE · GOOGLE", "google", "claude-opus-5-5-medium", Kc.opus),
     QuickModel("sonnet-g", "Sonnet G", "Sonnet G", "via Google", "CLAUDE · GOOGLE", "google", "claude-sonnet-5-5-medium", Kc.sonnet),
     QuickModel("astra", "Astra", "Astra", "le + fort", "CODEX", "codex", "astra", Kc.cxAstra),

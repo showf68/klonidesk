@@ -396,7 +396,7 @@ function updateTop(info) {
     ));
   } else if (cur && isGg) {
     const cm = s.model || '', isGCl = /claude|gpt/i.test(cm);
-    const ggFam = m => /orchestrator/i.test(m) ? 'orch' : /neon/i.test(m) ? 'neon' : /carbon/i.test(m) ? 'carbon' : /hydrogen/i.test(m) ? 'hydrogen' : /opus/i.test(m) ? 'opus' : /sonnet/i.test(m) ? 'sonnet' : m;
+    const ggFam = m => /orchestrator/i.test(m) ? 'orch' : /neon/i.test(m) ? 'neon' : /carbon/i.test(m) ? 'carbon' : /hydrogen/i.test(m) ? 'hydrogen' : /helium/i.test(m) ? 'helium' : /opus/i.test(m) ? 'opus' : /sonnet/i.test(m) ? 'sonnet' : m;
     const cf = ggFam(cm);
     seg.innerHTML = ggShown(isGCl ? 'cl' : 'gem').map(([cls, lbl, mid, tip, sub2]) => '<button class="codex ' + cls + (ggFam(mid) === cf ? ' on' : '') + '" data-id="' + esc(mid) + '" data-sub="' + esc(sub2 || '') + '" title="' + esc(tip) + '">' + modelTile(lbl, mid, tip) + '</button>').join('');
     seg.querySelectorAll('button').forEach(b => bindModelGestures(b,
@@ -479,7 +479,7 @@ function updateTop(info) {
       const ix = v => { const k = LV.findIndex(x => x[0] === v); return k >= 0 ? k : (isGg ? LV.length - 1 : 0); };
       const fam = famOf(s.model || (initInfo && initInfo.model) || '') || '';
       const famName = isOc ? 'OpenCode' : isGg
-        ? ({ 'gemini-4-neon': 'Neon', 'gemini-4-carbon': 'Carbon', 'gemini-4-hydrogen': 'Hydrogen', 'claude-opus-5-5': 'Opus G', 'claude-sonnet-5-5': 'Sonnet G' }[ggBase] || 'ce modèle')
+        ? ({ 'gemini-4-neon': 'Neon', 'gemini-4-carbon': 'Carbon', 'gemini-4-hydrogen': 'Hydrogen', 'gemini-helium': 'Helium', 'claude-opus-5-5': 'Opus G', 'claude-sonnet-5-5': 'Sonnet G' }[ggBase] || 'ce modèle')
         : (isCx ? ({ astra: 'Astra', sol: 'Sol', terra: 'Terra', luna: 'Luna' }[cxFam] || 'Codex')
           : ({ fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }[fam] || 'ce modèle'));
       let dflt = s.effortDefault || (isGg ? (/hydrogen/i.test(s.model || '') ? 'medium' : 'high') : 'auto');

@@ -3,7 +3,7 @@
 // Serveur : src/35-taches-planifiees.js (a l'heure dite, une vraie session s'ouvre avec le prompt). Ici : la liste,
 // l'etat en direct (en attente / en cours / t'attend / finie), la derniere phrase, et Annuler / Lancer / Supprimer / + Nouvelle.
 const TASK_LIVE = { en_cours: ['En cours', 'work'], attend: ['T’attend', 'wait'], quota: ['En attente quota', 'wait'], echec: ['Échec', 'bad'], finie: ['Finie', 'done'], fermee: ['Session fermée', 'idle'] };
-const TASK_MODEL_NAME = { auto: 'Auto', neon: 'Gemini 4 Neon', 'sonnet-g': 'Sonnet (Google)', sonnet: 'Sonnet', hydrogen: 'Gemini 4 Hydrogen', carbon: 'Gemini 4 Carbon', 'opus-g': 'Opus (Google)', codex: 'Codex' };
+const TASK_MODEL_NAME = { auto: 'Auto', neon: 'Gemini 4 Neon', 'sonnet-g': 'Sonnet (Google)', sonnet: 'Sonnet', hydrogen: 'Gemini 4 Hydrogen', helium: 'Gemini Helium', carbon: 'Gemini 4 Carbon', 'opus-g': 'Opus (Google)', codex: 'Codex' };
 const TASK_STATE = { attente: ['En attente', 'plan'], annulee: ['Annulée', 'idle'], manquee: ['Manquée', 'bad'], echec: ['Échec', 'bad'] };
 window._openTasks = function () {
   let k = $('#tasks');

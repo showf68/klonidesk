@@ -221,7 +221,7 @@ function settingsApply(b) {
   if (b.ggEfforts !== undefined) {
     if (!b.ggEfforts || typeof b.ggEfforts !== 'object' || Array.isArray(b.ggEfforts)) return 'ggEfforts : objet invalide';
     const out = Object.assign({}, SETTINGS.ggEfforts || {});
-    for (const k of ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'claude-opus-5-5', 'claude-sonnet-5-5']) {
+    for (const k of ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-helium', 'claude-opus-5-5', 'claude-sonnet-5-5']) {
       if (b.ggEfforts[k] === undefined) continue;
       const v = String(b.ggEfforts[k] || '').trim().toLowerCase();
       if (v && !GG_EFFORTS_VAL.includes(v)) return 'google ' + k + ' : reflexion invalide';
@@ -232,7 +232,7 @@ function settingsApply(b) {
   }
   if (b.autoLatest !== undefined) next.autoLatest = !!b.autoLatest;
   if (b.taskChain !== undefined) {
-    const allowed = typeof TASK_MODEL_KEYS !== 'undefined' ? TASK_MODEL_KEYS : ['neon', 'sonnet-g', 'sonnet', 'hydrogen', 'carbon', 'opus-g', 'codex'];
+    const allowed = typeof TASK_MODEL_KEYS !== 'undefined' ? TASK_MODEL_KEYS : ['neon', 'sonnet-g', 'sonnet', 'hydrogen', 'carbon', 'helium', 'opus-g', 'codex'];
     if (!Array.isArray(b.taskChain) || !b.taskChain.length || b.taskChain.length > 6) return 'taches planifiees : chaine de modeles invalide';
     const out = [];
     for (const raw of b.taskChain) {

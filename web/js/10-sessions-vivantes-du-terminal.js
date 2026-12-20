@@ -12,7 +12,7 @@ function sidebarModel(s, fam) {
   const item = s.opencode && typeof meta !== 'undefined' && meta?.opencodeModels?.find(m => m.id === model);
   let short = full.replace(/^(Claude|Google|OpenCode|Codex) · /, '');
   if (/orchestrator/i.test(model)) short = 'Orchestrator';
-  else if (item?.label && !/^(?:Neon|Carbon|Hydrogen)$/i.test(short)) short = item.label;
+  else if (item?.label && !/^(?:Neon|Carbon|Hydrogen|Helium)$/i.test(short)) short = item.label;
   return { full, short };
 }
 // Petite jauge de contexte d'une session (19/11) : anneau + %, couleur selon le remplissage ; rien si inconnu

@@ -748,9 +748,10 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                     Triple("sonnet-g", "Sonnet G", "claude-sonnet-5-5-medium"),
                 ) else listOf(
                     Triple("neon", "Neon", "gemini-4-neon-high"),
-                    Triple("carbon", "Carbon", "gemini-3-carbon-high"),
-                    Triple("orchestrator", "Orchestrator", "gemini-orchestrator"),
+                    Triple("carbon", "Carbon", "gemini-4-carbon-high"),
+                    Triple("orchestrator", "Orchestrator", "gemini-pro-orchestrator-neon"),
                     Triple("hydrogen", "Hydrogen", "gemini-4-hydrogen-medium"),
+                    Triple("helium", "Helium", "gemini-helium-medium"),
                 )
                 gModels.map { m ->
                     val cur = if (modelSet.isNotEmpty()) modelSet == m.first else s.model.contains(m.first.removeSuffix("-g"), true)

@@ -134,6 +134,7 @@ async function modelsStatusAndUpdate(apply) {
     { key: 'carbon', label: 'Carbon', current: pickG(/^gemini-4-carbon/, 'gemini-4-carbon-high') },
     { key: 'orch', label: 'Orchestrator', current: pickG(/^gemini-pro-orchestrator-neon$/, pickG(/^gemini-pro-orchestrator/, 'gemini-pro-orchestrator-neon')) },
     { key: 'hydrogen', label: 'Hydrogen', current: pickG(/^gemini-4-hydrogen/, 'gemini-4-hydrogen-medium') },
+    { key: 'helium', label: 'Helium', current: pickG(/^gemini-helium/, 'gemini-helium-medium') },
     { key: 'opus-g', label: 'Opus G', current: pickG(/^claude-opus-5-5/, pickG(/^claude-opus-/, '—')) },
     { key: 'sonnet-g', label: 'Sonnet G', current: pickG(/^claude-sonnet-5-5/, pickG(/^claude-sonnet-/, '—')) },
   ].map(x => Object.assign(x, { latest: ggArr.length && x.current !== '—' ? x.current : '', outdated: false }));

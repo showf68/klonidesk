@@ -404,12 +404,13 @@ const AGY_EFFORTS = {
   'gemini-4-neon': ['low', 'medium', 'high', 'xhigh'],
   'gemini-4-carbon': ['low', 'medium', 'high'],
   'gemini-4-hydrogen': ['low', 'medium', 'high', 'xhigh'],
+  'gemini-helium': ['low', 'medium', 'high', 'xhigh'],
   'claude-opus-5-5': ['low', 'medium', 'high'],
   'claude-sonnet-5-5': ['low', 'medium', 'high'],
 };
 function agyModelParts(model, effortOverride) {
   const raw = /^[\w.-]{3,60}$/.test(model || '') && !/^codex$/i.test(model) ? model : 'gemini-4-neon-high';
-  const m = raw.match(/^(gemini-4-(?:neon|carbon|hydrogen|argon)|claude-(?:opus|sonnet)-5-5)-(low|medium|high|xhigh)$/);
+  const m = raw.match(/^(gemini-4-(?:neon|carbon|hydrogen|argon)|gemini-helium|claude-(?:opus|sonnet)-5-5)-(low|medium|high|xhigh)$/);
   const base = m ? m[1] : raw;
   const allowed = AGY_EFFORTS[base] || null;
   const savedDef = typeof ggEffortFor === 'function' ? ggEffortFor(base) : '';

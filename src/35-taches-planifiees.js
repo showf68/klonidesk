@@ -15,6 +15,7 @@ const TASK_MODELS = {
   sonnet: { key: 'sonnet', engine: 'claude', model: 'sonnet', fam: '', label: 'Sonnet' },
   hydrogen: { key: 'hydrogen', engine: 'agy', model: 'gemini-4-hydrogen-medium', fam: 'gem', label: 'Gemini 4 Hydrogen' },
   carbon: { key: 'carbon', engine: 'agy', model: 'gemini-4-carbon-high', fam: 'gem', label: 'Gemini 4 Carbon' },
+  helium: { key: 'helium', engine: 'agy', model: 'gemini-helium-medium', fam: 'gem', label: 'Gemini Helium' },
   'opus-g': { key: 'opus-g', engine: 'agy', model: 'claude-opus-5-5-medium', fam: 'cl', label: 'Opus (Google)' },
   codex: { key: 'codex', engine: 'codex', model: '', fam: '', label: 'Codex' },
 };
