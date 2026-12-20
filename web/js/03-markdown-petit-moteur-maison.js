@@ -98,9 +98,30 @@ function mdStars(s) {
   }
   return parts.join('') + s.slice(pos);
 }
+function mdCodeSpans(s, codes) {
+  let out = '', i = 0;
+  while (i < s.length) {
+    if (s[i] !== '`') { out += s[i++]; continue; }
+    let n = 0; while (i + n < s.length && s[i + n] === '`') n++;
+    let j = i + n, found = -1;
+    while (j < s.length && s[j] !== '\n') {
+      if (s[j] !== '`') { j++; continue; }
+      let m = 0; while (j + m < s.length && s[j + m] === '`') m++;
+      if (m === n) { found = j; break; }
+      j += m;
+    }
+    if (found < 0) { out += '`'.repeat(n); i += n; continue; }
+    let c = s.slice(i + n, found);
+    if (c.length >= 2 && c[0] === ' ' && c[c.length - 1] === ' ' && /\S/.test(c)) c = c.slice(1, -1);
+    codes.push(c);
+    out += '\u0000' + (codes.length - 1) + '\u0000';
+    i = found + n;
+  }
+  return out;
+}
 function inline(s) {
   const codes = [], links = [];
-  s = s.replace(/`([^`\n]+)`/g, (m, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
+  s = mdCodeSpans(s, codes);
   const keep = (label, url, isRaw) => { links.push([label, url, !!isRaw]); return '\u0001' + (links.length - 1) + '\u0001'; };
   const fmtLabel = (label, isRaw) => {
     if (isRaw) return esc(label);

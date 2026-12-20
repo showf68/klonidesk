@@ -21,3 +21,7 @@ assert.equal(inline('[*italique* et `code`](https://example.org)'),
   '<a href="https://example.org" target="_blank" rel="noopener noreferrer"><em>italique</em> et <code>code</code></a>');
 assert.equal(inline('https://example.org/a_b_c'),
   '<a href="https://example.org/a_b_c" target="_blank" rel="noopener noreferrer">https://example.org/a_b_c</a>');
+assert.equal(inline('`` `code` ``'), '<code>`code`</code>');
+assert.equal(inline('`RE_MDLINK` excluait les marqueurs de `` `code` `` (`\\u0000`), je relance `test/markdown-gras.js`.'),
+  '<code>RE_MDLINK</code> excluait les marqueurs de <code>`code`</code> (<code>\\u0000</code>), je relance <code>test/markdown-gras.js</code>.');
+assert.equal(inline('un ` non ferme'), 'un ` non ferme');
