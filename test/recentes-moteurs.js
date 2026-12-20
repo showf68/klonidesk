@@ -28,6 +28,10 @@ function sseFirst(p) {
   });
 }
 (async () => {
+  fs.mkdirSync(path.join(DATA, 'codex-transcripts'), { recursive: true });
+  fs.writeFileSync(path.join(DATA, 'codex-transcripts', 'aaaaaaaaaaaa.jsonl'),
+    JSON.stringify({ type: 'kloni', subtype: 'user', text: 'ouvre le controle de gmara ce matin' }) + '\n' +
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Voici le controle de Bava Metzia.' }] } }) + '\n');
   fs.writeFileSync(path.join(DATA, 'sessions.json'), JSON.stringify([
     { id: 'aaaaaaaaaaaa', cwd: os.tmpdir(), title: 'Codex test', engine: 'codex', codexThread: 'th-test-1', model: 'gpt-x', effort: 'high' },
     { id: 'bbbbbbbbbbbb', cwd: os.tmpdir(), title: 'Claude test', resume: '11111111-2222-3333-4444-555555555555' }
@@ -41,6 +45,9 @@ function sseFirst(p) {
     await req('POST', '/api/close', { id: 'bbbbbbbbbbbb' });
     let h = (await hist()).find(x => x.id === 'th-test-1');
     ok('Codex fermee -> dans Recentes (engine codex, titre)', h && h.engine === 'codex' && h.title === 'Codex test', JSON.stringify(h));
+    const found = (await req('GET', '/api/search?q=gmara')).body || [];
+    const fh = found.find(x => x.id === 'th-test-1');
+    ok('Codex fermee -> trouvee par /api/search avec engine', fh && fh.engine === 'codex' && /gmara/i.test(fh.snippet), JSON.stringify(fh));
     const reg = JSON.parse(fs.readFileSync(path.join(DATA, 'closed-engines.json'), 'utf8'));
     ok('Claude fermee -> PAS dans le registre Codex/Google', reg.length === 1 && reg[0].thread === 'th-test-1', String(reg.length));
     const bad = await req('POST', '/api/new', { resumeEngine: 'inconnu' });

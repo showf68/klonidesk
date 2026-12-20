@@ -99,7 +99,7 @@ const statCache = new Map(); // fichier -> { mtime, size, at } : un journal inch
 async function listHistoryAsync(cwd, limit) {
   const dir = path.join(PROJECTS_DIR, slugOf(cwd));
   let names = [];
-  try { names = (await fs.promises.readdir(dir)).filter(f => f.endsWith('.jsonl')); } catch (e) { return []; }
+  try { names = (await fs.promises.readdir(dir)).filter(f => f.endsWith('.jsonl')); } catch (e) { names = []; }
   const now = Date.now(), rows = [];
   for (let i = 0; i < names.length; i += 64) { // par paquets : jamais 1357 stat en vol d'un coup
     await Promise.all(names.slice(i, i + 64).map(async f => {
@@ -264,26 +264,52 @@ async function searchAll(q) {
       let names = []; try { names = fs.readdirSync(path.join(PROJECTS_DIR, d)).filter(f => f.endsWith('.jsonl')); } catch (e) { continue; }
       for (const f of names) { const p = path.join(PROJECTS_DIR, d, f); try { const st = fs.statSync(p); if (st.mtimeMs > cutoff && st.size > 2000 && st.size < 40e6) files.push({ p, f, mtime: st.mtimeMs, size: st.size }); } catch (e) { /* parti */ } }
     }
-  } catch (e) { return []; }
+  } catch (e) { /* PROJECTS_DIR absent */ }
+  // Sessions Google / Codex / OpenCode fermees : leurs journaux sont dans codex-transcripts/<sid>.jsonl
+  if (Array.isArray(closedEng)) {
+    const cxDir = typeof CX_LOG !== 'undefined' ? CX_LOG : path.join(DATA_DIR, 'codex-transcripts');
+    for (const eng of closedEng) {
+      if (!eng || !eng.sid || !eng.thread || (eng.mtime && eng.mtime <= cutoff)) continue;
+      const p = path.join(cxDir, eng.sid + '.jsonl');
+      try { const st = fs.statSync(p); if (st.size > 50 && st.size < 40e6) files.push({ p, f: eng.thread, mtime: eng.mtime || st.mtimeMs, size: st.size, eng }); } catch (e) { /* absent */ }
+    }
+  }
   files.sort((a, b) => b.mtime - a.mtime);
   for (const x of files) {
     if (out.length >= 30 || Date.now() - t0 > 6000) break;
     await new Promise(r => setImmediate(r)); if (gen !== searchGen) return out; // une recherche plus recente est partie
     let txt; try { txt = await fs.promises.readFile(x.p, 'utf8'); } catch (e) { continue; }
     if (!txt.toLowerCase().includes(needle)) continue;
-    let cwd = '', hit = null;
+    let cwd = x.eng ? (x.eng.cwd || DEFAULT_CWD) : '', hit = null;
     for (const l of txt.split('\n')) {
-      if (!l.includes('"message"')) continue;
-      let o; try { o = JSON.parse(l); } catch (e) { continue; }
-      if (!cwd && o.cwd) cwd = o.cwd;
-      if ((o.type !== 'user' && o.type !== 'assistant') || o.isMeta || o.isSidechain || !o.message) continue;
-      const c = o.message.content;
-      const text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(b => b.type === 'text').map(b => b.text).join('\n') : '';
-      const i = text.toLowerCase().indexOf(needle);
-      if (i >= 0) { hit = { who: o.type === 'user' ? 'toi' : 'Claude', snippet: (i > 60 ? '\u2026' : '') + text.slice(Math.max(0, i - 60), i + needle.length + 100).replace(/\s+/g, ' ') + '\u2026' }; if (!cwd && o.cwd) cwd = o.cwd; }
-      if (hit && cwd) break;
+      let o;
+      if (x.eng) {
+        if (!l || l.length > 2 * 1024 * 1024) continue;
+        try { o = JSON.parse(l); } catch (e) { continue; }
+        let who = '', text = '';
+        if (o.type === 'kloni' && o.subtype === 'user' && o.text) { who = 'toi'; text = String(o.text); }
+        else if (o.type === 'assistant' && o.message) {
+          const c = o.message.content;
+          who = x.eng.opencode ? 'OpenCode' : x.eng.agy ? 'Google' : 'Codex';
+          text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(b => b && b.type === 'text').map(b => b.text).join('\n') : '';
+        } else continue;
+        const i = text.toLowerCase().indexOf(needle);
+        if (i >= 0) { hit = { who, snippet: (i > 60 ? '\u2026' : '') + text.slice(Math.max(0, i - 60), i + needle.length + 100).replace(/\s+/g, ' ') + '\u2026' }; break; }
+      } else {
+        if (!l.includes('"message"')) continue;
+        try { o = JSON.parse(l); } catch (e) { continue; }
+        if (!cwd && o.cwd) cwd = o.cwd;
+        if ((o.type !== 'user' && o.type !== 'assistant') || o.isMeta || o.isSidechain || !o.message) continue;
+        const c = o.message.content;
+        const text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(b => b.type === 'text').map(b => b.text).join('\n') : '';
+        const i = text.toLowerCase().indexOf(needle);
+        if (i >= 0) { hit = { who: o.type === 'user' ? 'toi' : 'Claude', snippet: (i > 60 ? '\u2026' : '') + text.slice(Math.max(0, i - 60), i + needle.length + 100).replace(/\s+/g, ' ') + '\u2026' }; if (!cwd && o.cwd) cwd = o.cwd; }
+        if (hit && cwd) break;
+      }
     }
-    if (hit) out.push({ id: x.f.slice(0, -6), cwd: cwd || DEFAULT_CWD, mtime: x.mtime, title: sessionTitle(x.p, x.size), who: hit.who, snippet: hit.snippet });
+    if (hit) out.push(x.eng
+      ? { id: x.eng.thread, cwd: cwd || DEFAULT_CWD, mtime: x.mtime, title: x.eng.title || '(sans titre)', engine: x.eng.opencode ? 'opencode' : x.eng.agy ? 'agy' : 'codex', who: hit.who, snippet: hit.snippet }
+      : { id: x.f.slice(0, -6), cwd: cwd || DEFAULT_CWD, mtime: x.mtime, title: sessionTitle(x.p, x.size), who: hit.who, snippet: hit.snippet });
   }
   return out;
 }

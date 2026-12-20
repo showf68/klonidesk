@@ -73,7 +73,7 @@ function renderHist() {
   if (inside.length) {
     box.appendChild(el('div', 'dsep', 'Dans le contenu'));
     for (const x of inside) {
-      const it = itemEl({ title: x.title, metaHtml: '<span class="snip">' + esc(x.snippet || '') + '</span>', dot: 'hist', onclick: () => resume({ id: x.id, title: x.title }, x.cwd || meta.defaultCwd) });
+      const it = itemEl({ title: x.title, metaHtml: '<span class="snip">' + esc(x.snippet || '') + '</span>', dot: 'hist', onclick: () => resume({ id: x.id, title: x.title, engine: x.engine }, x.cwd || meta.defaultCwd) });
       it.title = x.title + '\n' + (x.who || '') + ' : ' + (x.snippet || ''); box.appendChild(it);
     }
   }
