@@ -286,13 +286,13 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         val d = Store.draft(id)
         if (!dictating && d != text) text = d
     }
+    // 17/12 : « quand j'appuie sur dicter, ca ferme le clavier »
+    val focusMgr0 = androidx.compose.ui.platform.LocalFocusManager.current
+    val kbd0 = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) { focusMgr0.clearFocus(); kbd0?.hide(); VoiceHub.start(id, info0?.title ?: "Session", text) }
         else Toast.makeText(ctx, "Micro refusé : autorise-le dans les réglages", Toast.LENGTH_LONG).show()
     }
-    // 17/12 : « quand j'appuie sur dicter, ca ferme le clavier »
-    val focusMgr0 = androidx.compose.ui.platform.LocalFocusManager.current
-    val kbd0 = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val startDict: () -> Unit = {
         focusMgr0.clearFocus(); kbd0?.hide()
         if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
