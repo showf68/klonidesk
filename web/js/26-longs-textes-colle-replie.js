@@ -139,19 +139,20 @@ function queueHasMsg(sid, text) {
   const head = text.slice(0, 120).trim();
   return !!head && q.some(item => String(item || '').includes(head));
 }
+function normMsgTxt(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
 function convHasUserMsg(text) {
   if (!text || typeof conv === 'undefined' || !conv) return false;
-  const head = text.slice(0, 120).trim();
+  const head = normMsgTxt(text).slice(0, 120);
   if (!head) return false;
   const nodes = conv.querySelectorAll('.msg-user:not(.localecho)');
-  for (let i = Math.max(0, nodes.length - 4); i < nodes.length; i++) {
-    if ((nodes[i].textContent || '').includes(head)) return true;
+  for (let i = Math.max(0, nodes.length - 6); i < nodes.length; i++) {
+    if (normMsgTxt(nodes[i].kText || nodes[i].textContent || '').includes(head)) return true;
   }
   return false;
 }
 function clearRestoredIfDelivered() {
-  if (!lastRestoredSend || lastRestoredSend.sid !== cur || Date.now() - lastRestoredSend.at >= 120000) return;
-  if (input.value.trim() !== lastRestoredSend.raw) return;
+  if (!lastRestoredSend || lastRestoredSend.sid !== cur || Date.now() - lastRestoredSend.at >= 180000) return;
+  if (normMsgTxt(input.value) !== normMsgTxt(lastRestoredSend.raw)) return;
   if (queueHasMsg(cur, lastRestoredSend.text) || convHasUserMsg(lastRestoredSend.text)) {
     input.value = ''; drafts[cur] = ''; draftDirty = true; saveDraft(); autosize();
     lastRestoredSend = null;
@@ -161,7 +162,7 @@ if (typeof onEv === 'function') {
   const _prevOnEvDedup = onEv;
   onEv = function (o) { // eslint-disable-line no-func-assign
     _prevOnEvDedup(o);
-    if (o && o.type === 'kloni' && o.subtype === 'user' && !o.localEcho) clearRestoredIfDelivered();
+    if (o && !o.localEcho && ((o.type === 'kloni' && o.subtype === 'user') || o.type === 'user' || o.type === 'assistant')) clearRestoredIfDelivered();
   };
 }
 async function sendMsg() {
@@ -209,6 +210,9 @@ async function sendMsg() {
     if (cur === sid && raw) {
       input.value = raw + (input.value.trim() ? '\n' + input.value : ''); draftDirty = true; saveDraft(); autosize();
       lastRestoredSend = { sid, raw, text, at: Date.now() };
+      setTimeout(clearRestoredIfDelivered, 1200);
+      setTimeout(clearRestoredIfDelivered, 4000);
+      setTimeout(clearRestoredIfDelivered, 10000);
     } else if (raw) { drafts[sid] = raw; storeDrafts(); }
     toast('Non envoyé (' + ((r && r.error) || '?') + ') : ton message est remis dans la saisie');
     return;
