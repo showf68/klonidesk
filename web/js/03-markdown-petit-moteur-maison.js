@@ -1,7 +1,7 @@
 'use strict';
 // ---------- Markdown (petit moteur maison) ----------
 const URL_CH = "[^\\s<>\"'()`\\u0000\\u0001]";
-const RE_MDLINK = new RegExp('\\[([^\\]\\n\\u0000\\u0001]{1,300})\\]\\((https?://' + URL_CH + '{1,2000})\\)', 'g');
+const RE_MDLINK = new RegExp('\\[([^\\]\\n\\u0001]{1,300})\\]\\((https?://' + URL_CH + '{1,2000})\\)', 'g');
 // 26/11 (l’auteur : « quand y a un lien dans mon texte ou le tien, ce soit un lien cliquable ») : un lien colle a du gras
 // (**https://...**), a des guillemets « » ou suivi d'un point n'etait pas reconnu (seulement apres un espace ou une parenthese).
 // Le lien commence apres tout caractere qui n'est pas lettre/chiffre/'/'/':'/'@'/'.'/'-' ; la ponctuation finale reste dehors.
@@ -101,18 +101,23 @@ function mdStars(s) {
 function inline(s) {
   const codes = [], links = [];
   s = s.replace(/`([^`\n]+)`/g, (m, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
-  const keep = (label, url) => { links.push([label, url]); return '\u0001' + (links.length - 1) + '\u0001'; };
+  const keep = (label, url, isRaw) => { links.push([label, url, !!isRaw]); return '\u0001' + (links.length - 1) + '\u0001'; };
+  const fmtLabel = (label, isRaw) => {
+    if (isRaw) return esc(label);
+    const t = mdStars(esc(label)).replace(/__([^_\n]+)__/g, '<strong>$1</strong>').replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+    return t.replace(/\u0000(\d+)\u0000/g, (mm, j) => '<code>' + esc(codes[+j]) + '</code>');
+  };
   s = s.replace(RE_FILELINK, (m, label, url) => {
     const path = mdFilePath(url);
-    return path ? keep(label.replace(/\u0000(\d+)\u0000/g, (mm, i) => codes[+i]), 'kfile:' + path) : m;
+    return path ? keep(label, 'kfile:' + path) : m;
   });
   s = s.replace(RE_MDLINK, (m, label, url) => keep(label, url));
-  s = s.replace(RE_AUTOLINK, (m, pre, url) => { const [u, tail] = urlSplit(url); return /^https?:\/\/./.test(u) ? pre + keep(u, u) + tail : m; });
+  s = s.replace(RE_AUTOLINK, (m, pre, url) => { const [u, tail] = urlSplit(url); return /^https?:\/\/./.test(u) ? pre + keep(u, u, true) + tail : m; });
   s = esc(s);
   s = mdStars(s).replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
   s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
   s = s.replace(/\u0000(\d+)\u0000/g, (m, i) => '<code>' + esc(codes[+i]) + '</code>');
-  s = s.replace(/\u0001(\d+)\u0001/g, (m, i) => /^kfile:/.test(links[+i][1]) ? '<a href="#" class="flink" data-fp="' + esc(links[+i][1].slice(6)) + '" title="' + esc(links[+i][1].slice(6)) + '">' + esc(links[+i][0]) + '</a>' : '<a href="' + esc(links[+i][1]) + '" target="_blank" rel="noopener noreferrer">' + esc(links[+i][0]) + '</a>');
+  s = s.replace(/\u0001(\d+)\u0001/g, (m, i) => /^kfile:/.test(links[+i][1]) ? '<a href="#" class="flink" data-fp="' + esc(links[+i][1].slice(6)) + '" title="' + esc(links[+i][1].slice(6)) + '">' + fmtLabel(links[+i][0], links[+i][2]) + '</a>' : '<a href="' + esc(links[+i][1]) + '" target="_blank" rel="noopener noreferrer">' + fmtLabel(links[+i][0], links[+i][2]) + '</a>');
   return isolate(s);
 }
 // Brouillons de mail : Claude y met souvent <br>, <b>, <i> (corps HTML). On rend ces balises SANS attribut (donc sans
