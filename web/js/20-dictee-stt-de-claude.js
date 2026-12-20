@@ -19,6 +19,7 @@ async function voiceOpenStream(R) {
   const esv = new EventSource('/api/voice/events?t=' + TOKEN + '&vid=' + r.vid);
   const t0 = Date.now();
   esv.onmessage = m => {
+    if (R.cancelled) { esv.close(); return; }
     const o = JSON.parse(m.data);
     if ((o.type === 'text' || o.type === 'end') && sendSeq === mySeq) {
       const t2 = (o.text || '').trim();
@@ -46,7 +47,7 @@ async function voiceOpenStream(R) {
   // meme traitement qu'une fin non voulue (12/12, revue)
   const lost = () => {
     esv.close(); if (R.onEnd) R.onEnd();
-    if (!(rec === R && R.vid === r.vid)) return; // deja traite / micro coupe
+    if (R.cancelled || !(rec === R && R.vid === r.vid)) return; // deja traite / micro coupe
     R.vid = null;
     if (Date.now() - t0 > 60000) R.fails = 0; // un flux qui a vecu 1 min compte comme sain
     if (Date.now() - t0 < 4000 || (R.fails = (R.fails || 0) + 1) > 6) { toast('Dictee interrompue'); voiceOff(); return; }
@@ -73,7 +74,6 @@ async function voiceOn() {
       const x = e.inputBuffer.getChannelData(0), n = Math.floor(x.length / ratio), pcm = new Int16Array(n);
       for (let i = 0; i < n; i++) { const v = Math.max(-1, Math.min(1, x[Math.floor(i * ratio)])); pcm[i] = v * 0x7fff; }
       chunks.push(pcm);
-      if (typeof voiceLevel === 'function') voiceLevel(x); // onde sonore (42-idees-gui-lot3)
     };
     src.connect(proc); proc.connect(ctx.destination);
     // Envois l'un APRES l'autre : en parallele, a travers Cloudflare (KloniDesk Cloud), les morceaux arrivaient
@@ -98,24 +98,42 @@ async function voiceOn() {
     toast('Micro indisponible : ' + e.message);
   } finally { recStarting = false; }
 }
-function voiceOff() {
+function voiceOff(cancel) {
   if (!rec) return;
   const r = rec; rec = null;
+  if (cancel) r.cancelled = true;
   clearInterval(r.timer);
   r.stream.getTracks().forEach(t => t.stop());
   try { r.ctx.close(); } catch (e) { /* ferme */ }
   // l'arret part APRES le dernier morceau de voix (sinon il le double a travers Cloudflare)
   const lastVid = r.vid;
-  (async () => { for (let k = 0; k < 20; k++) { const p = r.flush && r.flush(); if (!p) break; await p; } if (lastVid) api('/api/voice/stop', { vid: lastVid }); })();
+  if (cancel) {
+    if (lastVid) api('/api/voice/stop', { vid: lastVid });
+  } else {
+    (async () => { for (let k = 0; k < 20; k++) { const p = r.flush && r.flush(); if (!p) break; await p; } if (lastVid) api('/api/voice/stop', { vid: lastVid }); })();
+  }
   $('#micbtn').classList.remove('rec'); updateSendBtn(); dictFabUpdate();
-  if (typeof voiceLevel === 'function') voiceLevel(null);
   setStatus('');
 }
 $('#micbtn').onclick = () => { if (rec) voiceOff(); else voiceOn(); };
 // Espace : appui court = espace normal ; maintenu = dictee (comme le terminal)
 let spaceTimer = null, spaceRec = false;
 function insertAtCaret(t) { const a = input.selectionStart, b2 = input.selectionEnd; input.value = input.value.slice(0, a) + t + input.value.slice(b2); input.selectionStart = input.selectionEnd = a + t.length; autosize(); }
+input.addEventListener('beforeinput', e => {
+  if (rec && !spaceRec && e.isTrusted) voiceOff(true);
+});
 input.addEventListener('keydown', e => {
+  if (rec && !spaceRec) {
+    const typing = (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) || e.key === 'Backspace' || e.key === 'Delete';
+    if (typing) {
+      voiceOff(true);
+      if (e.code === 'Space' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault();
+        insertAtCaret(' ');
+      }
+      return;
+    }
+  }
   if (e.code === 'Space' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
     e.preventDefault();
     if (e.repeat || spaceTimer || spaceRec) return;

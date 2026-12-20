@@ -92,6 +92,13 @@
 #queue .qe:hover, #queue .qx:hover { color: var(--accent); background: var(--code-bg); }
 #composer { max-width: 920px; width: 100%; margin: 0 auto 4px; padding: 0 24px; position: relative; }
 #box { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.05); }
+#boxbtns { display: flex; align-items: center; gap: 6px; flex: none; }
+#box.multi { align-items: stretch; padding: 6px 6px 6px 14px; gap: 6px; }
+#box.multi #boxbtns { flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px; width: 36px; }
+#box.multi .navbtn { width: 26px; height: 22px; }
+#box.multi #micbtn { width: 30px; height: 30px; }
+#box.multi #stopbtn.rbtn { width: 30px; height: 30px; margin-inline-end: 0; }
+#box.multi #sendbtn.rbtn { width: 34px; height: 34px; }
 #box:focus-within { border-color: var(--accent); }
 #input { flex: 1; border: 0; outline: 0; resize: none; background: transparent; color: var(--text); font: inherit; max-height: 260px; padding: 5px 0; }
 #sendbtn, #stopbtn { border: 0; border-radius: 9px; padding: 7px 14px; font-weight: 600; }

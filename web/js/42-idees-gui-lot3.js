@@ -13,18 +13,8 @@ document.addEventListener('contextmenu', e => {
   const rb = u.querySelector('.rw'); if (rb && typeof rewindMenu === 'function') rewindMenu(u, rb);
 }, true);
 
-// --- 20 : onde sonore pendant la dictee ---
-let voiceBars = null;
-function voiceLevel(x) {
-  const mic = $('#micbtn'); if (!mic) return;
-  if (!x) { if (voiceBars) { voiceBars.remove(); voiceBars = null; } return; }
-  if (!voiceBars) { voiceBars = el('span', ''); voiceBars.id = 'vbars'; for (let i = 0; i < 9; i++) voiceBars.appendChild(el('i', '')); mic.parentNode.insertBefore(voiceBars, mic); }
-  let s = 0; for (let i = 0; i < x.length; i += 16) s += x[i] * x[i];
-  const rms = Math.min(1, Math.sqrt(s / (x.length / 16)) * 6);
-  const bars = voiceBars.children;
-  for (let i = bars.length - 1; i > 0; i--) bars[i].style.height = bars[i - 1].style.height;
-  bars[0].style.height = Math.max(3, Math.round(rms * 22)) + 'px';
-}
+// --- 20 : onde sonore retiree (le bouton micro clignote deja) ---
+function voiceLevel() { const old = $('#vbars'); if (old) old.remove(); }
 
 // --- 23 : agents prets a l'emploi (boutons d'action) en cartes sur l'accueil ---
 const AGENT_ICON = [[/test|prouv|verif/i, '🧪'], [/doc|readme|fiche/i, '📝'], [/relis|revue|review|audit/i, '🔍'], [/design|visuel|image/i, '🎨'], [/mail|repond/i, '✉️'], [/deploy|serveur|infra/i, '🚀'], [/git|commit|publie/i, '📦']];

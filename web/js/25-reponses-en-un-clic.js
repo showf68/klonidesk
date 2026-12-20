@@ -116,7 +116,37 @@ async function sendQueuedNow() {
   if (r && r.error) { toast('Non envoyé : ' + r.error); return true; }
   return false;
 }
-function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 260) + 'px'; }
+let boxSingleW = 0, boxMeasureCtx = null;
+function inputSingleLineH() {
+  const cs = getComputedStyle(input);
+  const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 14) * 1.4;
+  return lh + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+}
+function syncBoxMulti() {
+  const box = document.getElementById('box');
+  if (!box || !input) return;
+  const v = input.value;
+  if (!v) { box.classList.remove('multi'); return; }
+  const isMulti = box.classList.contains('multi');
+  if (v.includes('\n')) { if (!isMulti) box.classList.add('multi'); return; }
+  if (!isMulti) {
+    boxSingleW = input.clientWidth || boxSingleW;
+    if (input.scrollHeight > inputSingleLineH() + 10) {
+      box.classList.add('multi');
+      input.style.height = 'auto';
+      input.style.height = Math.min(input.scrollHeight, 260) + 'px';
+    }
+  } else {
+    if (!boxMeasureCtx) boxMeasureCtx = document.createElement('canvas').getContext('2d');
+    const maxW = boxSingleW > 0 ? boxSingleW - 24 : Math.max(80, box.clientWidth - 220);
+    if (boxMeasureCtx && boxMeasureCtx.measureText(v).width < maxW) {
+      box.classList.remove('multi');
+      input.style.height = 'auto';
+      input.style.height = Math.min(input.scrollHeight, 260) + 'px';
+    }
+  }
+}
+function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 260) + 'px'; syncBoxMulti(); }
 
 // 12/12 : le bouton rond n'etait mis a jour qu'a certains evenements ; apres le rendu de la derniere reponse (session Google / Codex / rouverte)
 // la croix « Fermer » n'apparaissait pas alors que sendMode() disait « close ». Rafraichi chaque seconde (bon marche : rien ne change = rien ne se redessine).
