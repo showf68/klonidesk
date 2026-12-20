@@ -164,22 +164,44 @@ def cmd_init(data_dir, ram_dir, sd_dir):
     return 0
 
 
+def file_sig(path):
+    try:
+        st = os.stat(path)
+        return [st.st_mtime_ns, st.st_size]
+    except OSError:
+        return None
+
+
 def cmd_sync(data_dir, ram_dir, sd_dir):
     if not os.path.exists(os.path.join(ram_dir, ".ready")):
         return 0
     os.makedirs(sd_dir, mode=0o700, exist_ok=True)
     ram_db = os.path.join(ram_dir, DB_NAME)
     sd_db = os.path.join(sd_dir, DB_NAME)
-    if os.path.isfile(ram_db):
+    sig_file = os.path.join(sd_dir, ".last-sync-sig.json")
+    cur_sig = {"db": file_sig(ram_db), "wal": file_sig(ram_db + "-wal")}
+    prev_sig = None
+    if os.path.isfile(sd_db) and os.path.isfile(sig_file):
+        try:
+            prev_sig = json.load(open(sig_file, "r"))
+        except Exception:
+            prev_sig = None
+    changed = False
+    if os.path.isfile(ram_db) and (not os.path.isfile(sd_db) or cur_sig != prev_sig):
         atomic_sqlite_backup(ram_db, sd_db)
+        with open(sig_file, "w") as f:
+            json.dump(cur_sig, f)
+        changed = True
     for fname in EXTRA_FILES:
         src = os.path.join(ram_dir, fname)
         dst = os.path.join(sd_dir, fname)
-        if os.path.isfile(src):
+        if os.path.isfile(src) and file_sig(src) != file_sig(dst):
             atomic_copy_file(src, dst)
             os.chmod(dst, 0o600)
-    with open(os.path.join(sd_dir, ".last-sync"), "w") as f:
-        f.write(str(int(time.time())) + "\n")
+            changed = True
+    if changed:
+        with open(os.path.join(sd_dir, ".last-sync"), "w") as f:
+            f.write(str(int(time.time())) + "\n")
     return 0
 
 
