@@ -1,12 +1,25 @@
 'use strict';
 // ---------- Memoire du serveur (18/11) : bandeau clair des 70 %, rouge a 85 % (nouvelles sessions en attente) ----------
 let memInfo = null; // derniere mesure (panneau de droite : jauge RAM)
+function memSig(d) { return d ? d.pct + ':' + d.ioPct + ':' + d.ioD + ':' + d.load1 : ''; }
 async function memPoll() {
   let d; try { d = await api('/api/mem'); } catch (e) { return; }
-  const was = memInfo && memInfo.pct; memInfo = d; window.kloniMem = d; if (was !== d.pct) renderInfo(); // tout de suite (19/11 : la jauge RAM arrivait en retard)
+  const was = memSig(memInfo); memInfo = d; window.kloniMem = d; if (was !== memSig(d)) renderInfo(); // tout de suite (19/11 : la jauge RAM arrivait en retard)
   const b = $('#membar'); if (!b || !d || !d.server) { if (b) b.style.display = 'none'; return; }
-  if (d.pct < d.warn && !(d.swapPct >= 85 && d.pct >= 60)) { b.style.display = 'none'; return; }
+  const ioBad = (typeof d.ioPct === 'number' && d.ioPct >= 40) || (d.ioD || 0) >= 5;
+  const memHi = d.pct >= d.warn || (d.swapPct >= 85 && d.pct >= 60);
+  if (!memHi && !ioBad) { b.style.display = 'none'; return; }
   const hg = $('#memhogs'); if (hg && hg.dataset.open === '1') return; // liste des gros processus ouverte : ne pas la refermer
+  if (!memHi && ioBad) {
+    b.className = 'red';
+    b.innerHTML = '<b>⛔ Disque saturé : ' + (typeof d.ioPct === 'number' ? d.ioPct + ' % I/O' : 'I/O élevé') + ' · ' + (d.ioD || 0) + ' bloqué(s)</b>'
+      + '<span>Charge ' + Number(d.load1 || 0).toFixed(1).replace('.', ',') + ' — la RAM est normale (' + d.pct + ' %), c\u2019est la carte SD qui ralentit.</span>'
+      + '<button id="memhogsbtn" title="Liste les processus les plus lourds">Voir les gros processus</button>'
+      + '<button id="memtmpbtn" title="Supprime les dossiers de test de /tmp (en RAM) que plus rien n utilise">Vider /tmp</button><div id="memhogs" style="flex-basis:100%"></div>';
+    b.style.display = '';
+    $('#memhogsbtn').onclick = memHogsOpen; $('#memtmpbtn').onclick = memTmpFree;
+    return;
+  }
   const red = d.pct >= d.hold;
   b.className = red ? 'red' : 'warn';
   b.innerHTML = '<b>' + (red ? '⛔' : '⚠️') + ' Mémoire du serveur : ' + d.pct + ' %</b>'
@@ -28,5 +41,5 @@ async function memFree() {
   }
 }
 // « go leger » (19/11) : le cadre de droite (cote a cote) lit la mesure de la page parente au lieu de la redemander
-if (EMBED && parent !== window) setInterval(() => { try { const d = parent.kloniMem; if (d && (!memInfo || d.pct !== memInfo.pct)) { memInfo = d; renderInfo(); } } catch (e) { /* parent parti */ } }, 5000);
+if (EMBED && parent !== window) setInterval(() => { try { const d = parent.kloniMem; if (d && memSig(memInfo) !== memSig(d)) { memInfo = d; renderInfo(); } } catch (e) { /* parent parti */ } }, 5000);
 else { setInterval(() => { if (!document.hidden) memPoll(); }, 15000); memPoll(); }

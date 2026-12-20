@@ -123,7 +123,9 @@ const RC_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stro
       const an = d.account || (s && s.account); if (an) acct = 'Compte ' + an;
     }
     const ramRing = m && m.totalMB ? accRing('RAM', { pct: m.pct }, ((m.totalMB - m.availMB) / 1024).toFixed(1).replace('.', ',') + ' / ' + Math.round(m.totalMB / 1024) + ' Go', m.warn || 70, m.hold || 85) : accRing('RAM', null, 'mesure\u2026');
-    rg.unshift(ramRing); // ordre voulu (03/12) : RAM, contexte, puis quota
+    const ioRing = m && typeof m.ioPct === 'number' ? accRing('I/O', { pct: m.ioPct }, (m.ioD || 0) + ' D \u00b7 load ' + Number(m.load1 || 0).toFixed(1).replace('.', ','), 15, 40) : null;
+    if (ioRing) rg.unshift(ioRing);
+    rg.unshift(ramRing); // ordre voulu (03/12) : RAM, I/O (disque), contexte, puis quota
     // 03/12 : le compte passe a droite du titre (bonhomme + nom, clic = panneau Comptes) ; plus de lignes en dessous
     const who = acct.replace(/^Compte (Google |Codex |OpenCode )?/, '');
     const hi = m && m.pct >= (m.warn || 70);

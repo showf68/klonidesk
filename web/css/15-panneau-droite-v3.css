@@ -93,7 +93,7 @@
 /* ---- Jauges (anneaux adaptatifs : 2x2 pour 4 jauges, 4 colonnes si le panneau est large) ---- */
 #info section.gauges { --sc: var(--ok); container-type: inline-size; }
 #info .rings { display: grid; gap: 4px; justify-items: center; }
-#info .rings1 { grid-template-columns: 1fr; } #info .rings2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 6px; } #info .rings3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } #info .rings4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 8px; }
+#info .rings1 { grid-template-columns: 1fr; } #info .rings2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 6px; } #info .rings3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } #info .rings4, #info .rings5 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 8px; }
 #info .gauges .ring { min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: center; }
 #info .gauges .ring .rw { width: 74px; height: 74px; max-width: 100%; }
 #info .gauges .ring .ct b { font-size: 16.5px; }
