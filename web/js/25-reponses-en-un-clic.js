@@ -89,6 +89,7 @@ function updateSendBtn() {
 function hasGoAFond() { return !!(typeof initInfo !== 'undefined' && initInfo && (initInfo.slash || []).includes('goafond')); }
 // Appui sur le bouton rond — le clic droit fait EXACTEMENT la meme chose (39-raccourcis-souris), sauf un GO Store
 async function sendBtnPress(fromRightClick) {
+  if (typeof rec !== 'undefined' && rec && typeof dictFinish === 'function') await dictFinish();
   const m = sendMode();
   if (m === 'close') { closeLater([cur]); return; }
   if (m === 'pick') { input.value = pickAsk.get(cur); clearFin(cur); document.querySelectorAll('#conv .replybar').forEach(x => x.remove()); await sendMsg(); updateSendBtn(); return; }
@@ -126,6 +127,7 @@ function syncBoxMulti() {
   const box = document.getElementById('box');
   if (!box || !input) return;
   const v = input.value;
+  box.classList.toggle('hasval', v.length > 0);
   if (!v) { box.classList.remove('multi'); return; }
   const isMulti = box.classList.contains('multi');
   if (v.includes('\n')) { if (!isMulti) box.classList.add('multi'); return; }
@@ -138,15 +140,29 @@ function syncBoxMulti() {
     }
   } else {
     if (!boxMeasureCtx) boxMeasureCtx = document.createElement('canvas').getContext('2d');
-    const maxW = boxSingleW > 0 ? boxSingleW - 24 : Math.max(80, box.clientWidth - 220);
-    if (boxMeasureCtx && boxMeasureCtx.measureText(v).width < maxW) {
-      box.classList.remove('multi');
-      input.style.height = 'auto';
-      input.style.height = Math.min(input.scrollHeight, 260) + 'px';
+    if (boxMeasureCtx) {
+      const cs = getComputedStyle(input);
+      boxMeasureCtx.font = cs.font || (cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily);
+      const maxW = boxSingleW > 0 ? boxSingleW - 40 : Math.max(80, box.clientWidth - 220);
+      if (boxMeasureCtx.measureText(v).width < maxW) {
+        box.classList.remove('multi');
+        input.style.height = 'auto';
+        input.style.height = Math.min(input.scrollHeight, 260) + 'px';
+      }
     }
   }
 }
-function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 260) + 'px'; syncBoxMulti(); }
+function autosize() {
+  const box = document.getElementById('box');
+  if (!input.value) {
+    if (box) { box.classList.remove('multi', 'hasval'); }
+    input.style.height = '';
+    return;
+  }
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 260) + 'px';
+  syncBoxMulti();
+}
 
 // 12/12 : le bouton rond n'etait mis a jour qu'a certains evenements ; apres le rendu de la derniere reponse (session Google / Codex / rouverte)
 // la croix « Fermer » n'apparaissait pas alors que sendMode() disait « close ». Rafraichi chaque seconde (bon marche : rien ne change = rien ne se redessine).

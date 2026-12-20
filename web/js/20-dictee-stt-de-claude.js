@@ -4,7 +4,23 @@ let sendSeq = 0; // incremente a chaque envoi de message (26-longs-textes-colle-
 const LANGS = ['fr', 'he', 'en'];
 let voiceLang = 'fr'; try { voiceLang = localStorage.getItem('kloni.lang') || 'fr'; } catch (e) { /* rien */ }
 
-let rec = null, recStarting = false, dictBusy = false;
+let rec = null, recStarting = false, dictBusy = false, micOrigSvg = '', micOrigTitle = '';
+const MIC_STOP_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/></svg>';
+function dictSetUi(on) {
+  const box = document.getElementById('box'), mic = $('#micbtn');
+  if (box) box.classList.toggle('dict', !!on);
+  if (!mic) return;
+  if (on) {
+    if (!micOrigSvg) { micOrigSvg = mic.innerHTML; micOrigTitle = mic.title || ''; }
+    mic.innerHTML = MIC_STOP_SVG;
+    mic.title = 'Arrêter la dictée (garder le texte)';
+    mic.setAttribute('aria-label', 'Arrêter la dictée');
+    mic.classList.add('rec');
+  } else {
+    if (micOrigSvg) { mic.innerHTML = micOrigSvg; mic.title = micOrigTitle; mic.setAttribute('aria-label', 'Dicter'); }
+    mic.classList.remove('rec');
+  }
+}
 function b64(u8) { let s2 = ''; for (let i = 0; i < u8.length; i += 0x8000) s2 += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s2); }
 // Fait defiler la saisie pour montrer TOUJOURS la fin de ce qui se dit (12/12)
 function dictScrollEnd() { try { input.scrollTop = input.scrollHeight; input.selectionStart = input.selectionEnd = input.value.length; } catch (e) { /* rien */ } }
@@ -89,7 +105,7 @@ async function voiceOn() {
       return sending;
     };
     R.flush = flush; R.timer = setInterval(flush, 150);
-    $('#micbtn').classList.add('rec'); updateSendBtn(); dictFabUpdate();
+    dictSetUi(true); updateSendBtn(); dictFabUpdate();
     setStatus('<b>Je vous ecoute\u2026</b> (relachez Espace ou recliquez le micro)', false);
     let r;
     try { r = await voiceOpenStream(R); } catch (e) { r = { error: e.message }; }
@@ -112,7 +128,7 @@ function voiceOff(cancel) {
   } else {
     (async () => { for (let k = 0; k < 20; k++) { const p = r.flush && r.flush(); if (!p) break; await p; } if (lastVid) api('/api/voice/stop', { vid: lastVid }); })();
   }
-  $('#micbtn').classList.remove('rec'); updateSendBtn(); dictFabUpdate();
+  dictSetUi(false); updateSendBtn(); dictFabUpdate();
   setStatus('');
 }
 $('#micbtn').onclick = () => { if (rec) voiceOff(); else voiceOn(); };

@@ -91,11 +91,19 @@
 #queue .qe, #queue .qx { flex: none; border: 0; background: none; color: var(--muted); border-radius: 6px; padding: 2px 5px; }
 #queue .qe:hover, #queue .qx:hover { color: var(--accent); background: var(--code-bg); }
 #composer { max-width: 920px; width: 100%; margin: 0 auto 4px; padding: 0 24px; position: relative; }
-#box { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.05); }
+#box { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.05); position: relative; }
 #boxbtns { display: flex; align-items: center; gap: 6px; flex: none; }
-#box.multi { align-items: stretch; padding: 6px 6px 6px 14px; gap: 6px; }
-#box.multi #boxbtns { flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px; width: 36px; }
-#box.multi .navbtn { width: 26px; height: 22px; }
+#box.hasval .navbtn, #box.dict .navbtn { display: none; }
+#box.dict #stopbtn { display: none !important; }
+#box.dict #micbtn { background: var(--code-bg); color: var(--err); border: 1px solid color-mix(in srgb, var(--err) 35%, transparent); }
+#box.dict #micbtn:hover { background: color-mix(in srgb, var(--err) 12%, var(--panel)); color: var(--err); }
+#box.dict #micbtn.rec { animation: none; }
+#box.dict #sendbtn.rbtn { background: var(--err); box-shadow: 0 2px 10px color-mix(in srgb, var(--err) 45%, transparent); animation: pulse 1s infinite; }
+#box.multi { display: block; position: relative; padding: 6px 4px 6px 14px; min-height: 82px; }
+.working #box.multi:not(.dict) { min-height: 116px; }
+#box.multi .inwrap { width: 100%; }
+#box.multi #input { width: 100%; padding-right: 48px; scrollbar-width: thin; }
+#box.multi #boxbtns { position: absolute; right: 10px; bottom: 8px; z-index: 2; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; width: 34px; }
 #box.multi #micbtn { width: 30px; height: 30px; }
 #box.multi #stopbtn.rbtn { width: 30px; height: 30px; margin-inline-end: 0; }
 #box.multi #sendbtn.rbtn { width: 34px; height: 34px; }
