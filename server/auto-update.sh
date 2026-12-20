@@ -15,6 +15,10 @@ main() {
   OLD=$(git rev-parse HEAD); NEW=$(git rev-parse origin/main)
   [ "$OLD" = "$NEW" ] && exit 0
   if ! git merge -q --ff-only origin/main 2>>"$LOG"; then echo "$(date -Is) avance rapide impossible (changement local ?) : rien touche" >>"$LOG"; exit 0; fi
+  # Si HEAD est deja en avance sur origin/main, git merge --ff-only rend 0 sans bouger HEAD :
+  # sans ce controle, le diff inverse (HEAD -> origin/main) relancait le serveur toutes les 5 min (incident 20/12/2026).
+  NEW=$(git rev-parse HEAD)
+  [ "$OLD" = "$NEW" ] && exit 0
   CHG=$(git diff --name-only "$OLD" "$NEW" -- .)                        # chemins relatifs a KD (pathspec) ; affiches depuis la racine du depot
   SRV=$(git diff --name-only "$OLD" "$NEW" -- kloni.js src server tools)
   echo "$(date -Is) $OLD -> $NEW : $(echo "$CHG" | tr '\n' ' ')" >>"$LOG"
