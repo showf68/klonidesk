@@ -56,6 +56,7 @@ object VoiceHub {
 
     @Volatile private var running = false
     @Volatile private var cancelled = false
+    @Volatile private var keepManualOnCancel = false
     @Volatile private var sendOnEnd = false
     @Volatile private var sendQueueOnEnd = false
     @Volatile private var currentVid: String? = null
@@ -81,6 +82,13 @@ object VoiceHub {
         liveText = newText
         accumBase = newText
         currentSegment = ""
+        keepManualOnCancel = true
+        cancelled = true
+        sendOnEnd = false
+        running = false
+        dictating = false
+        finishing = false
+        stateText = ""
     }
 
     @SuppressLint("MissingPermission") // permission demandee par ChatScreen avant start()
@@ -91,6 +99,7 @@ object VoiceHub {
         }
         running = true
         cancelled = false
+        keepManualOnCancel = false
         sendOnEnd = false
         sendQueueOnEnd = false
         currentVid = null
@@ -224,9 +233,10 @@ object VoiceHub {
                 if (cancelled) {
                     sender.cancel(); liveJob?.cancel()
                     if (vidFinal != null) try { Net.post("/api/voice/stop", JSONObject().put("vid", vidFinal)) } catch (e: Exception) { }
+                    val keepText = if (keepManualOnCancel) accumBase else baseText
                     withContext(Dispatchers.Main) {
-                        Store.setDraft(sid, baseText)
-                        liveText = baseText
+                        Store.setDraft(sid, keepText)
+                        liveText = keepText
                         dictating = false; finishing = false; stateText = ""; activeSid = null
                     }
                     return@launch
@@ -323,6 +333,7 @@ object VoiceHub {
 
     /** Annule la dictee en cours et remet le brouillon d'origine. */
     fun cancel() {
+        keepManualOnCancel = false
         cancelled = true
         sendOnEnd = false
         running = false

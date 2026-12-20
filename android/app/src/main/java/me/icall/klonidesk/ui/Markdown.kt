@@ -103,9 +103,30 @@ fun linkText(s: String): AnnotatedString = buildAnnotatedString {
     while (i < s.length) { val u = urlAt(s, i); if (u != null) { pushLink(link(u)); append(u); pop(); i += u.length } else { append(s[i]); i++ } }
 }
 
-private data class MdLinkTok(val label: String, val target: String, val isFile: Boolean)
+private data class MdLinkTok(val label: String, val target: String, val isFile: Boolean, val isRaw: Boolean = false)
 private val RE_STARS = Regex("\\\\\\*|\\*+|\\n")
-private val RE_CODE_SPAN = Regex("`([^`\\n]+)`")
+private fun mdCodeSpans(s: String, codes: MutableList<String>): String {
+    val out = StringBuilder()
+    var i = 0
+    while (i < s.length) {
+        if (s[i] != '`') { out.append(s[i++]); continue }
+        var n = 0; while (i + n < s.length && s[i + n] == '`') n++
+        var j = i + n; var found = -1
+        while (j < s.length && s[j] != '\n') {
+            if (s[j] != '`') { j++; continue }
+            var m = 0; while (j + m < s.length && s[j + m] == '`') m++
+            if (m == n) { found = j; break }
+            j += m
+        }
+        if (found < 0) { repeat(n) { out.append('`') }; i += n; continue }
+        var c = s.substring(i + n, found)
+        if (c.length >= 2 && c[0] == ' ' && c[c.length - 1] == ' ' && c.any { !it.isWhitespace() }) c = c.substring(1, c.length - 1)
+        codes.add(c)
+        out.append('\u0000').append(codes.size - 1).append('\u0000')
+        i = found + n
+    }
+    return out.toString()
+}
 
 private fun mdStars(s: String): String {
     val parts = ArrayList<String>()
@@ -145,7 +166,7 @@ private fun mdStars(s: String): String {
 private fun inline(raw: String, onFile: ((String) -> Unit)? = null, baseDir: String = ""): AnnotatedString {
     val codes = ArrayList<String>()
     val links = ArrayList<MdLinkTok>()
-    var s = RE_CODE_SPAN.replace(raw) { m -> codes.add(m.groupValues[1]); "\u0000${codes.size - 1}\u0000" }
+    val s = mdCodeSpans(raw, codes)
     val sb = StringBuilder()
     var i = 0
     while (i < s.length) {
@@ -156,30 +177,31 @@ private fun inline(raw: String, onFile: ((String) -> Unit)? = null, baseDir: Str
         val u = if (mf == null && mw == null) urlAt(s, i) else null
         when {
             fp.isNotEmpty() && mf != null -> {
-                val rawLbl = Regex("\\u0000(\\d+)\\u0000").replace(mf.groupValues[1]) { codes[it.groupValues[1].toInt()] }
-                val lbl = rawLbl.trim().ifBlank { fp.substringAfterLast('/').substringAfterLast('\\') }
-                links.add(MdLinkTok(lbl, fp, true))
+                val lbl = mf.groupValues[1].trim().ifBlank { fp.substringAfterLast('/').substringAfterLast('\\') }
+                links.add(MdLinkTok(lbl, fp, true, false))
                 sb.append("\u0001").append(links.size - 1).append("\u0001")
                 i += mf.value.length
             }
             mw != null -> {
-                val rawLbl = Regex("\\u0000(\\d+)\\u0000").replace(mw.groupValues[1]) { codes[it.groupValues[1].toInt()] }
-                links.add(MdLinkTok(rawLbl, mw.groupValues[2], false))
+                links.add(MdLinkTok(mw.groupValues[1], mw.groupValues[2], false, false))
                 sb.append("\u0001").append(links.size - 1).append("\u0001")
                 i += mw.value.length
             }
             u != null -> {
-                links.add(MdLinkTok(u, u, false))
+                links.add(MdLinkTok(u, u, false, true))
                 sb.append("\u0001").append(links.size - 1).append("\u0001")
                 i += u.length
             }
             else -> { sb.append(s[i]); i++ }
         }
     }
-    var t = mdStars(sb.toString())
-    t = Regex("__([^_\\n]+)__").replace(t) { "\u0002B\u0002${it.groupValues[1]}\u0002/B\u0002" }
-    t = Regex("~~([^~\\n]+)~~").replace(t) { "\u0002S\u0002${it.groupValues[1]}\u0002/S\u0002" }
-    return buildAnnotatedString {
+    fun formatInlineTokens(src: String): String {
+        var r = mdStars(src)
+        r = Regex("__([^_\\n]+)__").replace(r) { "\u0002B\u0002${it.groupValues[1]}\u0002/B\u0002" }
+        r = Regex("~~([^~\\n]+)~~").replace(r) { "\u0002S\u0002${it.groupValues[1]}\u0002/S\u0002" }
+        return r
+    }
+    fun AnnotatedString.Builder.emitStyled(t: String) {
         var j = 0
         while (j < t.length) {
             when (t[j]) {
@@ -211,10 +233,12 @@ private fun inline(raw: String, onFile: ((String) -> Unit)? = null, baseDir: Str
                     if (idx != null && idx in links.indices) {
                         val lk = links[idx]
                         if (lk.isFile) {
-                            if (onFile != null) { pushLink(fileLink(lk.target, onFile)); append(" 📄 ${lk.label} "); pop() }
-                            else { pushStyle(SpanStyle(color = Kc.clay, fontWeight = FontWeight.SemiBold, background = Kc.claySoft)); append(" 📄 ${lk.label} "); pop() }
+                            if (onFile != null) { pushLink(fileLink(lk.target, onFile)); append(" 📄 "); emitStyled(formatInlineTokens(lk.label)); append(" "); pop() }
+                            else { pushStyle(SpanStyle(color = Kc.clay, fontWeight = FontWeight.SemiBold, background = Kc.claySoft)); append(" 📄 "); emitStyled(formatInlineTokens(lk.label)); append(" "); pop() }
                         } else {
-                            pushLink(link(lk.target)); append(lk.label); pop()
+                            pushLink(link(lk.target))
+                            if (lk.isRaw) append(lk.label) else emitStyled(formatInlineTokens(lk.label))
+                            pop()
                         }
                         j = e + 1
                     } else { append(t[j]); j++ }
@@ -223,6 +247,7 @@ private fun inline(raw: String, onFile: ((String) -> Unit)? = null, baseDir: Str
             }
         }
     }
+    return buildAnnotatedString { emitStyled(formatInlineTokens(sb.toString())) }
 }
 
 private fun parse(md: String, onFile: ((String) -> Unit)? = null, baseDir: String = ""): List<Blk> {
