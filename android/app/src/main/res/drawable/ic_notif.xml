@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icone de notification Android monochrome transparente : K arrondi + pointe bulle + nuage KloniDesk -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Nuage en haut a droite (legerement translucide pour detacher le K devant) -->
+    <path
+        android:fillColor="#B3FFFFFF"
+        android:pathData="M13.6,8.8 C12.5,8.8 11.7,8.0 11.7,7.0 C11.7,6.0 12.5,5.2 13.5,5.2 C13.7,5.2 13.9,5.2 14.1,5.3 C14.5,4.1 15.6,3.3 16.9,3.3 C18.5,3.3 19.8,4.5 19.9,6.0 C20.8,6.2 21.5,7.0 21.5,8.0 C21.5,9.1 20.6,10.0 19.5,10.0 L13.6,10.0 Z" />
+    <!-- Barre verticale du K -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6.4,5.4 C7.5,5.4 8.4,6.3 8.4,7.4 L8.4,17.2 C8.4,18.3 7.5,19.2 6.4,19.2 C5.3,19.2 4.4,18.3 4.4,17.2 L4.4,7.4 C4.4,6.3 5.3,5.4 6.4,5.4 Z" />
+    <!-- Branche haute du K -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7.8,11.6 L14.4,6.1 C15.2,5.4 16.5,5.5 17.2,6.3 C17.9,7.1 17.8,8.4 16.9,9.1 L10.3,14.6 C9.5,15.3 8.2,15.2 7.5,14.4 C6.8,13.6 6.9,12.3 7.8,11.6 Z" />
+    <!-- Branche basse du K + pointe bulle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.4,11.2 L17.0,16.5 C17.8,17.1 18.0,18.3 17.4,19.2 C17.2,19.5 17.0,19.7 16.8,19.9 L17.2,21.4 L14.9,20.3 C14.5,20.2 14.1,20.0 13.8,19.7 L7.8,14.7 C6.9,14.0 6.8,12.7 7.5,11.8 C8.2,11.0 9.5,10.8 10.4,11.2 Z" />
+</vector>

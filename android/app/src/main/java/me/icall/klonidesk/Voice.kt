@@ -76,7 +76,7 @@ object VoiceHub {
         }
     }
 
-    /** Si l'utilisateur edite manuellement la saisie pendant la dictee sur la meme session. */
+    /** Si l'utilisateur edite manuellement la saisie pendant la dictee sur la meme session : annule la dictee en gardant son texte (20/12). */
     fun syncManualEdit(sid: String, newText: String) {
         if (activeSid != sid || !dictating) return
         liveText = newText

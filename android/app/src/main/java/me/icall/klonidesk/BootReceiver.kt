@@ -22,7 +22,8 @@ class BootReceiver : BroadcastReceiver() {
                     try { app.startActivity(open) } catch (e: Exception) { }
                     try {
                         val pi = PendingIntent.getActivity(app, 7011, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                        val n = NotificationCompat.Builder(app, KloniApp.CH_ALERT).setSmallIcon(R.drawable.ic_notif)
+                        val n = NotificationCompat.Builder(app, KloniApp.CH_ALERT).setSmallIcon(R.drawable.ic_notif).setColor(0xFFC2603F.toInt())
+                            .setLargeIcon(Sessions.logoIcon(app))
                             .setContentTitle("KloniDesk ${BuildConfig.VERSION_NAME} installé").setContentText("Appuie pour rouvrir l'appli")
                             .setContentIntent(pi).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).build()
                         app.getSystemService(NotificationManager::class.java).notify(7011, n)

@@ -10,13 +10,22 @@ object Store {
     var chatDir: java.io.File? = null
     fun init(c: Context) {
         p = c.getSharedPreferences("kloni", Context.MODE_PRIVATE); if (chatDir == null) chatDir = java.io.File(c.cacheDir, "chats").apply { mkdirs() }
-        textSizeState.intValue = p.getInt("textSize", 14); themeState.value = p.getString("theme", "auto") ?: "auto"
+        textSizeState.intValue = p.getInt("textSize", 14)
+        // 21/12 : theme clair par defaut (comme le site). Migration douce 1 fois si jamais choisi manuellement "dark".
+        if (!p.getBoolean("themeLightDefaultV1", false)) {
+            val prev = p.getString("theme", "light")
+            val next = if (prev == "dark") "dark" else "light"
+            p.edit().putString("theme", next).putBoolean("themeLightDefaultV1", true).apply()
+            themeState.value = next
+        } else {
+            themeState.value = p.getString("theme", "light") ?: "light"
+        }
         quickModelsState.value = loadQuickModels()
         sentPromptsState.value = loadSentPrompts()
     }
     /** Reglages que l'ecran SUIT en direct (25/11) : changer la taille du texte ou le theme s'applique tout de suite, partout */
     val textSizeState = androidx.compose.runtime.mutableIntStateOf(14)
-    val themeState = androidx.compose.runtime.mutableStateOf("auto")
+    val themeState = androidx.compose.runtime.mutableStateOf("light")
     /** Historique persistant des 100 derniers prompts envoyes (13/12 : meme role que kloni.sent sur le site, pour Vol+/- et fleches) */
     val sentPromptsState = androidx.compose.runtime.mutableStateOf<List<String>>(emptyList())
     private fun loadSentPrompts(): List<String> = try {
@@ -30,12 +39,14 @@ object Store {
         sentPromptsState.value = next
         p.edit().putString("sentPrompts", org.json.JSONArray(next).toString()).apply()
     }
-    /** Modeles d'acces rapide choisis par l'utilisateur (Sessions + Mails, 08/12) */
-    val DEFAULT_QUICK_MODELS = listOf("fable", "opus", "sonnet", "neon", "carbon", "orchestrator", "hydrogen")
+    /** Modeles d'acces rapide choisis par l'utilisateur (Sessions + Mails, 08/12 + 20/12 Helium) */
+    val DEFAULT_QUICK_MODELS = listOf("fable", "opus", "sonnet", "neon", "helium", "hydrogen")
     val quickModelsState = androidx.compose.runtime.mutableStateOf(DEFAULT_QUICK_MODELS)
     private fun loadQuickModels(): List<String> {
         val raw = p.getString("quickModels", null) ?: return DEFAULT_QUICK_MODELS
-        return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val cleaned = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            .map { if (it == "carbon" || it == "orchestrator") "helium" else it }.distinct()
+        return cleaned.ifEmpty { DEFAULT_QUICK_MODELS }
     }
     var quickModels: List<String>
         get() = quickModelsState.value

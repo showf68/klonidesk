@@ -62,7 +62,7 @@ import org.json.JSONObject
 import java.util.Calendar
 
 /*
- * Taches planifiees (25/11, l’utilisateur : « un truc ou je peux voir les taches en attente et ou elles en sont ») : le panneau de la
+ * Taches planifiees (25/11, Yossef Haim : « un truc ou je peux voir les taches en attente et ou elles en sont ») : le panneau de la
  * page (menu ⋯ > Vue), sur le telephone. A l'heure dite le serveur ouvre une vraie session avec le prompt (src/35-taches-planifiees.js).
  * Ici : ce qui attend, ce qui tourne, ce qui t'attend, ce qui est fini (avec la derniere phrase), Lancer / Annuler / Supprimer,
  * ouvrir la session, et poser une nouvelle tache (heure de Paris, celle du telephone).
@@ -190,7 +190,7 @@ private fun TaskBtn(label: String, c: Color, fill: Boolean, onClick: () -> Unit)
 private fun NewTask(onDismiss: () -> Unit, onAdd: (JSONObject) -> Unit) {
     var title by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("opus") }
+    var model by remember { mutableStateOf("auto") }
     var daily by remember { mutableStateOf(false) }
     fun at(dayOffset: Int, h: Int, m: Int = 0) = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, dayOffset); set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
     var whenMs by remember { mutableLongStateOf(System.currentTimeMillis() + 3600_000L) }
@@ -220,9 +220,15 @@ private fun NewTask(onDismiss: () -> Unit, onAdd: (JSONObject) -> Unit) {
                 Text(whenText(whenMs), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (whenMs < System.currentTimeMillis()) Kc.err else Kc.ink, modifier = Modifier.weight(1f), maxLines = 1)
                 Pick("+15 min", false) { whenMs += 900_000L }; Pick("+1 h", false) { whenMs += 3600_000L }
             }
+            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Pick("Auto", model == "auto", Kc.clay) { model = "auto" }
+                Pick("Neon", model == "neon", Kc.gNeon) { model = "neon" }
+                Pick("Helium", model == "helium", Kc.gHelium) { model = "helium" }
+                Pick("Sonnet", model == "sonnet", Kc.sonnet) { model = "sonnet" }
+                Pick("Opus G", model == "opus-g", Kc.opus) { model = "opus-g" }
+                Pick("Codex", model == "codex", Kc.codex) { model = "codex" }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Pick("Opus", model == "opus", Kc.opus) { model = "opus" }; Pick("Sonnet", model == "sonnet", Kc.sonnet) { model = "sonnet" }; Pick("Fable", model == "fable", Kc.fable) { model = "fable" }
-                Spacer(Modifier.weight(1f))
                 Pick(if (daily) "✓ Chaque jour" else "Chaque jour", daily, Kc.ok) { daily = !daily }
             }
             val ok = title.isNotBlank() && prompt.isNotBlank() && whenMs > System.currentTimeMillis()

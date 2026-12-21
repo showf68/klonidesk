@@ -22,7 +22,7 @@ class WatchService : Service() {
         super.onCreate()
         val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(this, KloniApp.CH_WATCH)
-            .setSmallIcon(R.drawable.ic_notif).setContentTitle("KloniDesk veille").setContentText("Tu seras prévenu quand une session t'attend")
+            .setSmallIcon(R.drawable.ic_notif).setColor(0xFFC2603F.toInt()).setContentTitle("KloniDesk veille").setContentText("Tu seras prévenu quand une session t'attend")
             .setContentIntent(pi).setOngoing(true).setPriority(NotificationCompat.PRIORITY_MIN).build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(1, n)
         Sessions.hold(this)
@@ -49,7 +49,7 @@ class WatchService : Service() {
             AdbBridge.sync(c) // ADB a distance : meme moments (demarrage, connexion, reglages), reglage propre
             val i = Intent(c, WatchService::class.java)
             // Firebase prouve ET recent (battement serveur 3 h) : plus besoin de connexion ouverte en permanence
-            if (Store.watch && Store.server.isNotBlank() && Store.token != null && !Store.fcmLive) {
+            if (Store.watch && Store.token != null && !Store.fcmLive) {
                 try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (e: Exception) { /* demarrage refuse en arriere-plan */ }
             } else c.stopService(i)
         }

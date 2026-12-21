@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.icall.klonidesk.Chats
@@ -122,14 +123,16 @@ private fun QuotaBar(label: String, pct: Int, reset: String, color: Color, exact
     }
 }
 
-/** Panneau de droite (comme le panneau d'infos de la page) : la session, les jauges rondes des comptes (en premier : visibles sans defiler), puis reglages et « ou on en est » (Haiku). */
+/** Panneau de droite (comme le panneau d'infos de la page) : session, 3 sections de jauges (Serveur RAM/IO · Provider quotas restants · Discussion contexte restant), reglages, etapes, fichiers, comptes. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
+fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
     var recap by remember { mutableStateOf<JSONObject?>(null) }
-    var acc by remember { mutableStateOf<JSONObject?>(null) }
+    val accShared by Sessions.accounts.collectAsState()
+    var accLocal by remember { mutableStateOf<JSONObject?>(null) }
+    val acc = accLocal ?: accShared
     var st by remember { mutableStateOf<JSONObject?>(null) }     // /api/status : contexte, 5 h, 7 j, modele, MCP
-    var mem by remember { mutableStateOf<JSONObject?>(null) }    // /api/mem : RAM du serveur
+    var mem by remember { mutableStateOf<JSONObject?>(null) }    // /api/mem : RAM + I/O + load du serveur
     var chg by remember { mutableStateOf<org.json.JSONArray?>(null) } // /api/changes : fichiers modifies
     var renameDlg by remember { mutableStateOf(false) }
     var openAcc by remember { mutableStateOf<Pair<String, Boolean>?>(null) } // fiche d'un compte : (alias, codex)
@@ -141,14 +144,19 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
     val ctx = LocalContext.current
     val list by Sessions.list.collectAsState()
     val s = list.firstOrNull { it.id == id }
-    suspend fun load() {
-        if (id != null) try { recap = Net.getJson("/api/recap?id=$id") } catch (e: Exception) { }
-        try { acc = Net.getJson("/api/accounts") } catch (e: Exception) { }
-        try { st = Net.getJson("/api/status" + if (id != null) "?id=$id" else "") } catch (e: Exception) { }
-        try { mem = Net.getJson("/api/mem") } catch (e: Exception) { }
-        if (id != null) try { chg = Net.getJson("/api/changes?id=$id").optJSONArray("files") } catch (e: Exception) { }
+    // Chargement EN PARALLELE (3-5x plus rapide) et uniquement quand le panneau Infos est visible
+    suspend fun load(forceAcc: Boolean = false) = coroutineScope {
+        if (id != null) launch { try { recap = Net.getJson("/api/recap?id=$id") } catch (e: Exception) { } }
+        if (forceAcc || accShared == null) launch { try { val a = Net.getJson("/api/accounts"); accLocal = a; Sessions.accounts.value = a } catch (e: Exception) { } }
+        launch { try { st = Net.getJson("/api/status" + if (id != null) "?id=$id" else "") } catch (e: Exception) { } }
+        launch { try { mem = Net.getJson("/api/mem") } catch (e: Exception) { } }
+        if (id != null) launch { try { chg = Net.getJson("/api/changes?id=$id").optJSONArray("files") } catch (e: Exception) { } }
     }
-    LaunchedEffect(id) { recap = null; st = null; chg = null; closeArm = false; while (true) { load(); delay(30_000) } }
+    LaunchedEffect(id, active) {
+        if (!active) return@LaunchedEffect
+        recap = null; st = null; chg = null; closeArm = false
+        while (true) { load(); delay(25_000) }
+    }
     LaunchedEffect(closeArm) { if (closeArm) { delay(4000); closeArm = false } }
 
     Column(Modifier.fillMaxSize().background(Kc.bg).verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
@@ -261,107 +269,155 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                 }
             }
         }
-        // ---- Carte 2 : jauges en tuiles individuelles (Contexte, RAM, 5 h, 7 j / Mois) ----
-        if (s != null) {
-            val cx0 = st?.optJSONObject("ctx")
-            val used = cx0?.optLong("used") ?: s.ctxUsed
-            val win = cx0?.optLong("win") ?: s.ctxWin
-            val ctxPct = if (win > 0) (100 * used / win).toInt() else 0
-            val m = mem; val tot = m?.optLong("totalMB") ?: 0L; val avail = m?.optLong("availMB") ?: 0L
+        // ---- Carte 2 : 3 micro-sections fines et soignees : Serveur (RAM + I/O) · Provider (Quotas restants) · Discussion (Contexte restant) ----
+        run {
+            val m = mem
+            val tot = m?.optLong("totalMB") ?: 0L
+            val avail = m?.optLong("availMB") ?: 0L
             val ramPct = if (m != null && tot > 0) m.optInt("pct", (100 * (tot - avail) / tot).toInt()) else null
-            // Repli direct sur /api/accounts si /api/status n'a pas encore rempli h5/d7 (ex: Gemini / Codex juste ouvert)
-            val acct = st?.optString("account").orEmpty().ifBlank { s.account }
-            fun accQuotaObj(): Pair<JSONObject?, JSONObject?> {
-                val a = acc ?: return null to null
-                if (s.opencode) return null to null
-                if (s.agy) {
-                    val gg = a.optJSONObject("google") ?: return null to null
-                    val gl = gg.optJSONArray("list") ?: return null to null
-                    val want = acct.ifBlank { gg.optString("active") }
-                    val item = (0 until gl.length()).map { gl.getJSONObject(it) }.firstOrNull { it.optString("alias") == want }
-                        ?: (0 until gl.length()).map { gl.getJSONObject(it) }.firstOrNull { it.optBoolean("on") }
-                        ?: return null to null
-                    val fam = item.optJSONObject(if (s.model.contains("claude", true)) "cl" else "gem")
-                    return fam?.optJSONObject("h5") to fam?.optJSONObject("d7")
+            val ramWarn = m?.optInt("warn", 70) ?: 70
+            val ramHold = m?.optInt("hold", 85) ?: 85
+            val ramSub = if (m != null && tot > 0) String.format(java.util.Locale.FRENCH, "%.1f / %d Go", (tot - avail) / 1024.0, Math.round(tot / 1024.0)) else "mesure…"
+            val hasIo = m != null && !m.isNull("ioPct")
+            val ioPct = if (hasIo) m!!.optInt("ioPct") else null
+            val ioD = m?.optInt("ioD", 0) ?: 0
+            val load1 = m?.optDouble("load1", 0.0) ?: 0.0
+            val ioSub = if (hasIo) "$ioD D · charge " + String.format(java.util.Locale.FRENCH, "%.1f", load1) else "mesure…"
+            val ioSaturated = hasIo && ioD >= 2 && (ioPct ?: 0) >= 25
+            val ramHigh = ramPct != null && ramPct >= ramWarn
+
+            @Composable fun SubLabel(title: String, badge: String = "", dotColor: Color = Kc.clay) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+                    Spacer(Modifier.width(6.dp))
+                    Text(title.uppercase(), fontSize = 9.5.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.weight(1f))
+                    if (badge.isNotBlank()) Text(badge, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TnumStyle)
                 }
-                if (s.engine == "codex") {
-                    val cxAcc = a.optJSONObject("codex") ?: return null to null
-                    val clArr = cxAcc.optJSONArray("list") ?: return null to null
-                    val want = acct.ifBlank { cxAcc.optString("active") }
-                    val item = (0 until clArr.length()).map { clArr.getJSONObject(it) }.firstOrNull { it.optString("alias") == want } ?: return null to null
-                    return item.optJSONObject("h5") to item.optJSONObject("d7")
-                }
-                val clList = a.optJSONArray("list") ?: return null to null
-                val want = acct.ifBlank { a.optString("active") }
-                val item = (0 until clList.length()).map { clList.getJSONObject(it) }.firstOrNull { it.optString("alias") == want } ?: return null to null
-                return item.optJSONObject("h5") to item.optJSONObject("d7")
             }
-            val (fbH5, fbD7) = accQuotaObj()
-            val h5Obj = st?.optJSONObject("h5") ?: fbH5
-            val d7Obj = st?.optJSONObject("d7") ?: fbD7
-            val ocQ = if (s.opencode) acc?.optJSONObject("opencode")?.optJSONObject("quota") else null
-            val ocPct = if (ocQ != null && !ocQ.isNull("pct")) ocQ.optInt("pct") else null
-            val ocSub = if (ocQ != null && ocPct != null) {
-                val rst = resetInSec(ocQ.optLong("resetsAt"))
-                val rem = Math.round(ocQ.optDouble("remainingPct", (100 - ocPct).toDouble()))
-                rst.ifBlank { "$rem % libre" }
-            } else ""
-            fun win2(w: JSONObject?): Pair<Int?, String> = if (w == null) null to "" else w.optInt("pct") to resetOf(w)
-            val h5 = win2(h5Obj); val d7 = win2(d7Obj)
-            val showH5 = (!s.opencode && s.engine == "codex") || s.agy || h5.first != null
-            val famLabel = when {
-                s.opencode -> "OpenCode"
-                s.agy -> if (s.model.contains("claude", true)) "Claude+GPT" else "Gemini"
-                s.engine == "codex" -> "Codex"
-                else -> ""
-            }
-            val rightBadge = listOf(acct, famLabel).filter { it.isNotBlank() }.joinToString(" · ")
-            val ctxSub = if (win > 0) (used / 1000).toString() + "k / " + (win / 1000) + "k" else "nouvelle"
-            val ramSub = if (m != null && tot > 0) String.format(java.util.Locale.US, "%.1f / %d Go", (tot - avail) / 1024.0, Math.round(tot / 1024.0)) else "mesure…"
+            @Composable fun MiniTile(mod: Modifier, content: @Composable () -> Unit) =
+                Box(mod.clip(RoundedCornerShape(13.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.6f), RoundedCornerShape(13.dp)).padding(horizontal = 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) { content() }
+
             Sec {
-                H5("Jauges", rightBadge, mc)
-                @Composable fun Tile(mod: Modifier, content: @Composable () -> Unit) =
-                    Box(mod.clip(RoundedCornerShape(14.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.65f), RoundedCornerShape(14.dp)).padding(horizontal = 6.dp, vertical = 10.dp), contentAlignment = Alignment.Center) { content() }
-                if (showH5) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Tile(Modifier.weight(1f)) { RingGauge(ctxPct, "Contexte", ctxSub, 68.dp) }
-                        Tile(Modifier.weight(1f)) { RingGauge(ramPct, "RAM", ramSub, 68.dp) }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Tile(Modifier.weight(1f)) { RingGauge(h5.first, "5 h", h5.second.ifBlank { if (h5.first == null) "mesure…" else "" }, 68.dp) }
-                        Tile(Modifier.weight(1f)) { RingGauge(d7.first, "7 j", d7.second.ifBlank { if (d7.first == null) "mesure…" else "" }, 68.dp) }
-                    }
-                } else if (s.opencode && ocPct != null) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Tile(Modifier.weight(1f)) { RingGauge(ctxPct, "Contexte", ctxSub, 62.dp) }
-                        Tile(Modifier.weight(1f)) { RingGauge(ramPct, "RAM", ramSub, 62.dp) }
-                        Tile(Modifier.weight(1f)) { RingGauge(ocPct, "Mois", ocSub, 62.dp) }
-                    }
-                } else if (s.opencode && d7.first == null) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Tile(Modifier.weight(1f)) { RingGauge(ctxPct, "Contexte", ctxSub, 74.dp) }
-                        Tile(Modifier.weight(1f)) { RingGauge(ramPct, "RAM", ramSub, 74.dp) }
-                    }
-                } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Tile(Modifier.weight(1f)) { RingGauge(ctxPct, "Contexte", ctxSub, 62.dp) }
-                        Tile(Modifier.weight(1f)) { RingGauge(ramPct, "RAM", ramSub, 62.dp) }
-                        Tile(Modifier.weight(1f)) { RingGauge(d7.first, "7 j", d7.second.ifBlank { if (d7.first == null) "mesure…" else "" }, 62.dp) }
-                    }
+                // 1) SERVEUR : RAM + I/O disque
+                SubLabel("Serveur · " + me.icall.klonidesk.Store.serverName, if (ioSaturated) "disque chargé" else if (ramHigh) "RAM haute" else "OK", if (ioSaturated || ramHigh) Kc.warn else Kc.ok)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MiniTile(Modifier.weight(1f)) { RingGauge(ramPct, "RAM", ramSub, 56.dp, warnAt = ramWarn, errAt = ramHold) }
+                    MiniTile(Modifier.weight(1f)) { RingGauge(ioPct, "I/O", ioSub, 56.dp, warnAt = 15, errAt = 40) }
                 }
-                // RAM presque pleine : mettre au repos les sessions inactives qui gardent un processus
-                val warn = m?.optInt("warn", 70) ?: 70
-                if (ramPct != null && ramPct >= warn) {
-                    Spacer(Modifier.height(9.dp))
-                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Kc.claySoft).border(1.dp, Kc.clay.copy(alpha = 0.45f), RoundedCornerShape(10.dp)).clickable {
+                if (ioSaturated) {
+                    Spacer(Modifier.height(7.dp))
+                    Text("⚠ Disque chargé ($ioD processus bloqués · charge ${String.format(java.util.Locale.FRENCH, "%.1f", load1)})", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.warn,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(Kc.warn.copy(alpha = 0.11f)).padding(horizontal = 9.dp, vertical = 5.dp))
+                }
+                if (ramHigh) {
+                    Spacer(Modifier.height(7.dp))
+                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(Kc.claySoft).border(1.dp, Kc.clay.copy(alpha = 0.4f), RoundedCornerShape(9.dp)).clickable {
                         scope.launch {
                             val idle = list.filter { !it.later && it.status != "working" && it.status != "waiting" && (it.engine != "codex" || it.agy || it.opencode) && it.ramMB > 0 }
                             if (idle.isEmpty()) Toast.makeText(ctx, "Aucune session inactive avec un processus ouvert", Toast.LENGTH_SHORT).show()
-                            else { var n = 0; for (x in idle) try { Sessions.op("/api/nap", x.id); n++ } catch (e: Exception) { }; Toast.makeText(ctx, "$n session(s) au repos (toujours dans « En cours »)", Toast.LENGTH_SHORT).show(); load() }
+                            else { var n = 0; for (x in idle) try { Sessions.op("/api/nap", x.id); n++ } catch (e: Exception) { }; Toast.makeText(ctx, "$n session(s) mises en pause", Toast.LENGTH_SHORT).show(); load() }
                         }
-                    }.padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Text("Libérer la RAM (sessions inactives au repos)", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.clay, textAlign = TextAlign.Center)
+                    }.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                        Text("Libérer la RAM (sessions inactives en pause)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.clay, textAlign = TextAlign.Center)
+                    }
+                }
+
+                // 2) PROVIDER : Quotas restants
+                if (s != null) {
+                    HorizontalDivider(color = Kc.line.copy(alpha = 0.55f), modifier = Modifier.padding(vertical = 10.dp))
+                    val acct = st?.optString("account").orEmpty().ifBlank { s.account }
+                    fun accQuotaObj(): Pair<JSONObject?, JSONObject?> {
+                        val a = acc ?: return null to null
+                        if (s.opencode) return null to null
+                        if (s.agy) {
+                            val gg = a.optJSONObject("google") ?: return null to null
+                            val gl = gg.optJSONArray("list") ?: return null to null
+                            val want = acct.ifBlank { gg.optString("active") }
+                            val item = (0 until gl.length()).map { gl.getJSONObject(it) }.firstOrNull { it.optString("alias") == want }
+                                ?: (0 until gl.length()).map { gl.getJSONObject(it) }.firstOrNull { it.optBoolean("on") }
+                                ?: return null to null
+                            val fam = item.optJSONObject(if (s.model.contains("claude", true)) "cl" else "gem")
+                            return fam?.optJSONObject("h5") to fam?.optJSONObject("d7")
+                        }
+                        if (s.engine == "codex") {
+                            val cxAcc = a.optJSONObject("codex") ?: return null to null
+                            val clArr = cxAcc.optJSONArray("list") ?: return null to null
+                            val want = acct.ifBlank { cxAcc.optString("active") }
+                            val item = (0 until clArr.length()).map { clArr.getJSONObject(it) }.firstOrNull { it.optString("alias") == want } ?: return null to null
+                            return item.optJSONObject("h5") to item.optJSONObject("d7")
+                        }
+                        val clList = a.optJSONArray("list") ?: return null to null
+                        val want = acct.ifBlank { a.optString("active") }
+                        val item = (0 until clList.length()).map { clList.getJSONObject(it) }.firstOrNull { it.optString("alias") == want } ?: return null to null
+                        return item.optJSONObject("h5") to item.optJSONObject("d7")
+                    }
+                    val (fbH5, fbD7) = accQuotaObj()
+                    val h5Obj = st?.optJSONObject("h5") ?: fbH5
+                    val d7Obj = st?.optJSONObject("d7") ?: fbD7
+                    val ocQ = if (s.opencode) acc?.optJSONObject("opencode")?.optJSONObject("quota") else null
+                    val ocRem: Int? = if (ocQ != null && !ocQ.isNull("pct")) Math.round(ocQ.optDouble("remainingPct", (100 - ocQ.optInt("pct")).toDouble())).toInt().coerceIn(0, 100) else null
+                    val ocSub = if (ocQ != null) resetInSec(ocQ.optLong("resetsAt")).ifBlank { "mensuel" } else ""
+                    val h5Rem = if (h5Obj != null && !h5Obj.isNull("pct")) (100 - h5Obj.optInt("pct")).coerceIn(0, 100) else null
+                    val d7Rem = if (d7Obj != null && !d7Obj.isNull("pct")) (100 - d7Obj.optInt("pct")).coerceIn(0, 100) else null
+                    val h5Reset = resetOf(h5Obj).ifBlank { if (h5Rem == null) "mesure…" else "5 h" }
+                    val d7Reset = resetOf(d7Obj).ifBlank { if (d7Rem == null) "mesure…" else "7 j" }
+                    val provLabel = when {
+                        s.opencode -> "OpenCode"
+                        s.agy -> if (s.model.contains("claude", true)) "Google · Claude" else "Gemini"
+                        s.engine == "codex" -> "Codex"
+                        else -> "Claude"
+                    }
+                    SubLabel("Provider · $provLabel", acct.ifBlank { if (s.opencode) "Ultra" else "" }, mc)
+                    when {
+                        s.opencode && ocRem != null -> {
+                            MiniTile(Modifier.fillMaxWidth()) {
+                                LinearMeter(ocRem, "Quota mensuel restant", "$ocRem % libre", ocSub, remaining = true)
+                            }
+                        }
+                        s.opencode -> {
+                            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.6f), RoundedCornerShape(11.dp)).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                Text("Modèle gratuit · sans limite de quota", fontSize = 11.sp, color = Kc.ok, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        h5Rem != null && d7Rem != null -> {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MiniTile(Modifier.weight(1f)) { RingGauge(h5Rem, "5 h libre", h5Reset, 56.dp, remaining = true) }
+                                MiniTile(Modifier.weight(1f)) { RingGauge(d7Rem, "7 j libre", d7Reset, 56.dp, remaining = true) }
+                            }
+                        }
+                        d7Rem != null -> {
+                            MiniTile(Modifier.fillMaxWidth()) {
+                                LinearMeter(d7Rem, "Quota 7 jours restant", "$d7Rem % libre", d7Reset, remaining = true)
+                            }
+                        }
+                        h5Rem != null -> {
+                            MiniTile(Modifier.fillMaxWidth()) {
+                                LinearMeter(h5Rem, "Quota 5 heures restant", "$h5Rem % libre", h5Reset, remaining = true)
+                            }
+                        }
+                        else -> {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (s.agy || s.engine == "codex") MiniTile(Modifier.weight(1f)) { RingGauge(null, "5 h libre", "mesure…", 56.dp, remaining = true) }
+                                MiniTile(Modifier.weight(1f)) { RingGauge(null, "7 j libre", "mesure…", 56.dp, remaining = true) }
+                            }
+                        }
+                    }
+
+                    // 3) DISCUSSION : Contexte restant (compact, fin et soigne)
+                    HorizontalDivider(color = Kc.line.copy(alpha = 0.55f), modifier = Modifier.padding(vertical = 10.dp))
+                    val cx0 = st?.optJSONObject("ctx")
+                    val used = cx0?.optLong("used") ?: s.ctxUsed
+                    val win = cx0?.optLong("win") ?: s.ctxWin
+                    val ctxUsedPct = if (win > 0) (100 * used / win).toInt().coerceIn(0, 100) else 0
+                    val ctxRemPct = (100 - ctxUsedPct).coerceIn(0, 100)
+                    val ctxDetail = buildList {
+                        if (win > 0) add("${used / 1000}k / ${win / 1000}k jetons utilisés (${(win - used).coerceAtLeast(0L) / 1000}k libres)")
+                        else add("Nouvelle discussion · contexte complet disponible")
+                        if (s.ramMB > 0) add("proc. ${s.ramMB} Mo")
+                    }.joinToString(" · ")
+                    SubLabel("Discussion", if (s.ramMB > 0) "${s.ramMB} Mo RAM" else "en veille", Kc.sonnet)
+                    MiniTile(Modifier.fillMaxWidth()) {
+                        LinearMeter(ctxRemPct, "Contexte restant", "$ctxRemPct % libre", ctxDetail, remaining = true)
                     }
                 }
             }
@@ -379,8 +435,8 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
             val arr = src?.optJSONArray("list")
             val x = arr?.let { l -> (0 until l.length()).map { l.getJSONObject(it) }.firstOrNull { it.optString("alias") == al } }
             if (x != null) AccountDetail(x, isCx, al == src?.optString("active"), if (isCx) Kc.codex else Kc.clay,
-                use = { scope.launch { try { Net.post("/api/account", JSONObject().put("op", if (isCx) "cx-use" else "use").put("alias", al)); load() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } },
-                reload = { scope.launch { load() } }, close = { openAcc = null })
+                use = { scope.launch { try { Net.post("/api/account", JSONObject().put("op", if (isCx) "cx-use" else "use").put("alias", al)); load(true) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } },
+                reload = { scope.launch { load(true) } }, close = { openAcc = null })
         }
         // ---- Carte 4 : Ou on en est + Etapes (timeline continue IntrinsicSize.Min) ----
         if (id != null) Sec {
@@ -402,7 +458,8 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                             }
                             Spacer(Modifier.width(9.dp))
                         }
-                        Text(if (k != null) part.substringAfter(':').trim() else part, fontSize = 12.5.sp, lineHeight = 18.sp, color = Kc.ink, modifier = Modifier.weight(1f))
+                        val rawPart = if (k != null) part.substringAfter(':').trim() else part
+                        Text(remember(rawPart) { inlineText(rawPart) }, fontSize = 12.5.sp, lineHeight = 18.sp, color = Kc.ink, modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -427,10 +484,11 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                         }
                         Spacer(Modifier.width(8.dp))
                         val tx = stSteps.getJSONObject(i).optString("etape")
+                        val txFmt = remember(tx) { inlineText(tx) }
                         Box(Modifier.weight(1f).padding(bottom = if (hasNext) 9.dp else 2.dp)) {
-                            if (latest) Text(tx, fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = Kc.ink,
+                            if (latest) Text(txFmt, fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = Kc.ink,
                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Kc.bg).border(1.dp, Kc.clay.copy(alpha = 0.28f), RoundedCornerShape(11.dp)).padding(horizontal = 10.dp, vertical = 7.dp))
-                            else Text(tx, fontSize = 12.sp, lineHeight = 17.sp, color = Kc.mute, modifier = Modifier.fillMaxWidth())
+                            else Text(txFmt, fontSize = 12.sp, lineHeight = 17.sp, color = Kc.mute, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -558,7 +616,7 @@ fun InfoPane(id: String?, onClosed: () -> Unit = {}) {
                 else for (i in 0 until l.length()) {
                     val x = l.getJSONObject(i); val alias = x.optString("alias")
                     AccRow(x, alias == a.optString("active"), Kc.clay, x.optString("email"), false, open = { openAcc = alias to false }) {
-                        scope.launch { try { Net.post("/api/account", JSONObject().put("op", "use").put("alias", alias)); load() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+                        scope.launch { try { Net.post("/api/account", JSONObject().put("op", "use").put("alias", alias)); load(true) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
                     }
                 }
                 if (gg != null && gg.optBoolean("available") && gl != null && gl.length() > 0) {
@@ -748,10 +806,8 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                     Triple("sonnet-g", "Sonnet G", "claude-sonnet-5-5-medium"),
                 ) else listOf(
                     Triple("neon", "Neon", "gemini-4-neon-high"),
-                    Triple("carbon", "Carbon", "gemini-4-carbon-high"),
-                    Triple("orchestrator", "Orchestrator", "gemini-pro-orchestrator-neon"),
-                    Triple("hydrogen", "Hydrogen", "gemini-4-hydrogen-medium"),
                     Triple("helium", "Helium", "gemini-helium-medium"),
+                    Triple("hydrogen", "Hydrogen", "gemini-4-hydrogen-medium"),
                 )
                 gModels.map { m ->
                     val cur = if (modelSet.isNotEmpty()) modelSet == m.first else s.model.contains(m.first.removeSuffix("-g"), true)
@@ -1021,11 +1077,15 @@ fun SessionTuneSheet(s: me.icall.klonidesk.SessionInfo, onDismiss: () -> Unit, o
             if (status != null) {
                 @Composable fun SheetTile(mod: Modifier, content: @Composable () -> Unit) =
                     Box(mod.clip(RoundedCornerShape(14.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.6f), RoundedCornerShape(14.dp)).padding(horizontal = 6.dp, vertical = 9.dp), contentAlignment = Alignment.Center) { content() }
+                val ctxRem = if (win > 0) (100 - (100 * used / win).toInt()).coerceIn(0, 100) else 100
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SheetTile(Modifier.weight(1f)) { RingGauge(if (win > 0) (100 * used / win).toInt() else 0, "Contexte", if (win > 0) (used / 1000).toString() + "k / " + (win / 1000) + "k" else "nouvelle", 58.dp) }
-                    if (h5 != null) SheetTile(Modifier.weight(1f)) { RingGauge(h5.optInt("pct"), "5 h", resetOf(h5), 58.dp) }
-                    if (d7 != null) SheetTile(Modifier.weight(1f)) { RingGauge(d7.optInt("pct"), "7 j", resetOf(d7), 58.dp) }
-                    if (ocQuota != null && !ocQuota!!.isNull("pct")) SheetTile(Modifier.weight(1f)) { RingGauge(ocQuota!!.optInt("pct"), "Mois", resetInSec(ocQuota!!.optLong("resetsAt")), 58.dp) }
+                    SheetTile(Modifier.weight(1f)) { RingGauge(ctxRem, "Ctx libre", if (win > 0) "${(win - used).coerceAtLeast(0L) / 1000}k / ${win / 1000}k" else "complet", 58.dp, remaining = true) }
+                    if (h5 != null) SheetTile(Modifier.weight(1f)) { RingGauge((100 - h5.optInt("pct")).coerceIn(0, 100), "5 h libre", resetOf(h5), 58.dp, remaining = true) }
+                    if (d7 != null) SheetTile(Modifier.weight(1f)) { RingGauge((100 - d7.optInt("pct")).coerceIn(0, 100), "7 j libre", resetOf(d7), 58.dp, remaining = true) }
+                    if (ocQuota != null && !ocQuota!!.isNull("pct")) {
+                        val rem = Math.round(ocQuota!!.optDouble("remainingPct", (100 - ocQuota!!.optInt("pct")).toDouble())).toInt().coerceIn(0, 100)
+                        SheetTile(Modifier.weight(1f)) { RingGauge(rem, "Mois libre", resetInSec(ocQuota!!.optLong("resetsAt")), 58.dp, remaining = true) }
+                    }
                 }
             }
             SessionTune(s)

@@ -343,7 +343,13 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         PromptNav.onStep = if (on) { d -> stepHistory(d) } else null
     }
     DisposableEffect(id) {
-        onDispose { PromptNav.active = false; PromptNav.onStep = null; PromptNav.onCenter = null; PromptNav.onLeft = null }
+        onDispose {
+            if (PromptNav.chatOwner == id) {
+                PromptNav.active = false; PromptNav.onStep = null
+                PromptNav.onCenter = null; PromptNav.onUp = null
+                PromptNav.editingText = false
+            }
+        }
     }
     // n'importe quel fichier (PDF, document...) : depose sur le serveur, son chemin est ajoute au message (Claude le lira)
     // 12/12 : envoi PAR MORCEAUX (plus de plafond de 20 Mo, jamais tout en memoire), progression affichee ; aussi pour un fichier PARTAGE vers l'appli
@@ -517,6 +523,13 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             if (sizeHint > 0) Text("Texte " + size, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).zIndex(2f).clip(RoundedCornerShape(999.dp)).background(Kc.ink.copy(alpha = 0.82f)).padding(horizontal = 14.dp, vertical = 6.dp))
             if (!ready) CircularProgressIndicator(color = Kc.blue, modifier = Modifier.align(Alignment.Center))
+            val onOpenFile: (String) -> Unit = remember(id, ctx) {
+                { path: String ->
+                    if (viewable(path)) viewFile = path
+                    else { scope.launch { me.icall.klonidesk.Files.open(ctx, path) }; Unit }
+                }
+            }
+            val onReloadAcc: () -> Unit = remember(scope) { { scope.launch { Sessions.refreshAccounts(true) }; Unit } }
             LazyColumn(Modifier.fillMaxSize().alpha(if (ready) 1f else 0f), state = lazy, contentPadding = PaddingValues(horizontal = if (narrow) 6.dp else 12.dp, vertical = if (narrow) 8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (narrow) 5.dp else 7.dp)) {
                 if (!chat.online && chat.failed && !chat.closed) item(key = "offline") {
                     // pas de reseau : on le dit, et on montre le dernier etat connu (s'il existe) plutot qu'un ecran fige
@@ -525,22 +538,25 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 }
                 if (chat.replaying && display.isEmpty() && !chat.failed && !chat.closed) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Kc.blue) } }
                 if (!chat.replaying && chat.items.isEmpty()) item { Text("Nouvelle conversation. Ecris ton premier message en bas.", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(16.dp)) }
-                items(display, key = { it.key }) { r ->
+                items(display, key = { it.key }, contentType = { r ->
+                    when (r) {
+                        is Row0.Tools -> "tools"
+                        is Row0.Media -> "media"
+                        is Row0.One -> r.it::class.simpleName
+                    }
+                }) { r ->
                     when (r) {
                         is Row0.Tools -> ToolGroup(r.list, id)
                         is Row0.Media -> MediaBlock(r.imgs, r.files)
                         is Row0.One -> when (val it = r.it) {
                             is Item.User -> UserBubble(it, size, id)
-                            is Item.Ai -> AiBlock(it, size, id, info0?.cwd.orEmpty()) { path ->
-                                if (viewable(path)) viewFile = path
-                                else scope.launch { me.icall.klonidesk.Files.open(ctx, path) }
-                            }
+                            is Item.Ai -> AiBlock(it, size, id, info0?.cwd.orEmpty(), onOpenFile)
                             is Item.Tool -> ToolLine(it, id)
                             is Item.Note -> if (it.lvl == "agmsg") {
                                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 7.dp)) {
                                     Box(Modifier.width(3.dp).height(20.dp).background(Kc.clay, RoundedCornerShape(2.dp)))
                                     Spacer(Modifier.width(8.dp))
-                                    Text(it.text, fontSize = 12.sp, lineHeight = 17.sp, color = Kc.ink, modifier = Modifier.weight(1f))
+                                    Text(remember(it.text) { inlineText(it.text) }, fontSize = 12.sp, lineHeight = 17.sp, color = Kc.ink, modifier = Modifier.weight(1f))
                                 }
                             } else {
                                 Text(it.text, fontSize = 11.sp, color = when (it.lvl) { "err" -> Kc.err; "warn" -> Kc.warn; else -> Kc.mute }, modifier = Modifier.padding(horizontal = 6.dp))
@@ -549,7 +565,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                             is Item.Peer -> PeerCard(it, size)
                             is Item.Sep -> Unit
                             is Item.More -> TextButton(onClick = { chat.loadAll() }) { Text("↑ Afficher le debut de la conversation", fontSize = 12.sp) }
-                            is Item.Quota -> QuotaCard(it, id, accounts, { scope.launch { Sessions.refreshAccounts() } })
+                            is Item.Quota -> QuotaCard(it, id, accounts, onReloadAcc)
                         }
                     }
                 }
@@ -737,18 +753,21 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         val activeInput = inputFocused || text.isNotEmpty() || dictating
         val needDualSend = chat.working && !canInject
         val hasContent = text.isNotBlank() || attach.isNotEmpty()
-        // 17/12 : bouton du milieu du clavier physique = bouton « Envoyer » (dictee en cours ou texte ecrit)
+        // 17/12 + 21/12 : clavier physique :
+        //  - MILIEU (DPAD_CENTER) = envoyer la dictee ou le texte ecrit
+        //  - HAUT (DPAD_UP) = si dictee -> couper et envoyer ; si texte deja ecrit (meme au clavier virtuel) -> envoyer comme Entree ; sinon -> demarrer la dictee
+        //  - chatOwner evite qu'un ancien ChatScreen nettoie les handlers du nouveau (fix double appui)
         androidx.compose.runtime.SideEffect {
+            PromptNav.chatOwner = id
+            PromptNav.editingText = inputFocused && text.isNotEmpty()
             PromptNav.onCenter = {
                 if (dictating) { VoiceHub.stopAndSend(false); true }
                 else if (!sending && !finishing && hasContent) { if (needDualSend) sendDirectFromInput() else send(text, false, true); true }
                 else false
             }
-        }
-        // 18/12 : touche gauche sous l'ecran = dicter ; re-appui = couper et envoyer (comme la touche du milieu pendant la dictee)
-        androidx.compose.runtime.SideEffect {
-            PromptNav.onLeft = {
+            PromptNav.onUp = {
                 if (dictating) { VoiceHub.stopAndSend(false); true }
+                else if (!sending && !finishing && hasContent) { if (needDualSend) sendDirectFromInput() else send(text, false, true); true }
                 else if (!sending && !finishing) { startDict(); true }
                 else false
             }
@@ -849,9 +868,6 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                                 (e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter) &&
                                 (text.isNotBlank() || attach.isNotEmpty())) {
                                 send(text, chat.working && !canInject, true); true
-                            } else if (!e.isCtrlPressed && e.key == androidx.compose.ui.input.key.Key.DirectionUp &&
-                                (text.isEmpty() || histPos >= 0 || tfv.selection.start <= text.indexOf('\n').let { if (it < 0) text.length else it })) {
-                                stepHistory(-1)
                             } else if (!e.isCtrlPressed && e.key == androidx.compose.ui.input.key.Key.DirectionDown && histPos >= 0) {
                                 stepHistory(1)
                             } else false
@@ -1157,7 +1173,7 @@ private fun PeerCard(p: Item.Peer, size: Int) {
             val t = remember(p.ts) { msgTime(p.ts) }
             if (t.isNotEmpty()) Text(t, fontSize = 10.5.sp, color = Kc.mute, modifier = Modifier.padding(start = 6.dp))
         }
-        Text(p.text, fontSize = (size - 1).sp, lineHeight = ((size - 1) * 1.4).sp, color = Kc.ink, maxLines = if (open) Int.MAX_VALUE else 6, overflow = TextOverflow.Ellipsis,
+        Text(remember(p.text) { inlineText(p.text) }, fontSize = (size - 1).sp, lineHeight = ((size - 1) * 1.4).sp, color = Kc.ink, maxLines = if (open) Int.MAX_VALUE else 6, overflow = TextOverflow.Ellipsis,
             style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(p.text)), modifier = Modifier.padding(top = 5.dp))
     }
 }
@@ -1178,7 +1194,13 @@ private fun AiBlock(it: Item.Ai, size: Int, sid: String, baseDir: String = "", o
         }) { Text("Renvoyer") } },
         dismissButton = { TextButton(onClick = { editing = false }) { Text("Annuler l'édition") } })
     Column(Modifier.fillMaxWidth().padding(start = 2.dp, top = 2.dp)) { // comme .msg-ai : pas de carte, le texte sur le fond
-        Markdown(it.text, size, baseDir = baseDir, onFile = onFile)
+        val onSendDraft: (String) -> Unit = remember(sid) {
+            { edited: String ->
+                scope.launch { runCatching { Net.post("/api/send", org.json.JSONObject().put("id", sid).put("text", "Envoyer cette version exactement :\n\n" + edited)) } }
+                Unit
+            }
+        }
+        Markdown(it.text, size, baseDir = baseDir, onFile = onFile, onSendDraft = onSendDraft)
         // fichiers cites (24/11, comme sur PC) : images = vignettes (appui = plein ecran), autres = cartes qui ouvrent le lecteur
         val files = remember(it.text) { me.icall.klonidesk.Files.find(it.text) }
         if (files.isNotEmpty()) MediaBlock(files.filter { f -> isImg(f) }, files.filter { f -> !isImg(f) })
@@ -1347,11 +1369,18 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
-    var pickOpen by remember { mutableStateOf(false) }
+    // Ouvert automatiquement quand le quota est actif ou recupere (comme 66-carte-quota.js sur le site)
+    var pickOpen by remember(q.key) { mutableStateOf(q.state != "resumed" && (q.recovered || q.at > System.currentTimeMillis())) }
     var busy by remember { mutableStateOf(false) }
     var chosenProv by remember { mutableStateOf("") }
     val chosenAcc = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     var cxCheck by remember(q.key) { mutableStateOf("") }
+    var meta by remember { mutableStateOf<JSONObject?>(null) }
+
+    LaunchedEffect(q.key) {
+        if (accounts == null) reloadAcc()
+        try { meta = Net.getJson("/api/meta") } catch (_: Exception) { }
+    }
     LaunchedEffect(q.key, q.engine, q.state) {
         if (q.engine == "codex" && q.state != "resumed" && q.account.isNotEmpty()) {
             cxCheck = "Vérification…"
@@ -1383,19 +1412,19 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
     val isStartup = q.msg.startsWith("agy acp arrete (code -1)", true) || q.msg.startsWith("relais injoignable", true)
     val isCredit = Regex("out of credits|insufficient credits|credit balance is too low", RegexOption.IGNORE_CASE).containsMatchIn(q.msg)
     val engName = when (q.engine) { "claude" -> "Claude"; "codex" -> "Codex"; "agy" -> "Google"; "opencode" -> "OpenCode"; else -> "IA" }
-    val title = (if (isStartup) "Échec du démarrage" else if (isCredit) "Crédits épuisés" else "Quota atteint") +
+    val title = (if (isStartup) "Échec du démarrage" else if (isCredit) "Crédits épuisés" else "Quota terminé") +
         " · $engName" + if (q.account.isNotEmpty()) " · ${q.account}" else ""
     val curProv = when (q.engine) { "codex" -> "Codex"; "claude" -> "Claude"; "agy" -> "Gemini"; "opencode" -> "OpenCode"; else -> "" }
 
-    Column(Modifier.fillMaxWidth().border(1.5.dp, Kc.warn, RoundedCornerShape(12.dp)).background(Kc.warn.copy(alpha = 0.08f), RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.5.dp, Kc.warn, RoundedCornerShape(14.dp)).background(Kc.warn.copy(alpha = 0.09f)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.weight(1f))
+            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, modifier = Modifier.weight(1f))
             if (cxCheck.isNotEmpty()) Text(cxCheck, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = if (cxCheck == "Disponible") Kc.ok else if (cxCheck == "Limite confirmée") Kc.err else Kc.mute)
         }
         if (q.msg.isNotBlank()) Text(q.msg, fontSize = 11.5.sp, color = Kc.mute, maxLines = 3, overflow = TextOverflow.Ellipsis)
 
         val statusTxt = when {
-            q.state == "canceled" -> "Attente annulée — choisis un autre modèle ou clique Réessayer."
+            q.state == "canceled" -> "Attente annulée — choisis un autre provider ou clique Réessayer."
             q.state == "resumed" -> "Reprise envoyée."
             q.at > nowMs -> "Reprise auto dans ${fmtQuotaLeft(q.at - nowMs)} (${fmtQuotaClock(q.at)})"
             q.at > 0L && q.state.isEmpty() -> "Heure de reprise atteinte : relance en cours…"
@@ -1404,7 +1433,18 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
         if (statusTxt.isNotEmpty()) Text(statusTxt, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (q.state == "resumed") Kc.ok else Kc.warn)
 
         if (q.state != "resumed") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Bouton principal tres clair pour reprendre la session sur un autre provider
+            Button(
+                enabled = !busy,
+                onClick = { pickOpen = !pickOpen; if (pickOpen && accounts == null) reloadAcc() },
+                colors = ButtonDefaults.buttonColors(containerColor = Kc.clay),
+                shape = RoundedCornerShape(11.dp),
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+            ) {
+                Text(if (pickOpen) "Masquer les providers" else "Reprendre avec un autre provider", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val showRetry = !isStartup || (q.engine == "agy" && q.account.isNotEmpty() && q.model.isNotEmpty())
                 if (showRetry) OutlinedButton(enabled = !busy, onClick = {
                     busy = true
@@ -1415,7 +1455,7 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                         } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                         busy = false
                     }
-                }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Réessayer", fontSize = 12.sp, maxLines = 1) }
+                }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 11.dp)) { Text("Réessayer", fontSize = 12.sp, maxLines = 1) }
 
                 if (q.at > nowMs && q.state.isEmpty()) OutlinedButton(enabled = !busy, onClick = {
                     busy = true
@@ -1424,13 +1464,21 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                         catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                         busy = false
                     }
-                }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Annuler", fontSize = 12.sp, maxLines = 1) }
+                }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 11.dp)) { Text("Annuler l'attente", fontSize = 12.sp, maxLines = 1) }
 
-                Button(enabled = !busy, onClick = { pickOpen = !pickOpen; if (pickOpen && accounts == null) reloadAcc() },
-                    colors = ButtonDefaults.buttonColors(containerColor = Kc.clay),
-                    modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(horizontal = 10.dp)) {
-                    Text(if (pickOpen) "Fermer choix" else "Changer de modèle", fontSize = 12.sp, maxLines = 1)
-                }
+                OutlinedButton(enabled = !busy, onClick = {
+                    scope.launch {
+                        try {
+                            val r = Net.getJson("/api/session-text?id=" + sessionId)
+                            val txt = r.optString("text").trim()
+                            val tail = if (txt.length > 16000) "[…]\n" + txt.takeLast(16000) else txt
+                            val payload = "Reprends cette discussion KloniDesk interrompue et continue le travail :\nID session : $sessionId" +
+                                (if (r.optString("cwd").isNotBlank()) " | Dossier : " + r.optString("cwd") else "") +
+                                (if (tail.isNotBlank()) "\n\n--- Contexte récent ---\n$tail" else "")
+                            copy(ctx, payload)
+                        } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                    }
+                }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 11.dp)) { Text("Copier reprise", fontSize = 12.sp, maxLines = 1) }
             }
         }
 
@@ -1451,9 +1499,11 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                         .filter { !it.optBoolean("pending") }
                         .map { QAcc(it.optString("alias"), if (it.optString("error").isNotEmpty()) null else maxPct(it.optJSONObject("h5"), it.optJSONObject("d7"))) }
                     val ggArr = accounts.optJSONObject("google")?.optJSONArray("list")
-                    if (ggArr != null) m["Gemini"] = (0 until ggArr.length()).map { ggArr.getJSONObject(it) }
-                        .filter { !it.optBoolean("pending") && it.optBoolean("on", true) }
-                        .map { val g = it.optJSONObject("gem"); QAcc(it.optString("alias"), maxPct(g?.optJSONObject("h5"), g?.optJSONObject("d7"))) }
+                    if (ggArr != null) {
+                        val ggRaw = (0 until ggArr.length()).map { ggArr.getJSONObject(it) }.filter { !it.optBoolean("pending") && it.optBoolean("on", true) }
+                        m["Gemini"] = ggRaw.map { val g = it.optJSONObject("gem"); QAcc(it.optString("alias"), maxPct(g?.optJSONObject("h5"), g?.optJSONObject("d7"))) }
+                        m["GClaude"] = ggRaw.map { val c = it.optJSONObject("cl"); QAcc(it.optString("alias"), maxPct(c?.optJSONObject("h5"), c?.optJSONObject("d7"))) }
+                    }
                     val oc = accounts.optJSONObject("opencode")
                     val ocList = mutableListOf<QAcc>()
                     if (oc != null && oc.optBoolean("ultra")) {
@@ -1466,7 +1516,10 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                 m
             }
             if (accounts == null) {
-                Text("Chargement des comptes…", fontSize = 11.5.sp, color = Kc.mute)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spinner(12, Kc.clay)
+                    Text("Chargement des comptes…", fontSize = 12.sp, color = Kc.mute)
+                }
             } else {
                 val tabs = listOf("Claude", "Codex", "Gemini", "OpenCode").filter { !usage[it].isNullOrEmpty() }
                 if (tabs.isEmpty()) {
@@ -1479,29 +1532,33 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                     val best = accs.minByOrNull { a -> if (active == curProv && a.alias == q.account) 101 else (a.pct ?: 50) }?.alias ?: ""
                     val selAcc = chosenAcc[active]?.takeIf { ca -> accs.any { it.alias == ca } } ?: best
 
-                    Column(Modifier.fillMaxWidth().background(Kc.card, RoundedCornerShape(10.dp)).border(1.dp, Kc.line, RoundedCornerShape(10.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text("FOURNISSEUR", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = Kc.mute)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             for (t in tabs) {
                                 val on = t == active
-                                Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) Kc.clay else Kc.bg).clickable { chosenProv = t }.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-                                    Text(t, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (on) Color.White else Kc.ink, maxLines = 1)
+                                Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(9.dp)).background(if (on) Kc.clay else Kc.bg).border(1.dp, if (on) Kc.clay else Kc.line, RoundedCornerShape(9.dp)).clickable { chosenProv = t }, contentAlignment = Alignment.Center) {
+                                    Text(t, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (on) Color.White else Kc.ink, maxLines = 1)
                                 }
                             }
                         }
                         if (accs.isNotEmpty() && active != "OpenCode") {
+                            Text("COMPTE · QUOTA RESTANT", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = Kc.mute)
                             for (row in accs.chunked(2)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     for (a in row) {
                                         val on = a.alias == selAcc
-                                        val rem = a.pct?.let { p -> "${(100 - p).coerceIn(0, 100)}%" } ?: "—"
-                                        Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) Kc.claySoft else Kc.bg).border(1.dp, if (on) Kc.clay else Kc.line, RoundedCornerShape(8.dp)).clickable { chosenAcc[active] = a.alias }.padding(horizontal = 8.dp, vertical = 5.dp)) {
-                                            Text("${a.alias} · $rem", fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val remPct = a.pct?.let { (100 - it).coerceIn(0, 100) }
+                                        val remTxt = remPct?.let { "$it% libre" } ?: "—"
+                                        Box(Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (on) Kc.claySoft else Kc.bg).border(1.dp, if (on) Kc.clay else Kc.line, RoundedCornerShape(9.dp)).clickable { chosenAcc[active] = a.alias }.padding(horizontal = 8.dp, vertical = 7.dp)) {
+                                            Text("${a.alias} · $remTxt", fontSize = 11.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                     if (row.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
+                        Text("MODÈLE (1 TAP = REPRENDRE ICI)", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = Kc.mute)
                         val models = quickModelCatalog().filter {
                             when (active) {
                                 "Claude" -> it.kind == "claude"
@@ -1512,15 +1569,35 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                             }
                         }
                         for (row in models.chunked(3)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 for (m in row) {
-                                    Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(m.color.copy(alpha = 0.14f)).border(1.dp, m.color.copy(alpha = 0.5f), RoundedCornerShape(8.dp)).clickable(enabled = !busy) {
+                                    Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(9.dp)).background(m.color.copy(alpha = 0.13f)).border(1.dp, m.color.copy(alpha = 0.48f), RoundedCornerShape(9.dp)).clickable(enabled = !busy) {
                                         busy = true
                                         scope.launch {
                                             try {
+                                                val mm = meta ?: try { Net.getJson("/api/meta").also { meta = it } } catch (_: Exception) { null }
                                                 val eng = if (m.kind == "google") "agy" else m.kind
-                                                val body = JSONObject().put("id", sessionId).put("at", q.at).put("retry", true).put("engine", eng).put("model", m.arg)
-                                                if (m.kind == "claude") body.put("preset", m.key)
+                                                val body = JSONObject().put("id", sessionId).put("at", q.at).put("retry", true).put("engine", eng)
+                                                when (m.kind) {
+                                                    "claude" -> {
+                                                        // Resout le vrai preset.id et model depuis /api/meta (fable utilise le preset opus + modele fable)
+                                                        val psArr = mm?.optJSONArray("presets")
+                                                        val ps = if (psArr != null) List(psArr.length()) { psArr.getJSONObject(it) } else emptyList()
+                                                        val fam = if (m.arg == "fable") "opus" else m.arg
+                                                        val p = ps.firstOrNull { (it.optString("name") + " " + it.optString("model")).contains(fam, true) } ?: ps.firstOrNull()
+                                                        val msArr = mm?.optJSONArray("models")
+                                                        val mId = if (m.arg == "fable" && msArr != null) (0 until msArr.length()).map { msArr.getJSONObject(it) }.firstOrNull { it.optString("key") == "fable" }?.optString("id") else null
+                                                        body.put("preset", p?.optString("id")?.ifBlank { fam } ?: fam)
+                                                        if (!mId.isNullOrBlank()) body.put("model", mId)
+                                                    }
+                                                    "codex" -> {
+                                                        val cm = mm?.optJSONArray("codexModels")
+                                                        val slugs = if (cm == null) emptyList() else (0 until cm.length()).map { cm.getJSONObject(it).optString("slug") }.filter { Regex("-${m.arg}$", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+                                                        val slug = slugs.maxByOrNull { Regex("(\\d+(?:\\.\\d+)?)").find(it)?.value?.toDoubleOrNull() ?: 0.0 }
+                                                        body.put("model", slug ?: m.arg)
+                                                    }
+                                                    else -> body.put("model", m.arg)
+                                                }
                                                 if (active != "OpenCode" && selAcc.isNotEmpty()) body.put("account", selAcc)
                                                 Net.post("/api/continue-here", body)
                                                 pickOpen = false
@@ -1528,8 +1605,8 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                                             } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                                             busy = false
                                         }
-                                    }.padding(vertical = 6.dp, horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                                        Text(m.short, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = m.color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                                        Text(m.short, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = m.color, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }

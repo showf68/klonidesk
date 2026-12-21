@@ -84,9 +84,31 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val list by Sessions.list.collectAsState()
     fun go(p: Int) = scope.launch { pager.animateScrollToPage(pageOf(p)) }
-    // 13/12 : retenir la page courante sur settledPage (avant : currentPage rebondissait sur startPage lors d'un saut multi-pages)
+    // 13/12 : retenir la page courante sur settledPage ; 21/12 : PromptNav mis a jour IMMEDIATEMENT sur currentPage (fix double appui)
     var reported by remember { androidx.compose.runtime.mutableIntStateOf(startPage) }
-    LaunchedEffect(pager.settledPage, lay) { val l = logicalOf(pager.settledPage); reported = l; onPageChange(l); me.icall.klonidesk.PromptNav.chatShown = (l == 1) }
+    val logicalNow = logicalOf(pager.currentPage)
+    androidx.compose.runtime.SideEffect {
+        me.icall.klonidesk.PromptNav.chatShown = (logicalNow == 1 && current != null)
+        me.icall.klonidesk.PromptNav.mailsShown = (logicalNow == -1)
+        me.icall.klonidesk.PromptNav.onSessionStep = { dir ->
+            val curId = current
+            val ordered = Sessions.orderedActiveIds.takeIf { it.isNotEmpty() }
+                ?: Sessions.list.value.filter { !it.later }.map { it.id }
+            if (ordered.size <= 1) false
+            else {
+                val idx = ordered.indexOf(curId)
+                val targetIdx = if (idx < 0) 0 else (idx + dir).coerceIn(0, ordered.lastIndex)
+                if (targetIdx == idx) {
+                    android.widget.Toast.makeText(ctx, if (dir > 0) "Dernière session" else "Première session", android.widget.Toast.LENGTH_SHORT).show()
+                    true
+                } else {
+                    setCurrent(ordered[targetIdx])
+                    true
+                }
+            }
+        }
+    }
+    LaunchedEffect(pager.settledPage, lay) { val l = logicalOf(pager.settledPage); reported = l; onPageChange(l) }
     // 12/12 : ordre « page n » du pilotage a distance (-1 mails, 0 sessions, 1 discussion, 2 infos, 3 accueil)
     val rPage by me.icall.klonidesk.RemoteCtl.page.collectAsState()
     androidx.compose.runtime.LaunchedEffect(rPage) { if (rPage != -99) { go(rPage); me.icall.klonidesk.RemoteCtl.page.value = -99 } }
@@ -118,10 +140,14 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     var hideL by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideL", false)) }
     var hideR by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideR", false)) }
     @Composable fun Mails() = MailsPane(active = pager.currentPage == 0, openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE)
-    @Composable fun Sess() = SessionsPane(current, open = { setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
+    @Composable fun Sess() = SessionsPane(current, open = { setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks, toMails = if (lay != Layout.PHONE) ({ go(-1) }) else null, toHome = if (lay != Layout.PHONE) ({ go(3) }) else null)
     // key : tout l'etat de l'ecran (defilement, saisie, dictee) appartient a UNE session ; en changer repart de zero
     @Composable fun Chat(menu: () -> Unit = { go(0) }, info: () -> Unit = { go(2) }) = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = info, menu = menu, sharedFile = sharedFile, openSession = { setCurrent(it) }) } else Empty(list.isEmpty()) { if (lay != Layout.PHONE) { hideL = false; uiPrefs.edit().putBoolean("hideL", false).apply() } else go(0) }
-    @Composable fun Info() = androidx.compose.runtime.key(current) { InfoPane(current, onClosed = { go(0) }) }
+    val infoActive = when (lay) {
+        Layout.WIDE -> pager.currentPage == 1 && !hideR
+        else -> pager.currentPage == pageOf(2)
+    }
+    @Composable fun Info() = androidx.compose.runtime.key(current) { InfoPane(current, active = infoActive, onClosed = { go(0) }) }
     @Composable fun Home2() = AccueilPane(active = pager.currentPage == count - 1, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks)
     // 13/12 (tablette) : poignees fines dans la bordure (dans la Row, JAMAIS par-dessus le texte de la discussion)
     @Composable fun EdgeRail(txt: String, onClick: () -> Unit) = Box(
@@ -129,7 +155,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         contentAlignment = Alignment.Center
     ) {
         Box(Modifier.fillMaxHeight().width(1.dp).background(Kc.line))
-        Box(Modifier.size(width = 14.dp, height = 44.dp).clip(RoundedCornerShape(7.dp)).background(Kc.card), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(width = 14.dp, height = 44.dp).clip(RoundedCornerShape(7.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
             Text(txt, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Kc.mute)
         }
     }
@@ -145,7 +171,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         if (withInfo) {
             EdgeRail(if (hideR) "‹" else "›") { hideR = !hideR; uiPrefs.edit().putBoolean("hideR", hideR).apply() }
             AnimatedVisibility(!hideR, enter = expandHorizontally(tween(200), expandFrom = Alignment.End) + fadeIn(tween(160)), exit = shrinkHorizontally(tween(180), shrinkTowards = Alignment.End) + fadeOut(tween(120))) {
-                Box(Modifier.fillMaxHeight().width(320.dp)) { Info() }
+                Box(Modifier.fillMaxHeight().width(300.dp)) { Info() }
             }
         }
     }

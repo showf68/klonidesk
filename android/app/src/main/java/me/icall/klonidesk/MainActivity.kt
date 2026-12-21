@@ -21,23 +21,30 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import me.icall.klonidesk.ui.Home
 import me.icall.klonidesk.ui.KloniTheme
 import me.icall.klonidesk.ui.LoginScreen
 import me.icall.klonidesk.ui.SettingsScreen
 import me.icall.klonidesk.ui.SuperChromeScreen
 
-/** Pont leger pour les touches Volume Haut / Bas quand le champ de saisie du chat a le focus (13/12 : remonter dans les anciens prompts). */
+/** Pont leger pour les touches physiques (clavier M5S / F21 / tablette) : Volume +/-, DPAD HAUT/MILIEU/GAUCHE/DROITE. */
 object PromptNav {
     @Volatile var active: Boolean = false
     @Volatile var onStep: ((Int) -> Boolean)? = null // -1 = plus ancien (Vol+), +1 = plus recent (Vol-)
-    // 17/12 : bouton du MILIEU du pave directionnel (clavier physique) = envoyer le message / la dictee, comme Entree
-    @Volatile var chatShown: Boolean = false // la conversation est le panneau affiche (pose par Home)
-    @Volatile var onCenter: (() -> Boolean)? = null // vrai = message envoye (touche consommee)
+    @Volatile var chatShown: Boolean = false  // panneau discussion visible (pose immediatement par Home)
+    @Volatile var mailsShown: Boolean = false // panneau mails visible (pose immediatement par Home)
+    @Volatile var editingText: Boolean = false // vrai uniquement si le champ texte a le focus ET contient du texte
+    @Volatile var chatOwner: String = ""      // evite qu'un ancien ChatScreen efface les handlers du nouveau (cause du double appui)
+    @Volatile var onCenter: (() -> Boolean)? = null // DPAD_CENTER : envoyer le message / la dictee
     @Volatile var centerEaten: Boolean = false
-    // 18/12 : touche programmable GAUCHE sous l'ecran (MENU sur M5S/F21, SOFT_LEFT ailleurs) = lancer la dictee ; re-appui = couper et envoyer
-    @Volatile var onLeft: (() -> Boolean)? = null
-    @Volatile var leftEaten: Boolean = false
+    // 21/12 : DPAD_UP = si dictee -> envoyer ; si texte deja ecrit -> envoyer ; sinon -> demarrer dictee
+    @Volatile var onUp: (() -> Boolean)? = null
+    @Volatile var upEaten: Boolean = false
+    // 21/12 : DPAD_LEFT / DPAD_RIGHT = session precedente/suivante dans le chat, ou mail precedent/suivant dans Mails
+    @Volatile var onSessionStep: ((Int) -> Boolean)? = null
+    @Volatile var onMailStep: ((Int) -> Boolean)? = null
+    @Volatile var lrEaten: Boolean = false
 }
 
 /** Ecrans : connexion, accueil a trois panneaux (sessions · conversation · infos), parametres, SUPERCHROME. */
@@ -70,7 +77,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        logged = Store.server.isNotBlank() && Store.token != null
+        logged = Store.token != null
         if (logged && Store.lock) { locked = true; askUnlock() }
         current = Store.last
         if (current == null) page = 0
@@ -120,23 +127,42 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER && PromptNav.chatShown) {
-            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) { if (PromptNav.onCenter?.invoke() == true) { PromptNav.centerEaten = true; return true } }
-            else if (event.action == android.view.KeyEvent.ACTION_UP && PromptNav.centerEaten) { PromptNav.centerEaten = false; return true }
-            else if (PromptNav.centerEaten) return true // repetition de la touche tenue
+        val kc = event.keyCode
+        val act = event.action
+        if (kc == android.view.KeyEvent.KEYCODE_DPAD_CENTER && PromptNav.chatShown) {
+            if (act == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (PromptNav.onCenter?.invoke() == true) { PromptNav.centerEaten = true; return true }
+            } else if (act == android.view.KeyEvent.ACTION_UP && PromptNav.centerEaten) {
+                PromptNav.centerEaten = false; return true
+            } else if (PromptNav.centerEaten) return true
         }
-        if ((event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP || event.keyCode == android.view.KeyEvent.KEYCODE_MENU || event.keyCode == android.view.KeyEvent.KEYCODE_SOFT_LEFT) && PromptNav.chatShown) {
-            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) { if (PromptNav.onLeft?.invoke() == true) { PromptNav.leftEaten = true; return true } }
-            else if (event.action == android.view.KeyEvent.ACTION_UP && PromptNav.leftEaten) { PromptNav.leftEaten = false; return true }
-            else if (PromptNav.leftEaten) return true // repetition de la touche tenue
+        if ((kc == android.view.KeyEvent.KEYCODE_DPAD_UP || kc == android.view.KeyEvent.KEYCODE_MENU || kc == android.view.KeyEvent.KEYCODE_SOFT_LEFT) && PromptNav.chatShown) {
+            if (act == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (PromptNav.onUp?.invoke() == true) { PromptNav.upEaten = true; return true }
+            } else if (act == android.view.KeyEvent.ACTION_UP && PromptNav.upEaten) {
+                PromptNav.upEaten = false; return true
+            } else if (PromptNav.upEaten) return true
         }
-        if (PromptNav.active && (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+        if (kc == android.view.KeyEvent.KEYCODE_DPAD_LEFT || kc == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+            val dir = if (kc == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
+            val canNavMail = PromptNav.mailsShown && !PromptNav.editingText
+            val canNavSess = PromptNav.chatShown && !PromptNav.editingText
+            if (canNavMail || canNavSess) {
+                if (act == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    val handled = if (canNavMail) PromptNav.onMailStep?.invoke(dir) == true else PromptNav.onSessionStep?.invoke(dir) == true
+                    if (handled) { PromptNav.lrEaten = true; return true }
+                } else if (act == android.view.KeyEvent.ACTION_UP && PromptNav.lrEaten) {
+                    PromptNav.lrEaten = false; return true
+                } else if (PromptNav.lrEaten) return true
+            }
+        }
+        if (PromptNav.active && (kc == android.view.KeyEvent.KEYCODE_VOLUME_UP || kc == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
             val handler = PromptNav.onStep
             if (handler != null) {
-                if (event.action == android.view.KeyEvent.ACTION_DOWN) {
-                    val dir = if (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) -1 else 1
+                if (act == android.view.KeyEvent.ACTION_DOWN) {
+                    val dir = if (kc == android.view.KeyEvent.KEYCODE_VOLUME_UP) -1 else 1
                     if (handler(dir)) return true
-                } else if (event.action == android.view.KeyEvent.ACTION_UP) {
+                } else if (act == android.view.KeyEvent.ACTION_UP) {
                     return true // avale aussi le relachement pour ne pas flasher la barre de volume Android
                 }
             }
@@ -150,6 +176,26 @@ class MainActivity : ComponentActivity() {
         if (i?.getBooleanExtra("settings", false) == true) screen = Screen.Settings
         if (i?.getBooleanExtra("tasks", false) == true) screen = Screen.Tasks
         if (i?.getBooleanExtra("superchrome", false) == true) screen = Screen.SuperChrome
+        // 18/12 : bouton « KloniDesk » ajoute dans l'appli Gmail Android par le module M5S_MODS (comme l'extension Gmail du PC) :
+        // le mail part tout de suite dans une NOUVELLE session (le serveur la cree et recoit le texte), sans toucher a la saisie ouverte.
+        if (i?.getBooleanExtra("newMail", false) == true) {
+            val mailText = i.getStringExtra(Intent.EXTRA_TEXT).orEmpty().take(120000)
+            val mailModel = i.getStringExtra("model")?.takeIf { it.isNotBlank() }
+            if (mailText.isNotBlank()) {
+                // 1.44.6 : on reste dans Gmail (le module affiche « envoyé »), l appli repart aussitot en arriere-plan
+                moveTaskToBack(true)
+                overridePendingTransition(0, 0)
+                kotlinx.coroutines.MainScope().launch {
+                    try {
+                        val nid = Sessions.create(null, mailModel)
+                        if (nid.isNotBlank()) {
+                            Net.post("/api/send", org.json.JSONObject().put("id", nid).put("text", mailText))
+                        }
+                    } catch (e: Exception) { me.icall.klonidesk.toastErr(this@MainActivity, e) }
+                }
+            }
+            return
+        }
         if (i?.action == Intent.ACTION_SEND) {
             i.getStringExtra(Intent.EXTRA_TEXT)?.let { shared = it }
             @Suppress("DEPRECATION") (i.getParcelableExtra(Intent.EXTRA_STREAM) as? android.net.Uri)?.let { u ->

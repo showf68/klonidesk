@@ -187,8 +187,11 @@ class Chat(val id: String, private val scope: CoroutineScope) {
         choices = if (c == null) emptyList() else List(c.length()) { c.optString(it) }.filter { it.isNotBlank() }
     }
 
+    private var batchToolIdx: HashMap<String, Int>? = null
+    private var batchAiIdx: HashMap<String, Int>? = null
     private fun k() = "i" + (seq++)
-    private fun indexOfTool(tid: String) = tgt.indexOfLast { it is Item.Tool && it.id == tid }
+    private fun indexOfTool(tid: String) = batchToolIdx?.get(tid) ?: tgt.indexOfLast { it is Item.Tool && it.id == tid }
+    private fun indexOfAi(key: String) = batchAiIdx?.get(key) ?: tgt.indexOfLast { it.key == key }
     private fun indexOfAgent(aid: String) = tgtAgents.indexOfLast { it.id == aid }
     private fun upsertAgent(aid: String, transform: (AgentInfo?) -> AgentInfo) {
         if (aid.isBlank()) return
@@ -197,13 +200,15 @@ class Chat(val id: String, private val scope: CoroutineScope) {
         if (i >= 0) tgtAgents[i] = next else tgtAgents.add(next)
     }
 
-    /** tout l'historique d'un coup : une seule mise a jour de l'ecran */
+    /** tout l'historique d'un coup : une seule mise a jour de l'ecran en O(N) */
     private fun applyBatch(batch: List<JSONObject>) {
         val tmp = ArrayList<Item>(batch.size)
         val tmpAg = ArrayList<AgentInfo>()
         tgt = tmp
         tgtAgents = tmpAg
-        try { for (o in batch) if (o.optString("k") != "replay_end") apply(o) } finally { tgt = items; tgtAgents = agents }
+        batchToolIdx = HashMap()
+        batchAiIdx = HashMap()
+        try { for (o in batch) if (o.optString("k") != "replay_end") apply(o) } finally { tgt = items; tgtAgents = agents; batchToolIdx = null; batchAiIdx = null }
         items.clear(); items.addAll(tmp)
         agents.clear(); agents.addAll(tmpAg)
         batch.lastOrNull()?.let { apply(it) } // replay_end : fin de tour, etat, plus de copie
@@ -227,7 +232,7 @@ class Chat(val id: String, private val scope: CoroutineScope) {
         val items = tgt
         if (aiPend.isNotEmpty() && !(o.optString("k") == "ai" && o.has("add") && o.optString("key") == aiPendKey)) flushAi()
         when (o.optString("k")) {
-            "reset" -> { clearFin(); val inf = o.optJSONObject("info"); ai = if (inf?.optBoolean("opencode") == true) "OpenCode" else if (inf?.optBoolean("agy") == true) "Google" else if (inf?.optString("engine") == "codex") "Codex" else "Claude"; if (this.items.isNotEmpty()) cached = this.items.toList(); items.clear(); tgtAgents.clear(); replaying = true; canClose = false; status = "" }
+            "reset" -> { clearFin(); val inf = o.optJSONObject("info"); ai = if (inf?.optBoolean("opencode") == true) "OpenCode" else if (inf?.optBoolean("agy") == true) "Google" else if (inf?.optString("engine") == "codex") "Codex" else "Claude"; if (this.items.isNotEmpty()) cached = this.items.toList(); items.clear(); batchToolIdx?.clear(); batchAiIdx?.clear(); tgtAgents.clear(); replaying = true; canClose = false; status = "" }
             "replay_end" -> {
                 applyFin(o.optJSONObject("fin")); replaying = false; cached = emptyList()
                 working = o.optString("status").let { it == "working" || it == "starting" }
@@ -265,18 +270,18 @@ class Chat(val id: String, private val scope: CoroutineScope) {
                 if (!replaying) lastActAt = System.currentTimeMillis()
                 val key = o.optString("key")
                 if (o.has("add")) {
-                    val i = items.indexOfLast { it.key == key }
-                    if (i < 0) items.add(Item.Ai(key, o.optString("add")))
+                    val i = indexOfAi(key)
+                    if (i < 0) { batchAiIdx?.put(key, items.size); items.add(Item.Ai(key, o.optString("add"))) }
                     else if (items !== this.items) items[i] = Item.Ai(key, (items[i] as Item.Ai).text + o.optString("add")) // relecture groupee : hors ecran, direct
                     else { aiPendKey = key; aiPend.append(o.optString("add")); if (aiJob == null) aiJob = scope.launch { delay(70); aiJob = null; flushAi() } }
-                } else if (items.none { it.key == key }) items.add(Item.Ai(key, o.optString("text")))
+                } else if (indexOfAi(key) < 0) { batchAiIdx?.put(key, items.size); items.add(Item.Ai(key, o.optString("text"))) }
             }
             "tool" -> {
                 if (!replaying) lastActAt = System.currentTimeMillis()
                 val tid = o.optString("id"); val name = o.optString("name"); val sum = o.optString("sum")
                 val i = indexOfTool(tid)
                 if (i >= 0) { val t = items[i] as Item.Tool; if (sum.isNotEmpty()) items[i] = Item.Tool(t.key, tid, t.name, sum, t.out, t.err, t.done, t.subs, (t.imgs + strs(o, "imgs")).distinct(), (t.files + strs(o, "files")).distinct()) }
-                else items.add(Item.Tool(k(), tid, name, sum, imgs = strs(o, "imgs"), files = strs(o, "files")))
+                else { batchToolIdx?.put(tid, items.size); items.add(Item.Tool(k(), tid, name, sum, imgs = strs(o, "imgs"), files = strs(o, "files"))) }
                 if (o.optBoolean("agent") || name == "Agent" || name == "Task" || name == "subagent") {
                     val desc = o.optString("desc").ifBlank { sum.take(80) }.ifBlank { "Sous-agent" }
                     val atype = o.optString("atype")

@@ -96,26 +96,31 @@ fun FileViewerBody(path: String, list: List<String> = emptyList(), onChangePath:
     val scope = rememberCoroutineScope()
     val at = list.indexOf(path)
     val kind = remember(path) { kindOf(path) }
-    Column(modifier.background(Color(0xFF15151A))) {
+    val darkMedia = kind == "image" || kind == "video"
+    val bgC = if (darkMedia) Color(0xFF15151A) else Kc.bg
+    val topInk = if (darkMedia) Color.White else Kc.ink
+    val topMute = if (darkMedia) Color.White.copy(alpha = 0.72f) else Kc.mute
+    val pillBg = if (darkMedia) Color.White.copy(alpha = 0.14f) else Kc.card
+    Column(modifier.background(bgC)) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(Files.name(path), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (showClose) Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).clickable { onClose() }, contentAlignment = Alignment.Center) {
-                Text("✕", color = Color.White, fontSize = 15.sp)
+            Text(Files.name(path), color = topInk, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (showClose) Box(Modifier.size(34.dp).clip(CircleShape).background(pillBg).clickable { onClose() }, contentAlignment = Alignment.Center) {
+                Text("✕", color = topInk, fontSize = 15.sp)
             }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (list.size > 1 && at >= 0) {
-                Pill("‹") { onChangePath(list[(at - 1 + list.size) % list.size]) }
-                Text((at + 1).toString() + " / " + list.size, color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
-                Pill("›") { onChangePath(list[(at + 1) % list.size]) }
+                Pill("‹", darkMedia) { onChangePath(list[(at - 1 + list.size) % list.size]) }
+                Text((at + 1).toString() + " / " + list.size, color = topMute, fontSize = 12.5.sp)
+                Pill("›", darkMedia) { onChangePath(list[(at + 1) % list.size]) }
             }
-            Pill("⬇ Télécharger") {
+            Pill("⬇ Télécharger", darkMedia) {
                 scope.launch {
                     val ok = try { Files.download(ctx, path) } catch (e: Exception) { false }
                     Toast.makeText(ctx, if (ok) "Copié dans Téléchargements" else "Téléchargement impossible", Toast.LENGTH_SHORT).show()
                 }
             }
-            Pill("Ouvrir avec…") { scope.launch { Files.open(ctx, path) } }
+            Pill("Ouvrir avec…", darkMedia) { scope.launch { Files.open(ctx, path) } }
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             androidx.compose.runtime.key(path) {
@@ -127,7 +132,7 @@ fun FileViewerBody(path: String, list: List<String> = emptyList(), onChangePath:
                     "video" -> VideoStream(path)
                     "audio" -> AudioStream(path)
                     "md", "html", "text" -> TextFile(path, kind)
-                    else -> Text("Aperçu indisponible pour ce format.\nUtilise « Télécharger » ou « Ouvrir avec… ».", color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp, modifier = Modifier.padding(24.dp))
+                    else -> Text("Aperçu indisponible pour ce format.\nUtilise « Télécharger » ou « Ouvrir avec… ».", color = topMute, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
                 }
             }
         }
@@ -148,13 +153,13 @@ fun FileViewer(first: String, list: List<String> = emptyList(), onClose: () -> U
 }
 
 @Composable
-private fun Pill(label: String, onClick: () -> Unit) {
-    Text(label, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White.copy(alpha = 0.14f)).clickable { onClick() }.padding(horizontal = 12.dp, vertical = 7.dp))
+private fun Pill(label: String, darkMedia: Boolean = false, onClick: () -> Unit) {
+    Text(label, color = if (darkMedia) Color.White else Kc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (darkMedia) Color.White.copy(alpha = 0.14f) else Kc.card).clickable { onClick() }.padding(horizontal = 12.dp, vertical = 7.dp))
 }
 
 @Composable
-private fun Loading(msg: String = "Chargement…") { Text(msg, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp) }
+private fun Loading(msg: String = "Chargement…", darkMedia: Boolean = false) { Text(msg, color = if (darkMedia) Color.White.copy(alpha = 0.7f) else Kc.mute, fontSize = 13.sp) }
 
 /** PDF : PdfRenderer d'Android, pages rendues a la largeur de l'ecran a mesure qu'on defile (un seul rendu a la fois) */
 @Composable
@@ -247,19 +252,19 @@ private fun AudioStream(path: String) {
     }
     LaunchedEffect(ready) { while (ready) { try { if (mp.isPlaying) pos = mp.currentPosition.toFloat() } catch (e: Exception) { }; delay(250) } }
     val t = { ms: Int -> val s = ms / 1000; "%d:%02d".format(s / 60, s % 60) }
-    Column(Modifier.fillMaxWidth().padding(24.dp).clip(RoundedCornerShape(20.dp)).background(Color.White.copy(alpha = 0.07f)).padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(84.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF7C3AED).copy(alpha = 0.25f)), contentAlignment = Alignment.Center) { Text("🎵", fontSize = 38.sp) }
+    Column(Modifier.fillMaxWidth().padding(24.dp).clip(RoundedCornerShape(20.dp)).background(Kc.card).padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(84.dp).clip(RoundedCornerShape(22.dp)).background(Kc.fable.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { Text("🎵", fontSize = 38.sp) }
         Spacer(Modifier.height(14.dp))
-        Text(Files.name(path), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(Files.name(path), color = Kc.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(16.dp))
-        if (err != null) { Text(err ?: "", color = Color(0xFFFB7185), fontSize = 13.sp); return@Column }
+        if (err != null) { Text(err ?: "", color = Kc.err, fontSize = 13.sp); return@Column }
         if (!ready) { Loading(); return@Column }
         Slider(value = pos, onValueChange = { pos = it }, onValueChangeFinished = { mp.seekTo(pos.toInt()) }, valueRange = 0f..dur.coerceAtLeast(1).toFloat())
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(t(pos.toInt()), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp); Text(t(dur), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+            Text(t(pos.toInt()), color = Kc.mute, fontSize = 12.sp); Text(t(dur), color = Kc.mute, fontSize = 12.sp)
         }
         Spacer(Modifier.height(10.dp))
-        Box(Modifier.size(64.dp).clip(CircleShape).background(Color(0xFFC96442)).clickable { if (mp.isPlaying) { mp.pause(); playing = false } else { mp.start(); playing = true } }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(64.dp).clip(CircleShape).background(Kc.clay).clickable { if (mp.isPlaying) { mp.pause(); playing = false } else { mp.start(); playing = true } }, contentAlignment = Alignment.Center) {
             Text(if (playing) "❚❚" else "▶", color = Color.White, fontSize = 22.sp)
         }
     }

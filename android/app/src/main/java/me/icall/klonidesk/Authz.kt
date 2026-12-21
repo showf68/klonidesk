@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** Petite demande d'autorisation du serveur (03/12/2026) : « le serveur veut allumer le debogage » ou « nouvelle version : autoriser la mise a jour ? ». Notification + fenetre dans l'appli ; rien ne part sans un « Autoriser ». */
+/** Petite demande d'autorisation du serveur (03/12/2026) : « pi6 veut allumer le debogage » ou « nouvelle version : autoriser la mise a jour ? ». Notification + fenetre dans l'appli ; rien ne part sans un « Autoriser ». */
 data class AuthzReq(val kind: String, val minutes: Int, val code: Int, val title: String, val text: String)
 
 object Authz {
@@ -45,10 +45,11 @@ object Authz {
         val open = PendingIntent.getActivity(app, 7001, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         fun act(code: Int, what: String): PendingIntent = PendingIntent.getBroadcast(app, code, Intent(app, AuthzReceiver::class.java).putExtra("do", what), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b = NotificationCompat.Builder(app, KloniApp.CH_ALERT)
-            .setSmallIcon(R.drawable.ic_notif).setContentTitle(r.title).setContentText(r.text)
+            .setSmallIcon(R.drawable.ic_notif).setColor(0xFFC2603F.toInt()).setContentTitle(r.title).setContentText(r.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(r.text))
             .setContentIntent(open).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(0, "Autoriser", act(7002, "yes")).addAction(0, "Refuser", act(7003, "no"))
+        Sessions.logoIcon(app)?.let { b.setLargeIcon(it) }
         if (r.kind == "update") b.addAction(0, "Toujours", act(7004, "always"))
         try { app.getSystemService(NotificationManager::class.java).notify(7001, b.build()) } catch (e: SecurityException) { /* notifications refusees */ }
     }

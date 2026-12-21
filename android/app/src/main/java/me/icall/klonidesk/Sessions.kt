@@ -4,7 +4,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -74,6 +78,8 @@ data class SessionInfo(
 object Sessions {
     val list = MutableStateFlow<List<SessionInfo>>(emptyList())
     val accounts = MutableStateFlow<JSONObject?>(null)
+    /** Ordre exact des sessions actives affiche dans SessionsPane (pour navigation DPAD gauche/droite) */
+    @Volatile var orderedActiveIds: List<String> = emptyList()
     @Volatile private var accountsAt = 0L
     private val _online = MutableStateFlow(false)
     val online: StateFlow<Boolean> = _online
@@ -82,8 +88,26 @@ object Sessions {
     @Volatile var shown: String? = null
     /** 05/12 : l'appli est visible (MainActivity onStart/onStop) : une discussion « ouverte » mais appli en arriere-plan doit quand meme notifier */
     @Volatile var fg = false
-    /** 05/12 (« quand je rentre dans la discussion, la notification « fini » doit s'effacer ») */
-    fun clearNotif(id: String) { if (id.isNotEmpty()) try { app.getSystemService(NotificationManager::class.java).cancel(id.hashCode()) } catch (e: Exception) { } }
+    private const val NOTIF_GROUP = "kloni_sessions"
+    private const val NOTIF_SUMMARY_ID = 7099
+    @Volatile private var cachedLogo: Bitmap? = null
+    fun logoIcon(c: Context): Bitmap? {
+        cachedLogo?.let { return it }
+        return try {
+            BitmapFactory.decodeResource(c.applicationContext.resources, R.drawable.logo)?.also { cachedLogo = it }
+        } catch (e: Exception) { null }
+    }
+    /** 05/12 (« quand je rentre dans la discussion, la notification « fini » doit s'effacer ») + nettoyage du resume de groupe */
+    fun clearNotif(id: String, c: Context? = null) {
+        if (id.isEmpty()) return
+        val ctx = c?.applicationContext ?: if (::app.isInitialized) app else return
+        try {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.cancel(id.hashCode())
+            val remaining = nm.activeNotifications.count { it.id != NOTIF_SUMMARY_ID && it.notification.group == NOTIF_GROUP }
+            if (remaining <= 1) nm.cancel(NOTIF_SUMMARY_ID)
+        } catch (e: Exception) { }
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
@@ -176,26 +200,87 @@ object Sessions {
     private fun notify(s: SessionInfo, body: String, ask: JSONObject? = null, done: Boolean = false) {
         val i = Intent(app, MainActivity::class.java).putExtra("open", s.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pi = PendingIntent.getActivity(app, s.id.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val reqId = ask?.optString("reqId").orEmpty()
+        val opts = ask?.optJSONArray("options")
+        val isPerm = reqId.isNotEmpty()
+        val isQuestion = isPerm && (opts != null && opts.length() > 0 || ask?.optString("tool") == "AskUserQuestion")
+        val isCloseReady = s.canClose || body.contains("tu peux fermer", ignoreCase = true)
+        val isGoReady = s.goLabel.isNotEmpty() || body.contains("attend ton GO", ignoreCase = true)
+        val accent = when {
+            isPerm -> 0xFFB23B3B.toInt()       // rouge : accord / question
+            isCloseReady || isGoReady || done -> 0xFF3F8F5A.toInt() // vert : fini / GO
+            else -> 0xFFC2603F.toInt()         // terre cuite KloniDesk
+        }
+        val sub = when {
+            isQuestion -> "Question"
+            isPerm -> "Accord demandé"
+            isCloseReady -> "Fini · Tu peux fermer"
+            isGoReady -> "Attend ton GO"
+            done -> "${s.aiName} a terminé"
+            else -> s.aiName
+        }
         val b = NotificationCompat.Builder(app, KloniApp.CH_ALERT)
-            .setSmallIcon(R.drawable.ic_notif).setContentTitle(s.title.take(60)).setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setContentIntent(pi).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH)
-        // Repondre sans ouvrir l'appli : Oui / Non (accord), les choix d'une question, ou « continue » quand c'est fini
+            .setSmallIcon(R.drawable.ic_notif)
+            .setColor(accent)
+            .setSubText(sub)
+            .setContentTitle(s.title.take(64))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body).setSummaryText(sub))
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .setShowWhen(true)
+            .setWhen(System.currentTimeMillis())
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setGroup(NOTIF_GROUP)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+        logoIcon(app)?.let { b.setLargeIcon(it) }
+        // Repondre sans ouvrir l'appli : Oui / Non / Toujours, choix d'une question, reponse rapide directe (RemoteInput), Fermer ou Continue
         var k = 0
         fun act(label: String, extras: android.os.Bundle) {
             val it = Intent(app, ActionReceiver::class.java).putExtras(extras).putExtra("id", s.id)
             b.addAction(0, label, PendingIntent.getBroadcast(app, s.id.hashCode() * 8 + (k++), it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         }
-        val reqId = ask?.optString("reqId").orEmpty()
-        val opts = ask?.optJSONArray("options")
-        if (reqId.isNotEmpty() && opts != null && opts.length() > 0) {
+        if (isPerm && opts != null && opts.length() > 0) {
             for (j in 0 until minOf(3, opts.length())) act(opts.getString(j), android.os.Bundle().apply { putString("kind", "answer"); putString("reqId", reqId); putString("question", ask?.optString("question")); putString("label", opts.getString(j)) })
-        } else if (reqId.isNotEmpty() && ask?.optString("tool") != "AskUserQuestion") {
-            act("Oui", android.os.Bundle().apply { putString("kind", "allow"); putString("reqId", reqId) })
-            act("Non", android.os.Bundle().apply { putString("kind", "deny"); putString("reqId", reqId) })
-        } else if (done) act("continue", android.os.Bundle().apply { putString("kind", "send"); putString("text", "continue") })
-        val n = b.build()
-        try { app.getSystemService(NotificationManager::class.java).notify(s.id.hashCode(), n) } catch (e: SecurityException) { /* notifications refusees */ }
+        } else if (isPerm && !isQuestion) {
+            act("Autoriser", android.os.Bundle().apply { putString("kind", "allow"); putString("reqId", reqId) })
+            act("Refuser", android.os.Bundle().apply { putString("kind", "deny"); putString("reqId", reqId) })
+        } else if (done) {
+            // Reponse rapide directe depuis la notification (taper ou dicter sans ouvrir l'appli)
+            val replyInput = RemoteInput.Builder(ActionReceiver.KEY_REPLY).setLabel("Répondre à ${s.aiName}…").build()
+            val replyIntent = Intent(app, ActionReceiver::class.java).putExtra("kind", "reply").putExtra("id", s.id)
+            val replyFlags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            val replyPi = PendingIntent.getBroadcast(app, s.id.hashCode() * 8 + (k++), replyIntent, replyFlags)
+            b.addAction(NotificationCompat.Action.Builder(0, "Répondre", replyPi).addRemoteInput(replyInput).setAllowGeneratedReplies(true).build())
+            if (isCloseReady) {
+                act("Fermer", android.os.Bundle().apply { putString("kind", "close") })
+            } else if (isGoReady) {
+                act(s.goLabel.ifBlank { "GO" }, android.os.Bundle().apply { putString("kind", "send"); putString("text", "go") })
+            } else {
+                act("Continue", android.os.Bundle().apply { putString("kind", "send"); putString("text", "continue") })
+            }
+        }
+        try {
+            val nm = app.getSystemService(NotificationManager::class.java)
+            nm.notify(s.id.hashCode(), b.build())
+            // Si >= 2 notifications actives, regrouper proprement sous un resume KloniDesk
+            val activeCount = nm.activeNotifications.count { it.id != NOTIF_SUMMARY_ID && it.notification.group == NOTIF_GROUP }
+            if (activeCount >= 2) {
+                val sumOpen = PendingIntent.getActivity(app, NOTIF_SUMMARY_ID, Intent(app, MainActivity::class.java).putExtra("sessions", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                val sum = NotificationCompat.Builder(app, KloniApp.CH_ALERT)
+                    .setSmallIcon(R.drawable.ic_notif)
+                    .setColor(0xFFC2603F.toInt())
+                    .setContentTitle("KloniDesk")
+                    .setContentText("$activeCount sessions demandent ton attention")
+                    .setContentIntent(sumOpen)
+                    .setGroup(NOTIF_GROUP)
+                    .setGroupSummary(true)
+                    .setAutoCancel(true)
+                    .build()
+                nm.notify(NOTIF_SUMMARY_ID, sum)
+            }
+        } catch (e: SecurityException) { /* notifications refusees */ }
     }
 
     /** Message Firebase (serveur) : meme notification et memes boutons que la veille */
@@ -203,9 +288,10 @@ object Sessions {
         app = c.applicationContext
         val id = d["id"].orEmpty()
         if (id.isNotEmpty() && id == shown && fg) return
-        val s = SessionInfo.of(JSONObject().put("id", id).put("title", d["title"].orEmpty()))
+        val existing = list.value.firstOrNull { it.id == id }
+        val s = existing ?: SessionInfo.of(JSONObject().put("id", id).put("title", d["title"].orEmpty()))
         val ask = d["ask"]?.let { try { JSONObject(it) } catch (e: Exception) { null } }
-        notify(s, d["body"].orEmpty().ifBlank { "Claude attend ton accord" }, ask, done = d["kind"] == "done")
+        notify(s, d["body"].orEmpty().ifBlank { "${s.aiName} attend ton accord" }, ask, done = d["kind"] == "done")
     }
 
     // ---- gestes sur une session (meme API que la page) ----

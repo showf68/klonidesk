@@ -277,6 +277,28 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
     val shown = mails.filter { (!onlyUnread || it.unread) && (q.isEmpty() || globalQ.isNotEmpty() || (it.from + " " + it.who + " " + it.subject + " " + it.snippet).lowercase().contains(q)) }
     val unreadN = mails.count { it.unread }
     val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
+    // 21/12 : boutons physiques GAUCHE / DROITE dans les mails = passer au mail precedent / suivant
+    androidx.compose.runtime.SideEffect {
+        if (active) {
+            me.icall.klonidesk.PromptNav.editingText = searchOpen && query.isNotEmpty()
+            me.icall.klonidesk.PromptNav.onMailStep = { dir ->
+                val vis = shown
+                if (vis.isEmpty()) false
+                else if (openId.isEmpty()) {
+                    if (dir > 0) { val m = vis.first(); openSubject = m.subject; openId = m.id; true } else false
+                } else {
+                    val at = vis.indexOfFirst { it.id == openId }
+                    val target = if (at < 0) 0 else (at + dir).coerceIn(0, vis.lastIndex)
+                    if (target == at) {
+                        Toast.makeText(ctx, if (dir > 0) "Dernier mail" else "Premier mail", Toast.LENGTH_SHORT).show()
+                        true
+                    } else {
+                        val m = vis[target]; openSubject = m.subject; openId = m.id; true
+                    }
+                }
+            }
+        }
+    }
 
     @Composable fun ListUi() {
     Box(Modifier.fillMaxSize().background(Kc.bg)) {

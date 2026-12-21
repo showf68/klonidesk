@@ -1,5 +1,6 @@
 package me.icall.klonidesk.ui
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -7,15 +8,22 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.em
+import androidx.core.view.WindowCompat
 
 /**
  * Couleurs EXACTES de la page KloniDesk (web/css/01-base.css : --bg, --panel, --side, --accent...), clair et sombre.
- * Theme sombre = reglage du telephone. `dark` est pose a la racine (un changement de theme recree l'activite).
+ * Theme clair par defaut (comme le site), basculable en sombre dans Parametres.
  */
 object Kc {
-    var dark = false
+    var dark by mutableStateOf(false)
     private fun c(l: Long, d: Long) = Color(if (dark) d else l)
     val bg get() = c(0xFFF7F6F3, 0xFF1B1A18)
     val card get() = c(0xFFFFFFFF, 0xFF232220)      // --panel
@@ -41,6 +49,7 @@ object Kc {
     val fable = Color(0xFF8A5CC2)
     val codex = Color(0xFF10A37F) // Codex (OpenAI), comme --codex de la page
     val gNeon = Color(0xFF4285F4)
+    val gHelium = Color(0xFF0EA5E9)
     val gCarbon = Color(0xFF7C3AED)
     val gOrch = Color(0xFFD97706)
     val gHydrogen = Color(0xFF1EA362)
@@ -50,9 +59,10 @@ object Kc {
 }
 fun modelColor(m: String): Color = when {
     m.contains("neon", true) -> Kc.gNeon
+    m.contains("helium", true) -> Kc.gHelium
     m.contains("carbon", true) -> Kc.gCarbon
     m.contains("orchestrator", true) -> Kc.gOrch
-    m.contains("hydrogen", true) || m.contains("helium", true) || m.contains("gemini", true) -> Kc.gHydrogen
+    m.contains("hydrogen", true) || m.contains("gemini", true) -> Kc.gHydrogen
     m.contains("astra", true) -> Kc.cxAstra
     m.contains("terra", true) -> Kc.cxTerra
     m.contains("luna", true) -> Kc.cxLuna
@@ -66,8 +76,24 @@ fun modelColor(m: String): Color = when {
 @Composable
 fun KloniTheme(content: @Composable () -> Unit) {
     val t = me.icall.klonidesk.Store.themeState.value
-    Kc.dark = if (t == "dark") true else if (t == "light") false else isSystemInDarkTheme()
-    val cs = if (Kc.dark) darkColorScheme(primary = Kc.clay, secondary = Kc.clay, background = Kc.bg, surface = Kc.card, onSurface = Kc.ink, onBackground = Kc.ink, surfaceVariant = Kc.code, outline = Kc.line)
+    val isDark = if (t == "dark") true else if (t == "auto") isSystemInDarkTheme() else false
+    Kc.dark = isDark
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        val statusC = Kc.card.toArgb()
+        val navC = Kc.bg.toArgb()
+        SideEffect {
+            val win = (view.context as? Activity)?.window ?: return@SideEffect
+            @Suppress("DEPRECATION")
+            win.statusBarColor = statusC
+            @Suppress("DEPRECATION")
+            win.navigationBarColor = navC
+            val ctrl = WindowCompat.getInsetsController(win, view)
+            ctrl.isAppearanceLightStatusBars = !isDark
+            ctrl.isAppearanceLightNavigationBars = !isDark
+        }
+    }
+    val cs = if (isDark) darkColorScheme(primary = Kc.clay, secondary = Kc.clay, background = Kc.bg, surface = Kc.card, onSurface = Kc.ink, onBackground = Kc.ink, surfaceVariant = Kc.code, outline = Kc.line)
     else lightColorScheme(primary = Kc.clay, secondary = Kc.clay, background = Kc.bg, surface = Kc.card, onSurface = Kc.ink, onBackground = Kc.ink, surfaceVariant = Kc.code, outline = Kc.line)
     // Interligne proportionnel (le defaut Material = 24 sp fixe : petit texte « double interligne » sur le F21)
     MaterialTheme(colorScheme = cs) {

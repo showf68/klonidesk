@@ -50,21 +50,34 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Paid
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -149,10 +162,10 @@ fun ModelBadge(m: String, agy: Boolean = false) {
     if (m.isBlank()) return
     val name = when {
         m.contains("neon", true) -> "Neon"
+        m.contains("helium", true) -> "Helium"
         m.contains("carbon", true) -> "Carbon"
         m.contains("orchestrator", true) -> "Orch"
         m.contains("hydrogen", true) -> "Hydrogen"
-        m.contains("helium", true) -> "Helium"
         agy && m.contains("opus", true) -> "Opus G"
         agy && m.contains("sonnet", true) -> "Sonnet G"
         m.contains("astra", true) -> "Astra"
@@ -172,66 +185,44 @@ fun ModelBadge(m: String, agy: Boolean = false) {
     Text(name, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(modelColor(m)).padding(horizontal = 5.dp, vertical = 0.5.dp))
 }
 
-/** Panneau de gauche (barre laterale de la page) : sessions par urgence, « Plus tard » repliable, lancer, SUPERCHROME. */
+/** Panneau de gauche (barre laterale de la page) : 3 categories (En cours · Plus tard · Recentes), appui long = menu contextuel tactile, lancer, SUPERCHROME. */
 @Composable
-fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}) {
+fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, toMails: (() -> Unit)? = null, toHome: (() -> Unit)? = null) {
     val list by Sessions.list.collectAsState()
     val online by Sessions.online.collectAsState()
-    var searchMode by remember { mutableStateOf(0) } // 0 ferme, 1 anciennes sessions (sans clavier), 2 recherche (avec clavier)
-    var showLater by remember { mutableStateOf(false) }
-    // 22/11 : MEME ORDRE QUE LA PAGE (l’utilisateur) : epinglees d'abord, puis les nouvelles (absentes de l'ordre) en haut, puis l'ordre
-    // manuel range sur le PC ou ici (serveur /api/order, 31-ordre-sessions.js). Plus d'ordre « par urgence » qui bougeait tout seul.
+    val accounts by Sessions.accounts.collectAsState()
+    var searchMode by remember { mutableStateOf(0) } // 0 ferme, 1 anciennes sessions, 2 recherche
+    var catTab by remember { mutableStateOf(0) } // 0 = En cours, 1 = Plus tard, 2 = Recentes (comme les 3 categories du site)
+    var actionSession by remember { mutableStateOf<SessionInfo?>(null) }
+    var renameSession by remember { mutableStateOf<SessionInfo?>(null) }
+    // 22/11 : MEME ORDRE QUE LA PAGE : epinglees d'abord, puis nouvelles en haut, puis ordre manuel (/api/order)
     var order by remember { mutableStateOf(listOf<String>()) }
     var pins by remember { mutableStateOf(setOf<String>()) }
     LaunchedEffect(Unit) { while (true) { try { val o = Net.getJson("/api/order"); val a = o.optJSONArray("order"); val p = o.optJSONArray("pins")
         order = if (a == null) emptyList() else List(a.length()) { a.optString(it) }; pins = if (p == null) emptySet() else List(p.length()) { p.optString(it) }.toSet() } catch (e: Exception) { }
-        kotlinx.coroutines.delay(20_000) } }
+        kotlinx.coroutines.delay(25_000) } }
     fun keyOf(s: SessionInfo) = s.claudeSession.ifBlank { s.id }
-    val idx = order.withIndex().associate { it.value to it.index }
-    val active = list.filter { !it.later }.distinctBy { it.id }.sortedWith(compareByDescending<SessionInfo> { pins.contains(keyOf(it)) }.thenBy { idx[keyOf(it)] ?: -1 }.thenByDescending { it.created })
-    val later = list.filter { it.later }.distinctBy { it.id }
+    val idx = remember(order) { order.withIndex().associate { it.value to it.index } }
+    val active = remember(list, pins, idx) {
+        list.filter { !it.later }.distinctBy { it.id }.sortedWith(compareByDescending<SessionInfo> { pins.contains(keyOf(it)) }.thenBy { idx[keyOf(it)] ?: -1 }.thenByDescending { it.created })
+    }
+    val later = remember(list) { list.filter { it.later }.distinctBy { it.id }.sortedByDescending { it.idleSince } }
+    androidx.compose.runtime.SideEffect { Sessions.orderedActiveIds = active.map { it.id } }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     fun saveOrder(keys: List<String>, p: Set<String>) {
         order = keys; pins = p
         scope.launch { try { Net.post("/api/order", JSONObject().put("order", org.json.JSONArray(keys)).put("pins", org.json.JSONArray(p.toList()))) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
     }
-    // 25/11 (l’utilisateur : « appuyer fort sur une session et la glisser plus haut ou plus bas ; enleve le bouton du haut ») :
-    // appui long sur une ligne = on la tient ; on glisse, les voisines s'ecartent ; on lache = l'ordre est enregistre (le meme que la page).
     val lazy = androidx.compose.foundation.lazy.rememberLazyListState()
-    var dragId by remember { mutableStateOf<String?>(null) }
-    var dragDy by remember { mutableStateOf(0f) }
-    var dragKeys by remember { mutableStateOf<List<String>?>(null) }
-    var rowH by remember { mutableStateOf(0f) }
-    // ⛔ 26/11 (crash a l'appui long, « Key ... was already used ») : dragKeys portait keyOf() = claudeSession ; deux sessions ouvertes
-    // sur la MEME conversation Claude avaient la meme cle => associateBy en gardait une, rendue DEUX fois dans la LazyColumn => plantage.
-    // On range par id de session (unique) ; keyOf() ne sert qu'a l'enregistrement de l'ordre (distinct).
-    val shown = dragKeys?.let { ks -> val by = active.associateBy { it.id }; ks.mapNotNull { by[it] }.distinctBy { it.id } } ?: active
-    fun dragStart(s: SessionInfo) { dragKeys = active.map { it.id }; dragId = s.id; dragDy = 0f }
-    fun dragMove(dy: Float) {
-        val ks = dragKeys?.toMutableList() ?: return; val me = active.firstOrNull { it.id == dragId } ?: return
-        dragDy += dy
-        val i = ks.indexOf(me.id); if (i < 0 || rowH <= 0f) return
-        if (dragDy > rowH * 0.55f && i < ks.size - 1) { ks.add(i + 1, ks.removeAt(i)); dragKeys = ks; dragDy -= rowH }
-        else if (dragDy < -rowH * 0.55f && i > 0) { ks.add(i - 1, ks.removeAt(i)); dragKeys = ks; dragDy += rowH }
-        // pres d'un bord : la liste defile sous le doigt
-        val info = lazy.layoutInfo.visibleItemsInfo.firstOrNull { it.key == dragId } ?: return
-        val top = info.offset + dragDy
-        if (dy > 0 && top + info.size > lazy.layoutInfo.viewportEndOffset - 24) scope.launch { dragDy += lazy.scrollBy(rowH * 0.6f) }
-        else if (dy < 0 && top < 24) scope.launch { dragDy += lazy.scrollBy(-rowH * 0.6f) }
-    }
-    fun dragEnd() {
-        val ids = dragKeys; val me = active.firstOrNull { it.id == dragId }
-        dragId = null; dragDy = 0f; dragKeys = null
-        if (ids == null || me == null || ids == active.map { it.id }) return
-        val byId = active.associateBy { it.id }; val ks = ids.mapNotNull { byId[it] }.map { keyOf(it) }.distinct()
-        // epinglee ou non : comme ses nouvelles voisines (au-dessus d'une epinglee = epinglee ; entre deux non epinglees = non epinglee)
-        val k = keyOf(me); val i = ks.indexOf(k); val p = pins.toMutableSet()
-        val next = ks.getOrNull(i + 1); val prev = ks.getOrNull(i - 1)
-        if (next != null && pins.contains(next)) p.add(k) else if (prev == null || !pins.contains(prev)) p.remove(k)
-        saveOrder(ks, p)
-    }
     fun togglePin(s: SessionInfo) { val p = pins.toMutableSet(); val k = keyOf(s); if (!p.remove(k)) p.add(k); saveOrder(active.map { keyOf(it) }.distinct(), p) }
+    fun moveSession(s: SessionInfo, delta: Int) {
+        val ks = active.map { keyOf(it) }.distinct().toMutableList()
+        val k = keyOf(s); val i = ks.indexOf(k); val j = i + delta
+        if (i < 0 || j !in ks.indices) return
+        ks.add(j, ks.removeAt(i))
+        saveOrder(ks, pins)
+    }
     // Codex / Google / OpenCode installes sur le serveur ? (menu « ⋯ » a cote de Fable / Opus / Sonnet)
     var codexOn by remember { mutableStateOf(false) }
     var googleOn by remember { mutableStateOf(false) }
@@ -264,15 +255,17 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
     LaunchedEffect(filterMode, busyCount, attnCount) {
         if ((filterMode == 1 && busyCount == 0) || (filterMode == 2 && attnCount == 0)) filterMode = 0
     }
-    val visibleSessions = when (filterMode) {
-        1 -> shown.filter { it.busy || it.bgN > 0 }
-        2 -> shown.filter { it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy) || it.unread }
-        else -> shown
+    val visibleSessions = remember(active, filterMode) {
+        when (filterMode) {
+            1 -> active.filter { it.busy || it.bgN > 0 }
+            2 -> active.filter { it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy) || it.unread }
+            else -> active
+        }
     }
 
     Column(Modifier.fillMaxSize().background(Kc.side)) {
-        Row(Modifier.fillMaxWidth().padding(start = if (narrow) 10.dp else 16.dp, end = 2.dp, top = if (narrow) 3.dp else 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("KloniDesk", fontSize = if (narrow) 15.5.sp else 18.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, letterSpacing = (-0.3).sp)
+        Row(Modifier.fillMaxWidth().padding(start = if (narrow) 10.dp else 14.dp, end = 2.dp, top = if (narrow) 3.dp else 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("KloniDesk", fontSize = if (narrow) 15.5.sp else 17.5.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, letterSpacing = (-0.3).sp)
             Spacer(Modifier.width(if (narrow) 5.dp else 6.dp))
             Box {
                 Text(Store.activeLabel() + " ▾", fontSize = if (narrow) 11.sp else 12.sp, fontWeight = FontWeight.Bold, color = Kc.blue, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -295,19 +288,28 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             Spacer(Modifier.width(if (narrow) 5.dp else 7.dp))
             Box(Modifier.size(7.dp).background(if (online) Kc.ok else Kc.err, CircleShape))
             Spacer(Modifier.weight(1f))
+            // Mode tablette studio : acces direct Mails et Accueil en 1 tap (0 hauteur perdue)
+            if (toMails != null) {
+                Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = toMails), contentAlignment = Alignment.Center) {
+                    Text("✉", fontSize = 15.sp, color = Kc.ink)
+                }
+            }
+            if (toHome != null) {
+                Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = toHome), contentAlignment = Alignment.Center) {
+                    Text("⌂", fontSize = 16.sp, color = Kc.ink)
+                }
+            }
             if (narrow) {
-                Box(Modifier.size(34.dp).clip(CircleShape).clickable { searchMode = 1 }, contentAlignment = Alignment.Center) { Icon(Icons.Default.History, "Anciennes sessions et terminaux", tint = Kc.mute, modifier = Modifier.size(18.dp)) }
                 Box(Modifier.size(34.dp).clip(CircleShape).clickable { searchMode = 2 }, contentAlignment = Alignment.Center) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(18.dp)) }
             } else {
-                IconButton(onClick = { searchMode = 1 }) { Icon(Icons.Default.History, "Anciennes sessions et terminaux", tint = Kc.mute, modifier = Modifier.size(20.dp)) }
-                IconButton(onClick = { searchMode = 2 }) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(20.dp)) }
+                IconButton(onClick = { searchMode = 2 }, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(19.dp)) }
             }
-            // 25/11 : sur le F21 (480 px) la 5e icone, la roue des parametres, sortait de l'ecran : tout est range dans UN menu
+            // 25/11 : tout est range dans UN menu
             Box {
                 if (narrow) {
                     Box(Modifier.size(34.dp).clip(CircleShape).clickable { moreMenu = true }, contentAlignment = Alignment.Center) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(20.dp)) }
                 } else {
-                    IconButton(onClick = { moreMenu = true }) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(22.dp)) }
+                    IconButton(onClick = { moreMenu = true }, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(21.dp)) }
                 }
                 DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
                     val dbgOn = Store.debugUntil > System.currentTimeMillis() || adbState.port > 0
@@ -326,20 +328,22 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 }
             }
         }
-        // 03/12 + 13/12 : part du quota Claude du jour + jauge mensuelle OpenCode Ultra sur une ligne compacte
-        val quotaLine by androidx.compose.runtime.produceState<String?>(null) {
+        // 03/12 + 21/12 : part du quota Claude du jour + jauge mensuelle OpenCode Ultra (reutilise Sessions.accounts sans requete dupliquee)
+        val clToday by androidx.compose.runtime.produceState<Double?>(null) {
             while (true) {
-                val cl = try { val t = Net.getJson("/api/quota-share").optJSONObject("today"); if (t == null || t.isNull("pct")) null else t.optDouble("pct") } catch (e: Exception) { null }
-                val oc = try { val q = Net.getJson("/api/accounts").optJSONObject("opencode")?.optJSONObject("quota"); if (q == null || q.isNull("pct")) null else q.optInt("pct") } catch (e: Exception) { null }
-                val parts = buildList {
-                    if (cl != null) add("Claude ≈ " + (if (cl < 0.1) "< 0,1" else if (cl < 10) String.format("%.1f", cl).replace('.', ',') else cl.toInt().toString()) + " %")
-                    if (oc != null) add("Ultra $oc %")
-                }
-                value = if (parts.isEmpty()) null else "Aujourd'hui · " + parts.joinToString("  ·  ")
-                kotlinx.coroutines.delay(60_000)
+                value = try { val t = Net.getJson("/api/quota-share").optJSONObject("today"); if (t == null || t.isNull("pct")) null else t.optDouble("pct") } catch (e: Exception) { value }
+                kotlinx.coroutines.delay(90_000)
             }
         }
-        quotaLine?.let { Text(it, fontSize = if (narrow) 10.sp else 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (narrow) 10.dp else 16.dp, end = 10.dp, bottom = if (narrow) 2.dp else 4.dp)) }
+        val quotaLine = remember(clToday, accounts) {
+            val oc = accounts?.optJSONObject("opencode")?.optJSONObject("quota")?.let { if (it.isNull("pct")) null else it.optInt("pct") }
+            val parts = buildList {
+                if (clToday != null) add("Claude ≈ " + (if (clToday!! < 0.1) "< 0,1" else if (clToday!! < 10) String.format("%.1f", clToday!!).replace('.', ',') else clToday!!.toInt().toString()) + " %")
+                if (oc != null) add("Ultra ${(100 - oc).coerceIn(0, 100)} % libre")
+            }
+            if (parts.isEmpty()) null else "Aujourd'hui · " + parts.joinToString("  ·  ")
+        }
+        quotaLine?.let { Text(it, fontSize = if (narrow) 10.sp else 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (narrow) 10.dp else 14.dp, end = 10.dp, bottom = if (narrow) 2.dp else 4.dp)) }
         // 13/12 : bandeau « Ce qui t'attend » (1 appui saute sur la prochaine session qui attend ta reponse ou ton GO)
         val waitList = active.filter { it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy) }
         if (waitList.isNotEmpty()) {
@@ -535,24 +539,116 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
         }
         if (cwdPick) DirPicker(cwdNow, onPick = { d -> Store.newCwd = d; cwdNow = d; cwdPick = false }, onDismiss = { cwdPick = false })
         if (editQuick) QuickModelsSheet(avail, onDismiss = { editQuick = false })
-        LazyColumn(Modifier.fillMaxSize(), state = lazy, contentPadding = PaddingValues(bottom = 16.dp)) {
-            item { Section(when (filterMode) { 1 -> "En cours"; 2 -> "En attente / non lues"; else -> "Sessions ouvertes" }, visibleSessions.size) }
-            if (online && active.isEmpty()) item { Text("Aucune session. Lance-en une ci-dessus.", color = Kc.mute, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-            if (!online && list.isEmpty()) item { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.mute); Spacer(Modifier.width(8.dp)); Text("Connexion au serveur…", color = Kc.mute, fontSize = 12.5.sp) } }
-            items(visibleSessions, key = { it.id }) { s ->
-                val held = dragId == s.id
-                Box((if (held) Modifier else Modifier.animateItem()).zIndex(if (held) 1f else 0f)
-                    .graphicsLayer { if (held) { translationY = dragDy; scaleX = 1.02f; scaleY = 1.02f; shadowElevation = 18f } }
-                    .onSizeChanged { if (it.height > 0) rowH = it.height.toFloat() }
-                    .then(if (filterMode == 0) Modifier.pointerInput(s.id) { detectDragGesturesAfterLongPress(onDragStart = { dragStart(s) }, onDrag = { ch, d -> ch.consume(); dragMove(d.y) }, onDragEnd = { dragEnd() }, onDragCancel = { dragEnd() }) } else Modifier)) {
-                    SessionRow(s, s.id == selected, open, pinned = pins.contains(keyOf(s)), pin = { togglePin(s) }, compact = narrow)
+        // 21/12 : les 3 categories comme sur le site : En cours · Plus tard · Recentes (fermees)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+                .clip(RoundedCornerShape(12.dp)).background(Kc.code).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            @Composable fun CatTabBtn(idxTab: Int, title: String, count: Int? = null) {
+                val on = catTab == idxTab
+                Row(
+                    Modifier.weight(1f).height(if (narrow) 30.dp else 32.dp).clip(RoundedCornerShape(9.dp))
+                        .background(if (on) Kc.card else Color.Transparent)
+                        .clickable { catTab = idxTab }
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(title, fontSize = if (narrow) 11.sp else 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) Kc.ink else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (count != null && count > 0) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            count.toString(),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (on) Kc.clay else Kc.mute,
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (on) Kc.claySoft else Kc.line.copy(alpha = 0.6f)).padding(horizontal = 5.dp, vertical = 0.5.dp),
+                        )
+                    }
                 }
             }
-            if (later.isNotEmpty() && filterMode == 0) {
-                item { Section((if (showLater) "▾ " else "▸ ") + "Plus tard", later.size) { showLater = !showLater } }
-                if (showLater) items(later, key = { it.id }) { s -> SessionRow(s, s.id == selected, open, compact = narrow) }
-            }
+            CatTabBtn(0, "En cours", active.size)
+            CatTabBtn(1, "Plus tard", later.size)
+            CatTabBtn(2, "Récentes")
         }
+        when (catTab) {
+            0 -> LazyColumn(Modifier.fillMaxSize(), state = lazy, contentPadding = PaddingValues(bottom = 16.dp)) {
+                if (online && active.isEmpty()) item(key = "empty_active", contentType = "note") {
+                    Text("Aucune session en cours. Lance-en une ci-dessus.", color = Kc.mute, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                }
+                if (!online && list.isEmpty()) item(key = "connecting", contentType = "note") {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.mute); Spacer(Modifier.width(8.dp)); Text("Connexion au serveur…", color = Kc.mute, fontSize = 12.5.sp) }
+                }
+                items(visibleSessions, key = { it.id }, contentType = { "sess" }) { s ->
+                    SessionRow(
+                        s = s,
+                        sel = s.id == selected,
+                        open = open,
+                        pinned = pins.contains(keyOf(s)),
+                        onActions = { actionSession = s },
+                        compact = narrow,
+                    )
+                }
+            }
+            1 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                if (later.isEmpty()) item(key = "empty_later", contentType = "note") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Schedule, null, tint = Kc.mute, modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text("Aucune session en « Plus tard »", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+                        Text("Appuie longuement sur une session → « Plus tard » pour la mettre de côté (éteinte, 0 RAM).", fontSize = 12.sp, color = Kc.mute, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+                items(later, key = { it.id }, contentType = { "later" }) { s ->
+                    LaterSessionRow(
+                        s = s,
+                        onResume = {
+                            scope.launch {
+                                try {
+                                    Sessions.op("/api/later", s.id, JSONObject().put("on", false))
+                                    catTab = 0
+                                    open(s.id)
+                                } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                            }
+                        },
+                        onActions = { actionSession = s },
+                        compact = narrow,
+                    )
+                }
+            }
+            else -> RecentLists(onDone = { id -> if (id != null) { catTab = 0; open(id) } })
+        }
+    }
+    actionSession?.let { s ->
+        val pos = active.indexOfFirst { it.id == s.id }
+        SessionActionsSheet(
+            s = s,
+            pinned = pins.contains(keyOf(s)),
+            canMoveUp = !s.later && pos > 0,
+            canMoveDown = !s.later && pos >= 0 && pos < active.lastIndex,
+            onDismiss = { actionSession = null },
+            onPin = { togglePin(s) },
+            onMove = { delta -> moveSession(s, delta) },
+            onRename = { renameSession = s },
+            open = { id -> catTab = 0; open(id) },
+        )
+    }
+    renameSession?.let { s ->
+        var t by remember(s.id) { mutableStateOf(s.title) }
+        AlertDialog(
+            onDismissRequest = { renameSession = null },
+            containerColor = Kc.card,
+            title = { Text("Renommer", fontWeight = FontWeight.Bold, color = Kc.ink) },
+            text = { OutlinedTextField(t, { t = it }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    renameSession = null
+                    scope.launch { try { Sessions.op("/api/rename", s.id, JSONObject().put("title", t)) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+                }) { Text("OK", fontWeight = FontWeight.Bold, color = Kc.clay) }
+            },
+            dismissButton = { TextButton(onClick = { renameSession = null }) { Text("Annuler", color = Kc.mute) } },
+        )
     }
     if (searchMode != 0) SearchDialog(autoFocus = searchMode == 2, onDone = { id -> searchMode = 0; if (id != null) open(id) })
 }
@@ -574,10 +670,8 @@ fun quickModelCatalog(): List<QuickModel> = listOf(
     QuickModel("opus", "Opus", "Opus", "puissant", "CLAUDE", "claude", "opus", Kc.opus),
     QuickModel("sonnet", "Sonnet", "Sonnet", "rapide", "CLAUDE", "claude", "sonnet", Kc.sonnet),
     QuickModel("neon", "Neon", "Neon", "le + fort", "GEMINI", "google", "gemini-4-neon-high", Kc.gNeon),
-    QuickModel("carbon", "Carbon", "Carbon", "équilibré", "GEMINI", "google", "gemini-4-carbon-high", Kc.gCarbon),
-    QuickModel("orchestrator", "Orchestrator", "Orch", "routeur", "GEMINI", "google", "gemini-pro-orchestrator-neon", Kc.gOrch),
+    QuickModel("helium", "Helium", "Helium", "équilibré", "GEMINI", "google", "gemini-helium-medium", Kc.gHelium),
     QuickModel("hydrogen", "Hydrogen", "Hydro", "rapide", "GEMINI", "google", "gemini-4-hydrogen-medium", Kc.gHydrogen),
-    QuickModel("helium", "Helium", "Helium", "rapide", "GEMINI", "google", "gemini-helium-medium", Kc.gHydrogen),
     QuickModel("opus-g", "Opus G", "Opus G", "via Google", "CLAUDE · GOOGLE", "google", "claude-opus-5-5-medium", Kc.opus),
     QuickModel("sonnet-g", "Sonnet G", "Sonnet G", "via Google", "CLAUDE · GOOGLE", "google", "claude-sonnet-5-5-medium", Kc.sonnet),
     QuickModel("astra", "Astra", "Astra", "le + fort", "CODEX", "codex", "astra", Kc.cxAstra),
@@ -660,92 +754,294 @@ private fun Section(title: String, n: Int, onClick: (() -> Unit)? = null) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pinned: Boolean = false, pin: (() -> Unit)? = null, compact: Boolean = false) {
-    var menu by remember { mutableStateOf(false) }
-    var rename by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
-    fun act(path: String, b: JSONObject = JSONObject()) = scope.launch { try { Sessions.op(path, s.id, b) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pinned: Boolean = false, onActions: () -> Unit, compact: Boolean = false) {
     val waiting = s.status == "waiting"
     val stc = statusColor(s)
-    Box {
-        // 13/12 (design flagship) : lignes epurees sans cadre lourd ; seule la session ouverte a une carte + barre verticale d'accent 3 dp a gauche
-        val selC = if (stc == Kc.mute) Kc.clay else stc
-        val rowBg = when { waiting -> Kc.errBg; sel -> Kc.card; else -> Color.Transparent }
-        Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 5.dp else 8.dp, vertical = if (compact) 1.5.dp else 2.dp)
+    val selC = if (stc == Kc.mute) Kc.clay else stc
+    val rowBg = when { waiting -> Kc.errBg; sel -> Kc.card; else -> Color.Transparent }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = if (compact) 5.dp else 8.dp, vertical = if (compact) 1.5.dp else 2.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(rowBg)
             .then(if (sel || waiting) Modifier.border(1.dp, if (waiting) Kc.err.copy(alpha = 0.45f) else selC.copy(alpha = 0.42f), RoundedCornerShape(12.dp)) else Modifier)
-            .clickable { open(s.id) } // appui long = tenir la ligne pour la ranger (SessionsPane) ; le menu reste sur ⋮
+            .combinedClickable(onClick = { open(s.id) }, onLongClick = onActions)
             .padding(start = if (sel) 0.dp else if (compact) 7.dp else 10.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (sel) {
-                Box(Modifier.padding(vertical = if (compact) 5.dp else 8.dp).width(3.dp).height(if (compact) 24.dp else 28.dp).clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)).background(selC))
-                Spacer(Modifier.width(if (compact) 5.dp else 7.dp))
-            }
-            Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-                if (s.busy) Spinner(12) else if (s.bgN > 0) BgRing(13) else if (s.later) Box(Modifier.size(9.dp).border(1.5.dp, Kc.mute, CircleShape)) else Box(Modifier.size(8.5.dp).background(stc, CircleShape))
-            }
-            Spacer(Modifier.width(if (compact) 7.dp else 9.dp))
-            Column(Modifier.weight(1f).padding(vertical = if (compact) 5.dp else 8.dp)) {
-                Text(s.title, fontSize = if (compact) 13.5.sp else 14.sp, fontWeight = if (sel || s.unread || waiting) FontWeight.Bold else FontWeight.Medium, color = if (sel || s.unread || waiting) Kc.ink else Kc.ink.copy(alpha = 0.88f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    ModelBadge(s.model, s.agy)
-                    val ctxPct = if (s.ctxWin > 0 && s.ctxUsed > 0) (100 * s.ctxUsed / s.ctxWin).toInt() else -1
-                    Text(listOf(statusLabel(s), if (s.queue.isNotEmpty()) s.queue.size.toString() + " en attente" else "", s.folder, if (ctxPct >= 0) "ctx $ctxPct %" else "", if (!s.busy && !waiting) ago(s.idleSince) else "").filter { it.isNotBlank() }.joinToString(" · "),
-                        fontSize = if (compact) 10.5.sp else 11.sp, color = if (waiting) Kc.err else if (s.goLabel.isNotEmpty() && !s.busy) Kc.ok else if (s.bgN > 0 && !s.busy) BgBlue else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            if (s.unread) Box(Modifier.size(7.dp).background(Kc.clay, CircleShape))
-            if (pinned) Text("★", fontSize = 12.sp, color = Kc.warn, modifier = Modifier.padding(start = 4.dp))
-            IconButton(onClick = { menu = true }, modifier = Modifier.size(if (compact) 30.dp else 34.dp)) { Icon(Icons.Default.MoreVert, "Actions", tint = Kc.mute, modifier = Modifier.size(17.dp)) }
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (sel) {
+            Box(Modifier.padding(vertical = if (compact) 5.dp else 8.dp).width(3.dp).height(if (compact) 24.dp else 28.dp).clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)).background(selC))
+            Spacer(Modifier.width(if (compact) 5.dp else 7.dp))
         }
-        // 04/12 : le menu s ouvrait en haut a gauche de la ligne ; il est maintenant accroche au bouton ⋮ (a droite)
-        Box(Modifier.align(Alignment.CenterEnd).padding(end = 14.dp)) { DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (pin != null) DropdownMenuItem(text = { Text(if (pinned) "Désépingler" else "Épingler en haut") }, onClick = { menu = false; pin() })
-            DropdownMenuItem(text = { Text(if (s.later) "Reactiver" else "Plus tard") }, onClick = { menu = false; act("/api/later", JSONObject().put("on", !s.later)) })
-            DropdownMenuItem(text = { Text("Renommer") }, onClick = { menu = false; rename = true })
-            // passer le relais a un autre moteur : nouvelle session, meme dossier, contexte transmis
-            val isCx = s.engine == "codex" && !s.agy && !s.opencode
-            for ((to, name) in listOf("codex" to "Codex", "opus" to "Opus", "sonnet" to "Sonnet").filter { (to, _) -> if (to == "codex") !isCx else isCx || s.agy || !s.model.contains(to, true) })
-                DropdownMenuItem(text = { Text("Continuer avec $name") }, onClick = { menu = false
-                    scope.launch { try { val r = Sessions.op("/api/handoff", s.id, JSONObject().put("to", to)); open(r.optString("id")) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } })
-            if (!s.agy) DropdownMenuItem(text = { Text("Continuer avec Gemini Neon") }, onClick = { menu = false
-                scope.launch {
-                    try {
-                        val txt = try { Net.getJson("/api/session-text?id=" + s.id).optString("text") } catch (e: Exception) { "" }
-                        val r = Net.post("/api/new", JSONObject().put("engine", "agy").put("model", "gemini-4-neon-high").put("cwd", s.cwd))
-                        val nid = r.optString("id")
-                        if (nid.isNotBlank()) {
-                            if (txt.isNotBlank()) Net.post("/api/send", JSONObject().put("id", nid).put("text", "Je reprends avec toi une discussion commencée avec un autre modèle (« " + s.title + " »). Voici la conversation jusqu'ici. Lis-la, résume en deux lignes où on en est et attends ma demande, sans rien modifier.\n\n" + txt.takeLast(60000)))
-                            open(nid)
-                        }
-                    } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
-                }
-            })
-            if (!s.opencode) DropdownMenuItem(text = { Text("Continuer avec OpenCode Neon") }, onClick = { menu = false
-                scope.launch {
-                    try {
-                        val txt = try { Net.getJson("/api/session-text?id=" + s.id).optString("text") } catch (e: Exception) { "" }
-                        val r = Net.post("/api/new", JSONObject().put("engine", "opencode").put("model", "google-ai-plan/gemini-4-neon").put("cwd", s.cwd))
-                        val nid = r.optString("id")
-                        if (nid.isNotBlank()) {
-                            if (txt.isNotBlank()) Net.post("/api/send", JSONObject().put("id", nid).put("text", "Je reprends avec toi une discussion commencée avec un autre modèle (« " + s.title + " »). Voici la conversation jusqu'ici. Lis-la, résume en deux lignes où on en est et attends ma demande, sans rien modifier.\n\n" + txt.takeLast(60000)))
-                            open(nid)
-                        }
-                    } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
-                }
-            })
-            if (s.busy || waiting) DropdownMenuItem(text = { Text("Interrompre") }, onClick = { menu = false; act("/api/interrupt") })
-            DropdownMenuItem(text = { Text("Fermer la session", color = Kc.err) }, onClick = { menu = false; act("/api/close") })
-        } }
+        Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+            if (s.busy) Spinner(12) else if (s.bgN > 0) BgRing(13) else if (s.later) Box(Modifier.size(9.dp).border(1.5.dp, Kc.mute, CircleShape)) else Box(Modifier.size(8.5.dp).background(stc, CircleShape))
+        }
+        Spacer(Modifier.width(if (compact) 7.dp else 9.dp))
+        Column(Modifier.weight(1f).padding(vertical = if (compact) 5.dp else 8.dp)) {
+            Text(s.title, fontSize = if (compact) 13.5.sp else 14.sp, fontWeight = if (sel || s.unread || waiting) FontWeight.Bold else FontWeight.Medium, color = if (sel || s.unread || waiting) Kc.ink else Kc.ink.copy(alpha = 0.88f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                ModelBadge(s.model, s.agy)
+                val ctxPct = if (s.ctxWin > 0 && s.ctxUsed > 0) (100 * s.ctxUsed / s.ctxWin).toInt() else -1
+                Text(
+                    listOf(statusLabel(s), if (s.queue.isNotEmpty()) s.queue.size.toString() + " en attente" else "", s.folder, if (ctxPct >= 0) "ctx $ctxPct %" else "", if (!s.busy && !waiting) ago(s.idleSince) else "").filter { it.isNotBlank() }.joinToString(" · "),
+                    fontSize = if (compact) 10.5.sp else 11.sp,
+                    color = if (waiting) Kc.err else if (s.goLabel.isNotEmpty() && !s.busy) Kc.ok else if (s.bgN > 0 && !s.busy) BgBlue else Kc.mute,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (s.unread) Box(Modifier.size(7.dp).background(Kc.clay, CircleShape))
+        if (pinned) Text("★", fontSize = 12.sp, color = Kc.warn, modifier = Modifier.padding(start = 4.dp))
+        IconButton(onClick = onActions, modifier = Modifier.size(if (compact) 30.dp else 34.dp)) { Icon(Icons.Default.MoreVert, "Actions", tint = Kc.mute, modifier = Modifier.size(17.dp)) }
     }
-    if (rename) {
-        var t by remember { mutableStateOf(s.title) }
-        AlertDialog(onDismissRequest = { rename = false }, title = { Text("Renommer") },
-            text = { OutlinedTextField(t, { t = it }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { rename = false; act("/api/rename", JSONObject().put("title", t)) }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { rename = false }) { Text("Annuler") } })
+}
+
+/** Ligne dans l'onglet « Plus tard » : 1 tap = reactiver et ouvrir, appui long = menu contextuel. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LaterSessionRow(s: SessionInfo, onResume: () -> Unit, onActions: () -> Unit, compact: Boolean = false) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = if (compact) 6.dp else 8.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(13.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.8f), RoundedCornerShape(13.dp))
+            .combinedClickable(onClick = onResume, onLongClick = onActions)
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(9.dp).border(1.5.dp, Kc.mute, CircleShape))
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(s.title, fontSize = if (compact) 13.5.sp else 14.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                ModelBadge(s.model, s.agy)
+                Text(listOf("éteinte", s.folder, ago(s.idleSince)).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 10.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Text("Réactiver", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.clay,
+            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.claySoft).clickable(onClick = onResume).padding(horizontal = 10.dp, vertical = 5.dp))
+        IconButton(onClick = onActions, modifier = Modifier.size(30.dp)) { Icon(Icons.Default.MoreVert, "Actions", tint = Kc.mute, modifier = Modifier.size(17.dp)) }
+    }
+}
+
+/** Menu contextuel tactile sur appui long (ou bouton ⋮) : gros boutons confortables (Epingler, Tuer/RAM, Plus tard, Fermer + actions secondaires). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionActionsSheet(
+    s: SessionInfo,
+    pinned: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onDismiss: () -> Unit,
+    onPin: () -> Unit,
+    onMove: (Int) -> Unit,
+    onRename: () -> Unit,
+    open: (String) -> Unit,
+) {
+    val st = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var closeArmed by remember(s.id) { mutableStateOf(false) }
+    var handoffOpen by remember(s.id) { mutableStateOf(false) }
+    val paused = s.napped && s.status == "stopped" && s.quotaAt == 0L
+    val running = s.status in listOf("working", "waiting", "starting")
+
+    fun act(path: String, b: JSONObject = JSONObject(), msg: String = "") {
+        onDismiss()
+        scope.launch {
+            try {
+                Sessions.op(path, s.id, b)
+                if (msg.isNotEmpty()) Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+        }
+    }
+
+    @Composable fun BigAction(
+        icon: androidx.compose.ui.graphics.vector.ImageVector,
+        title: String,
+        sub: String,
+        tint: Color,
+        fill: Boolean = false,
+        enabled: Boolean = true,
+        onClick: () -> Unit,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp))
+                .background(if (fill) tint else tint.copy(alpha = if (enabled) 0.09f else 0.04f))
+                .border(1.dp, if (fill) tint else tint.copy(alpha = if (enabled) 0.28f else 0.12f), RoundedCornerShape(14.dp))
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(CircleShape).background(if (fill) Color.White.copy(alpha = 0.22f) else tint.copy(alpha = if (enabled) 0.16f else 0.08f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, tint = if (fill) Color.White else if (enabled) tint else Kc.mute, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (fill) Color.White else if (enabled) Kc.ink else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (sub.isNotBlank()) Text(sub, fontSize = 11.5.sp, color = if (fill) Color.White.copy(alpha = 0.85f) else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = st, containerColor = Kc.card) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 22.dp).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            // En-tete session
+            Column(Modifier.padding(bottom = 2.dp)) {
+                Text(s.title, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ModelBadge(s.model, s.agy)
+                    Text(
+                        listOf(statusLabel(s), if (s.ramMB > 0) "${s.ramMB} Mo RAM" else "0 Mo (éteinte)", s.folder).filter { it.isNotBlank() }.joinToString(" · "),
+                        fontSize = 12.sp,
+                        color = Kc.mute,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            // 4 grandes actions demandees : Epingler, Tuer (liberer RAM), Plus tard, Fermer
+            if (!s.later) {
+                BigAction(
+                    Icons.Default.PushPin,
+                    if (pinned) "Désépingler" else "Épingler en haut",
+                    if (pinned) "Retirer des favoris en haut de la liste" else "Garder cette session tout en haut",
+                    Kc.warn,
+                ) { onDismiss(); onPin() }
+            }
+            if (!s.later) {
+                BigAction(
+                    Icons.Default.PowerSettingsNew,
+                    if (paused) "Processus déjà éteint" else "Tuer le processus (libérer la RAM)",
+                    if (paused) "Elle repartira au prochain message"
+                    else if (s.ramMB > 0) "Libère ~${s.ramMB} Mo · reste dans « En cours »"
+                    else "Coupe le processus sans fermer la session",
+                    Kc.sonnet,
+                    enabled = !paused,
+                ) {
+                    act("/api/nap", JSONObject().put("manual", true).put("interrupt", running), "Processus arrêté · RAM libérée")
+                }
+            }
+            BigAction(
+                Icons.Default.Schedule,
+                if (s.later) "Réactiver maintenant" else "Mettre en « Plus tard »",
+                if (s.later) "Remet dans « En cours » et ouvre la discussion" else "Met de côté et éteint le processus (0 RAM)",
+                Kc.clay,
+            ) {
+                if (s.later) {
+                    onDismiss()
+                    scope.launch {
+                        try { Sessions.op("/api/later", s.id, JSONObject().put("on", false)); open(s.id) }
+                        catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                    }
+                } else {
+                    act("/api/later", JSONObject().put("on", true), "Mise en « Plus tard »")
+                }
+            }
+            BigAction(
+                Icons.Default.Close,
+                if (closeArmed) "Confirmer la fermeture" else "Fermer la session",
+                if (closeArmed) "Touche encore pour fermer définitivement" else if (running) "Attention : cette session est en cours de travail" else "Ferme la session (retrouvable dans Récentes)",
+                Kc.err,
+                fill = closeArmed,
+            ) {
+                if (running && !closeArmed) closeArmed = true
+                else act("/api/close", JSONObject().put("force", true), "Session fermée")
+            }
+
+            // Actions secondaires compactes en grille
+            HorizontalDivider(color = Kc.line.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 2.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                @Composable fun SmallChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color = Kc.ink, onClick: () -> Unit) =
+                    Row(
+                        Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(11.dp)).background(Kc.bg).border(1.dp, Kc.line, RoundedCornerShape(11.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                SmallChip(Icons.Default.Edit, "Renommer") { onDismiss(); onRename() }
+                if (running) SmallChip(Icons.Default.Stop, "Interrompre", Kc.err) { act("/api/interrupt", msg = "Interruption demandée") }
+                if (canMoveUp) SmallChip(Icons.Default.ArrowUpward, "Monter") { onMove(-1); onDismiss() }
+                if (canMoveDown) SmallChip(Icons.Default.ArrowDownward, "Descendre") { onMove(1); onDismiss() }
+            }
+
+            // Relais vers un autre modele (depliable pour ne pas charger le menu)
+            Text(
+                if (handoffOpen) "▾  Continuer sur un autre modèle" else "▸  Continuer sur un autre modèle…",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Kc.clay,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { handoffOpen = !handoffOpen }.padding(vertical = 6.dp, horizontal = 4.dp),
+            )
+            if (handoffOpen) {
+                val isCx = s.engine == "codex" && !s.agy && !s.opencode
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((to, name) in listOf("codex" to "Codex", "opus" to "Claude Opus", "sonnet" to "Claude Sonnet").filter { (to, _) -> if (to == "codex") !isCx else isCx || s.agy || !s.model.contains(to, true) }) {
+                        Text(
+                            "Continuer avec $name",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Kc.ink,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Kc.bg).border(1.dp, Kc.line, RoundedCornerShape(11.dp))
+                                .clickable {
+                                    onDismiss()
+                                    scope.launch { try { val r = Sessions.op("/api/handoff", s.id, JSONObject().put("to", to)); open(r.optString("id")) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+                                }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                    if (!s.agy) Text(
+                        "Continuer avec Gemini Neon",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Kc.gNeon,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Kc.bg).border(1.dp, Kc.gNeon.copy(alpha = 0.4f), RoundedCornerShape(11.dp))
+                            .clickable {
+                                onDismiss()
+                                scope.launch {
+                                    try {
+                                        val txt = try { Net.getJson("/api/session-text?id=" + s.id).optString("text") } catch (e: Exception) { "" }
+                                        val r = Net.post("/api/new", JSONObject().put("engine", "agy").put("model", "gemini-4-neon-high").put("cwd", s.cwd))
+                                        val nid = r.optString("id")
+                                        if (nid.isNotBlank()) {
+                                            if (txt.isNotBlank()) Net.post("/api/send", JSONObject().put("id", nid).put("text", "Je reprends avec toi une discussion commencée avec un autre modèle (« " + s.title + " »). Voici la conversation jusqu'ici. Lis-la, résume en deux lignes où on en est et attends ma demande, sans rien modifier.\n\n" + txt.takeLast(60000)))
+                                            open(nid)
+                                        }
+                                    } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                                }
+                            }.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                    if (!s.opencode) Text(
+                        "Continuer avec OpenCode Neon",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Kc.fable,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Kc.bg).border(1.dp, Kc.fable.copy(alpha = 0.4f), RoundedCornerShape(11.dp))
+                            .clickable {
+                                onDismiss()
+                                scope.launch {
+                                    try {
+                                        val txt = try { Net.getJson("/api/session-text?id=" + s.id).optString("text") } catch (e: Exception) { "" }
+                                        val r = Net.post("/api/new", JSONObject().put("engine", "opencode").put("model", "google-ai-plan/gemini-4-neon").put("cwd", s.cwd))
+                                        val nid = r.optString("id")
+                                        if (nid.isNotBlank()) {
+                                            if (txt.isNotBlank()) Net.post("/api/send", JSONObject().put("id", nid).put("text", "Je reprends avec toi une discussion commencée avec un autre modèle (« " + s.title + " »). Voici la conversation jusqu'ici. Lis-la, résume en deux lignes où on en est et attends ma demande, sans rien modifier.\n\n" + txt.takeLast(60000)))
+                                            open(nid)
+                                        }
+                                    } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                                }
+                            }.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -777,8 +1073,16 @@ private fun SearchDialog(autoFocus: Boolean = true, onDone: (String?) -> Unit) {
             if (r != null && r.length() == 0 && !busy) Text("Rien trouvé.", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
             if (r != null) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(r.length()) { i -> val x = r.getJSONObject(i)
+                    val eng = x.optString("engine")
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable {
-                        scope.launch { try { val n = Net.post("/api/new", JSONObject().put("cwd", x.optString("cwd")).put("resume", x.optString("id")).put("title", x.optString("title"))); onDone(n.optString("id")) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+                        scope.launch {
+                            try {
+                                val body = if (eng.isNotEmpty()) JSONObject().put("resumeEngine", x.optString("id")).put("title", x.optString("title"))
+                                else JSONObject().put("cwd", x.optString("cwd")).put("resume", x.optString("id")).put("title", x.optString("title"))
+                                val n = Net.post("/api/new", body)
+                                onDone(n.optString("id"))
+                            } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                        }
                     }.padding(12.dp)) {
                         Text(x.optString("title"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(x.optString("who") + " : " + x.optString("snippet"), fontSize = 12.sp, color = Kc.mute, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))

@@ -93,10 +93,10 @@ fun SettingsScreen(back: () -> Unit, logout: () -> Unit) {
                     Text(size.toString(), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.padding(start = 8.dp))
                     Round("A+") { Store.textSize = size + 1 }
                 }
-                Line("Apparence") {
-                    Pick("Auto", theme == "auto") { Store.theme = "auto" }
+                Line("Apparence", "Clair par défaut, comme le site") {
                     Pick("Clair", theme == "light") { Store.theme = "light" }
                     Pick("Sombre", theme == "dark") { Store.theme = "dark" }
+                    Pick("Auto", theme == "auto") { Store.theme = "auto" }
                 }
             }
             Group("Notifications") {
@@ -111,7 +111,7 @@ fun SettingsScreen(back: () -> Unit, logout: () -> Unit) {
                 Line("Connexion de cet appareil", "Jeton chiffré par le coffre de clés Android · retiré tout seul après 30 jours sans usage", Kc.ok) { }
             }
             Group("Ce téléphone") {
-                // Controle a distance : le serveur peut lancer des commandes ADB (installer, capture d'ecran...) sans cable, par le serveur KloniDesk
+                // Controle a distance : pi6 peut lancer des commandes ADB (installer, capture d'ecran...) sans cable, par le serveur KloniDesk
                 Line("Contrôle à distance (ADB)", if (!adbOn) "Désactivé : le serveur ne peut plus piloter ce téléphone" else adb.detail.ifBlank { "Démarrage…" }, if (adbOn && adb.connected) Kc.ok else Kc.mute, first = true) {
                     Switch(adbOn, { adbOn = it; me.icall.klonidesk.AdbBridge.toggle(ctx, it) }, colors = swCol)
                 }
