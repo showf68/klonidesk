@@ -234,7 +234,7 @@ const ggFresh1 = w => w ? (w.resetsAt && w.resetsAt * 1000 < Date.now() ? Object
 const ggFresh = f => f ? { h5: ggFresh1(f.h5), d7: ggFresh1(f.d7) } : null;
 function ggView() {
   if (!AGY) return { available: false, list: [], discover: [] };
-  if (!ggBusy && GG.list.some(a => !a.pending && (!ggRates.has(a.alias) || Date.now() - ggRates.get(a.alias).at > 10 * 60000))) ggMeasureAll(false); // donnees absentes ou perimees : mesure en arriere-plan
+  if (!ggBusy && GG.list.some(a => !a.pending && (!ggRates.has(a.alias) || Date.now() - ggRates.get(a.alias).at > 120 * 60000))) ggMeasureAll(false); // donnees absentes ou perimees (21/12 : 10 -> 120 min, chaque lancement d'agy.exe fait clignoter une console sous Windows et l'ecran d'etat relancait la mesure toutes les ~10 min) : mesure en arriere-plan
   const act = ggActive(), am = act && (ggRates.get(act.alias) || {}).models;
   return { available: true, busy: ggBusy, active: act ? act.alias : '', models: am || null, /* modeles du compte ACTIF : les boutons de lancement n'en montrent pas d'autres (liste inconnue = null) */ discover: ggDiscover(), list: GG.list.map(a => { const r = ggRates.get(a.alias) || {};
     return { alias: a.alias, on: !!act && act.alias === a.alias, pending: !!a.pending, email: r.email || '', plan: r.plan || '', gem: ggFresh(r.gem), cl: ggFresh(r.cl), at: r.at || null, error: r.error || '' }; }) };
