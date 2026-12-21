@@ -62,12 +62,6 @@ function clokMatches(item, q) {
   return hay.includes(q);
 }
 
-function clokAmpMatches(d, q) {
-  if (!q) return true;
-  const hay = [d.subject, d.question, d.agentEmail, d.threadId, d.summary, String(d.id || '')].filter(Boolean).join(' ').toLowerCase();
-  return hay.includes(q);
-}
-
 // ---------- Carte d'en-tete propre et depliable en debut de session CLOK / CLOP ----------
 function renderClokHeader(o) {
   if (!o) return;
@@ -91,7 +85,7 @@ function renderClokHeader(o) {
   card.appendChild(top);
 
   const ttl = el('div', 'ch-title', esc(o.title || o.id));
-  ttl.dir = dirOf(o.title || '');
+  ttl.dir = 'auto';
   card.appendChild(ttl);
 
   if (o.fromName || o.fromEmail) {
@@ -132,7 +126,7 @@ function renderClokHeader(o) {
           + (m.fromName ? '<bdi dir="auto">' + esc(m.fromName) + '</bdi>' : '')
           + (m.fromEmail ? '<bdi class="ch-mail" dir="ltr">' + esc(m.fromEmail) + '</bdi>' : '')
           + (m.date ? '<span class="ch-tdate">' + esc(m.date) + '</span>' : '') + '</div>'
-          + (m.body ? '<div class="ch-tb" dir="' + dirOf(m.body) + '">' + esc(m.body) + '</div>' : '');
+          + (m.body ? '<div class="ch-tb" dir="auto">' + esc(m.body) + '</div>' : '');
         tl.appendChild(it);
       }
       card.appendChild(th);
@@ -199,8 +193,16 @@ function renderAmpDock() {
     t.dir = 'auto';
     const x = el('button', 'amp-rx', '✕');
     x.type = 'button';
-    x.title = 'Fermer l’AMP sans ouvrir de discussion';
-    x.onclick = ev => { ev.stopPropagation(); clokAmpCloseSilent(d, ''); };
+    x.title = 'Fermer l’AMP sans ouvrir de discussion (2 clics)';
+    x.onclick = ev => {
+      ev.stopPropagation();
+      if (!x.classList.contains('armed')) {
+        x.classList.add('armed'); x.textContent = 'Fermer ?';
+        setTimeout(() => { x.classList.remove('armed'); x.textContent = '✕'; }, 3000);
+        return;
+      }
+      clokAmpCloseSilent(d, '');
+    };
     top.appendChild(t);
     top.appendChild(x);
     const m = el('div', 'amp-rm');
@@ -395,26 +397,8 @@ async function clokAmpStartChat(d) {
   clokAmpDockSig = ''; clokSig = '';
   renderAmpDock(); renderClokList();
   try {
-    const [r, pick] = await Promise.all([
-      api('/api/clok/amp/decide', {
-        token: d.token,
-        choice: 'silent_close',
-        comment: '[Ouvert en discussion dans KloniDesk]',
-      }),
-      clokPickAmpModel(),
-    ]);
-    if (!r || !r.ok) {
-      toast('Échec fermeture AMP : ' + ((r && (r.error || r.message)) || '?'));
-      return false;
-    }
-    // Retrait immediat des listes locales (sans attendre le prochain poll)
-    if (clokAmpData && Array.isArray(clokAmpData.pending)) {
-      clokAmpData.pending = clokAmpData.pending.filter(x => x.token !== d.token);
-    }
-    clokAmpDockSig = ''; clokSig = '';
-    renderAmpDock(); renderClokList();
-    if (typeof window.kWaitRefresh === 'function') window.kWaitRefresh();
-
+    // 1. Choisir Sonnet ou Helium et creer la session AVANT de fermer l'AMP (zero perte d'AMP si /api/new echoue)
+    const pick = await clokPickAmpModel();
     const newReq = Object.assign(
       { cwd: (typeof meta !== 'undefined' && meta.defaultCwd) || '', title: d.subject || ('Décision CLOK #' + d.id) },
       pick && pick.engine ? { engine: pick.engine } : {},
@@ -423,10 +407,23 @@ async function clokAmpStartChat(d) {
     );
     const nw = await api('/api/new', newReq);
     if (!nw || !nw.id) {
-      toast('AMP fermé, mais impossible d’ouvrir la session : ' + ((nw && nw.error) || '?'));
-      loadClokAmp(true);
+      toast('Impossible d’ouvrir la session : ' + ((nw && nw.error) || '?') + ' (AMP conservé)');
       return false;
     }
+
+    // 2. Fermer l'AMP en silent_close signe (CLOK ne touche plus au fil)
+    const r = await api('/api/clok/amp/decide', {
+      token: d.token,
+      choice: 'silent_close',
+      comment: '[Ouvert en discussion dans KloniDesk]',
+    }).catch(e => ({ ok: false, error: e.message }));
+    const ampClosed = !!(r && r.ok);
+    if (ampClosed && clokAmpData && Array.isArray(clokAmpData.pending)) {
+      clokAmpData.pending = clokAmpData.pending.filter(x => x.token !== d.token);
+    }
+    clokAmpDockSig = ''; clokSig = '';
+    renderAmpDock(); renderClokList();
+    if (typeof window.kWaitRefresh === 'function') window.kWaitRefresh();
 
     const optsSummary = (d.options || [])
       .filter(o => o.key !== 'silent_close')
@@ -434,7 +431,9 @@ async function clokAmpStartChat(d) {
       .join('\n');
 
     const prompt = [
-      'CLOK m’a envoyé cette demande de décision (AMP #' + d.id + '). L’AMP vient d’être fermé en `silent_close` : CLOK ne touche plus à ce fil, on s’en occupe entièrement ici.',
+      'CLOK m’a envoyé cette demande de décision (AMP #' + d.id + '). '
+        + (ampClosed ? 'L’AMP vient d’être fermé en `silent_close` : CLOK ne touche plus à ce fil, on s’en occupe entièrement ici.'
+          : 'Attention : la fermeture automatique de l’AMP a échoué — vérifie/ferme l’AMP #' + d.id + ' avant d’agir.'),
       '',
       'Sujet : ' + (d.subject || ''),
       d.threadId ? 'Thread Gmail : ' + d.threadId : '',
@@ -457,7 +456,9 @@ async function clokAmpStartChat(d) {
     }).catch(e => ({ error: e.message }));
 
     const pickLbl = pick ? (pick.label + (typeof pick.load === 'number' ? ' · ' + Math.max(0, 100 - pick.load) + ' % libre' : '')) : '';
-    if (sr && sr.ok) {
+    if (!ampClosed) {
+      toast('⚠️ Session ouverte (' + (pickLbl || 'KloniDesk') + '), mais fermeture AMP échouée : ' + ((r && (r.error || r.message)) || '?'));
+    } else if (sr && sr.ok) {
       toast('AMP fermé · ouvert en ' + (pickLbl || 'KloniDesk'));
     } else {
       toast('AMP fermé · session ouverte en ' + (pickLbl || 'KloniDesk') + ' (relance l’envoi)');
@@ -531,7 +532,7 @@ function openClokLive(item) {
     + '<small>' + esc([item.threadId ? 'Thread ' + item.threadId : '', item.from, item.model || item.engine, item.active ? 'En cours' : 'Terminée'].filter(Boolean).join(' · ')) + '</small>';
 
   $('#ttl').textContent = item.title || item.id;
-  $('#ttl').dir = dirOf(item.title || '');
+  $('#ttl').dir = 'auto';
   $('#sub').dataset.base = (item.kind === 'clop' ? 'CLOP' : 'CLOK') + ' · lecture seule' + (item.model ? ' · ' + item.model : '');
   $('#sub').textContent = $('#sub').dataset.base;
 

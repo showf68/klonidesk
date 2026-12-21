@@ -651,7 +651,7 @@ async function clokAmpListAsync(fresh) {
   const { listCmd, postUrl } = clokAmpConfig();
   if (!listCmd) return { ok: true, enabled: false, at: Date.now(), pending: [], recentResolved: [] };
   const now = Date.now();
-  if (!fresh && CLOK_AMP_CACHE.data && (now - CLOK_AMP_CACHE.at) < 5000) {
+  if (!fresh && CLOK_AMP_CACHE.data && (now - CLOK_AMP_CACHE.at) < 10000) {
     return Object.assign({}, CLOK_AMP_CACHE.data, { bestLaunch: clokPickAmpLaunch() });
   }
   if (CLOK_AMP_CACHE.busy) return CLOK_AMP_CACHE.busy;

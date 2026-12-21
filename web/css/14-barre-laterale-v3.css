@@ -119,9 +119,10 @@ body.dragging-sess #sidetabs .stab[data-k="later"], body.dragging-sess #sidetabs
 .amp-row.busy { opacity: .65; pointer-events: none; }
 .amp-rtop { display: flex; align-items: center; gap: 4px; }
 .amp-rt { flex: 1; min-width: 0; font: 650 12.5px/1.3 var(--sans); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.amp-rx { display: none; flex: none; border: 0; background: none; color: var(--muted); font-size: 11px; padding: 0 3px; border-radius: 4px; cursor: pointer; }
-.amp-row:hover .amp-rx { display: inline-block; }
+.amp-rx { display: none; flex: none; border: 0; background: none; color: var(--muted); font-size: 11px; padding: 0 4px; border-radius: 5px; cursor: pointer; }
+.amp-row:hover .amp-rx, .amp-rx.armed { display: inline-block; }
 .amp-rx:hover { color: var(--err); background: color-mix(in srgb, var(--err) 12%, transparent); }
+.amp-rx.armed { background: var(--err); color: #fff; font-weight: 650; }
 .amp-rm { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 11px; color: var(--muted); }
 .amp-rq { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .amp-rage { flex: none; font-size: 10px; }

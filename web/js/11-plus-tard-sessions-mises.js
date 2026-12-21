@@ -113,19 +113,28 @@ document.querySelectorAll('#sidebody > .blk').forEach(b => {
   inp.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); shut(); inp.blur(); } });
 });
 document.querySelectorAll('#sidetabs .stab').forEach(t => {
-  t.onclick = e => {
+  const toggleSearch = () => {
     const k = t.dataset.k;
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const blk = document.querySelector('#sidebody > .blk[data-k="' + k + '"]');
-      const inp = blk && blk.querySelector('.sqrow input');
-      if (sideTab === k && blk && blk.classList.contains('searching') && (!inp || !inp.value)) {
-        blk.classList.remove('searching'); t.classList.remove('searching'); return;
-      }
-      setSideTab(k, true);
-      return;
+    const blk = document.querySelector('#sidebody > .blk[data-k="' + k + '"]');
+    const inp = blk && blk.querySelector('.sqrow input');
+    if (sideTab === k && blk && blk.classList.contains('searching') && (!inp || !inp.value)) {
+      blk.classList.remove('searching'); t.classList.remove('searching'); return;
     }
-    setSideTab(k, false);
+    setSideTab(k, true);
+  };
+  let lpTimer = 0, lpFired = false;
+  t.addEventListener('touchstart', () => {
+    lpFired = false;
+    clearTimeout(lpTimer);
+    lpTimer = setTimeout(() => { lpFired = true; toggleSearch(); }, 450);
+  }, { passive: true });
+  t.addEventListener('touchend', () => clearTimeout(lpTimer), { passive: true });
+  t.addEventListener('touchmove', () => clearTimeout(lpTimer), { passive: true });
+  t.ondblclick = e => { e.preventDefault(); toggleSearch(); };
+  t.onclick = e => {
+    if (lpFired) { lpFired = false; e.preventDefault(); return; }
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); toggleSearch(); return; }
+    setSideTab(t.dataset.k, false);
   };
 });
 $('#q').addEventListener('input', () => renderLive());
