@@ -57,9 +57,9 @@ function consoDaysHtml(days) {
     const ck = c.clok ? c.clok.pct : 0, a = 100 * c.pct / max[p], k2 = 100 * ck / max[p], o = 100 * c.other / max[p];
     return '<td><div class="cbarr"><i class="k" style="width:' + a.toFixed(1) + '%"></i><i class="c" style="width:' + k2.toFixed(1) + '%"></i><i class="o" style="width:' + o.toFixed(1) + '%"></i></div><span class="cv"><b>' + (!c.n ? '—' : c.known ? f1(c.pct) + ' %' : '…') + '</b>' + (ck >= 0.3 ? ' <em class="ec" title="Part du quota prise par CLOK ce jour-la (jobs lus dans CLOK.CLOP_JOBS)">+' + f1(ck) + ' CLOK</em>' : '') + (c.other >= 0.5 ? ' <em title="Hausse reelle du quota non expliquee ni par KloniDesk ni par CLOK : autres appareils, claude.ai">+' + f1(c.other) + ' autres</em>' : '') + '<small>' + (c.n ? (c.est ? '≈ ' : '') + usd(c.w) : 'non mesuré') + (c.clok ? ' · CLOK ' + usd(c.clok.w) : '') + '</small></span></td>';
   };
-  return '<div class="csec">Quota consommé par jour <span>par fournisseur · KloniDesk, CLOK (mesuré dans sa base), autres</span></div>'
+  return '<div class="csec">Quota consommé par jour <span>par fournisseur · KloniDesk, CLOK, autres</span></div>'
     + '<table class="cdays"><thead><tr><th></th><th><i style="background:var(--opus)"></i>Claude</th><th><i style="background:var(--codex)"></i>Codex</th><th><i style="background:#4285f4"></i>Google</th></tr></thead><tbody>'
     + days.slice().reverse().map(d => '<tr><th>' + esc(d.date === t ? 'aujourd’hui' : new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })) + '</th>' + cell(d, 'claude') + cell(d, 'codex') + cell(d, 'google') + '</tr>').join('')
-    + '</tbody></table><div class="cnote2">% = part du quota du compte (taux mesuré sur la hausse réelle). <b>CLOK</b> = ses jobs Claude lus dans sa base (coût équivalent API). « autres » = hausse réelle non expliquée (claude.ai, autres appareils). Google : jetons estimés (≈).</div>';
+    + '</tbody></table><div class="cnote2">% = part du quota du compte (taux mesuré sur la hausse réelle). <b>CLOK</b> = ticks et jobs CLOP mesurés localement (Codex, Claude, Google). « autres » = hausse réelle non expliquée (claude.ai, autres appareils).</div>';
 }
 loadQs(); setInterval(loadQs, 45000);
