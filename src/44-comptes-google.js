@@ -225,6 +225,9 @@ async function ggUsage(a, force) {
   return out;
 }
 // une a la fois (jamais deux agy en meme temps) ; page ouverte ou non, toutes les 15 min
+// 21/12 : apres chaque tour d'une session Google, la mesure etait forcee -> un agy.exe (donc une console qui clignote sous Windows) a chaque tour.
+// Maintenant : pas de nouvelle mesure si la derniere a moins de 30 min (le bouton « actualiser » et l'import restent forces).
+function ggUsageSoft(a) { const old = ggRates.get(a.alias); if (old && !old.error && Date.now() - old.at < 30 * 60000) return Promise.resolve(old); return ggUsage(a, true); }
 async function ggMeasureAll(force) {
   if (ggBusy) return; ggBusy = true;
   try { for (const a of GG.list.slice()) if (!a.pending) await ggUsage(a, force); } catch (e) { log('comptes google', e.message); }
@@ -663,7 +666,7 @@ function agyOnAcp(s, o) {
           const aborted = s.cxAborted || o.result.stopReason === 'cancelled';
           if (typeof consoGoogle === 'function') consoGoogle(s, s.ggPromptChars || 0, String(s.cxLast || '').length, o.result.usage);
           cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
-          const a2 = ggGet(s.cxAccount); if (a2) ggUsage(a2, true).then(() => broadcastList()).catch(() => {});
+          const a2 = ggGet(s.cxAccount); if (a2) ggUsageSoft(a2).then(() => broadcastList()).catch(() => {});
         }
       }
       s.cxAborted = false;
@@ -944,7 +947,7 @@ async function agySend(s, text, images) {
       const aborted = s.cxAborted || (r && r.stopReason === 'cancelled');
       if (typeof consoGoogle === 'function') consoGoogle(s, s.ggPromptChars || 0, String(s.cxLast || '').length, r && r.usage);
       cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
-      const a2 = ggGet(s.cxAccount); if (a2) ggUsage(a2, true).then(() => broadcastList()).catch(() => {});
+      const a2 = ggGet(s.cxAccount); if (a2) ggUsageSoft(a2).then(() => broadcastList()).catch(() => {});
     }
   } catch (e) {
     if (s.acpTurnGen !== myGen) return;
@@ -996,7 +999,7 @@ async function agyInject(s, text, images) {
       const aborted = s.cxAborted || (r && r.stopReason === 'cancelled');
       if (typeof consoGoogle === 'function') consoGoogle(s, s.ggPromptChars || 0, String(s.cxLast || '').length, r && r.usage);
       cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
-      const a2 = ggGet(s.cxAccount); if (a2) ggUsage(a2, true).then(() => broadcastList()).catch(() => {});
+      const a2 = ggGet(s.cxAccount); if (a2) ggUsageSoft(a2).then(() => broadcastList()).catch(() => {});
     }
   } catch (e) {
     if (s.acpTurnGen !== myGen) return;
