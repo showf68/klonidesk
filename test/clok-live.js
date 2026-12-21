@@ -132,8 +132,19 @@ function makeSandbox(envLogsDir, extraCfg) {
     clokAmpListCmd: process.execPath + ' ' + ampScript,
     clokAmpPostUrl: 'http://127.0.0.1:' + port + '/decision',
   });
+  sbAmp.taskAccountsForSpec = spec => spec.key === 'helium'
+    ? [{ account: 'gg1', room: true, load: 12 }]
+    : [{ account: 'cl1', room: true, load: 68 }];
   const ampList = await sbAmp.clokAmpListAsync(true);
-  check('AMP list lit les decisions en attente', ampList.ok && ampList.enabled && ampList.canSubmit && ampList.pending.length === 1 && ampList.pending[0].id === 42, ampList);
+  check('AMP list lit les decisions en attente + choisit Helium si plus de quota libre',
+    ampList.ok && ampList.enabled && ampList.canSubmit && ampList.pending.length === 1 && ampList.pending[0].id === 42
+    && ampList.bestLaunch && ampList.bestLaunch.model === 'gemini-helium-medium' && ampList.bestLaunch.engine === 'agy' && ampList.bestLaunch.account === 'gg1', ampList);
+  sbAmp.taskAccountsForSpec = spec => spec.key === 'helium'
+    ? [{ account: 'gg1', room: true, load: 80 }]
+    : [{ account: 'cl1', room: true, load: 15 }];
+  const ampList2 = await sbAmp.clokAmpListAsync(true);
+  check('AMP choisit Sonnet quand Sonnet a plus de quota libre',
+    ampList2.bestLaunch && ampList2.bestLaunch.model === 'sonnet' && ampList2.bestLaunch.engine === '' && ampList2.bestLaunch.account === 'cl1', ampList2.bestLaunch);
   const badDec = await sbAmp.clokAmpDecide({ token: '../bad', choice: 'go_dev' });
   check('AMP decide rejette token invalide', badDec.ok === false && badDec.code === 400, badDec);
   const dec = await sbAmp.clokAmpDecide({ token: '11111111-2222-4333-8444-555555555555', choice: 'go_dev', comment: 'ok fonce' });

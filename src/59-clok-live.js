@@ -620,11 +620,40 @@ function clokSplitCmd(cmdStr) {
   return args;
 }
 
+function clokPickAmpLaunch() {
+  if (typeof taskAccountsForSpec !== 'function') return null;
+  const specs = [
+    { key: 'sonnet', engine: 'claude', model: 'sonnet', fam: '', label: 'Sonnet' },
+    { key: 'helium', engine: 'agy', model: 'gemini-helium-medium', fam: 'gem', label: 'Helium' },
+  ];
+  const cands = [];
+  for (const spec of specs) {
+    let accs = [];
+    try { accs = taskAccountsForSpec(spec) || []; } catch (e) { accs = []; }
+    if (accs.length) {
+      const best = accs[0];
+      cands.push({
+        engine: spec.engine === 'agy' ? 'agy' : '',
+        model: spec.model,
+        account: best.account || '',
+        label: spec.label,
+        room: !!best.room,
+        load: typeof best.load === 'number' ? best.load : 50,
+      });
+    }
+  }
+  if (!cands.length) return null;
+  cands.sort((a, b) => (Number(b.room) - Number(a.room)) || (a.load - b.load));
+  return cands[0];
+}
+
 async function clokAmpListAsync(fresh) {
   const { listCmd, postUrl } = clokAmpConfig();
   if (!listCmd) return { ok: true, enabled: false, at: Date.now(), pending: [], recentResolved: [] };
   const now = Date.now();
-  if (!fresh && CLOK_AMP_CACHE.data && (now - CLOK_AMP_CACHE.at) < 5000) return CLOK_AMP_CACHE.data;
+  if (!fresh && CLOK_AMP_CACHE.data && (now - CLOK_AMP_CACHE.at) < 5000) {
+    return Object.assign({}, CLOK_AMP_CACHE.data, { bestLaunch: clokPickAmpLaunch() });
+  }
   if (CLOK_AMP_CACHE.busy) return CLOK_AMP_CACHE.busy;
 
   CLOK_AMP_CACHE.busy = (async () => {
@@ -646,6 +675,7 @@ async function clokAmpListAsync(fresh) {
         ok: parsed.ok !== false,
         enabled: true,
         canSubmit: !!postUrl,
+        bestLaunch: clokPickAmpLaunch(),
         at: Date.now(),
         pending: Array.isArray(parsed.pending) ? parsed.pending : [],
         recentResolved: Array.isArray(parsed.recentResolved) ? parsed.recentResolved : [],
