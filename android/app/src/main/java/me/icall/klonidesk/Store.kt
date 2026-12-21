@@ -154,6 +154,14 @@ object Store {
     var debugOurs: Boolean
         get() = p.getBoolean("debugOurs", false)
         set(v) { p.edit().putBoolean("debugOurs", v).apply() }
+    /** Debogage ADB automatique via root (su) sur telephone roote (4G ou apres reboot, sans fenetre) */
+    var adbRoot: Boolean
+        get() = p.getBoolean("adbRoot", false)
+        set(v) { p.edit().putBoolean("adbRoot", v).apply() }
+    /** Vrai si C'EST L'APPLI qui a ouvert le port TCP 5555 via su (pour le refermer proprement a phone off / expiration) */
+    var debugRootOurs: Boolean
+        get() = p.getBoolean("debugRootOurs", false)
+        set(v) { p.edit().putBoolean("debugRootOurs", v).apply() }
     /** Taille du texte de la conversation (sp) : ecran du F21 = petit */
     var textSize: Int
         get() = textSizeState.intValue

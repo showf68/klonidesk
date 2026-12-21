@@ -190,9 +190,8 @@ fun ModelBadge(m: String, agy: Boolean = false) {
 fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, toMails: (() -> Unit)? = null, toHome: (() -> Unit)? = null, toServers: (() -> Unit)? = null) {
     val list by Sessions.list.collectAsState()
     val online by Sessions.online.collectAsState()
-    val accounts by Sessions.accounts.collectAsState()
     var searchMode by remember { mutableStateOf(0) } // 0 ferme, 1 anciennes sessions, 2 recherche
-    var catTab by remember { mutableStateOf(0) } // 0 = En cours, 1 = Plus tard, 2 = Recentes (comme les 3 categories du site)
+    var catTab by remember { mutableStateOf(0) } // 0 = En cours, 1 = Plus tard, 2 = Fermees (3 categories du site)
     var actionSession by remember { mutableStateOf<SessionInfo?>(null) }
     var renameSession by remember { mutableStateOf<SessionInfo?>(null) }
     // 22/11 : MEME ORDRE QUE LA PAGE : epinglees d'abord, puis nouvelles en haut, puis ordre manuel (/api/order)
@@ -246,30 +245,17 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
     }
 
     val cfgW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-    val isPhone = cfgW < 600
     val narrow = cfgW < 380
     var newOpen by remember { mutableStateOf(false) }
-    var filterMode by remember { mutableStateOf(0) } // 0 = Toutes, 1 = En cours, 2 = Attente / Non lues
-    val busyCount = active.count { it.busy || it.bgN > 0 }
-    val attnCount = active.count { it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy) || it.unread }
-    LaunchedEffect(filterMode, busyCount, attnCount) {
-        if ((filterMode == 1 && busyCount == 0) || (filterMode == 2 && attnCount == 0)) filterMode = 0
-    }
-    val visibleSessions = remember(active, filterMode) {
-        when (filterMode) {
-            1 -> active.filter { it.busy || it.bgN > 0 }
-            2 -> active.filter { it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy) || it.unread }
-            else -> active
-        }
-    }
 
     Column(Modifier.fillMaxSize().background(Kc.side)) {
-        Row(Modifier.fillMaxWidth().padding(start = if (narrow) 10.dp else 14.dp, end = 2.dp, top = if (narrow) 3.dp else 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("KloniDesk", fontSize = if (narrow) 15.5.sp else 17.5.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, letterSpacing = (-0.3).sp)
-            Spacer(Modifier.width(if (narrow) 5.dp else 6.dp))
+        val showLauncher = newOpen || (online && active.isEmpty())
+        Row(Modifier.fillMaxWidth().padding(start = if (narrow) 10.dp else 14.dp, end = 2.dp, top = if (narrow) 4.dp else 6.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("KloniDesk", fontSize = if (narrow) 15.sp else 17.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, letterSpacing = (-0.3).sp)
+            Spacer(Modifier.width(if (narrow) 4.dp else 6.dp))
             Box {
-                Text(Store.activeLabel() + " ▾", fontSize = if (narrow) 11.sp else 12.sp, fontWeight = FontWeight.Bold, color = Kc.blue, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.code).clickable { srvMenu = true }.padding(horizontal = if (narrow) 6.dp else 8.dp, vertical = if (narrow) 2.dp else 3.dp))
+                Text(Store.activeLabel() + " ▾", fontSize = if (narrow) 10.5.sp else 12.sp, fontWeight = FontWeight.Bold, color = Kc.blue, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.code).clickable { srvMenu = true }.padding(horizontal = if (narrow) 5.dp else 8.dp, vertical = if (narrow) 2.dp else 3.dp))
                 DropdownMenu(expanded = srvMenu, onDismissRequest = { srvMenu = false }) {
                     if (Store.machineId.isNotBlank()) {
                         DropdownMenuItem(text = { Text("☁  " + Store.serverName + " (principal)", fontWeight = FontWeight.SemiBold) }, onClick = { srvMenu = false; me.icall.klonidesk.Servers.switchToMachine(ctx, "", "") })
@@ -285,36 +271,55 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                     DropdownMenuItem(text = { Text("＋  Ajouter une machine", color = Kc.blue, fontWeight = FontWeight.SemiBold) }, onClick = { srvMenu = false; me.icall.klonidesk.Servers.addMachine(ctx) })
                 }
             }
-            Spacer(Modifier.width(if (narrow) 5.dp else 7.dp))
+            Spacer(Modifier.width(if (narrow) 4.dp else 6.dp))
             Box(Modifier.size(7.dp).background(if (online) Kc.ok else Kc.err, CircleShape))
             Spacer(Modifier.weight(1f))
-            // Mode tablette studio : acces direct Mails et Accueil en 1 tap (0 hauteur perdue)
+            // 21/12 : un seul bouton « + Nouveau » directement sur la ligne du titre
+            val newBtnOpen = showLauncher && active.isNotEmpty()
+            Row(
+                Modifier.height(if (narrow) 28.dp else 30.dp).clip(RoundedCornerShape(999.dp))
+                    .background(if (newBtnOpen) Kc.claySoft else Kc.clay)
+                    .border(1.dp, Kc.clay, RoundedCornerShape(999.dp))
+                    .clickable { newOpen = !newOpen }
+                    .padding(horizontal = if (narrow) 8.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (newBtnOpen) "✕" else "＋ Nouveau",
+                    fontSize = if (narrow) 11.sp else 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (newBtnOpen) Kc.clay else Color.White,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(2.dp))
+            // Mode tablette studio : acces direct Mails, Accueil et Serveurs en 1 tap (0 hauteur perdue)
             if (toMails != null) {
-                Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = toMails), contentAlignment = Alignment.Center) {
-                    Text("✉", fontSize = 15.sp, color = Kc.ink)
+                Box(Modifier.size(30.dp).clip(CircleShape).clickable(onClick = toMails), contentAlignment = Alignment.Center) {
+                    Text("✉", fontSize = 14.sp, color = Kc.ink)
                 }
             }
             if (toHome != null) {
-                Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = toHome), contentAlignment = Alignment.Center) {
-                    Text("⌂", fontSize = 16.sp, color = Kc.ink)
+                Box(Modifier.size(30.dp).clip(CircleShape).clickable(onClick = toHome), contentAlignment = Alignment.Center) {
+                    Text("⌂", fontSize = 15.sp, color = Kc.ink)
                 }
             }
             if (toServers != null) {
-                Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = toServers), contentAlignment = Alignment.Center) {
-                    Text("⚡", fontSize = 14.sp, color = Kc.ok)
+                Box(Modifier.size(30.dp).clip(CircleShape).clickable(onClick = toServers), contentAlignment = Alignment.Center) {
+                    Text("⚡", fontSize = 13.5.sp, color = Kc.ok)
                 }
             }
             if (narrow) {
-                Box(Modifier.size(34.dp).clip(CircleShape).clickable { searchMode = 2 }, contentAlignment = Alignment.Center) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(18.dp)) }
+                Box(Modifier.size(32.dp).clip(CircleShape).clickable { searchMode = 2 }, contentAlignment = Alignment.Center) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(18.dp)) }
             } else {
-                IconButton(onClick = { searchMode = 2 }, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(19.dp)) }
+                IconButton(onClick = { searchMode = 2 }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.Search, "Chercher dans les conversations", tint = Kc.mute, modifier = Modifier.size(19.dp)) }
             }
             // 25/11 : tout est range dans UN menu
             Box {
                 if (narrow) {
-                    Box(Modifier.size(34.dp).clip(CircleShape).clickable { moreMenu = true }, contentAlignment = Alignment.Center) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(20.dp)) }
+                    Box(Modifier.size(32.dp).clip(CircleShape).clickable { moreMenu = true }, contentAlignment = Alignment.Center) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(19.dp)) }
                 } else {
-                    IconButton(onClick = { moreMenu = true }, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(21.dp)) }
+                    IconButton(onClick = { moreMenu = true }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.MoreVert, "Plus : tâches, coûts, SUPERCHROME, paramètres", tint = Kc.ink, modifier = Modifier.size(20.dp)) }
                 }
                 DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
                     val dbgOn = Store.debugUntil > System.currentTimeMillis() || adbState.port > 0
@@ -333,22 +338,6 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 }
             }
         }
-        // 03/12 + 21/12 : part du quota Claude du jour + jauge mensuelle OpenCode Ultra (reutilise Sessions.accounts sans requete dupliquee)
-        val clToday by androidx.compose.runtime.produceState<Double?>(null) {
-            while (true) {
-                value = try { val t = Net.getJson("/api/quota-share").optJSONObject("today"); if (t == null || t.isNull("pct")) null else t.optDouble("pct") } catch (e: Exception) { value }
-                kotlinx.coroutines.delay(90_000)
-            }
-        }
-        val quotaLine = remember(clToday, accounts) {
-            val oc = accounts?.optJSONObject("opencode")?.optJSONObject("quota")?.let { if (it.isNull("pct")) null else it.optInt("pct") }
-            val parts = buildList {
-                if (clToday != null) add("Claude ≈ " + (if (clToday!! < 0.1) "< 0,1" else if (clToday!! < 10) String.format("%.1f", clToday!!).replace('.', ',') else clToday!!.toInt().toString()) + " %")
-                if (oc != null) add("Ultra ${(100 - oc).coerceIn(0, 100)} % libre")
-            }
-            if (parts.isEmpty()) null else "Aujourd'hui · " + parts.joinToString("  ·  ")
-        }
-        quotaLine?.let { Text(it, fontSize = if (narrow) 10.sp else 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (narrow) 10.dp else 14.dp, end = 10.dp, bottom = if (narrow) 2.dp else 4.dp)) }
         // 13/12 : bandeau « Ce qui t'attend » (1 appui saute sur la prochaine session qui attend ta reponse ou ton GO)
         val waitList = active.filter { it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy) }
         if (waitList.isNotEmpty()) {
@@ -504,47 +493,14 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 }
             }
         }
-        if (isPhone) {
-            val showLauncher = newOpen || (online && active.isEmpty())
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(
-                    if (showLauncher && active.isNotEmpty()) "✕ Nouveau" else "＋ Nouveau",
-                    fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
-                    color = if (showLauncher && active.isNotEmpty()) Kc.clay else Color.White,
-                    modifier = Modifier.height(29.dp).clip(RoundedCornerShape(999.dp))
-                        .background(if (showLauncher && active.isNotEmpty()) Kc.claySoft else Kc.clay)
-                        .border(1.dp, Kc.clay, RoundedCornerShape(999.dp))
-                        .clickable { newOpen = !newOpen }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                )
-                @Composable fun FilterChip(label: String, on: Boolean, accent: Color = Kc.clay, onClick: () -> Unit) {
-                    Text(
-                        label, fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                        color = if (on) Color.White else Kc.ink.copy(alpha = 0.85f), maxLines = 1,
-                        modifier = Modifier.height(29.dp).clip(RoundedCornerShape(999.dp))
-                            .background(if (on) accent else Kc.card)
-                            .border(1.dp, if (on) accent else Kc.line, RoundedCornerShape(999.dp))
-                            .clickable(onClick = onClick)
-                            .padding(horizontal = 9.dp, vertical = 5.dp)
-                    )
-                }
-                if (busyCount > 0 || attnCount > 0) {
-                    FilterChip("Toutes (${active.size})", filterMode == 0) { filterMode = 0 }
-                    if (busyCount > 0) FilterChip("En cours ($busyCount)", filterMode == 1, Kc.work) { filterMode = if (filterMode == 1) 0 else 1 }
-                    if (attnCount > 0) FilterChip("Attente ($attnCount)", filterMode == 2, Kc.err) { filterMode = if (filterMode == 2) 0 else 2 }
-                }
+        AnimatedVisibility(visible = showLauncher, enter = expandVertically(tween(180)) + fadeIn(tween(140)), exit = shrinkVertically(tween(150)) + fadeOut(tween(120))) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(14.dp)).padding(vertical = 3.dp)) {
+                LaunchPanel()
             }
-            AnimatedVisibility(visible = showLauncher, enter = expandVertically(tween(180)) + fadeIn(tween(140)), exit = shrinkVertically(tween(150)) + fadeOut(tween(120))) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).clip(RoundedCornerShape(14.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(14.dp)).padding(vertical = 3.dp)) {
-                    LaunchPanel()
-                }
-            }
-        } else {
-            LaunchPanel()
         }
         if (cwdPick) DirPicker(cwdNow, onPick = { d -> Store.newCwd = d; cwdNow = d; cwdPick = false }, onDismiss = { cwdPick = false })
         if (editQuick) QuickModelsSheet(avail, onDismiss = { editQuick = false })
-        // 21/12 : les 3 categories comme sur le site : En cours · Plus tard · Recentes (fermees)
+        // 21/12 : les 3 categories : En cours · Plus tard · Fermees
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
                 .clip(RoundedCornerShape(12.dp)).background(Kc.code).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(3.dp),
@@ -575,7 +531,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             }
             CatTabBtn(0, "En cours", active.size)
             CatTabBtn(1, "Plus tard", later.size)
-            CatTabBtn(2, "Récentes")
+            CatTabBtn(2, "Fermées")
         }
         when (catTab) {
             0 -> LazyColumn(Modifier.fillMaxSize(), state = lazy, contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -585,7 +541,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 if (!online && list.isEmpty()) item(key = "connecting", contentType = "note") {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.mute); Spacer(Modifier.width(8.dp)); Text("Connexion au serveur…", color = Kc.mute, fontSize = 12.5.sp) }
                 }
-                items(visibleSessions, key = { it.id }, contentType = { "sess" }) { s ->
+                items(active, key = { it.id }, contentType = { "sess" }) { s ->
                     SessionRow(
                         s = s,
                         sel = s.id == selected,

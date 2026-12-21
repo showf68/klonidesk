@@ -73,18 +73,18 @@ fun layoutOf(): Layout { val w = androidx.compose.ui.platform.LocalConfiguration
 @Composable
 fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageChange: (Int) -> Unit = {}, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, sharedFile: Uri? = null) {
     val lay = layoutOf()
-    // panneaux logiques : -2 mails icalldev, -1 mails y68, 0 sessions, 1 conversation, 2 infos, 3 accueil, 4 serveurs
+    // panneaux logiques : -1 mails (avec bascule de boite en haut), 0 sessions, 1 conversation, 2 infos, 3 accueil, 4 serveurs
     fun pageOf(p: Int): Int = when (lay) {
-        Layout.PHONE -> p + 2
-        Layout.MID -> when (p) { -2 -> 0; -1 -> 1; 0, 1 -> 2; 2 -> 3; 3 -> 4; else -> 5 }   // icalldev · y68 · [sessions | conversation] · infos · accueil · serveurs
-        Layout.WIDE -> when (p) { -2 -> 0; -1 -> 1; 0, 1, 2 -> 2; 3 -> 3; else -> 4 }       // icalldev · y68 · [sessions | conversation | infos] · accueil · serveurs
+        Layout.PHONE -> p + 1
+        Layout.MID -> when (p) { -1 -> 0; 0, 1 -> 1; 2 -> 2; 3 -> 3; else -> 4 }   // mails · [sessions | conversation] · infos · accueil · serveurs
+        Layout.WIDE -> when (p) { -1 -> 0; 0, 1, 2 -> 1; 3 -> 2; else -> 3 }       // mails · [sessions | conversation | infos] · accueil · serveurs
     }
     fun logicalOf(i: Int): Int = when (lay) {
-        Layout.PHONE -> i - 2
-        Layout.MID -> when (i) { 0 -> -2; 1 -> -1; 2 -> 1; 3 -> 2; 4 -> 3; else -> 4 }
-        Layout.WIDE -> when (i) { 0 -> -2; 1 -> -1; 2 -> 1; 3 -> 3; else -> 4 }
+        Layout.PHONE -> i - 1
+        Layout.MID -> when (i) { 0 -> -1; 1 -> 1; 2 -> 2; 3 -> 3; else -> 4 }
+        Layout.WIDE -> when (i) { 0 -> -1; 1 -> 1; 2 -> 3; else -> 4 }
     }
-    val count = when (lay) { Layout.PHONE -> 7; Layout.MID -> 6; Layout.WIDE -> 5 }
+    val count = when (lay) { Layout.PHONE -> 6; Layout.MID -> 5; Layout.WIDE -> 4 }
     val pager = androidx.compose.runtime.key(lay) { rememberPagerState(initialPage = pageOf(startPage)) { count } }
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -117,7 +117,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     androidx.compose.runtime.SideEffect {
         me.icall.klonidesk.PromptNav.isPhoneLayout = (lay == Layout.PHONE)
         me.icall.klonidesk.PromptNav.chatShown = (logicalNow == 1 && current != null)
-        me.icall.klonidesk.PromptNav.mailsShown = (logicalNow == -1 || logicalNow == -2)
+        me.icall.klonidesk.PromptNav.mailsShown = (logicalNow == -1)
         me.icall.klonidesk.PromptNav.onSessionStep = { dir ->
             val curId = current
             val liveAll = Sessions.list.value
@@ -184,8 +184,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     val uiPrefs = remember { ctx.getSharedPreferences("kd_ui", 0) }
     var hideL by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideL", false)) }
     var hideR by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideR", false)) }
-    @Composable fun MailsDev() = MailsPane(active = pager.currentPage == pageOf(-2), openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE, accountEmail = "", defaultLabel = "INBOX", boxTag = "boite 2", otherBoxLabel = "boite 1 ›", onSwitchBox = { go(-1) })
-    @Composable fun Mails() = MailsPane(active = pager.currentPage == pageOf(-1), openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE, accountEmail = "", defaultLabel = "traiting", boxTag = "boite 1", otherBoxLabel = "‹ boite 2", onSwitchBox = { go(-2) })
+    @Composable fun Mails() = MailsPane(active = pager.currentPage == pageOf(-1), openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE)
     @Composable fun Sess() = SessionsPane(current, open = { focusMgr.clearFocus(force = true); setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks, toMails = if (lay != Layout.PHONE) ({ go(-1) }) else null, toHome = if (lay != Layout.PHONE) ({ go(3) }) else null, toServers = if (lay != Layout.PHONE) ({ go(4) }) else null)
     // key : tout l'etat de l'ecran (defilement, saisie, dictee) appartient a UNE session ; en changer repart de zero
     @Composable fun Chat(menu: () -> Unit = { go(0) }, info: () -> Unit = { go(2) }) = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = info, menu = menu, sharedFile = sharedFile, openSession = { setCurrent(it) }) } else Empty(list.isEmpty()) { if (lay != Layout.PHONE) { hideL = false; uiPrefs.edit().putBoolean("hideL", false).apply() } else go(0) }
@@ -286,9 +285,9 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     Box(Modifier.weight(1f).fillMaxWidth()) {
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
             when (lay) {
-                Layout.PHONE -> when (page) { 0 -> MailsDev(); 1 -> Mails(); 2 -> Sess(); 3 -> Chat(); 4 -> Info(); 5 -> Home2(); else -> Fleet() }
-                Layout.MID -> when (page) { 0 -> MailsDev(); 1 -> Mails(); 2 -> Tablet(270, false); 3 -> Info(); 4 -> Home2(); else -> Fleet() }
-                Layout.WIDE -> when (page) { 0 -> MailsDev(); 1 -> Mails(); 2 -> Tablet(280, true); 3 -> Home2(); else -> Fleet() }
+                Layout.PHONE -> when (page) { 0 -> Mails(); 1 -> Sess(); 2 -> Chat(); 3 -> Info(); 4 -> Home2(); else -> Fleet() }
+                Layout.MID -> when (page) { 0 -> Mails(); 1 -> Tablet(270, false); 2 -> Info(); 3 -> Home2(); else -> Fleet() }
+                Layout.WIDE -> when (page) { 0 -> Mails(); 1 -> Tablet(280, true); 2 -> Home2(); else -> Fleet() }
             }
         }
         // commande a autoriser / phrase d'un coffre demandees par le serveur (26/11, Approvals.kt)

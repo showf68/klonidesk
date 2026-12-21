@@ -193,8 +193,14 @@ private fun openInGmail(ctx: android.content.Context, account: String, id: Strin
     catch (e: Exception) { Toast.makeText(ctx, "Gmail introuvable", Toast.LENGTH_SHORT).show() }
 }
 
+private data class MailBoxOpt(val id: String, val label: String, val email: String, val defaultLabel: String)
+
+private val DEFAULT_MAIL_BOXES = listOf(
+    MailBoxOpt("default", "Principal", "", "traiting"),
+)
+
 /**
- * Panneau tout a GAUCHE (22/11, l’utilisateur), avant la liste des sessions : les mails de la boite au label « traiting » (ou un autre label).
+ * Panneau tout a GAUCHE (22/11, l’utilisateur), avant la liste des sessions : les mails (boite y68 ou icalldev, bascule en 1 appui en haut).
  * Un toucher ouvre le fil, « Lancer l'IA » envoie le fil a un modele (nouvelle session avec le texte du mail, comme la copie Vmail Plus).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -205,15 +211,36 @@ fun MailsPane(
     toSessions: () -> Unit = {},
     toHome: () -> Unit = {},
     wide: Boolean = false,
-    accountEmail: String = "",
-    defaultLabel: String = "traiting",
-    boxTag: String = "",
-    otherBoxLabel: String = "",
-    onSwitchBox: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("kloni", android.content.Context.MODE_PRIVATE) }
+    var boxes by remember { mutableStateOf(DEFAULT_MAIL_BOXES) }
+    var boxIdx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        try {
+            val j = Net.getJson("/api/mail/boxes")
+            val arr = j.optJSONArray("boxes")
+            if (arr != null && arr.length() > 0) {
+                val parsed = List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    val isDef = o.optBoolean("default") || i == 0
+                    MailBoxOpt(
+                        id = o.optString("id", "box$i"),
+                        label = o.optString("label").ifBlank { o.optString("id", "Boîte ${i + 1}") },
+                        email = if (isDef) "" else o.optString("email"),
+                        defaultLabel = o.optString("defaultLabel", if (isDef) "traiting" else "INBOX"),
+                    )
+                }
+                boxes = parsed
+                if (boxIdx !in parsed.indices) boxIdx = 0
+            }
+        } catch (_: Exception) { }
+    }
+    val curBox = boxes.getOrElse(boxIdx) { DEFAULT_MAIL_BOXES.first() }
+    val accountEmail = curBox.email
+    val defaultLabel = curBox.defaultLabel
     val acctKey = remember(accountEmail) { accountEmail.trim().lowercase().ifBlank { "default" } }
     val acctParam = remember(accountEmail) { if (accountEmail.isBlank()) "" else "&account=" + java.net.URLEncoder.encode(accountEmail, "UTF-8") }
     fun withAcct(o: JSONObject): JSONObject = if (accountEmail.isBlank()) o else o.put("account", accountEmail)
@@ -235,26 +262,30 @@ fun MailsPane(
     var account by remember(acctKey) { mutableStateOf(accountEmail.ifBlank { me.icall.klonidesk.Store.email }) }
     var labelName by remember(acctKey) { mutableStateOf(prefs.getString(prefLabNameKey, if (label == "INBOX") "Boîte de réception" else label) ?: label) }
     var sysLabel by remember(acctKey) { mutableStateOf(label in setOf("INBOX", "STARRED", "UNREAD", "IMPORTANT")) }
-    var labels by remember { mutableStateOf<List<Triple<String, String, Boolean>>>(emptyList()) } // id, nom, systeme
+    var labels by remember(acctKey) { mutableStateOf<List<Triple<String, String, Boolean>>>(emptyList()) } // id, nom, systeme
     var labelMenu by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var onlyUnread by remember { mutableStateOf(false) }
-    var undo by remember { mutableStateOf<Pair<String, String>?>(null) } // fil retire du label a l'instant : « Annuler » pendant 8 s
+    var query by remember(acctKey) { mutableStateOf("") }
+    var onlyUnread by remember(acctKey) { mutableStateOf(false) }
+    var undo by remember(acctKey) { mutableStateOf<Pair<String, String>?>(null) } // fil retire du label a l'instant : « Annuler » pendant 8 s
     var actionsFor by remember { mutableStateOf<MailItem?>(null) }
     var aiFor by remember { mutableStateOf<MailItem?>(null) }
     var launching by remember { mutableStateOf(false) }
     // 12/12 : lancer l'IA sur un mail = on RESTE dans les mails ; un bandeau dit si la session est vraiment ouverte (verifiee dans la liste du serveur)
     var aiNote by remember { mutableStateOf<AiNote?>(null) }
     LaunchedEffect(aiNote) { val a = aiNote; if (a != null && !a.busy) { delay(if (a.ok) 6000 else 9000); if (aiNote === a) aiNote = null } }
-    var searchOpen by remember { mutableStateOf(false) }
+    var searchOpen by remember(acctKey) { mutableStateOf(false) }
     LaunchedEffect(undo) { if (undo != null) { delay(8000); undo = null } }
     val pull = rememberPullToRefreshState()
     // 25/11 : la position dans la liste est gardee quand on ouvre un mail, qu'on l'envoie a l'IA et qu'on revient
     val listState = rememberLazyListState()
     // 25/11 : recherche dans TOUTE la boite (le champ ne filtrait que les mails charges) ; vide = retour au label
-    var globalQ by remember { mutableStateOf("") }
+    var globalQ by remember(acctKey) { mutableStateOf("") }
     var moveFor by remember { mutableStateOf<MailItem?>(null) }
-    var refreshing by remember { mutableStateOf(false) } // tirer pour actualiser (Material 3 recent : l'etat « en cours » est a nous)
+    var refreshing by remember(acctKey) { mutableStateOf(false) } // tirer pour actualiser (Material 3 recent : l'etat « en cours » est a nous)
+    fun switchBox(targetIdx: Int) {
+        if (targetIdx !in boxes.indices || targetIdx == boxIdx) return
+        boxIdx = targetIdx
+    }
 
     suspend fun load() {
         loading = true
@@ -372,31 +403,58 @@ fun MailsPane(
                         Icon(Icons.Default.Close, "Fermer la recherche", tint = Kc.mute, modifier = Modifier.size(17.dp).clip(CircleShape).clickable { query = ""; searchOpen = false; if (globalQ.isNotEmpty()) { globalQ = ""; mails = saved(label) } })
                     }
                 }
-                if (boxTag.isNotBlank() && !searchOpen) {
-                    Text(
-                        boxTag,
-                        fontSize = if (narrow) 10.5.sp else 11.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (accountEmail.isNotBlank()) Color.White else Kc.clay,
-                        maxLines = 1,
-                        modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(if (accountEmail.isNotBlank()) Kc.sonnet else Kc.claySoft)
-                            .border(1.dp, if (accountEmail.isNotBlank()) Kc.sonnet else Kc.clay.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                            .clickable(enabled = onSwitchBox != null) { onSwitchBox?.invoke() }
-                            .padding(horizontal = if (narrow) 7.dp else 9.dp, vertical = if (narrow) 4.dp else 5.dp),
-                    )
+                if (boxes.size > 1 && !searchOpen) {
+                    if (narrow) {
+                        val isAlt = boxIdx > 0
+                        Text(
+                            curBox.label + " ⇄",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isAlt) Color.White else Kc.clay,
+                            maxLines = 1,
+                            modifier = Modifier.height(32.dp).clip(RoundedCornerShape(999.dp))
+                                .background(if (isAlt) Kc.sonnet else Kc.claySoft)
+                                .border(1.dp, if (isAlt) Kc.sonnet else Kc.clay.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                .clickable { switchBox((boxIdx + 1) % boxes.size) }
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                        )
+                    } else {
+                        Row(
+                            Modifier.height(34.dp).clip(RoundedCornerShape(999.dp))
+                                .background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(999.dp)).padding(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            boxes.forEachIndexed { idxB, b ->
+                                val on = idxB == boxIdx
+                                val col = if (idxB == 0) Kc.clay else Kc.sonnet
+                                Box(
+                                    Modifier.fillMaxHeight().clip(RoundedCornerShape(999.dp))
+                                        .background(if (on) col else Color.Transparent)
+                                        .clickable { switchBox(idxB) }
+                                        .padding(horizontal = 9.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(b.label, fontSize = 11.5.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.SemiBold, color = if (on) Color.White else Kc.mute, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
                 }
                 Box(if (searchOpen) Modifier else Modifier.weight(1f, fill = false)) {
-                    Row(Modifier.height(if (narrow) 32.dp else 36.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ink).clickable { labelMenu = true }.padding(horizontal = if (narrow) 10.dp else 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(labelName, fontSize = if (narrow) 12.sp else 13.sp, fontWeight = FontWeight.Bold, color = Kc.bg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = if (searchOpen) 75.dp else if (narrow) 100.dp else 160.dp))
-                        Text(" ▾", fontSize = 10.5.sp, color = Kc.bg.copy(alpha = 0.8f))
+                    Row(Modifier.height(if (narrow) 32.dp else 36.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ink).clickable { labelMenu = true }.padding(horizontal = if (narrow) 9.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(labelName, fontSize = if (narrow) 11.5.sp else 12.5.sp, fontWeight = FontWeight.Bold, color = Kc.bg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = if (searchOpen) 75.dp else if (narrow) 88.dp else 135.dp))
+                        Text(" ▾", fontSize = 10.sp, color = Kc.bg.copy(alpha = 0.8f))
                     }
                     DropdownMenu(expanded = labelMenu, onDismissRequest = { labelMenu = false }) {
-                        if (onSwitchBox != null && otherBoxLabel.isNotBlank()) {
-                            DropdownMenuItem(
-                                text = { Text("Boîte $otherBoxLabel", fontWeight = FontWeight.ExtraBold, color = Kc.clay) },
-                                onClick = { labelMenu = false; onSwitchBox() }
-                            )
+                        if (boxes.size > 1) {
+                            boxes.forEachIndexed { idxB, b ->
+                                if (idxB != boxIdx) {
+                                    DropdownMenuItem(
+                                        text = { Text("⇄  Passer sur ${b.label}", fontWeight = FontWeight.ExtraBold, color = Kc.clay) },
+                                        onClick = { labelMenu = false; switchBox(idxB) }
+                                    )
+                                }
+                            }
                             HorizontalDivider(color = Kc.line)
                         }
                         for ((lid, lname, lsys) in labels) DropdownMenuItem(

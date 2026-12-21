@@ -45,8 +45,8 @@ data class AdbState(
 /**
  * ADB A DISTANCE (20/11/2026) : le telephone ouvre un WebSocket SORTANT vers le serveur (/api/adb-tunnel, memes deux verrous
  * que le reste de l'appli) et relaie des OCTETS entre ce tunnel et le debogage ADB de CE telephone (127.0.0.1:5555 ou port du
- * debogage sans fil). Cote le serveur : `adb connect 127.0.0.1:15555` (src/28-adb-relais.js). L'appli ne parle pas ADB : l'authentification
- * (cle RSA de le serveur, « toujours autoriser ») reste entre le serveur et adbd.
+ * debogage sans fil). Cote pi6 : `adb connect 127.0.0.1:15555` (src/28-adb-relais.js). L'appli ne parle pas ADB : l'authentification
+ * (cle RSA de pi6, « toujours autoriser ») reste entre pi6 et adbd.
  *
  * Trames binaires : [type:1][canal:2 grand-boutiste][donnees] — 1 OPEN, 2 DATA, 3 CLOSE, 4 PAUSE, 5 RESUME (serveur -> tel).
  * Trame texte (tel -> serveur) : {"hello":{app, model, port, adb, detail}}.
@@ -82,6 +82,9 @@ object AdbBridge {
     @Volatile private var lastPort = 0
     @Volatile private var lastEnable = 0L
     @Volatile private var appCtx: Context? = null
+    private val rootBusy = AtomicBoolean(false)
+    @Volatile private var rootFailUntil = 0L
+    @Volatile private var rootNote = ""
     private var nsd: NsdManager? = null
     private var nsdListener: NsdManager.DiscoveryListener? = null
 
@@ -95,7 +98,7 @@ object AdbBridge {
     /** Lance ou arrete le service selon le reglage et la connexion de l'appareil. Sans danger a appeler souvent. */
     fun sync(c: Context) {
         val i = Intent(c, AdbService::class.java)
-        if (Store.adbRemote && Store.server.isNotBlank() && Store.token != null) {
+        if (Store.adbRemote && Store.token != null) {
             try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (e: Exception) { /* demarrage refuse en arriere-plan */ }
         } else {
             c.stopService(i)
@@ -239,7 +242,12 @@ object AdbBridge {
         val adbOn = try { Settings.Global.getInt(app.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1 } catch (e: Exception) { false }
         val port = findPort()
         lastPort = port
-        val detail = if (port > 0) "Débogage trouvé (port $port)" else "Débogage introuvable sur le téléphone"
+        val detail = when {
+            port == 5555 && Store.debugRootOurs -> "Débogage trouvé (port 5555 · root)"
+            port > 0 -> "Débogage trouvé (port $port)"
+            rootNote.isNotBlank() -> "Débogage introuvable · $rootNote"
+            else -> "Débogage introuvable sur le téléphone"
+        }
         val h = JSONObject().put("app", BuildConfig.VERSION_NAME).put("model", Build.MANUFACTURER + " " + Build.MODEL).put("sdk", Build.VERSION.SDK_INT)
             .put("port", port).put("adb", adbOn).put("until", Store.debugUntil).put("detail", detail)
         sendFrame(1, JSONObject().put("hello", h).toString().toByteArray(Charsets.UTF_8))
@@ -356,51 +364,199 @@ object AdbBridge {
         } catch (e: Exception) { /* coupure */ } finally { close(c, true) }
     }
 
+    /** Execute une commande via `su -c` avec timeout court (jamais sur le thread principal). */
+    private fun runSu(cmd: String, timeoutMs: Long = 5000L): Pair<Boolean, String> {
+        var proc: Process? = null
+        return try {
+            proc = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+            val p = proc
+            val outBuf = StringBuilder()
+            val rd = Thread({
+                try {
+                    p.inputStream.bufferedReader().use { br ->
+                        val ch = CharArray(512)
+                        while (outBuf.length < 2048) {
+                            val n = br.read(ch)
+                            if (n < 0) break
+                            outBuf.append(ch, 0, n)
+                        }
+                    }
+                } catch (_: Exception) { }
+            }, "adb-su-rd")
+            rd.isDaemon = true
+            rd.start()
+            val done = p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!done) {
+                try { p.destroyForcibly() } catch (_: Exception) { }
+                return false to "su expiré (> ${timeoutMs / 1000} s)"
+            }
+            try { rd.join(300) } catch (_: Exception) { }
+            val code = p.exitValue()
+            val txt = outBuf.toString().trim().lineSequence().firstOrNull()?.take(90).orEmpty()
+            if (code == 0) true to txt
+            else false to when {
+                code == 13 || code == 126 || code == 255 || txt.contains("denied", true) || txt.contains("permission", true) ->
+                    "root refusé par Magisk"
+                txt.isNotBlank() -> "su échoué ($code) : $txt"
+                else -> "su refusé (code $code)"
+            }
+        } catch (e: IOException) {
+            false to "su introuvable (téléphone non rooté)"
+        } catch (e: Exception) {
+            false to ("su erreur : " + (e.message ?: e.javaClass.simpleName).take(60))
+        } finally {
+            try { if (proc?.isAlive == true) proc.destroyForcibly() } catch (_: Exception) { }
+        }
+    }
+
+    /** Teste l'acces root (declenche aussi la fenetre Magisk la 1re fois depuis Parametres). */
+    fun testRoot(onResult: (Boolean, String) -> Unit) {
+        val t = Thread({
+            rootFailUntil = 0L
+            val (ok, msg) = runSu("id", 8000L)
+            val granted = ok && msg.contains("uid=0")
+            val text = if (granted) {
+                rootNote = ""
+                "Root OK (uid=0) · prêt pour ADB sans Wi-Fi"
+            } else {
+                val reason = if (ok) "su n'est pas uid=0 ($msg)" else msg
+                rootNote = reason
+                reason
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { onResult(granted, text) }
+        }, "adb-root-test")
+        t.isDaemon = true
+        t.start()
+    }
+
+    /** Reinitialise le cooldown root (ex. quand l'utilisateur active l'option dans Parametres). */
+    fun resetRootCooldown() {
+        rootFailUntil = 0L
+        rootNote = ""
+    }
+
     // ---------------------------------------------------------------- debogage : activation et decouverte
 
     /**
      * Debogage A LA DEMANDE (22/11) : eteint par defaut, donc plus de notification « debogage » permanente.
-     * Demande en cours (Store.debugUntil dans le futur) : on l'allume (et on re-essaie : apres un redemarrage le Wi-Fi n'est pas
-     * encore la et Android remet le debogage sans fil a 0). Demande finie : on l'eteint, mais SEULEMENT si c'est l'appli qui l'avait allume.
-     * Exige WRITE_SECURE_SETTINGS (`phone usb-setup`, une fois) ; sinon ne fait rien.
+     * Demande en cours (Store.debugUntil dans le futur) : on l'allume via WRITE_SECURE_SETTINGS (si accorde), puis si le port reste
+     * introuvable (ex. 4G sans Wi-Fi, apres reboot) et que l'option root (su) est activee, on ouvre TCP 5555 via su en arriere-plan.
+     * Demande finie : on eteint ce que l'appli a ouvert (WRITE_SECURE_SETTINGS et/ou port 5555 via su -> -1).
      */
     private fun applyDebug(app: Context) {
         val now = System.currentTimeMillis()
         if (now - lastEnable < 8_000L) return
         lastEnable = now
-        try {
-            if (app.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") != PackageManager.PERMISSION_GRANTED) return
-            val cr = app.contentResolver
-            val until = Store.debugUntil
-            val wifi = Build.VERSION.SDK_INT >= 30
-            if (until > now) {
-                var turnedOn = false
-                if (Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, 0) != 1) { Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 1); Store.debugOurs = true; turnedOn = true }
-                if (wifi && Settings.Global.getInt(cr, "adb_wifi_enabled", 0) != 1) { Settings.Global.putInt(cr, "adb_wifi_enabled", 1); Store.debugOurs = true; turnedOn = true }
-                // 08/12 : relancer la decouverte mDNS du port ADB sans fil des qu'on vient d'activer adb_wifi_enabled (ou si port=0)
-                if (turnedOn || findPort() == 0) {
+        val until = Store.debugUntil
+        val hasSecure = try {
+            app.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) { false }
+        var turnedOn = false
+        if (hasSecure) {
+            try {
+                val cr = app.contentResolver
+                val wifi = Build.VERSION.SDK_INT >= 30
+                if (until > now) {
+                    if (Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, 0) != 1) { Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 1); Store.debugOurs = true; turnedOn = true }
+                    if (wifi && Settings.Global.getInt(cr, "adb_wifi_enabled", 0) != 1) { Settings.Global.putInt(cr, "adb_wifi_enabled", 1); Store.debugOurs = true; turnedOn = true }
+                    // 08/12 : relancer la decouverte mDNS du port ADB sans fil des qu'on vient d'activer adb_wifi_enabled (ou si port=0)
+                    if (turnedOn || findPort() == 0) {
+                        val t = Thread({
+                            sleepMs(900)
+                            if (running) { restartNsd(app); sleepMs(1800); try { sendHello(app) } catch (e: Exception) { } }
+                        }, "adb-nsd-refresh")
+                        t.isDaemon = true; t.start()
+                    }
+                } else if (Store.debugOurs) {
+                    if (wifi) Settings.Global.putInt(cr, "adb_wifi_enabled", 0)
+                    Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 0)
+                }
+            } catch (e: Exception) { /* refuse (proprietaire d'appareil, ROM) : repli root possible */ }
+        }
+        if (until > now) {
+            if (Store.adbRoot && findPort() == 0 && System.currentTimeMillis() >= rootFailUntil) {
+                if (rootBusy.compareAndSet(false, true)) {
+                    val waitFirst = turnedOn
                     val t = Thread({
-                        sleepMs(900)
-                        if (running) { restartNsd(app); sleepMs(1800); try { sendHello(app) } catch (e: Exception) { } }
-                    }, "adb-nsd-refresh")
+                        try {
+                            if (waitFirst) sleepMs(900)
+                            if (Store.debugUntil <= System.currentTimeMillis()) return@Thread
+                            if (findPort() > 0) return@Thread
+                            val (ok, msg) = runSu("setprop service.adb.tcp.port 5555 && stop adbd && start adbd", 5000L)
+                            if (!ok) {
+                                rootFailUntil = System.currentTimeMillis() + 120_000L
+                                rootNote = msg
+                                try { sendHello(app) } catch (_: Exception) { }
+                                return@Thread
+                            }
+                            sleepMs(1000)
+                            var p = findPort()
+                            if (p != 5555) { sleepMs(700); p = findPort() }
+                            if (p == 5555) {
+                                Store.debugOurs = true
+                                Store.debugRootOurs = true
+                                rootNote = ""
+                            } else {
+                                rootFailUntil = System.currentTimeMillis() + 120_000L
+                                rootNote = "port 5555 non ouvert après su"
+                            }
+                            try { sendHello(app) } catch (_: Exception) { }
+                        } finally {
+                            rootBusy.set(false)
+                        }
+                    }, "adb-root-on")
+                    t.isDaemon = true; t.start()
+                }
+            }
+        } else {
+            val needRootClose = Store.debugRootOurs
+            if (needRootClose) {
+                Store.debugUntil = 0L
+                if (System.currentTimeMillis() >= rootFailUntil && rootBusy.compareAndSet(false, true)) {
+                    val t = Thread({
+                        try {
+                            val (ok, msg) = runSu("setprop service.adb.tcp.port -1 && stop adbd && start adbd", 5000L)
+                            sleepMs(700)
+                            if (ok || !probe(5555)) {
+                                Store.debugRootOurs = false
+                                Store.debugOurs = false
+                                rootNote = ""
+                            } else {
+                                rootFailUntil = System.currentTimeMillis() + 60_000L
+                                rootNote = "fermeture port 5555 : $msg"
+                            }
+                            try { sendHello(app) } catch (_: Exception) { }
+                        } finally {
+                            rootBusy.set(false)
+                        }
+                    }, "adb-root-off")
                     t.isDaemon = true; t.start()
                 }
             } else if (Store.debugOurs) {
-                if (wifi) Settings.Global.putInt(cr, "adb_wifi_enabled", 0)
-                Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 0)
                 Store.debugOurs = false
                 Store.debugUntil = 0L
             }
-        } catch (e: Exception) { /* refuse (proprietaire d'appareil, ROM) : sans effet */ }
+        }
     }
 
     /** Allume (minutes) ou eteint le debogage tout de suite. Appele par l'ecran Parametres et par la commande du serveur. */
     fun debug(c: Context, on: Boolean, minutes: Int) {
+        val app = c.applicationContext
         Store.debugUntil = if (on) System.currentTimeMillis() + minutes.coerceIn(1, 240) * 60_000L else 0L
-        if (!on) Store.debugOurs = true // eteindre = on coupe, meme si c'est l'utilisateur qui l'avait allume a la main
+        if (on) {
+            rootFailUntil = 0L
+            rootNote = ""
+        } else {
+            Store.debugOurs = true // eteindre = on coupe, meme si c'est l'utilisateur qui l'avait allume a la main
+        }
         lastEnable = 0L
-        applyDebug(c.applicationContext)
-        try { appCtx?.let { sendHello(it) } } catch (e: Exception) { }
+        val t = Thread({
+            if (!on && Store.adbRoot && probe(5555)) Store.debugRootOurs = true
+            applyDebug(app)
+            try { appCtx?.let { sendHello(it) } } catch (e: Exception) { }
+        }, "adb-debug-cmd")
+        t.isDaemon = true
+        t.start()
     }
 
     /** Commande texte du serveur : { debug: { on, minutes } } ou { ask: { minutes } } */

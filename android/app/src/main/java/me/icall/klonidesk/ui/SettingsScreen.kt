@@ -130,6 +130,56 @@ fun SettingsScreen(back: () -> Unit, logout: () -> Unit) {
                 Line("Débogage (60 min)", if (dbgOn) "Allumé" + (if (adb.port > 0) " (port ${adb.port})" else "") + " : s'éteint seul après 60 min" else "Éteint : aussi accessible dans le menu ⋮", if (dbgOn) Kc.ok else Kc.mute) {
                     Switch(dbgOn, { dbgOn = it; me.icall.klonidesk.AdbBridge.debug(ctx, it, 60) }, colors = swCol)
                 }
+                // Debogage ADB automatique via root (su) : ouvre le port 5555 tout seul (meme en 4G ou apres redemarrage) et le referme a la fin
+                var adbRoot by remember { mutableStateOf(Store.adbRoot) }
+                var rootTesting by remember { mutableStateOf(false) }
+                var rootTestOk by remember { mutableStateOf<Boolean?>(null) }
+                var rootTestMsg by remember { mutableStateOf("") }
+                Line(
+                    "Débogage ADB auto via root (su)",
+                    if (adbRoot) "Activé : ouvre le port 5555 via su (4G / après redémarrage, sans fenêtre) et le referme à la fin" else "Pour téléphone rooté (Magisk) : permet phone on même sans Wi-Fi",
+                    if (adbRoot) Kc.ok else Kc.mute,
+                ) {
+                    Switch(adbRoot, {
+                        adbRoot = it
+                        Store.adbRoot = it
+                        if (it) me.icall.klonidesk.AdbBridge.resetRootCooldown()
+                    }, colors = swCol)
+                }
+                Line(
+                    "Accès root (Magisk)",
+                    when {
+                        rootTesting -> "Demande à Magisk en cours…"
+                        rootTestMsg.isNotEmpty() -> rootTestMsg
+                        else -> "Teste su une première fois pour afficher et valider la fenêtre Magisk"
+                    },
+                    when {
+                        rootTesting -> Kc.clay
+                        rootTestOk == true -> Kc.ok
+                        rootTestOk == false -> Kc.err
+                        else -> Kc.mute
+                    },
+                ) {
+                    Text(
+                        if (rootTesting) "Test…" else "Tester root",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (rootTesting) Kc.mute else Color.White,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(if (rootTesting) Kc.code else Kc.clay)
+                            .clickable(enabled = !rootTesting) {
+                                rootTesting = true
+                                rootTestOk = null
+                                rootTestMsg = ""
+                                me.icall.klonidesk.AdbBridge.testRoot { ok, msg ->
+                                    rootTesting = false
+                                    rootTestOk = ok
+                                    rootTestMsg = msg
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
             }
             Group("Compte") {
                 Line(Store.email.ifBlank { "Connecté" }, "Serveur : " + Store.serverName + " · " + Store.server.removePrefix("https://"), first = true) { }
