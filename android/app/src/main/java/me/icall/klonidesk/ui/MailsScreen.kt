@@ -149,6 +149,8 @@ private class MailMsg(
     val blocked: Int = 0,
     val blockedBy: String = "",
     val unread: Boolean = false,
+    val hasHtml: Boolean = false,
+    val hasRemoteImgs: Boolean = false,
 )
 
 private fun mailOf(o: JSONObject) = MailItem(
@@ -180,8 +182,15 @@ private fun msgsOf(a: JSONArray?) = if (a == null) emptyList() else List(a.lengt
         o.optInt("blocked"),
         o.optJSONArray("blockedBy")?.let { arr -> List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }.joinToString(", ") } ?: "",
         o.optBoolean("unread"),
+        o.optBoolean("hasHtml"),
+        o.optBoolean("hasRemoteImgs"),
     )
 }
+
+/** Detecte si un mail HTML a vraiment besoin d'une WebView (images, tableaux, mise en page CSS).
+ *  Sinon (90 % des mails simples/conversationnels) : rendu natif Compose en < 2 ms au lieu de ~500 ms de WebView ! */
+private val RICH_HTML_RE = Regex("<(img|table|style|hr|h[1-4]|svg|button)\\b|background(-color)?\\s*:|border(-left|-right|-top|-bottom)?\\s*:", RegexOption.IGNORE_CASE)
+private fun isRichHtml(html: String): Boolean = html.isNotBlank() && RICH_HTML_RE.containsMatchIn(html)
 
 /** Fils deja ouverts (memoire de l'appli) : rouvrir un mail = immediat, puis mise a jour discrete */
 private object MailMem {
@@ -439,6 +448,24 @@ fun MailsPane(
         while (true) {
             load()
             delay(120000)
+        }
+    }
+    // 21/12 : prechargement silencieux en RAM des 8 premiers fils (noimg=1 = ZERO image distante, ZERO traceur d'ouverture) -> ouverture en 0 ms !
+    val topIdsKey = remember(mails) { mails.take(8).joinToString(",") { it.id } }
+    LaunchedEffect(topIdsKey, acctKey, active) {
+        if (!active || mails.isEmpty()) return@LaunchedEffect
+        delay(250)
+        val targets = mails.take(8).map { it.id }.filter { id0 -> !MailMem.threads.containsKey("$acctKey:$id0") }
+        for (tid in targets) {
+            try {
+                val j = Net.getJson("/api/mail?html=1&only=last&noimg=1&id=$tid$acctParam", 15000)
+                val l = msgsOf(j.optJSONArray("messages"))
+                if (l.isNotEmpty() && !MailMem.threads.containsKey("$acctKey:$tid")) {
+                    MailMem.threads["$acctKey:$tid"] = j.optString("subject") to l
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) { }
         }
     }
     if (refreshing) LaunchedEffect(true) { fresh = true; try { load() } finally { refreshing = false } }
@@ -1212,7 +1239,7 @@ private fun MailDetail(
     val mem = MailMem.threads[memKey]
     var msgs by remember(memKey) { mutableStateOf(mem?.second ?: emptyList()) }
     var title by remember(memKey) { mutableStateOf(mem?.first?.ifBlank { subject } ?: subject) }
-    var loading by remember(memKey) { mutableStateOf(true) }
+    var loading by remember(memKey) { mutableStateOf(mem == null || mem.second.lastOrNull()?.hasRemoteImgs == true) }
     var error by remember(memKey) { mutableStateOf("") }
     var picker by remember { mutableStateOf(false) }
     var replyOpen by remember(memKey) { mutableStateOf(false) }
@@ -1223,12 +1250,45 @@ private fun MailDetail(
     var reload by remember(memKey) { mutableIntStateOf(0) }
     val lazy = rememberLazyListState()
 
+    fun markThreadReadIfNeeded(listM: List<MailMsg>) {
+        if (listM.any { it.unread }) scope.launch {
+            try {
+                val body = JSONObject().put("id", id)
+                if (accountEmail.isNotBlank()) body.put("account", accountEmail)
+                Net.post("/api/mail/read", body)
+                onRead(id)
+            } catch (e: Exception) {
+                Toast.makeText(ctx, "Pas marqué lu dans Gmail : " + (e.message ?: "erreur"), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun loadMsgHtml(mid: String) {
+        if (mid.isBlank()) return
+        scope.launch {
+            try {
+                val j = Net.getJson("/api/mail?html=1&m=$mid&id=$id$acctParam", 25000)
+                val fetched = msgsOf(j.optJSONArray("messages")).firstOrNull { it.mid == mid } ?: return@launch
+                val updated = msgs.map { if (it.mid == mid) fetched else it }
+                msgs = updated
+                MailMem.threads[memKey] = title to updated
+            } catch (_: Exception) { }
+        }
+    }
+
     LaunchedEffect(memKey, reload) {
+        val curCached = MailMem.threads[memKey]?.second
+        val needFetch = reload > 0 || curCached.isNullOrEmpty() || curCached.lastOrNull()?.hasRemoteImgs == true
+        if (!needFetch) {
+            loading = false
+            markThreadReadIfNeeded(curCached ?: emptyList())
+            return@LaunchedEffect
+        }
         loading = true
         try {
-            // 21/12 : charger directement le HTML nettoye (plus d'affichage temporaire en texte brut suivi d'un saut vers HTML)
+            // 21/12 : only=last -> charge uniquement le HTML/images du dernier message (fin des 27 Mo sur les longs fils !)
             val j = try {
-                Net.getJson("/api/mail?html=1&id=$id$acctParam" + if (reload > 0) "&fresh=1" else "", 35000)
+                Net.getJson("/api/mail?html=1&only=last&id=$id$acctParam" + if (reload > 0) "&fresh=1" else "", 30000)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: ReloginException) {
@@ -1237,16 +1297,7 @@ private fun MailDetail(
                 Net.getJson("/api/mail?id=$id$acctParam" + if (reload > 0) "&fresh=1" else "", 20000)
             }
             val l = msgsOf(j.optJSONArray("messages"))
-            if (l.any { it.unread }) scope.launch {
-                try {
-                    val body = JSONObject().put("id", id)
-                    if (accountEmail.isNotBlank()) body.put("account", accountEmail)
-                    Net.post("/api/mail/read", body)
-                    onRead(id)
-                } catch (e: Exception) {
-                    Toast.makeText(ctx, "Pas marqué lu dans Gmail : " + (e.message ?: "erreur"), Toast.LENGTH_SHORT).show()
-                }
-            }
+            markThreadReadIfNeeded(l)
             if (j.optString("subject").isNotBlank()) title = j.optString("subject")
             if (l.size != msgs.size) open = setOf(l.size - 1)
             msgs = l
@@ -1436,7 +1487,11 @@ private fun MailDetail(
                             onReply = { replyAutoDictate = false; replyOpen = true },
                             copy = { copyMail(msgs[i].mid) },
                             compact = narrow,
-                            toggle = { open = if (i in open) open - i else open + i },
+                            toggle = {
+                                val opening = i !in open
+                                open = if (opening) open + i else open - i
+                                if (opening && msgs[i].hasHtml && msgs[i].html.isBlank()) loadMsgHtml(msgs[i].mid)
+                            },
                         )
                     }
                 }
@@ -1865,7 +1920,8 @@ private fun MessageBlock(
                 }
             }
 
-            if (m.html.isNotBlank()) {
+            val useWebView = remember(m.html) { isRichHtml(m.html) }
+            if (useWebView) {
                 HtmlMail(
                     m.html,
                     Modifier.fillMaxWidth().padding(horizontal = if (compact) 2.dp else 6.dp, vertical = 4.dp),
@@ -1885,7 +1941,7 @@ private fun MessageBlock(
             }
 
             // Pastilles discretes sous le message (traceurs bloques, liens, pieces jointes)
-            val links = remember(body) { if (m.html.isNotBlank()) emptyList() else URL_RE.findAll(body).map { it.value.trimEnd('.', ',', ';', ':') }.distinct().take(4).toList() }
+            val links = remember(body, useWebView) { if (useWebView) emptyList() else URL_RE.findAll(body).map { it.value.trimEnd('.', ',', ';', ':') }.distinct().take(4).toList() }
             if (links.isNotEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),

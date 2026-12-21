@@ -216,7 +216,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/taches' && req.method === 'GET') return json(res, 200, { ok: true, tasks: tasksList(), now: Date.now() }); // 35-taches-planifiees.js
     if (u.pathname === '/api/mails') { try { return json(res, 200, Object.assign({ ok: true }, await mailsList(u.searchParams.get('n'), u.searchParams.get('label'), u.searchParams.get('fresh') === '1', u.searchParams.get('q'), u.searchParams.get('account')))); } catch (e) { return json(res, 502, { error: e.message }); } } // 29-mails.js
     if (u.pathname === '/api/mail/boxes') { return json(res, 200, { ok: true, boxes: mailBoxesView() }); }
-    if (u.pathname === '/api/mail') { try { const fr = u.searchParams.get('fresh') === '1', ac = u.searchParams.get('account'); return json(res, 200, Object.assign({ ok: true }, u.searchParams.get('html') === '1' ? await mailThreadHtml(u.searchParams.get('id'), fr, ac) : await mailThread(u.searchParams.get('id'), fr, ac))); } catch (e) { return json(res, 502, { error: e.message }); } }
+    if (u.pathname === '/api/mail') { try { const fr = u.searchParams.get('fresh') === '1', ac = u.searchParams.get('account'), only = u.searchParams.get('only') || '', mid = u.searchParams.get('m') || '', noImg = u.searchParams.get('noimg') === '1'; return json(res, 200, Object.assign({ ok: true }, u.searchParams.get('html') === '1' ? await mailThreadHtml(u.searchParams.get('id'), fr, ac, { only, mid, noImg }) : await mailThread(u.searchParams.get('id'), fr, ac))); } catch (e) { return json(res, 502, { error: e.message }); } }
     if (u.pathname === '/api/mail/copy') { try { return json(res, 200, Object.assign({ ok: true }, await mailCopy(u.searchParams.get('id'), u.searchParams.get('m'), u.searchParams.get('account')))); } catch (e) { return json(res, 502, { error: e.message }); } }
     if (u.pathname === '/api/mail/att') { try { return json(res, 200, Object.assign({ ok: true }, await mailAttachments(u.searchParams.get('id'), u.searchParams.get('m'), u.searchParams.get('account')))); } catch (e) { return json(res, 502, { error: e.message }); } }
     if (u.pathname === '/api/fleet') { try { return json(res, 200, await fleetView(u.searchParams.get('fresh') === '1')); } catch (e) { return json(res, 502, { error: e.message }); } } // 58-serveurs-sante.js
@@ -269,6 +269,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/live') return json(res, 200, await listLiveAsync()); // 06/12 : lecture en arriere-plan (11-sessions-du-terminal.js)
     if (u.pathname === '/api/clok/sessions') return json(res, 200, await clokListAsync(u.searchParams.get('fresh') === '1')); // 59-clok-live.js
     if (u.pathname === '/api/clok/amp') return json(res, 200, await clokAmpListAsync(u.searchParams.get('fresh') === '1')); // 59-clok-live.js
+    if (u.pathname === '/api/clok/costs') return json(res, 200, await clokCostsAsync(u.searchParams.get('force') === '1')); // 59-clok-live.js
     if (u.pathname === '/api/changes') {
       const s = sessions.get(u.searchParams.get('id'));
       if (!s) return json(res, 404, { error: 'session inconnue' });

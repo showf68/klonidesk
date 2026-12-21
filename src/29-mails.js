@@ -171,9 +171,9 @@ async function mailThread(id, fresh, acct) {
   return v;
 }
 function mailWarm(list, acct) {
-  let i = 0; const top = list.slice(0, 6);
+  let i = 0; const top = list.slice(0, 15);
   const one = async () => { while (i < top.length) { const m = top[i++]; try { await mailThread(m.id, false, acct); } catch (e) { /* suivant */ } } };
-  one(); one();
+  one(); one(); one(); one();
 }
 function mailCopyText(t, acct) {
   const box = mailBoxOf(acct);
@@ -264,17 +264,17 @@ function mailHtmlText(h) {
 }
 function mailAttr(tag, name) { const m = tag.match(new RegExp('\\s' + name + '\\s*=\\s*("([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i')); return m ? mailUnent(m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4]) : ''; }
 async function mailFetchImg(url) {
-  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36', Accept: 'image/*' }, redirect: 'follow', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(3500) });
+  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36', Accept: 'image/*' }, redirect: 'follow', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(2000) });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const ct = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (!/^image\/(png|jpe?g|gif|webp|svg\+xml|bmp|x-icon|vnd\.microsoft\.icon|avif)$/.test(ct)) throw new Error('pas une image (' + ct + ')');
   const buf = Buffer.from(await r.arrayBuffer());
-  if (buf.length > 1500000) throw new Error('image trop lourde');
+  if (buf.length > 550000) throw new Error('image trop lourde');
   if (ct === 'image/svg+xml' && /<script|on\w+\s*=|javascript:/i.test(buf.toString('utf8'))) throw new Error('svg actif');
   if (buf.length < 120 && /^image\/(gif|png)$/.test(ct)) { const w = ct === 'image/gif' ? buf.readUInt16LE(6) : (buf.length > 24 ? buf.readUInt32BE(16) : 0), h = ct === 'image/gif' ? buf.readUInt16LE(8) : (buf.length > 24 ? buf.readUInt32BE(20) : 0); if (w <= 2 && h <= 2) throw new Error('pixel'); }
   return 'data:' + ct + ';base64,' + buf.toString('base64');
 }
-async function mailSafe(mid, ak) {
+async function mailSafe(mid, ak, noImg) {
   const key = ak + ':' + mid;
   const c = mailSafeHtml.get(key); if (c) return c;
   const raw = mailRawHtml.get(key); if (!raw) return null;
@@ -292,26 +292,37 @@ async function mailSafe(mid, ak) {
     if (/^cid:/i.test(src)) return '';
     const v = VmShield.classifyImage({ src, widthAttr: mailAttr(tag, 'width'), heightAttr: mailAttr(tag, 'height'), style: mailAttr(tag, 'style'), alt: mailAttr(tag, 'alt'), strictMode: CONFIG.mailStrictImages === true });
     if (v.block) { blocked.push(v.service || (v.reason === 'strict' ? 'image distante' : v.reason)); return ''; }
-    if (!/^https?:\/\//i.test(src) || jobs.length >= 40) return '';
+    if (!/^https?:\/\//i.test(src) || jobs.length >= 25) return '';
     const k = jobs.length; jobs.push(src);
     return tag.replace(/\ssrc\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, ' src="@@KIMG' + k + '@@"').replace(/\ssrcset\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, '');
   });
+  if (noImg) {
+    const hNoImg = h.replace(/<img\b[^>]*@@KIMG(\d+)@@[^>]*>/gi, '');
+    return { html: hNoImg, blocked, hasRemoteImgs: jobs.length > 0 };
+  }
   const got = new Array(jobs.length).fill(''); let i = 0, total = 0;
-  const one = async () => { while (i < jobs.length) { const k = i++; try { const d = await mailFetchImg(jobs[k]); if (total + d.length < 9000000) { got[k] = d; total += d.length; } } catch (e) { if (e.message === 'pixel') blocked.push('pixel'); } } };
+  const one = async () => { while (i < jobs.length) { const k = i++; try { const d = await mailFetchImg(jobs[k]); if (total + d.length < 1800000) { got[k] = d; total += d.length; } } catch (e) { if (e.message === 'pixel') blocked.push('pixel'); } } };
   await Promise.all([one(), one(), one(), one(), one(), one()]);
   h = h.replace(/<img\b[^>]*@@KIMG(\d+)@@[^>]*>/gi, (tag, k) => got[+k] ? tag.replace('@@KIMG' + k + '@@', got[+k]) : '');
-  const out = { html: h, blocked };
-  mailSafeHtml.set(key, out); while (mailSafeHtml.size > 50) mailSafeHtml.delete(mailSafeHtml.keys().next().value);
+  const out = { html: h, blocked, hasRemoteImgs: false };
+  mailSafeHtml.set(key, out); while (mailSafeHtml.size > 80) mailSafeHtml.delete(mailSafeHtml.keys().next().value);
   if (blocked.length) log('mails : ' + blocked.length + ' traceur(s) retire(s) du message ' + mid + ' (' + [...new Set(blocked)].join(', ') + ')');
   return out;
 }
-async function mailThreadHtml(id, fresh, acct) {
+async function mailThreadHtml(id, fresh, acct, opts) {
   const box = mailBoxOf(acct), ak = box.email.toLowerCase();
   const t = await mailThread(id, fresh, box.email);
-  const messages = await Promise.all(t.messages.map(async m => {
+  const only = String((opts && opts.only) || '');
+  const targetMid = String((opts && opts.mid) || '');
+  const noImg = !!(opts && opts.noImg);
+  const lastIdx = t.messages.length - 1;
+  const messages = await Promise.all(t.messages.map(async (m, idx) => {
+    const hasHtml = mailRawHtml.has(ak + ':' + m.mid);
+    const want = targetMid ? (m.mid === targetMid) : (only === 'last' ? (idx === lastIdx) : true);
+    if (!want) return Object.assign({}, m, { hasHtml });
     let s = null;
-    try { s = await mailSafe(m.mid, ak); } catch (e) { /* texte seul */ }
-    return Object.assign({}, m, s ? { html: s.html, blocked: s.blocked.length, blockedBy: [...new Set(s.blocked)].slice(0, 6) } : {});
+    try { s = await mailSafe(m.mid, ak, noImg); } catch (e) { /* texte seul */ }
+    return Object.assign({}, m, { hasHtml }, s ? { html: s.html, blocked: s.blocked.length, blockedBy: [...new Set(s.blocked)].slice(0, 6), hasRemoteImgs: !!s.hasRemoteImgs } : {});
   }));
   return Object.assign({}, t, { messages });
 }
