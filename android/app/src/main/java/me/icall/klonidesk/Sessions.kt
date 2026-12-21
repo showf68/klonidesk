@@ -78,6 +78,7 @@ data class SessionInfo(
 object Sessions {
     val list = MutableStateFlow<List<SessionInfo>>(emptyList())
     val accounts = MutableStateFlow<JSONObject?>(null)
+    val serverMem = MutableStateFlow<JSONObject?>(null)
     /** Ordre exact des sessions actives affiche dans SessionsPane (pour navigation DPAD gauche/droite) */
     @Volatile var orderedActiveIds: List<String> = emptyList()
     @Volatile private var accountsAt = 0L

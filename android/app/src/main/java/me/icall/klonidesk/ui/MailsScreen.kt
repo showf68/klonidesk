@@ -277,15 +277,19 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
     val shown = mails.filter { (!onlyUnread || it.unread) && (q.isEmpty() || globalQ.isNotEmpty() || (it.from + " " + it.who + " " + it.subject + " " + it.snippet).lowercase().contains(q)) }
     val unreadN = mails.count { it.unread }
     val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
-    // 21/12 : boutons physiques GAUCHE / DROITE dans les mails = passer au mail precedent / suivant
+    // 21/12 : clavier physique dans les mails :
+    //  - GAUCHE / DROITE : mail precedent / suivant (ou ouvrir le 1er depuis la liste)
+    //  - MILIEU (DPAD_CENTER) : ouvrir « Lancer l'IA » sur le mail ouvert (ou ouvrir le 1er mail depuis la liste)
+    //  - HAUT (DPAD_UP) : marquer le mail ouvert « Traité » (avec bandeau Annuler 8 s) et passer au suivant
     androidx.compose.runtime.SideEffect {
         if (active) {
+            me.icall.klonidesk.PromptNav.mailOpen = openId.isNotEmpty()
             me.icall.klonidesk.PromptNav.editingText = searchOpen && query.isNotEmpty()
             me.icall.klonidesk.PromptNav.onMailStep = { dir ->
                 val vis = shown
                 if (vis.isEmpty()) false
                 else if (openId.isEmpty()) {
-                    if (dir > 0) { val m = vis.first(); openSubject = m.subject; openId = m.id; true } else false
+                    if (dir > 0) { val m = vis.first(); openSubject = m.subject; openId = m.id; Toast.makeText(ctx, "1/${vis.size} · ${m.subject.take(32)}", Toast.LENGTH_SHORT).show(); true } else false
                 } else {
                     val at = vis.indexOfFirst { it.id == openId }
                     val target = if (at < 0) 0 else (at + dir).coerceIn(0, vis.lastIndex)
@@ -293,9 +297,32 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
                         Toast.makeText(ctx, if (dir > 0) "Dernier mail" else "Premier mail", Toast.LENGTH_SHORT).show()
                         true
                     } else {
-                        val m = vis[target]; openSubject = m.subject; openId = m.id; true
+                        val m = vis[target]; openSubject = m.subject; openId = m.id
+                        Toast.makeText(ctx, "${target + 1}/${vis.size} · ${m.subject.take(32)}", Toast.LENGTH_SHORT).show()
+                        true
                     }
                 }
+            }
+            me.icall.klonidesk.PromptNav.onMailCenter = {
+                val vis = shown
+                if (openId.isNotEmpty()) {
+                    val cur = vis.firstOrNull { it.id == openId } ?: mails.firstOrNull { it.id == openId }
+                    if (cur != null) { aiFor = cur; true } else false
+                } else if (vis.isNotEmpty()) {
+                    val m = vis.first(); openSubject = m.subject; openId = m.id; true
+                } else false
+            }
+            me.icall.klonidesk.PromptNav.onMailUp = {
+                if (openId.isNotEmpty() && !sysLabel) {
+                    val vis = shown
+                    val at = vis.indexOfFirst { it.id == openId }
+                    val nxt = if (at >= 0) vis.getOrNull(at + 1) ?: vis.getOrNull(at - 1) else null
+                    val idDone = openId; val subjDone = openSubject
+                    if (nxt != null) { openSubject = nxt.subject; openId = nxt.id } else { openId = "" }
+                    markDone(idDone, subjDone)
+                    Toast.makeText(ctx, "✓ Traité", Toast.LENGTH_SHORT).show()
+                    true
+                } else false
             }
         }
     }

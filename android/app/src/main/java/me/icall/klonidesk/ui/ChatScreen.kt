@@ -18,10 +18,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.verticalScroll
@@ -122,6 +124,32 @@ import me.icall.klonidesk.VoiceHub
 import org.json.JSONObject
 
 private data class QuotaPillData(val text: String, val effRem: Int)
+
+/** Detecte un choix numerote (1. / 2. / 3.) en fin de derniere reponse IA pour proposer des boutons rapides 1 / 2 / 3. */
+private val RE_NUM_OPT = Regex("^\\s*(?:\\*{1,2})?([1-4])[.)](?:\\*{1,2})?\\s+(.+)$")
+private val RE_CHOICE_CUE = Regex("\\?|option|choix|préfères|preferes|veux-tu|tu veux|laquelle|lequel|réponds|reponds|dis-moi|choisis", RegexOption.IGNORE_CASE)
+private fun detectNumberedChoices(items: List<Item>): List<Pair<String, String>> {
+    val lastIdx = items.indexOfLast { it is Item.Ai || it is Item.User }
+    if (lastIdx < 0) return emptyList()
+    val ai = items[lastIdx] as? Item.Ai ?: return emptyList()
+    val txt = ai.text
+    if (!RE_CHOICE_CUE.containsMatchIn(txt)) return emptyList()
+    val lines = txt.replace("\r", "").lines()
+    val found = LinkedHashMap<Int, String>()
+    for (l in lines.takeLast(24)) {
+        val m = RE_NUM_OPT.find(l) ?: continue
+        val num = m.groupValues[1].toIntOrNull() ?: continue
+        val clean = m.groupValues[2].replace("**", "").replace("`", "").trim()
+        if (clean.isNotEmpty() && num !in found) found[num] = clean
+    }
+    if (found.size !in 2..4) return emptyList()
+    for (k in 1..found.size) if (k !in found) return emptyList()
+    return (1..found.size).map { k ->
+        val lbl = found[k].orEmpty()
+        val short = if (lbl.length > 22) lbl.take(21).trimEnd() + "…" else lbl
+        k.toString() to "$k · $short"
+    }
+}
 
 /** Pourcentage de quota RESTANT (disponible) de l'IA / du compte utilise par cette session (14/12). */
 private fun computeQuotaPill(s: SessionInfo?, acc: JSONObject?): QuotaPillData? {
@@ -529,6 +557,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                     else { scope.launch { me.icall.klonidesk.Files.open(ctx, path) }; Unit }
                 }
             }
+            val onOpenUrl: (String) -> Unit = remember(ctx) { { u: String -> openWebUrl(ctx, u) } }
             val onReloadAcc: () -> Unit = remember(scope) { { scope.launch { Sessions.refreshAccounts(true) }; Unit } }
             LazyColumn(Modifier.fillMaxSize().alpha(if (ready) 1f else 0f), state = lazy, contentPadding = PaddingValues(horizontal = if (narrow) 6.dp else 12.dp, vertical = if (narrow) 8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (narrow) 5.dp else 7.dp)) {
                 if (!chat.online && chat.failed && !chat.closed) item(key = "offline") {
@@ -549,20 +578,20 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                         is Row0.Tools -> ToolGroup(r.list, id)
                         is Row0.Media -> MediaBlock(r.imgs, r.files)
                         is Row0.One -> when (val it = r.it) {
-                            is Item.User -> UserBubble(it, size, id)
+                            is Item.User -> UserBubble(it, size, id, onOpenUrl)
                             is Item.Ai -> AiBlock(it, size, id, info0?.cwd.orEmpty(), onOpenFile)
                             is Item.Tool -> ToolLine(it, id)
                             is Item.Note -> if (it.lvl == "agmsg") {
                                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 7.dp)) {
                                     Box(Modifier.width(3.dp).height(20.dp).background(Kc.clay, RoundedCornerShape(2.dp)))
                                     Spacer(Modifier.width(8.dp))
-                                    Text(remember(it.text) { inlineText(it.text) }, fontSize = 12.sp, lineHeight = 17.sp, color = Kc.ink, modifier = Modifier.weight(1f))
+                                    Text(remember(it.text, Kc.dark) { inlineText(it.text, onOpenUrl) }, fontSize = 12.sp, lineHeight = 17.sp, color = Kc.ink, modifier = Modifier.weight(1f))
                                 }
                             } else {
-                                Text(it.text, fontSize = 11.sp, color = when (it.lvl) { "err" -> Kc.err; "warn" -> Kc.warn; else -> Kc.mute }, modifier = Modifier.padding(horizontal = 6.dp))
+                                Text(remember(it.text, Kc.dark) { linkText(it.text, onOpenUrl) }, fontSize = 11.sp, color = when (it.lvl) { "err" -> Kc.err; "warn" -> Kc.warn; else -> Kc.mute }, modifier = Modifier.padding(horizontal = 6.dp))
                             }
                             is Item.Perm -> PermCard(it, chat, size)
-                            is Item.Peer -> PeerCard(it, size)
+                            is Item.Peer -> PeerCard(it, size, onOpenUrl)
                             is Item.Sep -> Unit
                             is Item.More -> TextButton(onClick = { chat.loadAll() }) { Text("↑ Afficher le debut de la conversation", fontSize = 12.sp) }
                             is Item.Quota -> QuotaCard(it, id, accounts, onReloadAcc)
@@ -628,11 +657,14 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             }
             return@Column
         }
-        // --- reponses proposees par Claude / GO / Fermer (ligne dediee bien visible quand present) ---
+        // --- reponses proposees par Claude / GO / choix numerotes 1-2-3 / Fermer (ligne dediee bien visible quand present) ---
         val hasGo = chat.goText.isNotEmpty() && !chat.working
         val hasChoices = chat.choices.isNotEmpty() && !chat.working && !chat.replaying
+        val numChoices = remember(nItems, chat.working, chat.replaying, hasGo, hasChoices) {
+            if (!chat.working && !chat.replaying && !hasGo && !hasChoices) detectNumberedChoices(chat.items) else emptyList()
+        }
         val hasClose = chat.canClose && !chat.working && (info0?.bgN ?: 0) == 0
-        if (hasGo || hasChoices || hasClose) {
+        if (hasGo || hasChoices || numChoices.isNotEmpty() || hasClose) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (hasGo) Text(chat.goLabel.ifBlank { "GO" }, fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.height(31.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ok).clickable { val t = chat.goText; chat.clearFin(); send(t, false) }.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -644,6 +676,15 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                                 .background(if (primary) Kc.clay else Kc.claySoft)
                                 .border(1.dp, if (primary) Kc.clay else Kc.clay.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
                                 .clickable { chat.clearFin(); send(c, false) }.padding(horizontal = 13.dp, vertical = 6.dp))
+                    }
+                }
+                if (numChoices.isNotEmpty()) {
+                    for ((num, lbl) in numChoices) {
+                        Text(if (narrow) num else lbl, fontSize = 12.5.sp, color = Kc.clay, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.height(31.dp).clip(RoundedCornerShape(999.dp))
+                                .background(Kc.claySoft)
+                                .border(1.dp, Kc.clay.copy(alpha = 0.38f), RoundedCornerShape(999.dp))
+                                .clickable { chat.clearFin(); send(num, false) }.padding(horizontal = if (narrow) 14.dp else 11.dp, vertical = 6.dp))
                     }
                 }
                 if (hasClose) Button(onClick = { scope.launch { try { Sessions.op("/api/close", id); back() } catch (e: Exception) { } } }, colors = ButtonDefaults.buttonColors(containerColor = Kc.ok), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), modifier = Modifier.height(30.dp)) { Text("Fermer la session", fontSize = 12.sp) }
@@ -1095,18 +1136,23 @@ internal fun slashMatches(text: String, all: List<me.icall.klonidesk.Slash>): Li
     return all.map { rank(it) to it }.filter { it.first < 9 }.sortedWith(compareBy({ it.first }, { it.second.n })).map { it.second }.take(40)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UserBubble(it: Item.User, size: Int, sid: String) {
+private fun UserBubble(it: Item.User, size: Int, sid: String, onUrl: (String) -> Unit) {
     val ctx = LocalContext.current
+    val hasUrl = remember(it.text) { containsUrl(it.text) }
     Column(Modifier.fillMaxWidth()) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        Column(Modifier.padding(start = 44.dp, top = 6.dp).clip(RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp)).background(Kc.user).clickable { copy(ctx, it.text) }.padding(horizontal = 13.dp, vertical = 9.dp)) {
+        Column(Modifier.padding(start = 44.dp, top = 6.dp).clip(RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp)).background(Kc.user)
+            .combinedClickable(onClick = { if (!hasUrl) copy(ctx, it.text) }, onLongClick = { copy(ctx, it.text) })
+            .padding(horizontal = 13.dp, vertical = 9.dp)) {
             if (it.imgs.isNotEmpty()) Thumbs(it.imgs, 110, Modifier.padding(bottom = 6.dp)) // images envoyees : vraies vignettes (24/11)
             else if (it.nimg > 0) Text("🖼 " + it.nimg + " image(s)", fontSize = 11.sp, color = Kc.mute)
-            // long message : 3 lignes puis « Afficher tout » (comme sur PC) ; un appui sur la bulle copie toujours
+            // long message : 3 lignes puis « Afficher tout » (comme sur PC) ; si lien present, appui = ouvrir lien, appui long = copier
             var full by remember(it.text) { mutableStateOf(false) }
             var over by remember(it.text) { mutableStateOf(false) }
-            if (it.text.isNotBlank()) Text(linkText(if (full) it.text else it.text.take(4000)), fontSize = size.sp, lineHeight = (size * 1.4).sp, color = Kc.userInk, style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(it.text)),
+            val ann = remember(it.text, full, Kc.dark) { linkText(if (full) it.text else it.text.take(4000), onUrl) }
+            if (it.text.isNotBlank()) Text(ann, fontSize = size.sp, lineHeight = (size * 1.4).sp, color = Kc.userInk, style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(it.text)),
                 maxLines = if (full) Int.MAX_VALUE else 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 onTextLayout = { r -> if (!full && r.hasVisualOverflow) over = true })
             if (over) Text(if (full) "Réduire ▴" else "Afficher tout ▾", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.clay,
@@ -1161,7 +1207,7 @@ fun msgTime(ts: Long): String {
 
 /** Message d'une autre session Claude (23/11) : enveloppe, « Message de la session X », etat en attente / lu, texte replie au-dela de 6 lignes */
 @Composable
-private fun PeerCard(p: Item.Peer, size: Int) {
+private fun PeerCard(p: Item.Peer, size: Int, onUrl: (String) -> Unit) {
     var open by remember(p.key) { mutableStateOf(false) }
     val c = if (p.lu) Kc.mute else Kc.sonnet
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(12.dp)).background(c.copy(alpha = 0.07f)).border(1.dp, c.copy(alpha = 0.3f), RoundedCornerShape(12.dp)).clickable { open = !open }.padding(horizontal = 12.dp, vertical = 9.dp)) {
@@ -1173,7 +1219,7 @@ private fun PeerCard(p: Item.Peer, size: Int) {
             val t = remember(p.ts) { msgTime(p.ts) }
             if (t.isNotEmpty()) Text(t, fontSize = 10.5.sp, color = Kc.mute, modifier = Modifier.padding(start = 6.dp))
         }
-        Text(remember(p.text) { inlineText(p.text) }, fontSize = (size - 1).sp, lineHeight = ((size - 1) * 1.4).sp, color = Kc.ink, maxLines = if (open) Int.MAX_VALUE else 6, overflow = TextOverflow.Ellipsis,
+        Text(remember(p.text, Kc.dark) { inlineText(p.text, onUrl) }, fontSize = (size - 1).sp, lineHeight = ((size - 1) * 1.4).sp, color = Kc.ink, maxLines = if (open) Int.MAX_VALUE else 6, overflow = TextOverflow.Ellipsis,
             style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(p.text)), modifier = Modifier.padding(top = 5.dp))
     }
 }

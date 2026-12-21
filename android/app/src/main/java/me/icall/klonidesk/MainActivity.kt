@@ -34,6 +34,8 @@ object PromptNav {
     @Volatile var onStep: ((Int) -> Boolean)? = null // -1 = plus ancien (Vol+), +1 = plus recent (Vol-)
     @Volatile var chatShown: Boolean = false  // panneau discussion visible (pose immediatement par Home)
     @Volatile var mailsShown: Boolean = false // panneau mails visible (pose immediatement par Home)
+    @Volatile var mailOpen: Boolean = false   // un fil mail est ouvert (pour raccourcis DPAD_CENTER / DPAD_UP)
+    @Volatile var isPhoneLayout: Boolean = true
     @Volatile var editingText: Boolean = false // vrai uniquement si le champ texte a le focus ET contient du texte
     @Volatile var chatOwner: String = ""      // evite qu'un ancien ChatScreen efface les handlers du nouveau (cause du double appui)
     @Volatile var onCenter: (() -> Boolean)? = null // DPAD_CENTER : envoyer le message / la dictee
@@ -44,6 +46,8 @@ object PromptNav {
     // 21/12 : DPAD_LEFT / DPAD_RIGHT = session precedente/suivante dans le chat, ou mail precedent/suivant dans Mails
     @Volatile var onSessionStep: ((Int) -> Boolean)? = null
     @Volatile var onMailStep: ((Int) -> Boolean)? = null
+    @Volatile var onMailCenter: (() -> Boolean)? = null
+    @Volatile var onMailUp: (() -> Boolean)? = null
     @Volatile var lrEaten: Boolean = false
 }
 
@@ -126,34 +130,58 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { Sessions.fg = false; if (!asking) leftAt = System.currentTimeMillis(); Sessions.release(); super.onStop() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
 
+    private fun isImeVisible(): Boolean = try {
+        androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)
+            ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+    } catch (_: Exception) { false }
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val kc = event.keyCode
         val act = event.action
-        if (kc == android.view.KeyEvent.KEYCODE_DPAD_CENTER && PromptNav.chatShown) {
-            if (act == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                if (PromptNav.onCenter?.invoke() == true) { PromptNav.centerEaten = true; return true }
-            } else if (act == android.view.KeyEvent.ACTION_UP && PromptNav.centerEaten) {
-                PromptNav.centerEaten = false; return true
-            } else if (PromptNav.centerEaten) return true
+        val typingCursor = PromptNav.editingText && (!PromptNav.isPhoneLayout || isImeVisible())
+        if (kc == android.view.KeyEvent.KEYCODE_DPAD_CENTER) {
+            if (PromptNav.chatShown) {
+                if (act == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    if (PromptNav.onCenter?.invoke() == true) { PromptNav.centerEaten = true; return true }
+                } else if (act == android.view.KeyEvent.ACTION_UP && PromptNav.centerEaten) {
+                    PromptNav.centerEaten = false; return true
+                } else if (PromptNav.centerEaten) return true
+            } else if (PromptNav.mailsShown && !typingCursor) {
+                if (act == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    if (PromptNav.onMailCenter?.invoke() == true) { PromptNav.centerEaten = true; return true }
+                } else if (act == android.view.KeyEvent.ACTION_UP && PromptNav.centerEaten) {
+                    PromptNav.centerEaten = false; return true
+                } else if (PromptNav.centerEaten) return true
+            }
         }
-        if ((kc == android.view.KeyEvent.KEYCODE_DPAD_UP || kc == android.view.KeyEvent.KEYCODE_MENU || kc == android.view.KeyEvent.KEYCODE_SOFT_LEFT) && PromptNav.chatShown) {
-            if (act == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                if (PromptNav.onUp?.invoke() == true) { PromptNav.upEaten = true; return true }
-            } else if (act == android.view.KeyEvent.ACTION_UP && PromptNav.upEaten) {
-                PromptNav.upEaten = false; return true
-            } else if (PromptNav.upEaten) return true
+        if (kc == android.view.KeyEvent.KEYCODE_DPAD_UP || kc == android.view.KeyEvent.KEYCODE_MENU || kc == android.view.KeyEvent.KEYCODE_SOFT_LEFT) {
+            if (PromptNav.chatShown) {
+                if (act == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    if (PromptNav.onUp?.invoke() == true) { PromptNav.upEaten = true; return true }
+                } else if (act == android.view.KeyEvent.ACTION_UP && PromptNav.upEaten) {
+                    PromptNav.upEaten = false; return true
+                } else if (PromptNav.upEaten) return true
+            } else if (kc == android.view.KeyEvent.KEYCODE_DPAD_UP && PromptNav.mailsShown && PromptNav.mailOpen && !typingCursor) {
+                if (act == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    if (PromptNav.onMailUp?.invoke() == true) { PromptNav.upEaten = true; return true }
+                } else if (act == android.view.KeyEvent.ACTION_UP && PromptNav.upEaten) {
+                    PromptNav.upEaten = false; return true
+                } else if (PromptNav.upEaten) return true
+            }
         }
         if (kc == android.view.KeyEvent.KEYCODE_DPAD_LEFT || kc == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
             val dir = if (kc == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
-            val canNavMail = PromptNav.mailsShown && !PromptNav.editingText
-            val canNavSess = PromptNav.chatShown && !PromptNav.editingText
+            val canNavMail = PromptNav.mailsShown && !typingCursor
+            val canNavSess = PromptNav.chatShown && !typingCursor
             if (canNavMail || canNavSess) {
                 if (act == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    val handled = if (canNavMail) PromptNav.onMailStep?.invoke(dir) == true else PromptNav.onSessionStep?.invoke(dir) == true
-                    if (handled) { PromptNav.lrEaten = true; return true }
-                } else if (act == android.view.KeyEvent.ACTION_UP && PromptNav.lrEaten) {
-                    PromptNav.lrEaten = false; return true
-                } else if (PromptNav.lrEaten) return true
+                    if (canNavMail) PromptNav.onMailStep?.invoke(dir) else PromptNav.onSessionStep?.invoke(dir)
+                    PromptNav.lrEaten = true
+                    return true // toujours consommer : ne jamais laisser HorizontalPager revenir aux Sessions
+                } else if (act == android.view.KeyEvent.ACTION_UP) {
+                    PromptNav.lrEaten = false
+                    return true
+                } else return true
             }
         }
         if (PromptNav.active && (kc == android.view.KeyEvent.KEYCODE_VOLUME_UP || kc == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {

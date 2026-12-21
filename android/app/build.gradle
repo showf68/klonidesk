@@ -4,8 +4,11 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
-// Cle de signature et reglages prives (flavor perso uniquement) : JAMAIS dans le depot public.
-// En flavor `oss` (defaut open source) : aucune cle ni identifiant externe requis, appairage natif QR/code.
+// ============================ CLE DE SIGNATURE + JETON CLOUDFLARE ============================
+// La cle de signature EST l'identite de l'appli ET elle est enregistree chez Google (client OAuth Android du projet
+// icall : package me.icall.klonidesk + SHA-1). ⛔ Ni le .jks, ni les mots de passe, ni le jeton Cloudflare dans le depot.
+// Coffre : C:/var/conf/klonidesk-android/ (sauvegarde R2 par SCRIPTS/SETUP_PC/coffres.sh du depot ICALL).
+// Sur GitHub : secrets du depot, poses dans des fichiers par le workflow (variables KLONI_KEYSTORE_PROPERTIES / KLONI_APP_PROPERTIES).
 def props = { String env, String def0 ->
     def p = new Properties()
     def f = new File(System.getenv(env) ?: def0)
@@ -21,43 +24,26 @@ android {
     compileSdk 36
 
     defaultConfig {
-        applicationId 'io.klonidesk.app'
+        applicationId 'me.icall.klonidesk'
         minSdk 26
         targetSdk 36
-        versionCode 120
-        versionName '1.45.0'
-        buildConfigField 'String', 'SERVER_URL', '"' + (project.findProperty('serverUrl') ?: '') + '"'
-        buildConfigField 'String', 'GOOGLE_WEB_CLIENT_ID', '""'
-        buildConfigField 'String', 'CF_CLIENT_ID', '""'
-        buildConfigField 'String', 'CF_CLIENT_SECRET', '""'
-        buildConfigField 'String', 'FB_APP_ID', '""'
-        buildConfigField 'String', 'FB_PROJECT_ID', '""'
-        buildConfigField 'String', 'FB_SENDER_ID', '""'
-        buildConfigField 'String', 'FB_API_KEY', '""'
-        buildConfigField 'String', 'ATELIER_PKG', '""'
-        buildConfigField 'String', 'ATELIER_ROUTE', '""'
-    }
-
-    flavorDimensions += 'edition'
-    productFlavors {
-        oss {
-            dimension 'edition'
-            applicationId 'io.klonidesk.app'
-        }
-        perso {
-            dimension 'edition'
-            applicationId 'me.icall.klonidesk'
-            buildConfigField 'String', 'SERVER_URL', '"' + (project.findProperty('serverUrl') ?: appProperties.getProperty('serverUrl') ?: '') + '"'
-            buildConfigField 'String', 'GOOGLE_WEB_CLIENT_ID', '"' + (appProperties.getProperty('googleWebClientId') ?: '') + '"'
-            buildConfigField 'String', 'CF_CLIENT_ID', '"' + (appProperties.getProperty('cfClientId') ?: '') + '"'
-            buildConfigField 'String', 'CF_CLIENT_SECRET', '"' + (appProperties.getProperty('cfClientSecret') ?: '') + '"'
-            buildConfigField 'String', 'FB_APP_ID', '"' + (appProperties.getProperty('fbAppId') ?: '') + '"'
-            buildConfigField 'String', 'FB_PROJECT_ID', '"' + (appProperties.getProperty('fbProjectId') ?: '') + '"'
-            buildConfigField 'String', 'FB_SENDER_ID', '"' + (appProperties.getProperty('fbSenderId') ?: '') + '"'
-            buildConfigField 'String', 'FB_API_KEY', '"' + (appProperties.getProperty('fbApiKey') ?: '') + '"'
-            buildConfigField 'String', 'ATELIER_PKG', '"' + (appProperties.getProperty('atelierPkg') ?: '') + '"'
-            buildConfigField 'String', 'ATELIER_ROUTE', '"' + (appProperties.getProperty('atelierRoute') ?: '') + '"'
-        }
+        versionCode 121
+        versionName '1.45.1'
+        // -PserverUrl=http://10.0.2.2:8787 : build de CAPTURES (play/mock.js), jamais pour la diffusion
+        buildConfigField 'String', 'SERVER_URL', '"' + (project.findProperty('serverUrl') ?: 'https://desk.i-call.me') + '"'
+        // Client OAuth WEB du projet Google icall (celui de Cloudflare Access) : audience des jetons d'identite,
+        // verifiee par le serveur (appGoogleAud dans config.json de pi6). Pas un secret.
+        buildConfigField 'String', 'GOOGLE_WEB_CLIENT_ID', '"849323080280-k0q509a110trugan5thvlpgl1uv5mv20.apps.googleusercontent.com"'
+        // Jeton de service Cloudflare Access (1er verrou) ; le 2e verrou = compte Google verifie par le serveur
+        buildConfigField 'String', 'CF_CLIENT_ID', '"' + (appProperties.getProperty('cfClientId') ?: '') + '"'
+        buildConfigField 'String', 'CF_CLIENT_SECRET', '"' + (appProperties.getProperty('cfClientSecret') ?: '') + '"'
+        // Firebase Cloud Messaging (projet Google icall, appli me.icall.klonidesk) : initialise A LA MAIN (pas de plugin
+        // google-services). Identifiants publics par nature ; la cle d'API vient du coffre (app.properties) pour ne pas
+        // declencher les alertes de cle dans le depot. Vide = pas de FCM, la veille reste le seul canal.
+        buildConfigField 'String', 'FB_APP_ID', '"1:849323080280:android:3ef8e08fa387c78189682d"'
+        buildConfigField 'String', 'FB_PROJECT_ID', '"icall-1608582529028"'
+        buildConfigField 'String', 'FB_SENDER_ID', '"849323080280"'
+        buildConfigField 'String', 'FB_API_KEY', '"' + (appProperties.getProperty('fbApiKey') ?: '') + '"'
     }
 
     signingConfigs {
@@ -73,6 +59,7 @@ android {
 
     buildTypes {
         debug {
+            // Meme cle que la diffusion : le client OAuth Android ne connait qu'une empreinte
             if (hasReleaseKey) signingConfig signingConfigs.release
         }
         release {
@@ -105,6 +92,8 @@ kotlin {
 }
 
 dependencies {
+    // Bibliotheques remises a jour le 25/11/2026 (audit) : elles dataient de juin 2024. Dernieres versions stables qui acceptent
+    // AGP 8.11 / compileSdk 36 (lu dans le aar-metadata de chacune). Au-dela (Compose 1.12+, core 1.19+, lifecycle 2.11+) : AGP 9.1 et compileSdk 37.
     implementation platform('androidx.compose:compose-bom:2026.06.01')
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.material3:material3'
@@ -116,5 +105,6 @@ dependencies {
     implementation 'androidx.credentials:credentials:1.6.0'
     implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'
     implementation 'com.google.android.libraries.identity.googleid:googleid:1.2.1'
+    // Notifications poussees par le serveur (Firebase Cloud Messaging) : plus besoin de connexion ouverte en permanence
     implementation 'com.google.firebase:firebase-messaging:26.0.2'
 }

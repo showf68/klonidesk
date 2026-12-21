@@ -132,7 +132,9 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
     var accLocal by remember { mutableStateOf<JSONObject?>(null) }
     val acc = accLocal ?: accShared
     var st by remember { mutableStateOf<JSONObject?>(null) }     // /api/status : contexte, 5 h, 7 j, modele, MCP
-    var mem by remember { mutableStateOf<JSONObject?>(null) }    // /api/mem : RAM + I/O + load du serveur
+    val memShared by Sessions.serverMem.collectAsState()
+    var memLocal by remember { mutableStateOf<JSONObject?>(null) } // /api/mem : RAM + I/O + load du serveur
+    val mem = memLocal ?: memShared
     var chg by remember { mutableStateOf<org.json.JSONArray?>(null) } // /api/changes : fichiers modifies
     var renameDlg by remember { mutableStateOf(false) }
     var openAcc by remember { mutableStateOf<Pair<String, Boolean>?>(null) } // fiche d'un compte : (alias, codex)
@@ -149,7 +151,7 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
         if (id != null) launch { try { recap = Net.getJson("/api/recap?id=$id") } catch (e: Exception) { } }
         if (forceAcc || accShared == null) launch { try { val a = Net.getJson("/api/accounts"); accLocal = a; Sessions.accounts.value = a } catch (e: Exception) { } }
         launch { try { st = Net.getJson("/api/status" + if (id != null) "?id=$id" else "") } catch (e: Exception) { } }
-        launch { try { mem = Net.getJson("/api/mem") } catch (e: Exception) { } }
+        launch { try { val m = Net.getJson("/api/mem"); memLocal = m; Sessions.serverMem.value = m } catch (e: Exception) { } }
         if (id != null) launch { try { chg = Net.getJson("/api/changes?id=$id").optJSONArray("files") } catch (e: Exception) { } }
     }
     LaunchedEffect(id, active) {

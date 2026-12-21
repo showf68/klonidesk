@@ -54,6 +54,15 @@ object VoiceHub {
     var finalTick by mutableIntStateOf(0)
         private set
 
+    const val DRAFT_SID = "__draft__"
+    val isDraftDictating: Boolean get() = dictating && activeSid == DRAFT_SID
+    @Volatile private var draftSink: ((String) -> Unit)? = null
+
+    fun startDraft(base: String, onText: (String) -> Unit) {
+        draftSink = onText
+        start(DRAFT_SID, "Brouillon", base)
+    }
+
     @Volatile private var running = false
     @Volatile private var cancelled = false
     @Volatile private var keepManualOnCancel = false
@@ -183,7 +192,7 @@ object VoiceHub {
                                         val full = joinText(accumBase, currentSegment)
                                         if (!cancelled) withContext(Dispatchers.Main) {
                                             liveText = full
-                                            Store.setDraft(sid, full)
+                                            if (sid == DRAFT_SID) draftSink?.invoke(full) else Store.setDraft(sid, full)
                                         }
                                     }
                                     "end" -> {
@@ -213,7 +222,10 @@ object VoiceHub {
                         val merged = joinText(accumBase, currentSegment)
                         accumBase = merged
                         currentSegment = ""
-                        withContext(Dispatchers.Main) { liveText = merged; Store.setDraft(sid, merged) }
+                        withContext(Dispatchers.Main) {
+                            liveText = merged
+                            if (sid == DRAFT_SID) draftSink?.invoke(merged) else Store.setDraft(sid, merged)
+                        }
                         if (System.currentTimeMillis() - t0 > 60_000) fails = 0 else fails++
                         if (fails >= 6) throw Exception("dictée interrompue")
                         withContext(Dispatchers.Main) { stateText = "Reconnexion…" }
@@ -235,7 +247,7 @@ object VoiceHub {
                     if (vidFinal != null) try { Net.post("/api/voice/stop", JSONObject().put("vid", vidFinal)) } catch (e: Exception) { }
                     val keepText = if (keepManualOnCancel) accumBase else baseText
                     withContext(Dispatchers.Main) {
-                        Store.setDraft(sid, keepText)
+                        if (sid == DRAFT_SID) { draftSink?.invoke(keepText); draftSink = null } else Store.setDraft(sid, keepText)
                         liveText = keepText
                         dictating = false; finishing = false; stateText = ""; activeSid = null
                     }
@@ -249,11 +261,11 @@ object VoiceHub {
                 liveJob?.cancel()
 
                 val finalText = joinText(accumBase, (finSeg ?: currentSegment).trim())
-                val shouldSend = sendOnEnd
+                val shouldSend = sendOnEnd && sid != DRAFT_SID
                 val queueFlag = sendQueueOnEnd
                 withContext(Dispatchers.Main) {
                     liveText = finalText
-                    Store.setDraft(sid, finalText)
+                    if (sid == DRAFT_SID) { draftSink?.invoke(finalText); draftSink = null } else Store.setDraft(sid, finalText)
                     dictating = false
                     finishing = false
                     stateText = ""
@@ -296,9 +308,11 @@ object VoiceHub {
                 sender?.cancel()
                 liveJob?.cancel()
                 if (!cancelled) withContext(Dispatchers.Main) {
+                    if (sid == DRAFT_SID) draftSink = null
                     dictating = false; finishing = false; stateText = ""; activeSid = null
                     errorEvent = System.currentTimeMillis() to (e.message ?: "dictée impossible")
                 } else withContext(Dispatchers.Main) {
+                    if (sid == DRAFT_SID) draftSink = null
                     dictating = false; finishing = false; stateText = ""; activeSid = null
                 }
             } finally {

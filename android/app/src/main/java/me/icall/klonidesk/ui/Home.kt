@@ -33,6 +33,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,14 +43,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.icall.klonidesk.Net
 import me.icall.klonidesk.Sessions
 import me.icall.klonidesk.VoiceHub
+import org.json.JSONObject
 
 /**
  * Ecran principal, comme la page sur un telephone : cinq panneaux (tablette : cote a cote, voir layoutOf) cote a cote qu'on fait glisser du doigt.
@@ -82,27 +88,66 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     val pager = androidx.compose.runtime.key(lay) { rememberPagerState(initialPage = pageOf(startPage)) { count } }
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val focusMgr = LocalFocusManager.current
     val list by Sessions.list.collectAsState()
+    val serverMem by Sessions.serverMem.collectAsState()
     fun go(p: Int) = scope.launch { pager.animateScrollToPage(pageOf(p)) }
-    // 13/12 : retenir la page courante sur settledPage ; 21/12 : PromptNav mis a jour IMMEDIATEMENT sur currentPage (fix double appui)
+    // 21/12 : surveillance globale sante serveur (RAM critique / I/O disque sature) -> bandeau discret partout
+    var memSnoozeUntil by remember { mutableLongStateOf(0L) }
+    var reloadArm by remember { mutableStateOf(false) }
+    var memBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(reloadArm) { if (reloadArm) { delay(4000); reloadArm = false } }
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (Sessions.fg) {
+                try { Sessions.serverMem.value = Net.getJson("/api/mem") } catch (_: Exception) { }
+            }
+            delay(30_000)
+        }
+    }
+    // 13/12 : retenir la page courante sur settledPage ; 21/12 : PromptNav mis a jour IMMEDIATEMENT sur currentPage + anti-rebond focus sur changement de session
     var reported by remember { androidx.compose.runtime.mutableIntStateOf(startPage) }
+    var pinChatUntil by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(pager.currentPage) {
+        if (lay == Layout.PHONE && System.currentTimeMillis() < pinChatUntil && pager.currentPage != pageOf(1)) {
+            pager.scrollToPage(pageOf(1))
+        }
+    }
     val logicalNow = logicalOf(pager.currentPage)
     androidx.compose.runtime.SideEffect {
+        me.icall.klonidesk.PromptNav.isPhoneLayout = (lay == Layout.PHONE)
         me.icall.klonidesk.PromptNav.chatShown = (logicalNow == 1 && current != null)
         me.icall.klonidesk.PromptNav.mailsShown = (logicalNow == -1)
         me.icall.klonidesk.PromptNav.onSessionStep = { dir ->
             val curId = current
-            val ordered = Sessions.orderedActiveIds.takeIf { it.isNotEmpty() }
-                ?: Sessions.list.value.filter { !it.later }.map { it.id }
-            if (ordered.size <= 1) false
-            else {
+            val liveAll = Sessions.list.value
+            val curObj = liveAll.firstOrNull { it.id == curId }
+            val inLater = curObj?.later == true
+            val pool = liveAll.filter { it.later == inLater }
+            val liveMap = pool.associateBy { it.id }
+            val ordered = if (!inLater) {
+                val fromUi = Sessions.orderedActiveIds.filter { it in liveMap }
+                val missing = pool.map { it.id }.filter { it !in fromUi }
+                fromUi + missing
+            } else {
+                pool.sortedByDescending { it.idleSince }.map { it.id }
+            }
+            if (ordered.size <= 1) {
+                android.widget.Toast.makeText(ctx, "Une seule session ouverte", android.widget.Toast.LENGTH_SHORT).show()
+                true
+            } else {
                 val idx = ordered.indexOf(curId)
                 val targetIdx = if (idx < 0) 0 else (idx + dir).coerceIn(0, ordered.lastIndex)
                 if (targetIdx == idx) {
                     android.widget.Toast.makeText(ctx, if (dir > 0) "Dernière session" else "Première session", android.widget.Toast.LENGTH_SHORT).show()
                     true
                 } else {
-                    setCurrent(ordered[targetIdx])
+                    val nextId = ordered[targetIdx]
+                    focusMgr.clearFocus(force = true)
+                    pinChatUntil = System.currentTimeMillis() + 800L
+                    setCurrent(nextId)
+                    val title = liveMap[nextId]?.title ?: "Session"
+                    android.widget.Toast.makeText(ctx, "${targetIdx + 1}/${ordered.size} · $title", android.widget.Toast.LENGTH_SHORT).show()
                     true
                 }
             }
@@ -140,7 +185,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     var hideL by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideL", false)) }
     var hideR by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideR", false)) }
     @Composable fun Mails() = MailsPane(active = pager.currentPage == 0, openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE)
-    @Composable fun Sess() = SessionsPane(current, open = { setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks, toMails = if (lay != Layout.PHONE) ({ go(-1) }) else null, toHome = if (lay != Layout.PHONE) ({ go(3) }) else null)
+    @Composable fun Sess() = SessionsPane(current, open = { focusMgr.clearFocus(force = true); setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks, toMails = if (lay != Layout.PHONE) ({ go(-1) }) else null, toHome = if (lay != Layout.PHONE) ({ go(3) }) else null)
     // key : tout l'etat de l'ecran (defilement, saisie, dictee) appartient a UNE session ; en changer repart de zero
     @Composable fun Chat(menu: () -> Unit = { go(0) }, info: () -> Unit = { go(2) }) = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = info, menu = menu, sharedFile = sharedFile, openSession = { setCurrent(it) }) } else Empty(list.isEmpty()) { if (lay != Layout.PHONE) { hideL = false; uiPrefs.edit().putBoolean("hideL", false).apply() } else go(0) }
     val infoActive = when (lay) {
@@ -176,7 +221,67 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    val memTot = serverMem?.optLong("totalMB") ?: 0L
+    val memAvail = serverMem?.optLong("availMB") ?: 0L
+    val ramPctAlert = if (serverMem != null && memTot > 0) serverMem!!.optInt("pct", (100 * (memTot - memAvail) / memTot).toInt()) else 0
+    val ramHoldAlert = serverMem?.optInt("hold", 85) ?: 85
+    val ioPctAlert = if (serverMem != null && !serverMem!!.isNull("ioPct")) serverMem!!.optInt("ioPct") else 0
+    val ioDAlert = serverMem?.optInt("ioD", 0) ?: 0
+    val ramCrit = memTot > 0 && ramPctAlert >= ramHoldAlert
+    val ioCrit = ioDAlert >= 2 && ioPctAlert >= 25
+    val showServerAlert = (ramCrit || ioCrit) && System.currentTimeMillis() > memSnoozeUntil
+
+    Column(Modifier.fillMaxSize()) {
+        if (showServerAlert) {
+            val alertColor = if (ramCrit) Kc.err else Kc.warn
+            val alertText = buildString {
+                append("⚠ ").append(me.icall.klonidesk.Store.serverName)
+                if (ramCrit) append(" · RAM ").append(ramPctAlert).append(" %")
+                if (ioCrit) append(" · I/O ").append(ioPctAlert).append(" % (").append(ioDAlert).append("D)")
+            }
+            Row(
+                Modifier.fillMaxWidth().background(alertColor.copy(alpha = if (Kc.dark) 0.22f else 0.14f))
+                    .border(0.75.dp, alertColor.copy(alpha = 0.45f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(alertText, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = alertColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text("Libérer RAM", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.clay).clickable(enabled = !memBusy) {
+                        memBusy = true
+                        scope.launch {
+                            val idle = Sessions.list.value.filter { !it.later && it.status != "working" && it.status != "waiting" && (it.engine != "codex" || it.agy || it.opencode) && it.ramMB > 0 }
+                            if (idle.isEmpty()) android.widget.Toast.makeText(ctx, "Aucune session inactive à mettre en pause", android.widget.Toast.LENGTH_SHORT).show()
+                            else {
+                                var n = 0
+                                for (x in idle) try { Sessions.op("/api/nap", x.id); n++ } catch (_: Exception) { }
+                                android.widget.Toast.makeText(ctx, "$n session(s) mises en pause", android.widget.Toast.LENGTH_SHORT).show()
+                                try { Sessions.serverMem.value = Net.getJson("/api/mem") } catch (_: Exception) { }
+                            }
+                            memBusy = false
+                        }
+                    }.padding(horizontal = 8.dp, vertical = 4.dp))
+                Text(if (reloadArm) "Confirmer ?" else "Relancer", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (reloadArm) Color.White else alertColor,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (reloadArm) Kc.err else Kc.card).border(1.dp, alertColor.copy(alpha = 0.55f), RoundedCornerShape(999.dp)).clickable(enabled = !memBusy) {
+                        if (!reloadArm) reloadArm = true
+                        else {
+                            reloadArm = false; memBusy = true
+                            scope.launch {
+                                try {
+                                    val r = Net.post("/api/reload-server", JSONObject().put("force", false))
+                                    val b = r.optInt("busy")
+                                    android.widget.Toast.makeText(ctx, if (b == 0) "Serveur en cours de relance…" else "Relance programmée après $b session(s)", android.widget.Toast.LENGTH_LONG).show()
+                                } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                                memBusy = false
+                            }
+                        }
+                    }.padding(horizontal = 8.dp, vertical = 4.dp))
+                Text("✕", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = alertColor,
+                    modifier = Modifier.clip(CircleShape).clickable { memSnoozeUntil = System.currentTimeMillis() + 300_000L }.padding(horizontal = 5.dp, vertical = 3.dp))
+            }
+        }
+    Box(Modifier.weight(1f).fillMaxWidth()) {
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
             when (lay) {
                 Layout.PHONE -> when (page) { 0 -> Mails(); 1 -> Sess(); 2 -> Chat(); 3 -> Info(); else -> Home2() }
@@ -192,7 +297,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         // Bandeau flottant de dictee persistante (13/12, comme #dictfab sur le site) : visible quand on dicte hors de la session d'origine
         val dSid = VoiceHub.activeSid
         val onOriginChat = dSid != null && logicalOf(pager.currentPage) == 1 && current == dSid
-        if ((VoiceHub.dictating || VoiceHub.finishing) && dSid != null && !onOriginChat) {
+        if ((VoiceHub.dictating || VoiceHub.finishing) && dSid != null && dSid != VoiceHub.DRAFT_SID && !onOriginChat) {
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 14.dp)
                     .shadow(10.dp, RoundedCornerShape(18.dp))
@@ -229,6 +334,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         Row(Modifier.align(Alignment.TopCenter).padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             for (i in 0 until count) Box(Modifier.size(if (pager.currentPage == i) 14.dp else 5.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(if (pager.currentPage == i) Kc.clay else Kc.line).clickable { scope.launch { pager.animateScrollToPage(i) } })
         }
+    }
     }
 }
 
