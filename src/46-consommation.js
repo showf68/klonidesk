@@ -168,13 +168,21 @@ function consoLoad() {
   if (clokDirty) {
     clokDirty = false;
     consoMem.clokLed = [];
-    try {
-      const cj = JSON.parse(fs.readFileSync(CLOK_FILE, 'utf8')), accD = String((typeof CONFIG !== 'undefined' && CONFIG.clokAccount) || USER_NAME);
-      for (const r of cj.rows || []) {
-        const at = r.t * 1000;
-        if (at >= cutoff) consoMem.clokLed.push({ at, p: 'claude', acc: r.acc || accD, fam: '', sid: '__clok', est: false, w: Number(r.cost) || 0, clok: true });
+    const accD = String((typeof CONFIG !== 'undefined' && CONFIG.clokAccount) || USER_NAME);
+    const localClok = typeof clokCostsEntries === 'function' ? clokCostsEntries() : [];
+    if (localClok.length) {
+      for (const r of localClok) {
+        if (r.at >= cutoff) consoMem.clokLed.push({ at: r.at, p: r.p || 'codex', acc: accD, fam: consoFam(r.p || 'codex', r.m), sid: '__clok', est: false, w: Number(r.w) || 0, clok: true });
       }
-    } catch (e) { /* pas encore de fichier CLOK */ }
+    } else {
+      try {
+        const cj = JSON.parse(fs.readFileSync(CLOK_FILE, 'utf8'));
+        for (const r of cj.rows || []) {
+          const at = r.t * 1000;
+          if (at >= cutoff) consoMem.clokLed.push({ at, p: 'claude', acc: r.acc || accD, fam: '', sid: '__clok', est: false, w: Number(r.cost) || 0, clok: true });
+        }
+      } catch (e) { /* pas encore de fichier CLOK */ }
+    }
   }
   const qd = readDeltaLines(QH_FILE, consoMem.qhOff, 8 * 1048576);
   if (qd.reset) consoMem.qh = [];

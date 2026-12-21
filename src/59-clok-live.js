@@ -7,6 +7,7 @@
 
 const CLOK_LIVE_CACHE = { at: 0, data: null, busy: null };
 const CLOK_AMP_CACHE = { at: 0, data: null, busy: null };
+const CLOK_COSTS_CACHE = { at: 0, data: null, busy: null };
 const CLOK_TICK_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const CLOK_CLOP_ID_RE = /^\d{1,12}$/;
 const CLOK_AMP_TOKEN_RE = /^[A-Za-z0-9_-]{12,64}$/;
@@ -849,4 +850,186 @@ if (!process.env.KLONIDESK_NO_ALERTS && typeof setInterval === 'function' && typ
   setTimeout(() => clokAmpPollNotify(), 4000);
   const _ampPushTimer = setInterval(() => clokAmpPollNotify(), 25000);
   if (_ampPushTimer && typeof _ampPushTimer.unref === 'function') _ampPushTimer.unref();
+}
+
+// ---------- Couts exacts CLOK / CLOP (ticks + clop_jobs, Codex + Claude + Google, 21/12/2026) ----------
+function clokPriceFor(prov, model) {
+  if (typeof consoPrice === 'function') return consoPrice(prov, model);
+  const m = String(model || '').toLowerCase();
+  const T = {
+    claude: { haiku: [1, 5, 1.25, .10], sonnet: [3, 15, 3.75, .30], opus: [5, 25, 6.25, .50], fable: [10, 50, 12.5, 1] },
+    codex: { luna: [1, 4, 0, .10], terra: [2.5, 10, 0, .25], sol: [5, 20, 0, .50], astra: [10, 40, 0, 1] },
+    google: { hydrogen: [.5, 3, 0, .05], helium: [.5, 3, 0, .05], carbon: [1, 5, 0, .10], neon: [2, 12, 0, .20], orchestrator: [1.5, 9, 0, .15] },
+  }[prov] || { sonnet: [3, 15, 3.75, .30] };
+  return T[Object.keys(T).find(k => m.includes(k)) || (prov === 'codex' ? 'sol' : prov === 'google' ? 'neon' : 'sonnet')];
+}
+
+function clokUsageCost(prov, model, usage) {
+  if (!usage || typeof usage !== 'object') return 0;
+  const cr = Number(usage.cached_input_tokens || usage.cache_read_input_tokens || usage.cachedReadTokens || 0) || 0;
+  const cw = Number(usage.cache_write_input_tokens || usage.cache_creation_input_tokens || 0) || 0;
+  const rawIn = Number(usage.input_tokens || usage.inputTokens || 0) || 0;
+  const i = prov === 'codex' ? Math.max(0, rawIn - cr) : rawIn;
+  const o = (Number(usage.output_tokens || usage.outputTokens || 0) || 0)
+    + (Number(usage.reasoning_output_tokens || usage.thoughtTokens || 0) || 0);
+  if (typeof consoW === 'function') return consoW(prov, { m: model, i, o, cw, cr });
+  const p = clokPriceFor(prov, model);
+  return (i * p[0] + o * p[1] + cw * p[2] + cr * p[3]) / 1e6;
+}
+
+function clokExtractLastUsage(file) {
+  const txt = clokReadTailSync(file, 4096).text;
+  if (!txt) return null;
+  const lines = txt.split('\n').filter(Boolean).reverse();
+  for (const l of lines) {
+    if (l[0] !== '{') continue;
+    if (l.indexOf('"usage"') < 0 && l.indexOf('total_cost_usd') < 0) continue;
+    try {
+      const o = JSON.parse(l);
+      if (o && typeof o.total_cost_usd === 'number' && o.total_cost_usd > 0) return { directCost: o.total_cost_usd, usage: o.usage || null };
+      if (o && o.usage && typeof o.usage === 'object') return { directCost: 0, usage: o.usage };
+    } catch (e) { /* ligne coupee */ }
+  }
+  return null;
+}
+
+function clokYmdLocal(ms) {
+  const d = new Date(ms);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function clokTickDatePrefix(name) {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/.exec(name);
+  if (!m) return 0;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+}
+
+async function clokCostsAsync(force) {
+  const root = clokLogsRoot();
+  if (!root) return { ok: true, enabled: false, at: Date.now() };
+  const now = Date.now();
+  if (!force && CLOK_COSTS_CACHE.data && (now - CLOK_COSTS_CACHE.at) < 10 * 60 * 1000) return CLOK_COSTS_CACHE.data;
+  if (CLOK_COSTS_CACHE.busy) return CLOK_COSTS_CACHE.busy;
+
+  CLOK_COSTS_CACHE.busy = (async () => {
+    const cutoff30 = now - 30 * 86400000;
+    const cutoff7 = now - 7 * 86400000;
+    const day0 = new Date(now); day0.setHours(0, 0, 0, 0);
+    const todayMs = day0.getTime();
+    const todayStr = clokYmdLocal(now);
+
+    const mkBucket = () => ({ cost: 0, runs: 0, ticks: 0, clops: 0, byProv: { claude: 0, codex: 0, google: 0 } });
+    const today = mkBucket(), d7 = mkBucket(), d30 = mkBucket();
+    const byModel = {}, dailyMap = {}, ledgerEntries = [];
+    const addRun = (at, kind, prov, model, cost) => {
+      if (!(cost > 0) || !(at >= cutoff30)) return;
+      const p = (prov === 'claude' || prov === 'google') ? prov : 'codex';
+      const ymd = clokYmdLocal(at);
+      const addB = b => {
+        b.cost += cost; b.runs++;
+        if (kind === 'clop') b.clops++; else b.ticks++;
+        b.byProv[p] = (b.byProv[p] || 0) + cost;
+      };
+      addB(d30);
+      if (at >= cutoff7) addB(d7);
+      if (at >= todayMs || ymd === todayStr) addB(today);
+      const mKey = String(model || p).replace(/^gpt-[\d.]+-/, '').replace(/^claude-/, '').replace(/^gemini-[\d.]+-/, '').replace(/-(low|medium|high|xhigh)$/i, '') || p;
+      const mNorm = mKey[0].toUpperCase() + mKey.slice(1);
+      if (!byModel[mNorm]) byModel[mNorm] = { model: mNorm, prov: p, cost: 0, runs: 0 };
+      byModel[mNorm].cost += cost;
+      byModel[mNorm].runs++;
+      if (!dailyMap[ymd]) dailyMap[ymd] = { date: ymd, cost: 0, runs: 0, ticks: 0, clops: 0, byProv: { claude: 0, codex: 0, google: 0 } };
+      dailyMap[ymd].cost += cost;
+      dailyMap[ymd].runs++;
+      if (kind === 'clop') dailyMap[ymd].clops++; else dailyMap[ymd].ticks++;
+      dailyMap[ymd].byProv[p] = (dailyMap[ymd].byProv[p] || 0) + cost;
+      if (at >= now - 21 * 86400000) ledgerEntries.push({ at, p, m: model || p, w: cost, clok: true });
+    };
+
+    // 1. Ticks CLOK des 30 derniers jours (tri par nom YYYYMMDD... -> 0 stat sur les vieux dossiers)
+    const ticksDir = path.join(root, 'ticks');
+    let tickNames = [];
+    try { tickNames = (await fs.promises.readdir(ticksDir)).filter(n => CLOK_TICK_ID_RE.test(n)); } catch (e) { /* absent */ }
+    let step = 0;
+    for (const name of tickNames) {
+      const ts = clokTickDatePrefix(name);
+      if (ts && ts < cutoff30) continue;
+      if (++step % 40 === 0) await new Promise(r => setImmediate(r));
+      const dir = path.join(ticksDir, name);
+      const resPath = path.join(dir, 'result.json');
+      const streamPath = path.join(dir, 'stream.jsonl');
+      let resObj = null;
+      try { resObj = JSON.parse(await fs.promises.readFile(resPath, 'utf8')); } catch (e) { /* pas de result */ }
+      if (!resObj) continue;
+      const st = await fs.promises.stat(resPath).catch(() => null);
+      const at = ts || (st ? st.mtimeMs : 0);
+      if (!(at >= cutoff30)) continue;
+      const rawB = String(resObj._backend || '').toLowerCase();
+      const model = String(resObj._model || '');
+      const prov = rawB === 'anthropic' || rawB === 'claude' || /claude/i.test(model) ? 'claude'
+        : rawB === 'google' || rawB === 'gemini' || rawB === 'antigravity' || /gemini|neon|carbon|hydrogen|helium/i.test(model) ? 'google' : 'codex';
+      let cost = Number(resObj.total_cost_usd) || 0;
+      if (!(cost > 0) && resObj.usage) cost = clokUsageCost(prov, model, resObj.usage);
+      if (!(cost > 0)) {
+        const u = clokExtractLastUsage(streamPath);
+        if (u) cost = u.directCost > 0 ? u.directCost : clokUsageCost(prov, model, u.usage);
+      }
+      addRun(at, 'tick', prov, model || prov, cost);
+    }
+
+    // 2. Jobs CLOP des 30 derniers jours
+    const clopDir = path.join(root, 'clop_jobs');
+    let clopFiles = [];
+    try { clopFiles = (await fs.promises.readdir(clopDir)).filter(f => /^clop_\d+\.out$/.test(f)); } catch (e) { /* absent */ }
+    for (const f of clopFiles) {
+      if (++step % 40 === 0) await new Promise(r => setImmediate(r));
+      const full = path.join(clopDir, f);
+      const st = await fs.promises.stat(full).catch(() => null);
+      if (!st || st.mtimeMs < cutoff30) continue;
+      const head = clokReadHeadSync(full, 600);
+      const first = head.split('\n')[0] || '';
+      const modelM = first.match(/resolved_model=([^\s]+)/);
+      const rawModel = modelM ? modelM[1] : '';
+      const prov = rawModel.startsWith('claude') || rawModel.startsWith('anthropic') || /claude/i.test(rawModel) ? 'claude'
+        : rawModel.startsWith('google') || rawModel.startsWith('gemini') || /gemini|neon|carbon|hydrogen|helium/i.test(rawModel) ? 'google' : 'codex';
+      const model = rawModel.includes(':') ? rawModel.split(':').slice(1).join(':') : rawModel;
+      const u = clokExtractLastUsage(full);
+      const cost = u ? (u.directCost > 0 ? u.directCost : clokUsageCost(prov, model, u.usage)) : 0;
+      addRun(st.mtimeMs, 'clop', prov, model || prov, cost);
+    }
+
+    const roundB = b => ({
+      cost: +b.cost.toFixed(2),
+      runs: b.runs,
+      ticks: b.ticks,
+      clops: b.clops,
+      byProv: { claude: +b.byProv.claude.toFixed(2), codex: +b.byProv.codex.toFixed(2), google: +b.byProv.google.toFixed(2) },
+    });
+    const data = {
+      ok: true,
+      enabled: true,
+      at: Date.now(),
+      today: roundB(today),
+      d7: roundB(d7),
+      d30: roundB(d30),
+      byModel: Object.values(byModel).map(x => Object.assign({}, x, { cost: +x.cost.toFixed(2) })).sort((a, b) => b.cost - a.cost),
+      daily: Object.values(dailyMap).sort((a, b) => a.date < b.date ? -1 : 1).slice(-14).map(x => Object.assign({}, x, { cost: +x.cost.toFixed(2) })),
+    };
+    CLOK_COSTS_CACHE.at = Date.now();
+    CLOK_COSTS_CACHE.data = data;
+    CLOK_COSTS_CACHE.entries = ledgerEntries;
+    if (typeof clokDirty !== 'undefined') { clokDirty = true; if (typeof qsCache !== 'undefined') qsCache = { at: 0, v: null }; if (typeof cdCache !== 'undefined') cdCache = { at: 0, n: 0, v: null }; }
+    return data;
+  })();
+  try { return await CLOK_COSTS_CACHE.busy; } finally { CLOK_COSTS_CACHE.busy = null; }
+}
+
+function clokCostsEntries() {
+  return Array.isArray(CLOK_COSTS_CACHE.entries) ? CLOK_COSTS_CACHE.entries : [];
+}
+
+if (!process.env.KLONIDESK_NO_ALERTS && typeof setInterval === 'function' && clokLogsRoot()) {
+  setTimeout(() => clokCostsAsync(false).catch(() => {}), 8000);
+  const _costTimer = setInterval(() => clokCostsAsync(false).catch(() => {}), 10 * 60 * 1000);
+  if (_costTimer && typeof _costTimer.unref === 'function') _costTimer.unref();
 }

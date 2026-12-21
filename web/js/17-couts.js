@@ -20,10 +20,31 @@ window._openCosts = async function (force) {
     const rf = card.querySelector('#cref'); if (rf) rf.onclick = e => { e.preventDefault(); openCosts(true); };
     const cl = card.querySelector('#cclose'); if (cl) cl.onclick = closeCosts;
   };
-  let cdays = []; try { cdays = await api('/api/conso-days?n=14'); } catch (e) { cdays = []; }
+  let cdays = [], clokC = null;
+  try { [cdays, clokC] = await Promise.all([api('/api/conso-days?n=14').catch(() => []), api('/api/clok/costs' + (force ? '?force=1' : '')).catch(() => null)]); } catch (e) { /* rien */ }
   if (seq !== costsSeq || !box.classList.contains('on')) return;
   const cq = typeof consoDaysHtml === 'function' ? consoDaysHtml(cdays) : '';
-  card.innerHTML = head + cq + '<div class="sub2">Calcul des coûts API en cours…</div>'; wire(); // le quota (rapide) s'affiche tout de suite ; ccusage prend ~20 s
+  const clokBlock = (kd1, kd7, kd30) => {
+    if (!clokC || !clokC.enabled || !clokC.ok) return '';
+    const pct = (c, k) => { const tot = (c || 0) + (k || 0); return tot > 0 ? Math.round(100 * (c || 0) / tot) : 0; };
+    const p1 = pct(clokC.today.cost, kd1), p7 = pct(clokC.d7.cost, kd7), p30 = pct(clokC.d30.cost, kd30);
+    const subB = (b, p) => p + ' % du total · ' + b.ticks + ' ticks' + (b.clops ? ' · ' + b.clops + ' CLOP' : '');
+    const mods = (clokC.byModel || []).slice(0, 6);
+    const totM = clokC.d30.cost || 1;
+    const modCol = m => /astra|neon|fable/i.test(m) ? '#8a5cc2' : /sol|opus/i.test(m) ? '#c2603f' : /sonnet|helium|hydrogen/i.test(m) ? '#3c6db0' : '#10a37f';
+    return '<div class="clok-costs">'
+      + '<div class="csec">Part CLOK / CLOP <span>coût équivalent API &amp; % du total (KloniDesk + CLOK)</span></div>'
+      + '<div class="ctiles">'
+      + '<div class="ctile clok-t"><span class="cl">CLOK aujourd’hui</span><b>' + usd(clokC.today.cost) + '</b><span class="cs">' + esc(subB(clokC.today, p1)) + '</span></div>'
+      + '<div class="ctile clok-t"><span class="cl">CLOK 7 jours</span><b>' + usd(clokC.d7.cost) + '</b><span class="cs">' + esc(subB(clokC.d7, p7)) + '</span></div>'
+      + '<div class="ctile clok-t"><span class="cl">CLOK 30 jours</span><b>' + usd(clokC.d30.cost) + '</b><span class="cs">' + esc(subB(clokC.d30, p30)) + '</span></div>'
+      + '</div>'
+      + '<div class="clok-share"><div class="csbar"><i class="kd" style="width:' + (100 - p30) + '%"></i><i class="ck" style="width:' + p30 + '%"></i></div>'
+      + '<div class="csleg"><span><i class="kd"></i>KloniDesk ' + (100 - p30) + ' % (' + usd(kd30) + ')</span><span><i class="ck"></i>CLOK / CLOP ' + p30 + ' % (' + usd(clokC.d30.cost) + ')</span></div></div>'
+      + (mods.length ? '<div class="clok-mods">' + mods.map(x => '<div class="cmr"><span><i style="background:' + modCol(x.model) + '"></i>' + esc(x.model) + ' <small>(' + x.runs + ')</small></span><span class="ckb"><i style="width:' + (100 * x.cost / totM).toFixed(1) + '%;background:' + modCol(x.model) + '"></i></span><b>' + usd(x.cost) + '</b><em>' + Math.round(100 * x.cost / totM) + ' %</em></div>').join('') + '</div>' : '')
+      + '</div>';
+  };
+  card.innerHTML = head + clokBlock(0, 0, 0) + cq + '<div class="sub2">Calcul des coûts API en cours…</div>'; wire(); // le quota et CLOK (rapides) s'affichent tout de suite ; ccusage prend ~20 s
   let r = null; try { r = await api('/api/costs' + (force ? '?force=1' : '')); } catch (e) { r = null; }
   if (seq !== costsSeq || !box.classList.contains('on')) return;
   if (r && r.pending) { card.innerHTML = head + cq + '<div class="sub2">Détail au tarif API : calcul en cours (le serveur est chargé)…</div>'; wire(); costsRetryT = setTimeout(() => { if (seq === costsSeq && box.classList.contains('on')) openCosts(false); }, 10000); return; }
@@ -41,6 +62,7 @@ window._openCosts = async function (force) {
     + tile('7 derniers jours', sum(d7), 'moyenne ' + usd(avg7) + ' / jour')
     + tile('30 derniers jours', sum(d30), d30.length < 30 && since ? 'chiffres depuis le ' + esc(since) : 'moyenne ' + usd(sum(d30) / Math.max(1, d30.length)) + ' / jour')
     + '</div>';
+  h += clokBlock(d1 ? d1.cost : 0, sum(d7), sum(d30));
   h += cq;
   // --- par jour (14 derniers jours au plus) ---
   const days = all.slice(-14), max = Math.max(1, ...days.map(d => d.cost));

@@ -18,7 +18,7 @@ function makeSandbox(envLogsDir, extraCfg) {
   delete env.CLOK_AMP_LIST_CMD;
   delete env.CLOK_AMP_POST_URL;
   const sb = {
-    fs, path, os, Buffer, URL, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, Date, JSON, Math, RegExp, Set, Map, Promise, Number, String, Array, Object, require,
+    fs, path, os, Buffer, URL, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, Date, JSON, Math, RegExp, Set, Map, Promise, Number, String, Array, Object, require,
     process: Object.assign(Object.create(process), { env }),
     CONFIG: Object.assign({}, extraCfg || {}),
     MAX_TOOL_RESULT: 8000,
@@ -71,7 +71,7 @@ function makeSandbox(envLogsDir, extraCfg) {
     llm_duration_sec: 120,
     llm_exit_code: 0,
   }));
-  fs.writeFileSync(path.join(tFin, 'stream.jsonl'), JSON.stringify({ type: 'turn.completed' }) + '\n');
+  fs.writeFileSync(path.join(tFin, 'stream.jsonl'), JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1000000, cached_input_tokens: 800000, output_tokens: 10000 } }) + '\n');
   fs.writeFileSync(path.join(tFin, 'result.json'), JSON.stringify({
     is_error: false, duration_ms: 120000, num_turns: 12, _backend: 'codex', _model: 'gpt-6.3-astra',
     result: '<TICKET>{"thread_id":"1a29900000000001","summary":"Corrige et teste."}</TICKET>',
@@ -174,6 +174,10 @@ function makeSandbox(envLogsDir, extraCfg) {
   check('clokStopRun rejette identifiant invalide', badStop.ok === false && badStop.code === 400, badStop);
   const okStop = await sbStop.clokStopRun({ id: 'tick:20261221T190500Z-act001', threadId: '1a299f679c8c09b3' });
   check('clokStopRun passe id et threadId proprement', okStop.ok === true && okStop.got[0] === 'tick:20261221T190500Z-act001' && okStop.got[1] === '1a299f679c8c09b3', okStop);
+
+  // 8. Calcul des couts CLOK (codex usage -> $ equivalent API)
+  const costs = await sb.clokCostsAsync(true);
+  check('clokCostsAsync calcule le cout du tick fini (Astra)', costs.ok && costs.enabled && costs.d30.runs === 1 && costs.d30.cost > 2 && costs.byModel[0].model === 'Astra', costs);
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(ok ? 'TOUT OK' : 'ECHECS');
