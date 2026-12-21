@@ -7,7 +7,7 @@
 // /api/livefeed) avec une fausse reponse qui traduit « data: ... » en messages WebSocket. Memes controles (hote, origine,
 // jeton Cloudflare Access, jeton KloniDesk), aucune logique de flux en double. Les routes SSE restent (appli Android, repli).
 // Protocole (texte JSON) : page -> { op: 'sub', n, path } | { op: 'unsub', n } ; serveur -> { n, ev: 'msg'|'ping'|'end', data, code }.
-const WS_PATHS = new Set(['/api/list', '/api/events', '/api/livefeed', '/api/pend']);
+const WS_PATHS = new Set(['/api/list', '/api/events', '/api/livefeed', '/api/pend', '/api/clok/feed']);
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const { PassThrough } = require('stream');
 // 29/11 : version de page de chaque onglet connecte (battement de coeur) -> /api/sante dit combien d'onglets tournent sur un ancien code

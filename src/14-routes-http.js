@@ -267,6 +267,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/history') return json(res, 200, await listHistoryAsync(u.searchParams.get('cwd') || DEFAULT_CWD, u.searchParams.get('limit')));
     if (u.pathname === '/api/search') return json(res, 200, await searchAll(u.searchParams.get('q')));
     if (u.pathname === '/api/live') return json(res, 200, await listLiveAsync()); // 06/12 : lecture en arriere-plan (11-sessions-du-terminal.js)
+    if (u.pathname === '/api/clok/sessions') return json(res, 200, await clokListAsync(u.searchParams.get('fresh') === '1')); // 59-clok-live.js
     if (u.pathname === '/api/changes') {
       const s = sessions.get(u.searchParams.get('id'));
       if (!s) return json(res, 404, { error: 'session inconnue' });
@@ -366,6 +367,9 @@ const server = http.createServer(async (req, res) => {
       const l = listLive().find(x => x.sessionId === sid);
       if (!UUID_RE.test(sid) || !l) { res.writeHead(404); res.end(); return; }
       liveFeed(req, res, l.cwd, sid); return;
+    }
+    if (u.pathname === '/api/clok/feed') {
+      clokFeed(req, res, u.searchParams.get('id') || ''); return;
     }
     if (u.pathname === '/api/img') {
       // Apercu des images que Claude lit ou genere (chemin absolu, images bitmap seulement : pas de SVG = pas de script)

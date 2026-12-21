@@ -36,6 +36,10 @@
       <div class="sqrow"><input id="q" placeholder="Chercher..." autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
       <div id="open" class="list"></div>
     </section>
+    <section class="blk blk-clok" id="blkClok" style="display:none">
+      <div class="sect" data-k="clok" title="Sessions CLOK et CLOP en cours ou récentes (suivi en direct, lecture seule)"><span class="car">&#9662;</span><span class="sl">CLOK</span><span class="cnt" id="cClok">0</span></div>
+      <div id="clokList" class="list"></div>
+    </section>
     <section class="blk blk-hist">
       <div class="sect" data-k="hist" title="Conversations fermées : un clic les rouvre ici"><span class="car">&#9662;</span><span class="sl">Récentes</span><button type="button" class="sq" title="Chercher dans cette section" aria-label="Chercher dans cette section"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button><span class="cnt" id="cHist">0</span></div>
       <div class="sqrow"><input id="qh" placeholder="Chercher..." autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
@@ -279,6 +283,7 @@
 <script src="/web/js/73-reglages-moteurs.js?v=__PAGE_VER__"></script>
 <script src="/web/js/74-navigation-messages.js?v=__PAGE_VER__"></script>
 <script src="/web/js/75-suivi-journal-agents.js?v=__PAGE_VER__"></script>
+<script src="/web/js/76-clok-live.js?v=__PAGE_VER__"></script>
 <script type="text/kloni-lazy" data-mod="updates" src="/web/js/69-mises-a-jour.js?v=__PAGE_VER__"></script>
 
 <script src="/web/js/47-selection-citer.js?v=__PAGE_VER__"></script>
