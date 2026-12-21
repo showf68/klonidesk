@@ -20,20 +20,53 @@
 @container (max-width: 250px) { .launch .lrow.main[data-n="3"] { grid-template-columns: repeat(2, 1fr) 30px; } .launch .lbtn.third { display: none; } }
 .toolrow { padding: 0 12px 8px; }
 
-/* Trois sections a plat (refonte 03/12 : les cadres imbriques et les 3 defilements « embrouillaient ») : UN seul defilement,
-   des titres collants (on sait toujours dans quelle section on est), replier une section cache TOUT son contenu (recherche comprise). */
-#sidebody { display: block; flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 12px; }
-.blk { --bc: var(--muted); margin: 0 0 4px; }
+/* Onglets de la barre laterale (21/12/2026) : 4 onglets compacts (En cours, CLOK, Fermees, Plus tard),
+   compteur entre parentheses (99+ au-dela de 99), Ctrl+clic sur un onglet = ouvre sa barre de recherche. */
+#sidetabs { display: flex; align-items: stretch; gap: 3px; padding: 0 8px 6px; border-bottom: 1px solid var(--line); flex: none; }
+#sidetabs .stab { --bc: var(--muted); flex: 1 1 0; min-width: 0; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  padding: 5px 2px 6px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer; font-family: var(--sans); transition: background .12s, color .12s, border-color .12s; }
+#sidetabs .stab[data-k="open"] { --bc: var(--ok); }
+#sidetabs .stab[data-k="clok"] { --bc: #0ea5e9; }
+#sidetabs .stab[data-k="hist"] { --bc: var(--sonnet); }
+#sidetabs .stab[data-k="later"] { --bc: #8b7cc8; }
+#sidetabs .stab:hover { background: color-mix(in srgb, var(--line) 45%, transparent); color: var(--text); }
+#sidetabs .stab.on { background: var(--panel); border-color: color-mix(in srgb, var(--bc) 32%, var(--line)); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+#sidetabs .stab.on::after { content: ''; position: absolute; left: 20%; right: 20%; bottom: 0; height: 2px; border-radius: 2px; background: var(--bc); }
+#sidetabs .stab .stl { font-size: 11px; font-weight: 650; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#sidetabs .stab .cnt { font-size: 10px; font-weight: 600; line-height: 1.15; color: var(--muted); font-variant-numeric: tabular-nums; }
+#sidetabs .stab.on .cnt { color: color-mix(in srgb, var(--bc) 80%, var(--text)); }
+#sidetabs .stab.searching { border-color: var(--accent); }
+#sidetabs .stab.searching::before { content: ''; position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+#sidetabs .stab.has-live::before { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 0 2px color-mix(in srgb, #f59e0b 28%, transparent); animation: pulse 1.3s ease-in-out infinite; }
+body.dragging-sess #sidetabs .stab[data-k="later"], body.dragging-sess #sidetabs .stab[data-k="open"] { outline: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -2px; }
+#sidetabs .stab.dropz { background: var(--accent-soft) !important; color: var(--accent); }
+
+#sidebody { display: block; flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px 12px; }
+.blk { --bc: var(--muted); display: none; margin: 0 0 4px; }
+.blk.on { display: block; }
 .blk-open { --bc: var(--ok); } .blk-clok { --bc: #0ea5e9; } .blk-hist { --bc: var(--sonnet); } .blk-later { --bc: #8b7cc8; }
-.clok-ro .clok-tag { font-size: 9.5px; font-weight: 700; letter-spacing: .4px; padding: 0 5px; border-radius: 5px; background: color-mix(in srgb, #0ea5e9 18%, var(--panel)); color: #0284c7; margin-inline-end: 4px; }
-.blk > .sect { position: sticky; top: 0; z-index: 3; margin: 0; padding: 10px 8px 7px; background: var(--side); border: 0; border-bottom: 1px solid var(--line); color: var(--text); font: 700 11.5px var(--sans); letter-spacing: .9px; }
-.blk > .sect::after { content: ''; position: absolute; inset-inline-start: 0; bottom: -1px; width: 28px; height: 2px; background: var(--bc); }
-.blk > .sect .cnt { background: color-mix(in srgb, var(--bc) 18%, var(--panel)); font-weight: 650; }
-.blk > .list { overflow: visible; max-height: none; padding: 4px 0 6px; margin: 0; }
-.blk:has(> .sect.closed) > :not(.sect) { display: none; }
+#clokList .item { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 9px; row-gap: 0;
+  align-items: center; padding: 5px 10px; margin: 0; border-radius: 8px; box-shadow: none !important; background: transparent; }
+#clokList .item .dot { grid-column: 1; grid-row: 1 / 3; margin: 0; align-self: center; }
+#clokList .item .t { grid-column: 2; grid-row: 1 / 3; display: flex; flex-direction: column; gap: 0; min-width: 0; }
+#clokList .item .tt { font-size: 13px; line-height: 1.35; text-align: left; }
+#clokList .item .s { font-size: 11px; line-height: 1.3; gap: 4px; margin: 0; min-height: 0; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+#clokList .item .s > span { flex: none; white-space: nowrap; }
+#clokList .item .s > .stx { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#clokList .item .s .msep { color: var(--line); margin: 0; }
+#clokList .item .when { grid-column: 3; grid-row: 1; align-self: start; margin: 1px 0 0; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+#clokList .item.st-work, #clokList .item.st-done, #clokList .item.st-none { background: transparent; box-shadow: none !important; }
+#clokList .item.st-wait { background: color-mix(in srgb, var(--err) 8%, transparent); box-shadow: none !important; }
+#clokList .item:hover { background: color-mix(in srgb, var(--line) 45%, transparent); }
+#clokList .item.sel { background: var(--panel) !important; margin-right: 0; padding-right: 10px; border-radius: 8px; box-shadow: 0 1px 2px rgba(0,0,0,.06) !important; }
+#clokList .item.sel::after { display: none; }
+#clokList .item.sel .tt { font-weight: 650; }
+#clokList .clok-tag { font-size: 9.5px; font-weight: 650; letter-spacing: .3px; padding: 0 4px; border-radius: 4px; border: 0; background: color-mix(in srgb, #0ea5e9 14%, var(--panel)); color: #0284c7; }
+#clokList .clok-act { font-size: 10.5px; color: #b45309; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+#clokTakeBtn { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 650; }
+#clokTakeBtn:hover { filter: brightness(1.08); }
+.blk > .list { overflow: visible; max-height: none; padding: 2px 0 6px; margin: 0; }
 .blk > #later { max-height: none; overflow: visible; }
-.sect.laters { margin-top: 0; border-top: 0; }
-body.dragging-sess .blk-later > .sect, body.dragging-sess .blk-open > .sect { outline: 2px dashed color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: -3px; }
 
 #histsearch { display: flex; align-items: center; gap: 6px; margin: 8px 2px 4px; padding: 0 8px; height: 30px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
 #histsearch:focus-within { border-color: var(--accent); color: var(--accent); }

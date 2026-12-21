@@ -53,7 +53,8 @@ function makeSandbox(envLogsDir) {
     '### Thread recent\n- msg#1 id=1a299f679c8c09b3 date=Mon, 21 Dec 2026 from="Agent" <agent@example.com>\n  subject: Verification fax urgent [TKT:70136]\n');
   fs.writeFileSync(path.join(tAct, 'stream.jsonl'), [
     JSON.stringify({ type: 'thread.started', thread_id: 'th-1' }),
-    JSON.stringify({ type: 'item.completed', item: { id: 'i0', type: 'agent_message', text: 'Verification du ticket en cours.' } }),
+    JSON.stringify({ type: 'item.started', item: { id: 'i_wrap', type: 'tool_call', tool: 'exec' } }),
+    JSON.stringify({ type: 'item.completed', item: { id: 'i0', type: 'agent_message', text: 'Verification du ticket en cours.\n<CLOV_REPLY>{"action":"reply","categorie":"CONFIG","resume":"Tout est pret","body":"שלום\\nהכל תקין"}</CLOV_REPLY>' } }),
     JSON.stringify({ type: 'item.completed', item: { id: 'i1', type: 'command_execution', command: 'echo hi', aggregated_output: 'hi', exit_code: 0 } }),
   ].join('\n') + '\n');
 
@@ -92,6 +93,10 @@ function makeSandbox(envLogsDir) {
   req.emit('close');
   const raw = chunks.join('');
   check('flux SSE 200 avec contexte, message, outil et replay_end', code === 200 && raw.includes('Verification fax urgent') && raw.includes('Verification du ticket en cours.') && raw.includes('"name":"Bash"') && raw.includes('replay_end'), { code, len: raw.length });
+  check('en-tete sans markdown brut (** ni backticks)', !raw.includes('**Verification fax urgent') && !raw.includes('Thread `'), raw.slice(0, 300));
+  check('bruit wrapper tool_call exec filtre', !raw.includes('"name":"tool_call"'), raw);
+  check('bloc CLOV_REPLY formate en markdown + citation RTL', raw.includes('### Réponse CLOV') && raw.includes('> שלום') && !raw.includes('<CLOV_REPLY>'), raw);
+  check('action en cours extraite sur tick actif', tickAct && tickAct.currentAction === 'Bash : echo hi', tickAct);
 
   // 4. Securite path traversal refusee
   let badCode = 0;

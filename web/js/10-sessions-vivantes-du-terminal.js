@@ -32,7 +32,11 @@ function itemEl({ title, metaHtml, dot, sel, onclick, extra }) {
   it.onclick = onclick;
   return it;
 }
-function sectCount(id, n) { $(id).textContent = n; }
+function sectCount(id, n) {
+  const e = $(id); if (!e) return;
+  const txt = typeof n === 'number' ? (n > 99 ? '99+' : String(n)) : String(n);
+  e.textContent = '(' + txt + ')';
+}
 async function loadTerm() {
   try { liveList = await api('/api/live'); } catch (e) { return; }
   renderLive();

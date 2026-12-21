@@ -66,12 +66,15 @@ function renderInfo() {
   const napTitle = paused ? 'En pause · reprise au prochain message' : running
     ? 'Interrompre le travail et libérer la mémoire sans fermer la session'
     : 'Libérer la mémoire sans fermer la session · reprise au prochain message';
-  const st = !s ? null : paused ? ['idle', 'en pause'] : s.status === 'waiting' ? ['wait', 'attend ta réponse'] : (s.status === 'working' || s.status === 'starting') ? ['work', 'travaille'] : s.bg ? ['work', bgText(s.bg).toLowerCase()] : s.askGo ? ['wait', 'attend ton ' + goLabel(s.askGo)] : s.canClose ? ['done', 'fini : tu peux fermer'] : s.later ? ['later', 'plus tard'] : ['idle', s.status === 'stopped' ? 'en pause' : 'au repos'];
-  const fam = isCx ? (s.opencode ? 'opencode' : s.agy ? 'google' : 'codex') : famOf(d.model || (s && s.model) || '');
-  const mdlTxt = infoModelLabel(s, d, isCx, fam);
-  const mdlTip = d.ocmodel || d.gmodel || d.model || (s && s.model) || '';
-  let h = '<div class="ih"><b dir="auto" title="' + esc((d.cwd || '') + (d.git && d.git.branch ? ' · ' + d.git.branch : '')) + '">' + esc(s ? s.title : liveSid ? 'Session du terminal' : 'Aucune session') + '</b>'
-    + (st ? '<div class="ist"><span class="pill ' + st[0] + '"><i></i>' + esc(st[1]) + '</span>' + (fam ? '<span class="mb ' + fam + '" title="' + esc(mdlTip) + '">' + esc(mdlTxt) + '</span>' : '') + (!isCx && s.rc ? '<button type="button" class="irc on" id="inforc" title="Remote Control actif : clic = ouvrir sur claude.ai, 2e clic = couper"><i></i>RC actif</button>' : '') + (s.quotaAt > Date.now() ? '<span class="pill quota">quota plein : reprend ' + esc(new Date(s.quotaAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })) + '</span>' : '') + '</div>' : '')
+  const clokIt = (!s && !liveSid && typeof clokCurrentItem === 'function') ? clokCurrentItem() : null;
+  const st = !s ? (clokIt ? (clokIt.active ? ['work', 'travaille'] : clokIt.status === 'error' ? ['wait', 'erreur'] : ['idle', 'terminée · lecture seule']) : null)
+    : paused ? ['idle', 'en pause'] : s.status === 'waiting' ? ['wait', 'attend ta réponse'] : (s.status === 'working' || s.status === 'starting') ? ['work', 'travaille'] : s.bg ? ['work', bgText(s.bg).toLowerCase()] : s.askGo ? ['wait', 'attend ton ' + goLabel(s.askGo)] : s.canClose ? ['done', 'fini : tu peux fermer'] : s.later ? ['later', 'plus tard'] : ['idle', s.status === 'stopped' ? 'en pause' : 'au repos'];
+  const fam = clokIt ? (clokIt.engine === 'google' ? 'google' : clokIt.engine === 'claude' ? (famOf(clokIt.model || '') || 'sonnet') : 'codex')
+    : isCx ? (s.opencode ? 'opencode' : s.agy ? 'google' : 'codex') : famOf(d.model || (s && s.model) || '');
+  const mdlTxt = clokIt ? ((clokIt.kind === 'clop' ? 'CLOP' : 'CLOK') + (clokIt.model ? ' · ' + clokIt.model : '')) : infoModelLabel(s, d, isCx, fam);
+  const mdlTip = clokIt ? (clokIt.model || clokIt.engine || '') : (d.ocmodel || d.gmodel || d.model || (s && s.model) || '');
+  let h = '<div class="ih"><b dir="auto" title="' + esc(clokIt ? clokIt.title : ((d.cwd || '') + (d.git && d.git.branch ? ' · ' + d.git.branch : ''))) + '">' + esc(s ? s.title : clokIt ? clokIt.title : liveSid ? 'Session du terminal' : 'Aucune session') + '</b>'
+    + (st ? '<div class="ist"><span class="pill ' + st[0] + '"><i></i>' + esc(st[1]) + '</span>' + (fam ? '<span class="mb ' + fam + '" title="' + esc(mdlTip) + '">' + esc(mdlTxt) + '</span>' : '') + (s && !isCx && s.rc ? '<button type="button" class="irc on" id="inforc" title="Remote Control actif : clic = ouvrir sur claude.ai, 2e clic = couper"><i></i>RC actif</button>' : '') + (s && s.quotaAt > Date.now() ? '<span class="pill quota">quota plein : reprend ' + esc(new Date(s.quotaAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })) + '</span>' : '') + '</div>' : '')
     + '';
   // Gestes rapides sur la session
 const RC_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>';

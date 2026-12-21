@@ -26,8 +26,8 @@ function renderLater() {
     box.appendChild(it);
   }
 }
-// glisser une session : sur « Plus tard » = mettre de cote ; sur « En cours » = reactiver
-for (const [sel, on] of [['.sect.laters', true], ['#later', true], ['.sect[data-k="open"]', false], ['#open', false]]) {
+// glisser une session : sur l'onglet « Plus tard » = mettre de cote ; sur « En cours » = reactiver
+for (const [sel, on] of [['.stab[data-k="later"]', true], ['#later', true], ['.stab[data-k="open"]', false], ['#open', false]]) {
   const z = $(sel); if (!z) continue;
   z.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('text/kloni-session')) { e.preventDefault(); e.stopPropagation(); z.classList.add('dropz'); } });
   z.addEventListener('dragleave', () => z.classList.remove('dropz'));
@@ -80,27 +80,58 @@ function renderHist() {
 }
 $('#qh').addEventListener('input', () => { sigHist = ''; renderHist(); histSearchContent(); });
 $('#qh').addEventListener('keydown', e => { if (e.key === 'Enter') { const f = $('#hist .item'); if (f) f.click(); } });
-// Une loupe par section (03/12) : elle ouvre/ferme le champ de recherche de la section, sans lui reserver de ligne quand elle est fermee
-document.querySelectorAll('.blk').forEach(b => {
-  const sq = b.querySelector('.sq'), inp = b.querySelector('.sqrow input'), x = b.querySelector('.sqx'), sect = b.querySelector('.sect');
-  const upd = () => sq.classList.toggle('on', b.classList.contains('searching') || !!inp.value);
+// Onglets de la barre laterale (21/12/2026) : 4 onglets compacts (En cours, CLOK, Fermees, Plus tard) ;
+// Ctrl+clic (ou Cmd+clic) sur un onglet ouvre/ferme sa barre de recherche sans bouton loupe.
+let sideTab = 'open';
+function setSideTab(k, openSearch) {
+  const tab = document.querySelector('#sidetabs .stab[data-k="' + k + '"]');
+  if (!tab || tab.style.display === 'none') k = 'open';
+  sideTab = k;
+  document.querySelectorAll('#sidetabs .stab').forEach(t => {
+    const on = t.dataset.k === k;
+    t.classList.toggle('on', on);
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('#sidebody > .blk').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+  try { localStorage.setItem('kloni.sidetab', k); } catch (e) { /* rien */ }
+  const blk = document.querySelector('#sidebody > .blk[data-k="' + k + '"]');
+  if (openSearch && blk) {
+    const inp = blk.querySelector('.sqrow input');
+    if (inp) { blk.classList.add('searching'); tab && tab.classList.add('searching'); inp.focus(); inp.select(); }
+  }
+  if (k === 'clok' && typeof loadClokSessions === 'function') loadClokSessions(true);
+}
+document.querySelectorAll('#sidebody > .blk').forEach(b => {
+  const k = b.dataset.k, inp = b.querySelector('.sqrow input'), x = b.querySelector('.sqx');
+  if (!inp || !x) return;
+  const tab = () => document.querySelector('#sidetabs .stab[data-k="' + k + '"]');
+  const upd = () => { const t = tab(); if (t) t.classList.toggle('searching', b.classList.contains('searching') || !!inp.value); };
   const shut = () => { inp.value = ''; inp.dispatchEvent(new Event('input')); b.classList.remove('searching'); upd(); };
-  sq.onclick = e => {
-    e.stopPropagation();
-    if (sect.classList.contains('closed')) sect.click(); // section repliee : on la deplie d'abord
-    if (b.classList.contains('searching') && !inp.value) { b.classList.remove('searching'); upd(); return; }
-    b.classList.add('searching'); upd(); inp.focus();
-  };
   x.onclick = shut;
   inp.addEventListener('input', upd);
   inp.addEventListener('blur', () => { if (!inp.value.trim()) { b.classList.remove('searching'); upd(); } });
   inp.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); shut(); inp.blur(); } });
 });
+document.querySelectorAll('#sidetabs .stab').forEach(t => {
+  t.onclick = e => {
+    const k = t.dataset.k;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const blk = document.querySelector('#sidebody > .blk[data-k="' + k + '"]');
+      const inp = blk && blk.querySelector('.sqrow input');
+      if (sideTab === k && blk && blk.classList.contains('searching') && (!inp || !inp.value)) {
+        blk.classList.remove('searching'); t.classList.remove('searching'); return;
+      }
+      setSideTab(k, true);
+      return;
+    }
+    setSideTab(k, false);
+  };
+});
 $('#q').addEventListener('input', () => renderLive());
 $('#ql').addEventListener('input', () => { sigOpen = ''; renderLive(); });
-document.querySelectorAll('.sect').forEach(sx => {
-  const k = sx.dataset.k, list = sx.nextElementSibling;
-  let closed = false; try { closed = localStorage.getItem('kloni.closed.' + k) === '1'; } catch (e) { /* rien */ }
-  sx.classList.toggle('closed', closed); list.classList.toggle('closed', closed);
-  sx.onclick = () => { const c = !list.classList.contains('closed'); list.classList.toggle('closed', c); sx.classList.toggle('closed', c); try { localStorage.setItem('kloni.closed.' + k, c ? '1' : '0'); } catch (e) { /* rien */ } };
-});
+try {
+  const savedTab = localStorage.getItem('kloni.sidetab');
+  if (savedTab && savedTab !== 'clok') setSideTab(savedTab, false);
+  else setSideTab('open', false);
+} catch (e) { setSideTab('open', false); }

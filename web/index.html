@@ -30,24 +30,27 @@
   <!-- Loupe + boutons d'action sur une ligne ; clic sur la loupe = le champ de recherche prend toute la ligne (17/11) -->
   <div class="toolrow" id="toolrow"><div class="actions" id="actions"></div></div>
   <div id="selbar"><span></span><button id="selclose" class="n">Fermer</button><button id="selnone">Annuler</button></div>
+  <div id="sidetabs" role="tablist" aria-label="Sections de la barre latérale">
+    <button type="button" class="stab on" data-k="open" role="tab" aria-selected="true" title="Sessions en cours — Ctrl+clic : rechercher"><span class="stl">En cours</span><span class="cnt" id="cOpen">(0)</span></button>
+    <button type="button" class="stab" data-k="clok" id="tabClok" style="display:none" role="tab" aria-selected="false" title="Sessions CLOK et CLOP en direct — Ctrl+clic : rechercher"><span class="stl">CLOK</span><span class="cnt" id="cClok">(0)</span></button>
+    <button type="button" class="stab" data-k="hist" role="tab" aria-selected="false" title="Sessions fermées — Ctrl+clic : rechercher"><span class="stl">Fermées</span><span class="cnt" id="cHist">(0)</span></button>
+    <button type="button" class="stab laters" data-k="later" role="tab" aria-selected="false" title="Sessions mises de côté — Ctrl+clic : rechercher · Glisser une session ici"><span class="stl">Plus tard</span><span class="cnt" id="cLater">(0)</span></button>
+  </div>
   <div id="sidebody">
-    <section class="blk blk-open">
-      <div class="sect" data-k="open" title="Sessions en cours : ici, ou ouvertes dans un terminal (point vert)"><span class="car">&#9662;</span><span class="sl">En cours</span><button type="button" class="sq" title="Chercher dans cette section" aria-label="Chercher dans cette section"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button><span class="cnt" id="cOpen">0</span></div>
-      <div class="sqrow"><input id="q" placeholder="Chercher..." autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
+    <section class="blk blk-open on" data-k="open">
+      <div class="sqrow"><input id="q" placeholder="Chercher dans En cours…" autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
       <div id="open" class="list"></div>
     </section>
-    <section class="blk blk-clok" id="blkClok" style="display:none">
-      <div class="sect" data-k="clok" title="Sessions CLOK et CLOP en cours ou récentes (suivi en direct, lecture seule)"><span class="car">&#9662;</span><span class="sl">CLOK</span><span class="cnt" id="cClok">0</span></div>
+    <section class="blk blk-clok" id="blkClok" data-k="clok">
+      <div class="sqrow"><input id="qclok" placeholder="Chercher dans CLOK…" autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
       <div id="clokList" class="list"></div>
     </section>
-    <section class="blk blk-hist">
-      <div class="sect" data-k="hist" title="Conversations fermées : un clic les rouvre ici"><span class="car">&#9662;</span><span class="sl">Récentes</span><button type="button" class="sq" title="Chercher dans cette section" aria-label="Chercher dans cette section"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button><span class="cnt" id="cHist">0</span></div>
-      <div class="sqrow"><input id="qh" placeholder="Chercher..." autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
+    <section class="blk blk-hist" data-k="hist">
+      <div class="sqrow"><input id="qh" placeholder="Chercher dans Fermées…" autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
       <div id="hist" class="list"></div>
     </section>
-    <section class="blk blk-later">
-      <div class="sect laters" data-k="later" title="Sessions mises de côté : éteintes (aucune mémoire), un clic les réactive"><span class="car">&#9662;</span><span class="sl">Plus tard</span><button type="button" class="sq" title="Chercher dans cette section" aria-label="Chercher dans cette section"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button><span class="cnt" id="cLater">0</span></div>
-      <div class="sqrow"><input id="ql" placeholder="Chercher..." autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
+    <section class="blk blk-later" data-k="later">
+      <div class="sqrow"><input id="ql" placeholder="Chercher dans Plus tard…" autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
       <div id="later" class="list"></div>
     </section>
   </div>

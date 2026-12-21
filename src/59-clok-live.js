@@ -9,8 +9,41 @@ const CLOK_LIVE_CACHE = { at: 0, data: null, busy: null };
 const CLOK_TICK_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const CLOK_CLOP_ID_RE = /^\d{1,12}$/;
 const CLOK_ACTIVE_IDLE_MS = 10 * 60 * 1000;
-const CLOK_RECENT_WINDOW_MS = 2 * 60 * 60 * 1000;
+const CLOK_RECENT_WINDOW_MS = 6 * 60 * 60 * 1000;
 const CLOK_MAX_REPLAY_BYTES = 2 * 1024 * 1024;
+
+function clokPeekLiveAction(streamFile) {
+  const txt = clokReadTailSync(streamFile, 6144).text;
+  if (!txt) return '';
+  const lines = txt.split('\n').filter(Boolean).reverse();
+  for (const l of lines) {
+    if (l[0] !== '{') continue;
+    let o; try { o = JSON.parse(l); } catch (e) { continue; }
+    if ((o.type === 'item.started' || o.type === 'item.updated' || o.type === 'item.completed') && o.item) {
+      const it = o.item;
+      if (it.type === 'tool_call' && it.tool === 'exec') continue;
+      if (it.type === 'command_execution' && it.command) {
+        const cmd = String(it.command).replace(/^\/bin\/bash\s+-lc\s+['"]?/, '').replace(/\s+/g, ' ').trim();
+        return 'Bash : ' + cmd.slice(0, 68);
+      }
+      if (it.type === 'mcp_tool_call') {
+        return (it.server ? it.server + ' › ' : '') + (it.tool || 'mcp');
+      }
+      if (it.type === 'agent_message' && it.text) {
+        const clean = String(it.text).replace(/<(?:TICKET|CLOV_REPLY)>[\s\S]*$/i, '').replace(/\s+/g, ' ').trim();
+        if (clean) return clean.slice(0, 72);
+      }
+      if (it.type === 'reasoning') return 'Réflexion en cours…';
+    }
+    if (o.type === 'assistant' && o.message && Array.isArray(o.message.content)) {
+      for (const c of o.message.content.slice().reverse()) {
+        if (c && c.type === 'tool_use' && c.name) return 'Outil : ' + c.name;
+        if (c && c.type === 'text' && c.text) return String(c.text).replace(/\s+/g, ' ').trim().slice(0, 72);
+      }
+    }
+  }
+  return '';
+}
 
 function clokLogsRoot() {
   const candidates = [
@@ -168,6 +201,8 @@ async function clokInspectTick(ticksDir, name, now) {
     turns: resObj && resObj.num_turns ? Number(resObj.num_turns) : 0,
     category: ticket && ticket.category ? String(ticket.category) : '',
     summary: summary.slice(0, 240),
+    currentAction: isLive && streamStat ? clokPeekLiveAction(streamPath) : '',
+    logFile: 'ticks/' + name + '/stream.jsonl',
   };
 }
 
@@ -214,6 +249,8 @@ async function clokInspectClop(clopDir, fileName, now) {
     turns: 0,
     category: 'CLOP',
     summary: '',
+    currentAction: isLive ? clokPeekLiveAction(full) : '',
+    logFile: 'clop_jobs/' + fileName,
   };
 }
 
@@ -249,13 +286,61 @@ async function clokListAsync(fresh) {
     } catch (e) { /* clop_jobs absent */ }
 
     const active = items.filter(x => x.active).sort((a, b) => b.startedAt - a.startedAt);
-    const recent = items.filter(x => !x.active).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8);
+    const recent = items.filter(x => !x.active).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20);
     const data = { ok: true, enabled: true, at: Date.now(), active, recent };
     CLOK_LIVE_CACHE.at = Date.now();
     CLOK_LIVE_CACHE.data = data;
     return data;
   })();
   try { return await CLOK_LIVE_CACHE.busy; } finally { CLOK_LIVE_CACHE.busy = null; }
+}
+
+function clokQuoteLines(text) {
+  return String(text || '').trim().split(/\r?\n/).map(l => '> ' + l).join('\n');
+}
+
+function clokFormatAgentText(text) {
+  let s = String(text || '');
+  // 1. Formatage propre des blocs <CLOV_REPLY>{...}</CLOV_REPLY>
+  s = s.replace(/<CLOV_REPLY>\s*([\s\S]*?)\s*<\/CLOV_REPLY>/gi, (_, raw) => {
+    try {
+      const o = JSON.parse(raw);
+      const out = ['\n---\n### Réponse CLOV'];
+      const meta = [
+        o.action ? 'Action : **' + o.action + '**' : '',
+        o.categorie || o.category ? 'Catégorie : **' + (o.categorie || o.category) + '**' : '',
+        o.escalade ? 'Escalade : **' + o.escalade + '**' : '',
+      ].filter(Boolean);
+      if (meta.length) out.push(meta.join(' · '));
+      if (o.resume || o.summary) out.push('**Résumé :** ' + String(o.resume || o.summary));
+      const body = o.body || o.reply || o.message || '';
+      if (body) out.push(clokQuoteLines(body));
+      return out.join('\n\n') + '\n';
+    } catch (e) {
+      return '\n```json\n' + raw.trim() + '\n```\n';
+    }
+  });
+  // 2. Formatage propre des blocs <TICKET>{...}</TICKET>
+  s = s.replace(/<TICKET>\s*([\s\S]*?)\s*<\/TICKET>/gi, (_, raw) => {
+    try {
+      const o = JSON.parse(raw);
+      const out = ['\n---\n### Ticket CLOK'];
+      const meta = [
+        o.status ? 'Statut : **' + o.status + '**' : '',
+        o.category ? 'Catégorie : **' + o.category + '**' : '',
+        o.action ? 'Action : **' + o.action + '**' : '',
+        o.thread_id ? 'Thread : `' + o.thread_id + '`' : '',
+      ].filter(Boolean);
+      if (meta.length) out.push(meta.join(' · '));
+      if (o.summary) out.push('**Résumé :** ' + String(o.summary));
+      if (o.next_step) out.push('**Suite :** ' + String(o.next_step));
+      if (o.reply_text || o.body) out.push(clokQuoteLines(o.reply_text || o.body));
+      return out.join('\n\n') + '\n';
+    } catch (e) {
+      return '\n```json\n' + raw.trim() + '\n```\n';
+    }
+  });
+  return s;
 }
 
 function clokTranslateLine(line, ctx) {
@@ -273,8 +358,9 @@ function clokTranslateLine(line, ctx) {
     const mid = 'clok-' + ctx.id + '-' + (it.id || (++ctx.seq));
     if (it.type === 'agent_message') {
       if (o.type === 'item.completed' && it.text) {
-        ctx.lastText = it.text;
-        return [{ type: 'assistant', message: { id: mid, role: 'assistant', model: ctx.model || 'codex', content: [{ type: 'text', text: it.text }] } }];
+        const formatted = clokFormatAgentText(it.text);
+        ctx.lastText = formatted;
+        return [{ type: 'assistant', message: { id: mid, role: 'assistant', model: ctx.model || 'codex', content: [{ type: 'text', text: formatted }] } }];
       }
       return [];
     }
@@ -288,6 +374,7 @@ function clokTranslateLine(line, ctx) {
       return [{ type: 'kloni', subtype: 'notice', text: 'CLOK : ' + it.message }];
     }
     if (it.type === 'todo_list') return [];
+    if (it.type === 'tool_call' && it.tool === 'exec') return [];
 
     const evs = [];
     if (!ctx.tools.has(it.id)) {
@@ -315,6 +402,13 @@ function clokTranslateLine(line, ctx) {
   // 2. Format Claude Code (--output-format stream-json)
   if (o.type === 'assistant' || o.type === 'user' || o.type === 'result') {
     if (o.type === 'result') ctx.ended = true;
+    if (o.type === 'assistant' && o.message && Array.isArray(o.message.content)) {
+      o = Object.assign({}, o, {
+        message: Object.assign({}, o.message, {
+          content: o.message.content.map(c => (c && c.type === 'text' && c.text) ? Object.assign({}, c, { text: clokFormatAgentText(c.text) }) : c),
+        }),
+      });
+    }
     return [typeof trimEvent === 'function' ? trimEvent(o) : o];
   }
   return [];
@@ -349,14 +443,13 @@ async function clokFeed(req, res, rawId) {
   const sendEv = ev => { try { res.write('data: ' + JSON.stringify(ev) + '\n\n'); } catch (e) { /* ferme */ } };
   const ctx = { id, model: item.model || item.engine || 'codex', tools: new Set(), seq: 0, ended: !item.active, lastText: '' };
 
-  // En-tete de contexte de la session CLOK
+  // En-tete de contexte de la session CLOK (texte brut propre, sans markdown non parse)
   const headerLines = [
-    '**' + item.title + '**',
+    item.title,
     [
-      item.kind === 'tick' && item.threadId ? 'Thread `' + item.threadId + '`' : '',
-      item.from ? 'De : ' + item.from : '',
-      item.model ? 'Modèle : `' + item.model + '`' : (item.engine ? 'Moteur : `' + item.engine + '`' : ''),
-      item.mode ? 'Mode : `' + item.mode + '`' : '',
+      item.kind === 'tick' && item.threadId ? 'Thread ' + item.threadId : '',
+      item.from || '',
+      item.model || item.engine || '',
       item.active ? 'En cours' : (item.status === 'error' ? 'Terminé (erreur)' : 'Terminé'),
     ].filter(Boolean).join(' · '),
   ];
@@ -382,7 +475,7 @@ async function clokFeed(req, res, rawId) {
   const timer = setInterval(() => {
     if (closed) return;
     pingTick++;
-    if (pingTick % 13 === 0) { try { res.write('event: ping\ndata: 1\n\n'); } catch (e) { /* ferme */ } }
+    if (pingTick % 25 === 0) { try { res.write('event: ping\ndata: 1\n\n'); } catch (e) { /* ferme */ } }
     let st;
     try { st = fs.statSync(streamFile); } catch (e) { return; }
     if (st.size < pos) pos = 0;
@@ -410,7 +503,7 @@ async function clokFeed(req, res, rawId) {
         sendEv({ type: 'result', subtype: 'success', is_error: false, result: '' });
       }
     }
-  }, 1500);
+  }, 800);
 
   req.on('close', () => { closed = true; clearInterval(timer); });
 }
