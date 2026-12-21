@@ -214,10 +214,12 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/pin/pending') return json(res, 200, pinPage(u, {})); // fenetre de saisie de la page (30-saisie-secrete.js)
     if (u.pathname === '/api/cmdok/pending') return json(res, 200, cmdPage(u, {})); // carte « Commande a autoriser » (39-commande-autorisee.js)
     if (u.pathname === '/api/taches' && req.method === 'GET') return json(res, 200, { ok: true, tasks: tasksList(), now: Date.now() }); // 35-taches-planifiees.js
-    if (u.pathname === '/api/mails') { try { return json(res, 200, Object.assign({ ok: true }, await mailsList(u.searchParams.get('n'), u.searchParams.get('label'), u.searchParams.get('fresh') === '1', u.searchParams.get('q')))); } catch (e) { return json(res, 502, { error: e.message }); } } // 29-mails.js
-    if (u.pathname === '/api/mail') { try { const fr = u.searchParams.get('fresh') === '1'; return json(res, 200, Object.assign({ ok: true }, u.searchParams.get('html') === '1' ? await mailThreadHtml(u.searchParams.get('id'), fr) : await mailThread(u.searchParams.get('id'), fr))); } catch (e) { return json(res, 502, { error: e.message }); } }
-    if (u.pathname === '/api/mail/copy') { try { return json(res, 200, Object.assign({ ok: true }, await mailCopy(u.searchParams.get('id'), u.searchParams.get('m')))); } catch (e) { return json(res, 502, { error: e.message }); } }
-    if (u.pathname === '/api/mail/att') { try { return json(res, 200, Object.assign({ ok: true }, await mailAttachments(u.searchParams.get('id'), u.searchParams.get('m')))); } catch (e) { return json(res, 502, { error: e.message }); } }
+    if (u.pathname === '/api/mails') { try { return json(res, 200, Object.assign({ ok: true }, await mailsList(u.searchParams.get('n'), u.searchParams.get('label'), u.searchParams.get('fresh') === '1', u.searchParams.get('q'), u.searchParams.get('account')))); } catch (e) { return json(res, 502, { error: e.message }); } } // 29-mails.js
+    if (u.pathname === '/api/mail/boxes') { return json(res, 200, { ok: true, boxes: mailBoxesView() }); }
+    if (u.pathname === '/api/mail') { try { const fr = u.searchParams.get('fresh') === '1', ac = u.searchParams.get('account'); return json(res, 200, Object.assign({ ok: true }, u.searchParams.get('html') === '1' ? await mailThreadHtml(u.searchParams.get('id'), fr, ac) : await mailThread(u.searchParams.get('id'), fr, ac))); } catch (e) { return json(res, 502, { error: e.message }); } }
+    if (u.pathname === '/api/mail/copy') { try { return json(res, 200, Object.assign({ ok: true }, await mailCopy(u.searchParams.get('id'), u.searchParams.get('m'), u.searchParams.get('account')))); } catch (e) { return json(res, 502, { error: e.message }); } }
+    if (u.pathname === '/api/mail/att') { try { return json(res, 200, Object.assign({ ok: true }, await mailAttachments(u.searchParams.get('id'), u.searchParams.get('m'), u.searchParams.get('account')))); } catch (e) { return json(res, 502, { error: e.message }); } }
+    if (u.pathname === '/api/fleet') { try { return json(res, 200, await fleetView(u.searchParams.get('fresh') === '1')); } catch (e) { return json(res, 502, { error: e.message }); } } // 58-serveurs-sante.js
     if (u.pathname === '/api/quota-share') return json(res, 200, quotaShare());
     if (u.pathname === '/api/conso-days') return json(res, 200, consoDays(Number(u.searchParams.get('n')) || 14));
     if (u.pathname === '/api/quick-usage') return json(res, 200, quickUsageLoad());
@@ -551,11 +553,12 @@ const server = http.createServer(async (req, res) => {
       if (u.pathname === '/api/order') return json(res, 200, orderSet(b));
       if (u.pathname === '/api/pin/answer') { const r = pinPage(u, b); return json(res, r.error ? 409 : 200, r); }
       if (u.pathname === '/api/cmdok/answer') { const r = cmdPage(u, b); return json(res, r.error ? 409 : 200, r); }
-      if (u.pathname === '/api/mail/label') { try { return json(res, 200, Object.assign({ ok: true }, await mailMark(String(b.id || ''), b.done !== false, b.label))); } catch (e) { return json(res, 502, { error: e.message }); } } // « Traite » (29-mails.js)
-      if (u.pathname === '/api/mail/read') { try { return json(res, 200, Object.assign({ ok: true }, await mailRead(String(b.id || '')))); } catch (e) { return json(res, 502, { error: e.message }); } } // 12/12 : lu dans Gmail
-      if (u.pathname === '/api/mail/move') { try { return json(res, 200, Object.assign({ ok: true }, await mailMove(String(b.id || ''), b.from, b.to))); } catch (e) { return json(res, 502, { error: e.message }); } }
+      if (u.pathname === '/api/mail/label') { try { return json(res, 200, Object.assign({ ok: true }, await mailMark(String(b.id || ''), b.done !== false, b.label, b.account))); } catch (e) { return json(res, 502, { error: e.message }); } } // « Traite » (29-mails.js)
+      if (u.pathname === '/api/mail/read') { try { return json(res, 200, Object.assign({ ok: true }, await mailRead(String(b.id || ''), b.account))); } catch (e) { return json(res, 502, { error: e.message }); } } // 12/12 : lu dans Gmail
+      if (u.pathname === '/api/mail/move') { try { return json(res, 200, Object.assign({ ok: true }, await mailMove(String(b.id || ''), b.from, b.to, b.account))); } catch (e) { return json(res, 502, { error: e.message }); } }
+      if (u.pathname === '/api/mail/reply') { try { return json(res, 200, Object.assign({ ok: true }, await mailReply(String(b.id || ''), b))); } catch (e) { return json(res, 502, { error: e.message }); } } // 21/12 : reponse directe / brouillon
       if (u.pathname === '/api/taches') { try { return json(res, 200, Object.assign({ ok: true }, { task: taskOp(b) })); } catch (e) { return json(res, 400, { error: e.message }); } } // 35-taches-planifiees.js
-      if (u.pathname === '/api/mail/ai') { try { return json(res, 200, Object.assign({ ok: true }, await mailToAI(String(b.id || ''), String(b.to || 'opus'), b.note))); } catch (e) { return json(res, 502, { error: e.message }); } } // 29-mails.js
+      if (u.pathname === '/api/mail/ai') { try { return json(res, 200, Object.assign({ ok: true }, await mailToAI(String(b.id || ''), String(b.to || 'opus'), b.note, b.account))); } catch (e) { return json(res, 502, { error: e.message }); } } // 29-mails.js
       if (u.pathname === '/api/move') {
         const sid = String(b.sid || '');
         const l = listLive().find(x => x.sessionId === sid);
