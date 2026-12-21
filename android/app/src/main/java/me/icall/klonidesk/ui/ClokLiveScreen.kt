@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,14 +59,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.icall.klonidesk.Net
 import me.icall.klonidesk.ReloginException
 import me.icall.klonidesk.Sessions
 import me.icall.klonidesk.Store
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 data class ClokRun(
     val id: String,
@@ -109,6 +115,11 @@ data class ClokBestLaunch(
     val label: String,
     val load: Int?,
 )
+
+data class AmpOpenRes(val opened: Boolean, val ampClosed: Boolean)
+
+/** Verrou atomique anti-double-clic (AMP + reprise CLOK) : empeche 2 POST /api/new sur un double tap rapide. */
+private val clokBusyKeys: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
 
 fun parseClokRun(o: JSONObject): ClokRun = ClokRun(
     id = o.optString("id"),
@@ -181,6 +192,38 @@ fun clokShortModel(model: String, engine: String): String {
     return cleaned.replaceFirstChar { it.uppercase() }
 }
 
+private fun extractToolInput(j: JSONObject?): String {
+    if (j == null) return ""
+    for (k in listOf("command", "query", "sql", "file_path", "path", "pattern", "url", "description", "prompt")) {
+        val v = j.optString(k).trim()
+        if (v.isNotEmpty()) return v.take(320)
+    }
+    val raw = j.toString()
+    return if (raw == "{}") "" else raw.take(220)
+}
+
+private fun extractToolResultText(c: JSONObject): String {
+    val raw = c.opt("content") ?: return ""
+    if (raw is String) return raw.take(2500)
+    if (raw is JSONArray) {
+        val sb = StringBuilder()
+        for (i in 0 until raw.length()) {
+            val item = raw.opt(i)
+            val txt = when (item) {
+                is JSONObject -> item.optString("text").ifBlank { item.optString("content") }.ifBlank { item.toString() }
+                else -> item?.toString().orEmpty()
+            }
+            if (txt.isNotBlank()) {
+                if (sb.isNotEmpty()) sb.append('\n')
+                sb.append(txt)
+            }
+            if (sb.length >= 2500) break
+        }
+        return sb.toString().take(2500)
+    }
+    return raw.toString().take(2500)
+}
+
 /** Choisit Sonnet ou Helium avec le plus de quota libre (aligne sur 76-clok-live.js). */
 suspend fun clokPickModel(bestFromServer: ClokBestLaunch?): ClokBestLaunch {
     if (bestFromServer != null && bestFromServer.model.isNotBlank()) return bestFromServer
@@ -223,70 +266,96 @@ suspend fun clokPickModel(bestFromServer: ClokBestLaunch?): ClokBestLaunch {
     return ClokBestLaunch("", "sonnet", "", "Sonnet", null)
 }
 
-/** 1 clic sur un AMP : cree la session KloniDesk AVANT de fermer l'AMP en silent_close, puis envoie le briefing complet. */
+/**
+ * 1 clic sur un AMP : cree la session KloniDesk AVANT de fermer l'AMP en silent_close,
+ * puis enregistre le brouillon et envoie le briefing complet sous NonCancellable AVANT de naviguer
+ * (zero perte de prompt meme si la navigation ou la rotation annule le scope UI).
+ */
 suspend fun clokStartAmpChat(
     ctx: Context,
     d: ClokAmpItem,
     bestLaunch: ClokBestLaunch?,
     openSession: (String) -> Unit,
-): Boolean {
+): AmpOpenRes {
+    val guardKey = "amp:${d.token}"
+    if (!clokBusyKeys.add(guardKey)) return AmpOpenRes(false, false)
     return try {
-        val pick = clokPickModel(bestLaunch)
-        val newReq = JSONObject().put("title", d.subject)
-        if (Store.newCwd.isNotBlank()) newReq.put("cwd", Store.newCwd)
-        if (pick.engine.isNotBlank()) newReq.put("engine", pick.engine)
-        if (pick.model.isNotBlank()) newReq.put("model", pick.model)
-        if (pick.account.isNotBlank()) newReq.put("account", pick.account)
-        val nw = Net.post("/api/new", newReq)
-        val nid = nw.optString("id")
-        if (nid.isBlank()) {
-            Toast.makeText(ctx, "Impossible d'ouvrir la session (AMP conservé)", Toast.LENGTH_LONG).show()
-            return false
-        }
-        val dec = try {
-            Net.post("/api/clok/amp/decide", JSONObject().put("token", d.token).put("choice", "silent_close").put("comment", "[Ouvert en discussion dans KloniDesk Android]"))
-        } catch (e: Exception) {
-            JSONObject().put("ok", false).put("error", e.message ?: "erreur")
-        }
-        val ampClosed = dec.optBoolean("ok")
-        val optsSummary = d.options.filter { it.key != "silent_close" }.joinToString("\n") { o ->
-            "- " + (if (o.recommended) "[Recommandé par CLOK] " else "") + o.label
-        }
-        val prompt = listOfNotNull(
-            "CLOK m'a envoyé cette demande de décision (AMP #${d.id}). " +
-                if (ampClosed) "L'AMP vient d'être fermé en `silent_close` : CLOK ne touche plus à ce fil, on s'en occupe entièrement ici."
-                else "Attention : la fermeture automatique de l'AMP a échoué — vérifie/ferme l'AMP #${d.id} avant d'agir.",
-            "",
-            "Sujet : ${d.subject}",
-            d.threadId.takeIf { it.isNotBlank() }?.let { "Thread Gmail : $it" },
-            d.agentEmail.takeIf { it.isNotBlank() }?.let { "Demandeur : $it" },
-            d.summary.takeIf { it.isNotBlank() }?.let { "\nInvestigation déjà faite par CLOK :\n$it" },
-            d.question.takeIf { it.isNotBlank() }?.let { "\nQuestion que CLOK me posait :\n$it" },
-            optsSummary.takeIf { it.isNotBlank() }?.let { "\nPistes que CLOK avait listées :\n$it" },
-            "\nExplique-moi clairement et simplement en français où on en est et quelle est la situation exacte (vérifie le fil Gmail, le code ou la base si besoin pour que tout soit clair), quels sont les enjeux/risques, puis donne-moi ton conseil concret sur ce que tu me recommandes de faire. Ne modifie rien et n'envoie aucun email avant mon feu vert.",
-        ).joinToString("\n").replace(Regex("\n{3,}"), "\n\n")
+        withContext(NonCancellable) {
+            val pick = clokPickModel(bestLaunch)
+            val newReq = JSONObject().put("title", d.subject)
+            if (Store.newCwd.isNotBlank()) newReq.put("cwd", Store.newCwd)
+            if (pick.engine.isNotBlank()) newReq.put("engine", pick.engine)
+            if (pick.model.isNotBlank()) newReq.put("model", pick.model)
+            if (pick.account.isNotBlank()) newReq.put("account", pick.account)
+            val nw = Net.post("/api/new", newReq)
+            val nid = nw.optString("id")
+            if (nid.isBlank()) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(ctx, "Impossible d'ouvrir la session (AMP conservé)", Toast.LENGTH_LONG).show()
+                }
+                return@withContext AmpOpenRes(false, false)
+            }
+            val dec = try {
+                Net.post("/api/clok/amp/decide", JSONObject().put("token", d.token).put("choice", "silent_close").put("comment", "[Ouvert en discussion dans KloniDesk Android]"))
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("error", e.message ?: "erreur")
+            }
+            val ampClosed = dec.optBoolean("ok")
+            if (ampClosed) Sessions.clearNotif("amp:${d.token}", ctx)
 
-        openSession(nid)
-        val sr = try { Net.post("/api/send", JSONObject().put("id", nid).put("text", prompt)) } catch (_: Exception) { JSONObject() }
-        if (!sr.optBoolean("ok")) Store.setDraft(nid, prompt)
-        val freeTxt = pick.load?.let { " · ${maxOf(0, 100 - it)} % libre" }.orEmpty()
-        Toast.makeText(
-            ctx,
-            if (ampClosed) "AMP fermé · ouvert en ${pick.label}$freeTxt"
-            else "⚠️ Session ouverte (${pick.label}), fermeture AMP échouée",
-            Toast.LENGTH_LONG,
-        ).show()
-        true
+            val optsSummary = d.options.filter { it.key != "silent_close" }.joinToString("\n") { o ->
+                "- " + (if (o.recommended) "[Recommandé par CLOK] " else "") + o.label
+            }
+            val prompt = listOfNotNull(
+                "CLOK m'a envoyé cette demande de décision (AMP #${d.id}). " +
+                    if (ampClosed) "L'AMP vient d'être fermé en `silent_close` : CLOK ne touche plus à ce fil, on s'en occupe entièrement ici."
+                    else "Attention : la fermeture automatique de l'AMP a échoué — vérifie/ferme l'AMP #${d.id} avant d'agir.",
+                "",
+                "Sujet : ${d.subject}",
+                d.threadId.takeIf { it.isNotBlank() }?.let { "Thread Gmail : $it" },
+                d.agentEmail.takeIf { it.isNotBlank() }?.let { "Demandeur : $it" },
+                d.summary.takeIf { it.isNotBlank() }?.let { "\nInvestigation déjà faite par CLOK :\n$it" },
+                d.question.takeIf { it.isNotBlank() }?.let { "\nQuestion que CLOK me posait :\n$it" },
+                optsSummary.takeIf { it.isNotBlank() }?.let { "\nPistes que CLOK avait listées :\n$it" },
+                "\nExplique-moi clairement et simplement en français où on en est et quelle est la situation exacte (vérifie le fil Gmail, le code ou la base si besoin pour que tout soit clair), quels sont les enjeux/risques, puis donne-moi ton conseil concret sur ce que tu me recommandes de faire. Ne modifie rien et n'envoie aucun email avant mon feu vert.",
+            ).joinToString("\n").replace(Regex("\n{3,}"), "\n\n")
+
+            // Brouillon pose avant l'envoi, efface uniquement si /api/send confirme ok=true
+            Store.setDraft(nid, prompt)
+            val sr = try { Net.post("/api/send", JSONObject().put("id", nid).put("text", prompt)) } catch (_: Exception) { JSONObject() }
+            val sent = sr.optBoolean("ok")
+            if (sent) Store.setDraft(nid, "")
+
+            withContext(Dispatchers.Main) {
+                openSession(nid)
+                val freeTxt = pick.load?.let { " · ${maxOf(0, 100 - it)} % libre" }.orEmpty()
+                Toast.makeText(
+                    ctx,
+                    when {
+                        !ampClosed -> "⚠️ Session ouverte (${pick.label}), fermeture AMP échouée"
+                        sent -> "AMP fermé · ouvert en ${pick.label}$freeTxt"
+                        else -> "AMP fermé · brouillon prêt en ${pick.label} (appuie sur Envoyer)"
+                    },
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            AmpOpenRes(opened = true, ampClosed = ampClosed)
+        }
     } catch (e: Exception) {
-        me.icall.klonidesk.toastErr(ctx, e)
-        false
+        withContext(Dispatchers.Main) { me.icall.klonidesk.toastErr(ctx, e) }
+        AmpOpenRes(false, false)
+    } finally {
+        clokBusyKeys.remove(guardKey)
     }
 }
 
 suspend fun clokCloseAmpSilent(ctx: Context, d: ClokAmpItem): Boolean {
+    val guardKey = "amp:${d.token}"
+    if (!clokBusyKeys.add(guardKey)) return false
     return try {
         val r = Net.post("/api/clok/amp/decide", JSONObject().put("token", d.token).put("choice", "silent_close").put("comment", "[Fermé depuis KloniDesk Android]"))
         if (r.optBoolean("ok")) {
+            Sessions.clearNotif("amp:${d.token}", ctx)
             Toast.makeText(ctx, "AMP fermé (CLOK ne répond pas)", Toast.LENGTH_SHORT).show()
             true
         } else {
@@ -296,6 +365,8 @@ suspend fun clokCloseAmpSilent(ctx: Context, d: ClokAmpItem): Boolean {
     } catch (e: Exception) {
         me.icall.klonidesk.toastErr(ctx, e)
         false
+    } finally {
+        clokBusyKeys.remove(guardKey)
     }
 }
 
@@ -306,45 +377,78 @@ suspend fun clokTakeOverRun(
     bestLaunch: ClokBestLaunch?,
     openSession: (String) -> Unit,
 ): Boolean {
+    val guardKey = "run:${item.id}"
+    if (!clokBusyKeys.add(guardKey)) return false
+    var stoppedOk = false
+    fun buildCtx(stopNote: String) = listOfNotNull(
+        "Reprise manuelle d'une session ${if (item.kind == "clop") "CLOP" else "CLOK"} : ${item.title}",
+        stopNote.takeIf { it.isNotBlank() },
+        item.threadId.takeIf { it.isNotBlank() }?.let { "Thread Gmail : $it" },
+        item.from.takeIf { it.isNotBlank() }?.let { "Expéditeur / Origine : $it" },
+        item.logFile.takeIf { it.isNotBlank() }?.let { "Journal : $it" },
+        item.summary.takeIf { it.isNotBlank() }?.let { "Résumé CLOK : $it" },
+        "",
+        "Ma consigne : ",
+    ).joinToString("\n")
+    var stopNote = ""
     return try {
-        var stopNote = ""
-        if (stopFirst) {
-            val st = Net.post("/api/clok/stop", JSONObject().put("id", item.id).put("threadId", item.threadId))
-            if (!st.optBoolean("ok")) {
-                Toast.makeText(ctx, "Arrêt CLOK échoué : " + st.optString("error", st.optString("message", "?")), Toast.LENGTH_LONG).show()
-                return false
+        withContext(NonCancellable) {
+            if (stopFirst) {
+                val st = Net.post("/api/clok/stop", JSONObject().put("id", item.id).put("threadId", item.threadId))
+                if (!st.optBoolean("ok")) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(ctx, "Arrêt CLOK échoué : " + st.optString("error", st.optString("message", "?")), Toast.LENGTH_LONG).show()
+                    }
+                    return@withContext false
+                }
+                stoppedOk = true
+                stopNote = "Le run CLOK actif vient d'être arrêté proprement et verrouillé (statut SKIPPED / cancelled — CLOK ne répondra pas en double)."
             }
-            stopNote = "Le run CLOK actif vient d'être arrêté proprement et verrouillé (statut SKIPPED / cancelled — CLOK ne répondra pas en double)."
+            val ctxText = buildCtx(stopNote)
+            val pick = clokPickModel(bestLaunch)
+            val newReq = JSONObject().put("title", item.title)
+            if (Store.newCwd.isNotBlank()) newReq.put("cwd", Store.newCwd)
+            if (pick.engine.isNotBlank()) newReq.put("engine", pick.engine)
+            if (pick.model.isNotBlank()) newReq.put("model", pick.model)
+            if (pick.account.isNotBlank()) newReq.put("account", pick.account)
+            val r = Net.post("/api/new", newReq)
+            val nid = r.optString("id")
+            if (nid.isBlank()) {
+                withContext(Dispatchers.Main) {
+                    if (stoppedOk) {
+                        try {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("CLOK", ctxText))
+                        } catch (_: Exception) { }
+                        Toast.makeText(ctx, "⚠️ Tick stoppé mais ouverture session échouée · contexte copié", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(ctx, "Impossible d'ouvrir une session", Toast.LENGTH_LONG).show()
+                    }
+                }
+                return@withContext false
+            }
+            Store.setDraft(nid, ctxText)
+            withContext(Dispatchers.Main) {
+                openSession(nid)
+                Toast.makeText(ctx, (if (stopFirst) "Tick CLOK stoppé · " else "") + "Contexte prêt en ${pick.label}", Toast.LENGTH_LONG).show()
+            }
+            true
         }
-        val pick = clokPickModel(bestLaunch)
-        val newReq = JSONObject().put("title", item.title)
-        if (Store.newCwd.isNotBlank()) newReq.put("cwd", Store.newCwd)
-        if (pick.engine.isNotBlank()) newReq.put("engine", pick.engine)
-        if (pick.model.isNotBlank()) newReq.put("model", pick.model)
-        if (pick.account.isNotBlank()) newReq.put("account", pick.account)
-        val r = Net.post("/api/new", newReq)
-        val nid = r.optString("id")
-        if (nid.isBlank()) {
-            Toast.makeText(ctx, "Impossible d'ouvrir une session", Toast.LENGTH_LONG).show()
-            return false
-        }
-        val ctxText = listOfNotNull(
-            "Reprise manuelle d'une session ${if (item.kind == "clop") "CLOP" else "CLOK"} : ${item.title}",
-            stopNote.takeIf { it.isNotBlank() },
-            item.threadId.takeIf { it.isNotBlank() }?.let { "Thread Gmail : $it" },
-            item.from.takeIf { it.isNotBlank() }?.let { "Expéditeur / Origine : $it" },
-            item.logFile.takeIf { it.isNotBlank() }?.let { "Journal : $it" },
-            item.summary.takeIf { it.isNotBlank() }?.let { "Résumé CLOK : $it" },
-            "",
-            "Ma consigne : ",
-        ).joinToString("\n")
-        Store.setDraft(nid, ctxText)
-        openSession(nid)
-        Toast.makeText(ctx, (if (stopFirst) "Tick CLOK stoppé · " else "") + "Contexte prêt en ${pick.label}", Toast.LENGTH_LONG).show()
-        true
     } catch (e: Exception) {
-        me.icall.klonidesk.toastErr(ctx, e)
+        withContext(Dispatchers.Main) {
+            if (stoppedOk) {
+                try {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("CLOK", buildCtx(stopNote)))
+                } catch (_: Exception) { }
+                Toast.makeText(ctx, "⚠️ Tick stoppé, erreur réseau (${e.message}) · contexte copié", Toast.LENGTH_LONG).show()
+            } else {
+                me.icall.klonidesk.toastErr(ctx, e)
+            }
+        }
         false
+    } finally {
+        clokBusyKeys.remove(guardKey)
     }
 }
 
@@ -387,15 +491,23 @@ fun ClokLiveScreen(
     var header by remember(run.id) { mutableStateOf<ClokHeaderData?>(null) }
     val items = remember(run.id) { mutableStateListOf<ClokFeedItem>() }
     var isLive by remember(run.id) { mutableStateOf(run.active) }
+    var replaying by remember(run.id) { mutableStateOf(true) }
     var connecting by remember(run.id) { mutableStateOf(true) }
     var err by remember(run.id) { mutableStateOf("") }
     var tick by remember(run.id) { mutableIntStateOf(0) }
     var stopArm by remember(run.id) { mutableStateOf(false) }
     var busy by remember(run.id) { mutableStateOf(false) }
+    var nowMs by remember(run.id) { mutableLongStateOf(System.currentTimeMillis()) }
     val lazy = rememberLazyListState()
     val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
 
     LaunchedEffect(stopArm) { if (stopArm) { delay(4000); stopArm = false } }
+    LaunchedEffect(isLive) {
+        while (isLive) {
+            nowMs = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
 
     fun copyTxt(txt: String, msg: String) {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -404,114 +516,158 @@ fun ClokLiveScreen(
     }
 
     LaunchedEffect(run.id, tick) {
-        items.clear()
-        connecting = true
-        err = ""
-        var seq = 0
-        try {
-            val encoded = java.net.URLEncoder.encode(run.id, "UTF-8")
-            Net.sse("/api/clok/feed?id=$encoded") { raw ->
-                val o = try { JSONObject(raw) } catch (_: Exception) { return@sse }
-                val type = o.optString("type")
-                when (type) {
-                    "kloni" -> when (o.optString("subtype")) {
-                        "clok_header" -> {
-                            val mArr = o.optJSONArray("messages") ?: JSONArray()
-                            val msgs = List(mArr.length()) { i ->
-                                val m = mArr.getJSONObject(i)
-                                ClokHeaderMsg(m.optInt("num", i + 1), m.optString("fromName"), m.optString("fromEmail"), m.optString("date"), m.optString("body"))
-                            }
-                            header = ClokHeaderData(
-                                kind = o.optString("kind", run.kind),
-                                tickId = o.optString("tickId"),
-                                threadId = o.optString("threadId"),
-                                title = o.optString("title", run.title),
-                                fromName = o.optString("fromName"),
-                                fromEmail = o.optString("fromEmail"),
-                                model = o.optString("model", run.model),
-                                active = o.optBoolean("active"),
-                                status = o.optString("status"),
-                                startedAt = o.optLong("startedAt"),
-                                messages = msgs,
-                                promptText = o.optString("promptText"),
-                                promptTotalBytes = o.optInt("promptTotalBytes"),
-                                promptTruncated = o.optBoolean("promptTruncated"),
-                            )
-                            isLive = o.optBoolean("active")
-                        }
-                        "replay_end" -> {
-                            connecting = false
-                            isLive = o.optString("status") == "working"
-                        }
-                        "notice" -> {
-                            val txt = o.optString("text")
-                            if (txt.isNotBlank()) items.add(ClokFeedItem.Notice("n${++seq}", txt))
-                        }
+        val encoded = java.net.URLEncoder.encode(run.id, "UTF-8")
+        var attempt = 0
+        while (true) {
+            connecting = true
+            replaying = true
+            if (attempt == 0) err = ""
+            var seq = 0
+            val replayBuf = mutableListOf<ClokFeedItem>()
+            var ended = false
+
+            fun applyEvent(o: JSONObject, target: MutableList<ClokFeedItem>) {
+                when (o.optString("type")) {
+                    "kloni" -> if (o.optString("subtype") == "notice") {
+                        val txt = o.optString("text")
+                        if (txt.isNotBlank()) target.add(ClokFeedItem.Notice("n${++seq}", txt))
                     }
                     "assistant" -> {
-                        val content = o.optJSONObject("message")?.optJSONArray("content") ?: return@sse
+                        val content = o.optJSONObject("message")?.optJSONArray("content") ?: return
                         for (i in 0 until content.length()) {
                             val c = content.optJSONObject(i) ?: continue
                             when (c.optString("type")) {
                                 "text" -> {
                                     val t = c.optString("text").trim()
-                                    if (t.isNotEmpty()) items.add(ClokFeedItem.TextBlock("t${++seq}", t))
+                                    if (t.isNotEmpty()) target.add(ClokFeedItem.TextBlock("t${++seq}", t))
                                 }
                                 "thinking" -> {
                                     val t = c.optString("thinking").trim()
-                                    if (t.isNotEmpty()) items.add(ClokFeedItem.ThinkBlock("k${++seq}", t))
+                                    if (t.isNotEmpty()) target.add(ClokFeedItem.ThinkBlock("k${++seq}", t))
                                 }
                                 "tool_use" -> {
                                     val tid = c.optString("id").ifBlank { "tu${++seq}" }
                                     val name = c.optString("name", "outil")
-                                    val inp = c.optJSONObject("input")?.let { j ->
-                                        j.optString("command").ifBlank { j.optString("file_path") }.ifBlank { j.optString("pattern") }.ifBlank { j.toString().take(180) }
-                                    }.orEmpty()
-                                    items.add(ClokFeedItem.ToolBlock("u$tid", tid, name, inp))
+                                    val inp = extractToolInput(c.optJSONObject("input"))
+                                    target.add(ClokFeedItem.ToolBlock("u$tid", tid, name, inp))
                                 }
                             }
                         }
                     }
                     "user" -> {
-                        val content = o.optJSONObject("message")?.optJSONArray("content") ?: return@sse
+                        val content = o.optJSONObject("message")?.optJSONArray("content") ?: return
                         for (i in 0 until content.length()) {
                             val c = content.optJSONObject(i) ?: continue
                             if (c.optString("type") == "tool_result") {
                                 val tid = c.optString("tool_use_id")
-                                val out = c.optString("content").take(2500)
+                                val out = extractToolResultText(c)
                                 val isErr = c.optBoolean("is_error")
-                                val at = items.indexOfLast { it is ClokFeedItem.ToolBlock && it.toolId == tid }
+                                val at = target.indexOfLast { it is ClokFeedItem.ToolBlock && it.toolId == tid }
                                 if (at >= 0) {
-                                    val old = items[at] as ClokFeedItem.ToolBlock
-                                    items[at] = ClokFeedItem.ToolBlock(old.key, old.toolId, old.name, old.input, out, isErr, true)
+                                    val old = target[at] as ClokFeedItem.ToolBlock
+                                    target[at] = ClokFeedItem.ToolBlock(old.key, old.toolId, old.name, old.input, out, isErr, true)
                                 }
                             }
                         }
                     }
                     "result" -> {
-                        isLive = false
-                        connecting = false
+                        ended = true
                         val isErr = o.optBoolean("is_error")
                         val rTxt = o.optString("result")
-                        items.add(ClokFeedItem.Notice("r${++seq}", if (isErr) "⛔ Terminé en erreur" + (if (rTxt.isNotBlank()) " : $rTxt" else "") else "✓ Run terminé", isError = isErr))
+                        target.add(ClokFeedItem.Notice("r${++seq}", if (isErr) "⛔ Terminé en erreur" + (if (rTxt.isNotBlank()) " : $rTxt" else "") else "✓ Run terminé", isError = isErr))
                     }
                 }
             }
-        } catch (e: ReloginException) {
-            Sessions.relogin.value = true
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            err = e.message ?: "flux interrompu"
+
+            try {
+                var inReplay = true
+                Net.sse("/api/clok/feed?id=$encoded") { raw ->
+                    val o = try { JSONObject(raw) } catch (_: Exception) { return@sse }
+                    val type = o.optString("type")
+                    val sub = o.optString("subtype")
+                    if (type == "kloni" && sub == "clok_header") {
+                        val mArr = o.optJSONArray("messages") ?: JSONArray()
+                        val msgs = List(mArr.length()) { i ->
+                            val m = mArr.getJSONObject(i)
+                            ClokHeaderMsg(m.optInt("num", i + 1), m.optString("fromName"), m.optString("fromEmail"), m.optString("date"), m.optString("body"))
+                        }
+                        val h = ClokHeaderData(
+                            kind = o.optString("kind", run.kind),
+                            tickId = o.optString("tickId"),
+                            threadId = o.optString("threadId"),
+                            title = o.optString("title", run.title),
+                            fromName = o.optString("fromName"),
+                            fromEmail = o.optString("fromEmail"),
+                            model = o.optString("model", run.model),
+                            active = o.optBoolean("active"),
+                            status = o.optString("status"),
+                            startedAt = o.optLong("startedAt"),
+                            messages = msgs,
+                            promptText = o.optString("promptText"),
+                            promptTotalBytes = o.optInt("promptTotalBytes"),
+                            promptTruncated = o.optBoolean("promptTruncated"),
+                        )
+                        withContext(Dispatchers.Main) {
+                            header = h
+                            isLive = h.active
+                            err = ""
+                        }
+                        return@sse
+                    }
+                    if (type == "kloni" && sub == "replay_end") {
+                        inReplay = false
+                        val working = o.optString("status") == "working" && !ended
+                        val snapshot = replayBuf.toList()
+                        withContext(Dispatchers.Main) {
+                            items.clear()
+                            items.addAll(snapshot)
+                            replaying = false
+                            connecting = false
+                            isLive = working
+                            err = ""
+                        }
+                        return@sse
+                    }
+                    if (inReplay) {
+                        applyEvent(o, replayBuf)
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            applyEvent(o, items)
+                            if (type == "result") {
+                                isLive = false
+                                connecting = false
+                            }
+                        }
+                    }
+                }
+            } catch (e: ReloginException) {
+                Sessions.relogin.value = true
+                connecting = false
+                replaying = false
+                break
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                err = e.message ?: "flux interrompu"
+            }
+            connecting = false
+            replaying = false
+            if (!isLive || ended || attempt >= 8) break
+            attempt++
+            val backoff = minOf(10_000L, 2_000L * attempt)
+            err = "Reconnexion au flux en cours…"
+            delay(backoff)
         }
-        connecting = false
     }
 
-    LaunchedEffect(items.size) {
-        if (items.isNotEmpty() && isLive) {
+    LaunchedEffect(items.size, replaying) {
+        if (!replaying && items.isNotEmpty() && isLive) {
             try { lazy.animateScrollToItem(items.size) } catch (_: Exception) { }
         }
     }
+
+    val startAt = header?.startedAt?.takeIf { it > 0 } ?: run.startedAt
+    val liveSec = if (isLive && startAt > 0) ((nowMs - startAt) / 1000L).toInt().coerceAtLeast(run.durationSec) else run.durationSec
 
     Column(Modifier.fillMaxSize().background(Kc.bg)) {
         // --- En-tete ---
@@ -535,8 +691,9 @@ fun ClokLiveScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Box(Modifier.size(7.dp).background(if (isLive) Kc.ok else if (run.status == "error") Kc.err else Kc.mute, CircleShape))
                     val mdl = clokShortModel(header?.model ?: run.model, run.engine)
+                    val durTxt = if (liveSec > 0) " · ${clokFmtDur(liveSec)}" else ""
                     Text(
-                        "${if (run.kind == "clop") "CLOP" else "CLOK"} · lecture seule · $mdl",
+                        "${if (run.kind == "clop") "CLOP" else "CLOK"} · lecture seule · $mdl$durTxt",
                         fontSize = 11.sp,
                         color = Kc.mute,
                         maxLines = 1,
@@ -552,7 +709,7 @@ fun ClokLiveScreen(
         HorizontalDivider(color = Kc.line)
 
         if (err.isNotEmpty()) {
-            Text("⚠ $err", color = Kc.err, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+            Text("⚠ $err", color = if (err.startsWith("Reconnexion")) Kc.warn else Kc.err, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
         }
 
         // --- Fil live ---
@@ -668,6 +825,7 @@ fun ClokLiveScreen(
                     .background(if (stopArm) Kc.err else if (canStopNow) Kc.err.copy(alpha = 0.14f) else Kc.clay)
                     .border(1.dp, if (canStopNow) Kc.err else Kc.clay, RoundedCornerShape(999.dp))
                     .clickable(enabled = !busy) {
+                        if (busy) return@clickable
                         if (canStopNow && !stopArm) {
                             stopArm = true
                             return@clickable

@@ -284,20 +284,38 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
         }
     }
 
-    LaunchedEffect(pendingAmpToken, ampPending) {
+    LaunchedEffect(selected) {
+        if (selected != null && catTab == 1) catTab = 0
+    }
+
+    LaunchedEffect(pendingAmpToken) {
         val tok = pendingAmpToken
         if (tok.isNullOrBlank()) return@LaunchedEffect
-        val match = ampPending.firstOrNull { it.token == tok }
-        if (match != null && tok !in ampOpening) {
-            onAmpHandled()
-            ampOpening = ampOpening + tok
-            val ok = clokStartAmpChat(ctx, match, ampBestLaunch) { nid -> catTab = 0; open(nid) }
-            if (ok) ampPending = ampPending.filter { it.token != tok }
-            ampOpening = ampOpening - tok
-            clokTick++
-        } else if (ampPending.isEmpty()) {
-            clokTick++
+        Sessions.clearNotif("amp:$tok", ctx)
+        var match = ampPending.firstOrNull { it.token == tok }
+        if (match == null) {
+            try {
+                val ca = Net.getJson("/api/clok/amp?fresh=1")
+                if (ca.optBoolean("enabled")) {
+                    val pArr = ca.optJSONArray("pending") ?: org.json.JSONArray()
+                    val freshList = List(pArr.length()) { parseClokAmp(pArr.getJSONObject(it)) }
+                    ampPending = freshList
+                    ampBestLaunch = parseClokBestLaunch(ca.optJSONObject("bestLaunch"))
+                    match = freshList.firstOrNull { it.token == tok }
+                }
+            } catch (_: Exception) { }
         }
+        onAmpHandled()
+        if (match == null) {
+            Toast.makeText(ctx, "Décision CLOK déjà traitée ou fermée", Toast.LENGTH_SHORT).show()
+            return@LaunchedEffect
+        }
+        if (tok in ampOpening) return@LaunchedEffect
+        ampOpening = ampOpening + tok
+        val res = clokStartAmpChat(ctx, match, ampBestLaunch) { nid -> catTab = 0; open(nid) }
+        if (res.ampClosed) ampPending = ampPending.filter { it.token != tok }
+        ampOpening = ampOpening - tok
+        clokTick++
     }
 
     val cfgW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
@@ -602,6 +620,28 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             CatTabBtn(2, if (narrow) "P. tard" else "Plus tard", if (later.isNotEmpty()) later.size.toString() else null)
             CatTabBtn(3, "Fermées")
         }
+        if (ampPending.isNotEmpty() && catTab != 0) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Color(0xFF7C5CBF).copy(alpha = if (Kc.dark) 0.2f else 0.11f))
+                    .border(1.dp, Color(0xFF7C5CBF).copy(alpha = 0.4f), RoundedCornerShape(11.dp))
+                    .clickable { catTab = 0; ampDockOpen = true }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(Modifier.size(7.dp).background(Color(0xFF7C5CBF), CircleShape))
+                Text(
+                    if (ampPending.size == 1) "1 décision CLOK en attente" else "${ampPending.size} décisions CLOK en attente",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF7C5CBF),
+                    modifier = Modifier.weight(1f),
+                )
+                Text("Voir ›", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7C5CBF))
+            }
+        }
         when (catTab) {
             0 -> LazyColumn(Modifier.fillMaxSize(), state = lazy, contentPadding = PaddingValues(bottom = 16.dp)) {
                 if (ampPending.isNotEmpty()) {
@@ -636,10 +676,11 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                                             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Kc.card)
                                                 .border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
                                                 .clickable(enabled = !isOpening) {
+                                                    if (d.token in ampOpening) return@clickable
                                                     ampOpening = ampOpening + d.token
                                                     scope.launch {
-                                                        val ok = clokStartAmpChat(ctx, d, ampBestLaunch) { nid -> catTab = 0; open(nid) }
-                                                        if (ok) ampPending = ampPending.filter { it.token != d.token }
+                                                        val res = clokStartAmpChat(ctx, d, ampBestLaunch) { nid -> catTab = 0; open(nid) }
+                                                        if (res.ampClosed) ampPending = ampPending.filter { it.token != d.token }
                                                         ampOpening = ampOpening - d.token
                                                         clokTick++
                                                     }

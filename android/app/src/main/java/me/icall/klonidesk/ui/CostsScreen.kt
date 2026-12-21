@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import me.icall.klonidesk.Net
 import org.json.JSONArray
 import org.json.JSONObject
@@ -65,6 +66,13 @@ private fun money(v: Double): String = when {
     v >= 1000.0 -> String.format(Locale.FRENCH, "%,d $", Math.round(v)).replace('\u00A0', ' ')
     v >= 100.0 -> "${Math.round(v)} $"
     else -> String.format(Locale.US, "%.2f $", v)
+}
+
+private fun moneyShort(v: Double): String = when {
+    v >= 1000.0 -> String.format(Locale.FRENCH, "%,d$", Math.round(v)).replace('\u00A0', ' ')
+    v >= 10.0 -> "${Math.round(v)}$"
+    v >= 0.05 -> String.format(Locale.US, "%.1f$", v)
+    else -> "0$"
 }
 
 private fun pctOf(part: Double, tot: Double): Int = if (tot > 0.0) Math.round(100.0 * part / tot).toInt().coerceIn(0, 100) else 0
@@ -96,11 +104,13 @@ private fun famCol(f: String): Color = when (f) {
 }
 
 /**
- * Ecran Couts (aligne sur la refonte web 21/12/2026 — 17-couts.js) :
- * - 3 tuiles unifiees (Aujourd'hui · 7 j · 30 j) avec total + part KloniDesk / CLOK en $ et %
- * - Carte repartition 7 jours (barre KD vs CLOK + 3 cartes fournisseurs Claude / Codex / Google + detail CLOK par modele)
- * - Tableau simple par jour sur 14 jours (Claude · Codex · Google · Total · % CLOK)
- * - Detail Claude Code (ccusage) charge en parallele sans jamais faire clignoter le haut : par modele, sessions les plus cheres, par type de travail.
+ * Ecran Couts (aligne sur la refonte web 21/12/2026 — 17-couts.js + correctifs /brain 1.52.0) :
+ * - 3 tuiles unifiees (Aujourd'hui · 7 j · 30 j) : total + part KloniDesk / CLOK en $ ET %,
+ *   calculee par fournisseur max(conso.claude, ccusage) + codex + google sur 30 j (n'ecrase jamais Codex/Google).
+ * - Carte repartition 7 j (barre KD vs CLOK + 3 cartes fournisseurs coherentes meme si /api/clok/costs echoue + detail CLOK par modele).
+ * - Tableau simple par jour sur 14 jours (Claude · Codex · Google · Total · % CLOK).
+ * - Par type de travail (/api/costs-kind) charge en parallele et affiche immediatement sans attendre ccusage.
+ * - Detail Claude Code (ccusage) charge en douceur sans clignotement + accordeon technique des quotas en bas.
  */
 @Composable
 fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
@@ -113,6 +123,7 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
     var kindData by remember { mutableStateOf<JSONObject?>(null) }
     var loadingTop by remember { mutableStateOf(true) }
     var clokModOpen by remember { mutableStateOf(false) }
+    var techOpen by remember { mutableStateOf(false) }
     var showAllSess by remember { mutableStateOf(false) }
     val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
 
@@ -120,53 +131,56 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
         val isForce = forceNext
         forceNext = false
         loadingTop = true
+        ccPending = true
         coroutineScope {
             val dJob = async {
                 try {
-                    val arr = Net.getArray("/api/conso-days?n=14")
+                    val arr = Net.getArray("/api/conso-days?n=30")
                     List(arr.length()) { arr.getJSONObject(it) }
                 } catch (_: Exception) { emptyList() }
             }
             val cJob = async {
-                try { Net.getJson("/api/clok/costs" + if (isForce) "?force=1" else "", 30_000) }
+                try { Net.getJson("/api/clok/costs" + if (isForce) "?force=1" else "", 45_000) }
                 catch (_: Exception) { null }
+            }
+            val kJob = launch {
+                try { kindData = Net.getJson("/api/costs-kind", 20_000) } catch (_: Exception) { }
+            }
+            val ccJob = launch {
+                try {
+                    var got: JSONObject? = null
+                    for (attempt in 0 until 20) {
+                        val r = Net.getJson("/api/costs" + if (isForce && attempt == 0) "?force=1" else "", 45_000)
+                        if (!r.optBoolean("pending") && r.optBoolean("ok", true)) { got = r; break }
+                        delay(8000)
+                    }
+                    ccData = got
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { }
+                ccPending = false
             }
             cdays = dJob.await()
             clokC = cJob.await()
             loadingTop = false
+            kJob.join()
+            ccJob.join()
         }
-        // Detail Claude (ccusage) + type de travail : ne bloque ni ne fait clignoter le haut
-        ccPending = true
-        try {
-            var got: JSONObject? = null
-            for (attempt in 0 until 20) {
-                val r = Net.getJson("/api/costs" + if (isForce && attempt == 0) "?force=1" else "", 45_000)
-                if (!r.optBoolean("pending") && r.optBoolean("ok", true)) { got = r; break }
-                delay(8000)
-            }
-            ccData = got
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { }
-        ccPending = false
-        try { kindData = Net.getJson("/api/costs-kind", 20_000) } catch (_: Exception) { }
     }
 
     val todayStr = remember(refreshTick) { ymdLocal(System.currentTimeMillis()) }
     val lim7Str = remember(refreshTick) { ymdLocal(System.currentTimeMillis() - 6L * 86400_000L) }
     val lim30Str = remember(refreshTick) { ymdLocal(System.currentTimeMillis() - 29L * 86400_000L) }
 
-    val hasClok = clokC != null && clokC!!.optBoolean("enabled") && clokC!!.optBoolean("ok")
+    val hasClokApi = clokC != null && clokC!!.optBoolean("enabled") && clokC!!.optBoolean("ok")
     fun kdProvOf(d: JSONObject?, p: String): Double = d?.optJSONObject(p)?.optDouble("w", 0.0) ?: 0.0
     fun ckProvOf(d: JSONObject?, p: String): Double = d?.optJSONObject(p)?.optJSONObject("clok")?.optDouble("w", 0.0) ?: 0.0
-    fun kdDayAll(d: JSONObject?): Double = kdProvOf(d, "claude") + kdProvOf(d, "codex") + kdProvOf(d, "google")
+    fun ckDayFallback(d: JSONObject?): Double = ckProvOf(d, "claude") + ckProvOf(d, "codex") + ckProvOf(d, "google")
 
     val cdMap = remember(cdays) { cdays.associateBy { it.optString("date") } }
-    val kd1Conso = kdDayAll(cdMap[todayStr])
     val kd7Days = remember(cdays, lim7Str) { cdays.filter { it.optString("date") >= lim7Str } }
-    val kd7Conso = kd7Days.sumOf { kdDayAll(it) }
-    val kd14Conso = cdays.sumOf { kdDayAll(it) }
+    val kd30Days = remember(cdays, lim30Str) { cdays.filter { it.optString("date") >= lim30Str } }
 
-    // Totaux ccusage si disponibles
+    // Totaux ccusage (Claude uniquement) si disponibles
     val ccDaily = remember(ccData) {
         val arr = ccData?.optJSONArray("daily") ?: JSONArray()
         List(arr.length()) { arr.getJSONObject(it) }.filter { it.optString("date").isNotBlank() }.sortedBy { it.optString("date") }
@@ -175,12 +189,27 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
     val cc7 = if (ccDaily.isNotEmpty()) ccDaily.filter { it.optString("date") in lim7Str..todayStr }.sumOf { it.optDouble("cost", 0.0) } else null
     val cc30 = if (ccDaily.isNotEmpty()) ccDaily.filter { it.optString("date") in lim30Str..todayStr }.sumOf { it.optDouble("cost", 0.0) } else null
 
-    val kd1 = maxOf(kd1Conso, cc1 ?: 0.0)
-    val kd7 = maxOf(kd7Conso, cc7 ?: 0.0)
-    val kd30 = if (cc30 != null) maxOf(cc30, kd14Conso) else kd14Conso
-    val ck1 = if (hasClok) clokC!!.optJSONObject("today")?.optDouble("cost", 0.0) ?: 0.0 else 0.0
-    val ck7 = if (hasClok) clokC!!.optJSONObject("d7")?.optDouble("cost", 0.0) ?: 0.0 else 0.0
-    val ck30 = if (hasClok) clokC!!.optJSONObject("d30")?.optDouble("cost", 0.0) ?: 0.0 else 0.0
+    // Formule coherente : max(conso.claude, ccusage) + codex + google (n'ecrase jamais Codex ni Google)
+    val tdObj = cdMap[todayStr]
+    val kd1Claude = maxOf(kdProvOf(tdObj, "claude"), cc1 ?: 0.0)
+    val kd1 = kd1Claude + kdProvOf(tdObj, "codex") + kdProvOf(tdObj, "google")
+
+    val kd7Claude = maxOf(kd7Days.sumOf { kdProvOf(it, "claude") }, cc7 ?: 0.0)
+    val kd7Codex = kd7Days.sumOf { kdProvOf(it, "codex") }
+    val kd7Google = kd7Days.sumOf { kdProvOf(it, "google") }
+    val kd7 = kd7Claude + kd7Codex + kd7Google
+
+    val kd30Claude = maxOf(kd30Days.sumOf { kdProvOf(it, "claude") }, cc30 ?: 0.0)
+    val kd30 = kd30Claude + kd30Days.sumOf { kdProvOf(it, "codex") } + kd30Days.sumOf { kdProvOf(it, "google") }
+
+    // Part CLOK : /api/clok/costs en priorite, sinon fallback coherent depuis conso-days (parts jamais > 100%)
+    val ck1Fallback = ckDayFallback(tdObj)
+    val ck7Fallback = kd7Days.sumOf { ckDayFallback(it) }
+    val ck30Fallback = kd30Days.sumOf { ckDayFallback(it) }
+    val ck1 = if (hasClokApi) clokC!!.optJSONObject("today")?.optDouble("cost", 0.0) ?: 0.0 else ck1Fallback
+    val ck7 = if (hasClokApi) clokC!!.optJSONObject("d7")?.optDouble("cost", 0.0) ?: 0.0 else ck7Fallback
+    val ck30 = if (hasClokApi) clokC!!.optJSONObject("d30")?.optDouble("cost", 0.0) ?: 0.0 else ck30Fallback
+    val hasClok = hasClokApi || ck30Fallback > 0.01
 
     val clokDailyMap = remember(clokC) {
         val m = HashMap<String, JSONObject>()
@@ -217,11 +246,11 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
                     lineHeight = 16.sp,
                 )
 
-                // --- 1. Trois tuiles unifiees : Aujourd'hui · 7 j · 30 j ---
+                // --- 1. Trois tuiles unifiees : Aujourd'hui · 7 j · 30 j ($ + %) ---
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (narrow) 6.dp else 8.dp)) {
                     CostTile("Aujourd'hui", kd1, ck1, hasClok, main = true, compact = narrow, modifier = Modifier.weight(1f))
                     CostTile("7 jours", kd7, ck7, hasClok, main = false, compact = narrow, modifier = Modifier.weight(1f))
-                    CostTile(if (cc30 == null) "14–30 j" else "30 jours", kd30, ck30, hasClok, main = false, compact = narrow, modifier = Modifier.weight(1f))
+                    CostTile("30 jours", kd30, ck30, hasClok, main = false, compact = narrow, modifier = Modifier.weight(1f))
                 }
 
                 // --- 2. Carte repartition 7 jours + 3 cartes fournisseurs ---
@@ -235,7 +264,7 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
                     val p7Kd = if (tot7 > 0) 100 - p7Ck else 0
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("Répartition sur 7 jours", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.weight(1f))
-                        if (hasClok) {
+                        if (hasClokApi) {
                             val d7o = clokC!!.optJSONObject("d7")
                             Text("${d7o?.optInt("ticks") ?: 0} ticks · ${d7o?.optInt("clops") ?: 0} CLOP", fontSize = 10.5.sp, color = Kc.mute, style = CostsTnum)
                         }
@@ -257,17 +286,17 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
                         }
                     }
 
-                    // 3 cartes fournisseurs : Claude / Codex / Google
+                    // 3 cartes fournisseurs : meme base que kd7 (somme = tot7 exactement)
                     val clokByProv7 = clokC?.optJSONObject("d7")?.optJSONObject("byProv")
                     val provSpecs = listOf(
-                        Triple("claude", "Claude", Kc.clay),
-                        Triple("codex", "Codex", CodexGreen),
-                        Triple("google", "Google", GoogleBlue),
+                        Triple("claude", "Claude", Kc.clay) to kd7Claude,
+                        Triple("codex", "Codex", CodexGreen) to kd7Codex,
+                        Triple("google", "Google", GoogleBlue) to kd7Google,
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        for ((key, label, col) in provSpecs) {
-                            val k7 = kd7Days.sumOf { kdProvOf(it, key) }
-                            val c7 = if (hasClok) (clokByProv7?.optDouble(key, 0.0) ?: 0.0) else kd7Days.sumOf { ckProvOf(it, key) }
+                        for ((spec, k7) in provSpecs) {
+                            val (key, label, col) = spec
+                            val c7 = if (hasClokApi) (clokByProv7?.optDouble(key, 0.0) ?: 0.0) else kd7Days.sumOf { ckProvOf(it, key) }
                             val t7 = k7 + c7
                             val pc = pctOf(c7, t7)
                             val pk = if (t7 > 0) 100 - pc else 0
@@ -306,9 +335,9 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
                         }
                     }
 
-                    // Accordéon détail CLOK / CLOP par modèle (30 j)
+                    // Accordeon detail CLOK / CLOP par modele (30 j)
                     val ckMods = clokC?.optJSONArray("byModel")
-                    if (hasClok && ckMods != null && ckMods.length() > 0) {
+                    if (hasClokApi && ckMods != null && ckMods.length() > 0) {
                         HorizontalDivider(color = Kc.line.copy(alpha = 0.6f))
                         val runs30 = clokC!!.optJSONObject("d30")?.optInt("runs") ?: 0
                         Row(Modifier.fillMaxWidth().clickable { clokModOpen = !clokModOpen }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -351,7 +380,6 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
                             Text("Dépense par jour", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.weight(1f))
                             Text("14 j · KD + CLOK", fontSize = 10.5.sp, color = Kc.mute)
                         }
-                        // En-tetes colonnes
                         Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Jour", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.width(if (narrow) 52.dp else 66.dp))
                             Text("Claude", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.clay, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
@@ -363,9 +391,9 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
                         HorizontalDivider(color = Kc.line.copy(alpha = 0.7f))
                         for (dt in allDates) {
                             val cd = cdMap[dt]; val cl = clokDailyMap[dt]; val bp = cl?.optJSONObject("byProv")
-                            val kCl = kdProvOf(cd, "claude"); val cCl = if (hasClok) (bp?.optDouble("claude", 0.0) ?: 0.0) else ckProvOf(cd, "claude")
-                            val kCx = kdProvOf(cd, "codex"); val cCx = if (hasClok) (bp?.optDouble("codex", 0.0) ?: 0.0) else ckProvOf(cd, "codex")
-                            val kGg = kdProvOf(cd, "google"); val cGg = if (hasClok) (bp?.optDouble("google", 0.0) ?: 0.0) else ckProvOf(cd, "google")
+                            val kCl = kdProvOf(cd, "claude"); val cCl = if (hasClokApi) (bp?.optDouble("claude", 0.0) ?: 0.0) else ckProvOf(cd, "claude")
+                            val kCx = kdProvOf(cd, "codex"); val cCx = if (hasClokApi) (bp?.optDouble("codex", 0.0) ?: 0.0) else ckProvOf(cd, "codex")
+                            val kGg = kdProvOf(cd, "google"); val cGg = if (hasClokApi) (bp?.optDouble("google", 0.0) ?: 0.0) else ckProvOf(cd, "google")
                             val totCk = cCl + cCx + cGg; val tot = kCl + kCx + kGg + totCk
                             val pCk = pctOf(totCk, tot)
                             val isToday = dt == todayStr
@@ -408,7 +436,38 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
                     }
                 }
 
-                // --- 4. Detail Claude Code (ccusage) : charge en douceur sans clignotement ---
+                // --- 4. Par type de travail (affiche immediatement, independant de ccusage) ---
+                val kinds = kindData?.optJSONArray("kinds")
+                if (kinds != null && kinds.length() > 0) {
+                    val kList = List(kinds.length()) { kinds.getJSONObject(it) }
+                    val totW = kList.sumOf { it.optDouble("w", 0.0) }.coerceAtLeast(1.0)
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Kc.card)
+                            .border(1.dp, Kc.line, RoundedCornerShape(16.dp)).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Par type de travail", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.weight(1f))
+                            Text("7 j · ${kindData?.optInt("turns") ?: 0} rép.", fontSize = 10.5.sp, color = Kc.mute, style = CostsTnum)
+                        }
+                        for (k in kList) {
+                            val nm = k.optString("k")
+                            val w = k.optDouble("w", 0.0)
+                            val col = when (nm) {
+                                "discussion" -> Color(0xFFD9A21B)
+                                "code" -> Color(0xFF2E9D5B)
+                                "lecture" -> Color(0xFF3C6DB0)
+                                "commandes" -> Color(0xFF7A8794)
+                                "agents" -> Color(0xFF8A5CC2)
+                                "web" -> Color(0xFFC2417A)
+                                else -> Color(0xFFB9A37A)
+                            }
+                            CostBarRow(nm.replaceFirstChar { it.uppercase() }, null, pctOf(w, totW), col)
+                        }
+                    }
+                }
+
+                // --- 5. Detail Claude Code (ccusage) : charge en douceur sans clignotement ---
                 if (ccPending && ccData == null) {
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(14.dp)).padding(14.dp),
@@ -464,13 +523,15 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
                                 val clId = x.optString("id")
                                 val openObj = liveList.firstOrNull { it.claudeSession == clId }
                                 val repo = x.optString("repo").replace(Regex("^-home-[^-]+-"), "").replace(Regex("^dev-"), "")
+                                val mArr = x.optJSONArray("models")
+                                val mFams = if (mArr != null) (0 until mArr.length()).map { famOf(mArr.optString(it)) }.distinct().take(2) else emptyList()
                                 Row(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Kc.bg)
                                         .clickable(enabled = openObj != null) { openObj?.let { open(it.id) } }
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Column(Modifier.weight(1f)) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             x.optString("title").ifBlank { clId.take(10) },
                                             fontSize = 13.sp,
@@ -480,7 +541,18 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
                                             overflow = TextOverflow.Ellipsis,
                                             style = TextStyle(textDirection = dirOf(x.optString("title"))),
                                         )
-                                        if (repo.isNotBlank()) Text(repo + if (openObj != null) " · ouverte" else "", fontSize = 10.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            for (mf in mFams) {
+                                                Text(
+                                                    mf.replaceFirstChar { it.uppercase() },
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(famCol(mf)).padding(horizontal = 4.dp, vertical = 0.5.dp),
+                                                )
+                                            }
+                                            if (repo.isNotBlank()) Text(repo + if (openObj != null) " · ouverte" else "", fontSize = 10.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     Text(money(x.optDouble("cost", 0.0)), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, style = CostsTnum)
@@ -497,34 +569,35 @@ fun CostsScreen(back: () -> Unit, open: (String) -> Unit) {
                             }
                         }
                     }
+                }
 
-                    // Par type de travail
-                    val kinds = kindData?.optJSONArray("kinds")
-                    if (kinds != null && kinds.length() > 0) {
-                        val kList = List(kinds.length()) { kinds.getJSONObject(it) }
-                        val totW = kList.sumOf { it.optDouble("w", 0.0) }.coerceAtLeast(1.0)
-                        Column(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Kc.card)
-                                .border(1.dp, Kc.line, RoundedCornerShape(16.dp)).padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Par type de travail", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.weight(1f))
-                                Text("7 j · ${kindData?.optInt("turns") ?: 0} rép.", fontSize = 10.5.sp, color = Kc.mute, style = CostsTnum)
-                            }
-                            for (k in kList) {
-                                val nm = k.optString("k")
-                                val w = k.optDouble("w", 0.0)
-                                val col = when (nm) {
-                                    "discussion" -> Color(0xFFD9A21B)
-                                    "code" -> Color(0xFF2E9D5B)
-                                    "lecture" -> Color(0xFF3C6DB0)
-                                    "commandes" -> Color(0xFF7A8794)
-                                    "agents" -> Color(0xFF8A5CC2)
-                                    "web" -> Color(0xFFC2417A)
-                                    else -> Color(0xFFB9A37A)
+                // --- 6. Accordeon detail technique des quotas par compte (aligne sur 17-couts.js) ---
+                if (cdays.isNotEmpty()) {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.card)
+                            .border(1.dp, Kc.line, RoundedCornerShape(14.dp)).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth().clickable { techOpen = !techOpen }, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Détail technique des quotas (avancé)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.weight(1f))
+                            Icon(if (techOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = Kc.mute, modifier = Modifier.size(18.dp))
+                        }
+                        if (techOpen) {
+                            Text("% du quota 7 j mesuré par fournisseur (KD · +CLOK · +autres).", fontSize = 10.5.sp, color = Kc.mute)
+                            for (d in cdays.takeLast(7).reversed()) {
+                                val dt = d.optString("date")
+                                fun qTxt(p: String): String {
+                                    val o = d.optJSONObject(p) ?: return "—"
+                                    val k = if (o.optBoolean("known")) "${Math.round(o.optDouble("pct", 0.0))}%" else "…"
+                                    val ck = o.optJSONObject("clok")?.optDouble("pct", 0.0) ?: 0.0
+                                    return if (ck >= 0.5) "$k+${Math.round(ck)}c" else k
                                 }
-                                CostBarRow(nm.replaceFirstChar { it.uppercase() }, null, pctOf(w, totW), col)
+                                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (dt == todayStr) "Auj." else dayShortFr(dt), fontSize = 11.sp, color = Kc.ink, modifier = Modifier.width(56.dp))
+                                    Text("Cl ${qTxt("claude")}", fontSize = 10.5.sp, color = Kc.clay, style = CostsTnum, modifier = Modifier.weight(1f))
+                                    Text("Cx ${qTxt("codex")}", fontSize = 10.5.sp, color = CodexGreen, style = CostsTnum, modifier = Modifier.weight(1f))
+                                    Text("Gg ${qTxt("google")}", fontSize = 10.5.sp, color = GoogleBlue, style = CostsTnum, modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -543,24 +616,24 @@ private fun CostTile(label: String, kd: Double, ck: Double, hasClok: Boolean, ma
     Column(
         modifier.clip(RoundedCornerShape(14.dp)).background(Kc.card)
             .border(1.dp, if (main) Kc.clay.copy(alpha = 0.55f) else Kc.line, RoundedCornerShape(14.dp))
-            .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 9.dp),
+            .padding(horizontal = if (compact) 7.dp else 10.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(label.uppercase(), fontSize = 9.5.sp, letterSpacing = 0.5.sp, fontWeight = FontWeight.Bold, color = if (main) Kc.clay else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(money(tot), fontSize = if (compact) 16.sp else 18.5.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, maxLines = 1, style = CostsTnum)
+        Text(money(tot), fontSize = if (compact) 15.5.sp else 18.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, maxLines = 1, style = CostsTnum)
         if (hasClok) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).background(Kc.clay, CircleShape))
-                    Spacer(Modifier.width(4.dp))
-                    Text("KD", fontSize = 9.5.sp, color = Kc.mute, modifier = Modifier.weight(1f))
-                    Text("$pKd%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.ink, style = CostsTnum)
+                    Box(Modifier.size(5.dp).background(Kc.clay, CircleShape))
+                    Spacer(Modifier.width(3.dp))
+                    Text(if (compact) moneyShort(kd) else "KD ${moneyShort(kd)}", fontSize = if (compact) 9.sp else 9.5.sp, color = Kc.mute, maxLines = 1, style = CostsTnum, modifier = Modifier.weight(1f))
+                    Text("$pKd%", fontSize = if (compact) 9.sp else 10.sp, fontWeight = FontWeight.Bold, color = Kc.ink, style = CostsTnum)
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).background(ClokViolet, CircleShape))
-                    Spacer(Modifier.width(4.dp))
-                    Text("CLOK", fontSize = 9.5.sp, color = Kc.mute, modifier = Modifier.weight(1f))
-                    Text("$pCk%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ClokViolet, style = CostsTnum)
+                    Box(Modifier.size(5.dp).background(ClokViolet, CircleShape))
+                    Spacer(Modifier.width(3.dp))
+                    Text(if (compact) moneyShort(ck) else "CK ${moneyShort(ck)}", fontSize = if (compact) 9.sp else 9.5.sp, color = ClokViolet.copy(alpha = 0.85f), maxLines = 1, style = CostsTnum, modifier = Modifier.weight(1f))
+                    Text("$pCk%", fontSize = if (compact) 9.sp else 10.sp, fontWeight = FontWeight.Bold, color = ClokViolet, style = CostsTnum)
                 }
             }
         }

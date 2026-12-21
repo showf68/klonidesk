@@ -208,7 +208,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(i: Intent?) {
-        i?.getStringExtra("openAmp")?.takeIf { it.isNotBlank() }?.let { pendingAmpToken = it; screen = Screen.Home; page = 0 }
+        i?.getStringExtra("openAmp")?.takeIf { it.isNotBlank() }?.let {
+            i.removeExtra("openAmp")
+            if (Store.machineId.isNotBlank()) { Store.machineId = ""; Store.machineName = ""; Sessions.reset() }
+            pendingAmpToken = it
+            screen = Screen.Home
+            page = 0
+        }
         i?.getStringExtra("open")?.let { current = it; Store.last = it; screen = Screen.Home; page = if (i.getBooleanExtra("info", false)) 2 else 1 }
         if (i?.getBooleanExtra("sessions", false) == true) { screen = Screen.Home; page = 0 }
         if (i?.getBooleanExtra("settings", false) == true) screen = Screen.Settings

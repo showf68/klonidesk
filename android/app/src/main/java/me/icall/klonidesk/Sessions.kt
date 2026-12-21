@@ -310,7 +310,25 @@ object Sessions {
                 .setGroup(NOTIF_GROUP)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
             logoIcon(app)?.let { b.setLargeIcon(it) }
-            try { app.getSystemService(NotificationManager::class.java).notify(id.hashCode(), b.build()) } catch (_: SecurityException) { }
+            try {
+                val nm = app.getSystemService(NotificationManager::class.java)
+                nm.notify(id.hashCode(), b.build())
+                val activeCount = nm.activeNotifications.count { it.id != NOTIF_SUMMARY_ID && it.notification.group == NOTIF_GROUP }
+                if (activeCount >= 2) {
+                    val sumOpen = PendingIntent.getActivity(app, NOTIF_SUMMARY_ID, Intent(app, MainActivity::class.java).putExtra("sessions", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    val sum = NotificationCompat.Builder(app, KloniApp.CH_ALERT)
+                        .setSmallIcon(R.drawable.ic_notif)
+                        .setColor(0xFFC2603F.toInt())
+                        .setContentTitle("KloniDesk")
+                        .setContentText("$activeCount éléments demandent ton attention")
+                        .setContentIntent(sumOpen)
+                        .setGroup(NOTIF_GROUP)
+                        .setGroupSummary(true)
+                        .setAutoCancel(true)
+                        .build()
+                    nm.notify(NOTIF_SUMMARY_ID, sum)
+                }
+            } catch (_: SecurityException) { }
             return
         }
         if (id.isNotEmpty() && id == shown && fg) return
