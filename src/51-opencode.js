@@ -1057,16 +1057,23 @@ function ocOnAcp(s, o) {
 }
 
 function ocWireProc(s, p) {
-  let buf = '', errTail = '', ended = false;
+  let parts = [], errTail = '', ended = false;
+  const feedLine = l => {
+    if (!l.trim()) return;
+    let o; try { o = JSON.parse(l); } catch (e) { return; }
+    ocOnAcp(s, o);
+  };
   p.stdout.setEncoding('utf8');
   p.stdout.on('data', d => {
-    buf += d; let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const l = buf.slice(0, i); buf = buf.slice(i + 1);
-      if (!l.trim()) continue;
-      let o; try { o = JSON.parse(l); } catch (e) { continue; }
-      ocOnAcp(s, o);
+    let start = 0, i;
+    while ((i = d.indexOf('\n', start)) >= 0) {
+      parts.push(d.slice(start, i));
+      const l = parts.length === 1 ? parts[0] : parts.join('');
+      parts = [];
+      feedLine(l);
+      start = i + 1;
     }
+    if (start < d.length) parts.push(d.slice(start));
   });
   p.stderr.setEncoding('utf8');
   p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
@@ -1077,7 +1084,7 @@ function ocWireProc(s, p) {
   const onDone = code => {
     if (ended) return; ended = true;
     ocClearCancelTimer(s);
-    if (buf.trim()) { try { ocOnAcp(s, JSON.parse(buf)); } catch (e) { /* tronque */ } buf = ''; }
+    if (parts.length) { feedLine(parts.length === 1 ? parts[0] : parts.join('')); parts = []; }
     if (s.acpProc === p) { s.acpProc = null; s.acpReady = false; }
     if (s.proc === p) s.proc = null;
     if (s.cxLive === p) s.cxLive = null;

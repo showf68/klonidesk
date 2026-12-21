@@ -237,9 +237,20 @@ function cxSendExec(s, text, images) {
   const turn = s.cxTurn; // la fin d'un ancien `codex exec` ne doit jamais conclure le tour suivant
   p.stdin.on('error', () => { /* codex deja parti */ });
   p.stdin.end(text || 'Regarde les images jointes.');
-  let buf = '', errTail = '';
+  let parts = [], errTail = '';
+  const feedLine = l => { if (!l.trim() || s.cxTurn !== turn) return; let o; try { o = JSON.parse(l); } catch (e) { return; } cxOnLine(s, o); };
   p.stdout.setEncoding('utf8');
-  p.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (!l.trim() || s.cxTurn !== turn) continue; let o; try { o = JSON.parse(l); } catch (e) { continue; } cxOnLine(s, o); } });
+  p.stdout.on('data', d => {
+    let start = 0, i;
+    while ((i = d.indexOf('\n', start)) >= 0) {
+      parts.push(d.slice(start, i));
+      const l = parts.length === 1 ? parts[0] : parts.join('');
+      parts = [];
+      feedLine(l);
+      start = i + 1;
+    }
+    if (start < d.length) parts.push(d.slice(start));
+  });
   p.stderr.setEncoding('utf8');
   p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
   p.on('error', e => { if (s.proc === p) s.proc = null; if (s.cxTurn === turn && !s.cxEnded) { s.cxEnded = true; cxFinish(s, true, 'Lancement de Codex impossible : ' + e.message); } });
@@ -249,7 +260,7 @@ function cxSendExec(s, text, images) {
     if (closedDone) return;
     closedDone = true;
     if (exitTmo) { clearTimeout(exitTmo); exitTmo = null; }
-    if (buf.trim()) { try { cxOnLine(s, JSON.parse(buf)); } catch (e) { /* fin tronquee */ } buf = ''; }
+    if (parts.length) { feedLine(parts.length === 1 ? parts[0] : parts.join('')); parts = []; }
     for (const f of tmp) { try { fs.unlinkSync(f); } catch (e) { /* deja parti */ } }
     if (s.proc === p) s.proc = null;
     if (s.cxLive === p) s.cxLive = null;

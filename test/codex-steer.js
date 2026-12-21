@@ -51,6 +51,26 @@ process.stdin.on('data', d => {
       send({ jsonrpc: '2.0', id: o.id, result: { thread: { id: 'th-app-1' } } });
       send({ jsonrpc: '2.0', method: 'thread/started', params: { thread: { id: 'th-app-1' } } });
     } else if (o.method === 'thread/resume') {
+      if (mode === 'resume_hang') {
+        // Simule un thread/resume qui bloque / depasse le delai puis envoie un thread/started fantome
+        setTimeout(() => {
+          send({ jsonrpc: '2.0', method: 'thread/started', params: { thread: { id: 'th-ghost-999' } } });
+        }, 120);
+        return;
+      }
+      if (mode === 'resume_missing') {
+        send({ jsonrpc: '2.0', id: o.id, error: { code: -32600, message: 'no rollout found for thread id ' + o.params.threadId } });
+        return;
+      }
+      if (mode === 'resume_big') {
+        // Reponse JSON-RPC de 16 Mo en morceaux de 32 Ko (comme un fil avec plusieurs images PNG)
+        const pad = 'X'.repeat(16 * 1024 * 1024);
+        const raw = JSON.stringify({ jsonrpc: '2.0', id: o.id, result: { thread: { id: o.params.threadId, pad } } }) + '\\n';
+        for (let off = 0; off < raw.length; off += 32768) {
+          process.stdout.write(raw.slice(off, off + 32768));
+        }
+        return;
+      }
       send({ jsonrpc: '2.0', id: o.id, result: { thread: { id: o.params.threadId } } });
     } else if (o.method === 'turn/start') {
       const tid = 'turn-' + (++turnSeq);
@@ -62,6 +82,10 @@ process.stdin.on('data', d => {
       send({ jsonrpc: '2.0', method: 'item/agentMessage/delta', params: { itemId: 'am-' + turnSeq + '-1', delta: 'Debut ' } });
       send({ jsonrpc: '2.0', method: 'item/started', params: { item: { id: 'cmd-' + turnSeq, type: 'commandExecution', command: 'echo test' } } });
       send({ jsonrpc: '2.0', method: 'item/completed', params: { item: { id: 'cmd-' + turnSeq, type: 'commandExecution', command: 'echo test', aggregatedOutput: 'test\\n', exitCode: 0, status: 'completed' } } });
+      if (txt.includes('MAKE_IMG')) {
+        send({ jsonrpc: '2.0', method: 'item/started', params: { item: { id: 'img-' + turnSeq, type: 'imageGeneration' } } });
+        send({ jsonrpc: '2.0', method: 'item/completed', params: { item: { id: 'img-' + turnSeq, type: 'imageGeneration', result: 'iVBORw0KGgoAAAANSUhEUg' + 'A'.repeat(20000), savedPath: '/tmp/generated-planche.png', status: 'completed' } } });
+      }
       send({ jsonrpc: '2.0', method: 'thread/tokenUsage/updated', params: { threadId: o.params.threadId, turnId: tid, tokenUsage: { last: { inputTokens: 1200, cachedInputTokens: 200, outputTokens: 300, reasoningOutputTokens: 50, totalTokens: 1500 }, total: { inputTokens: 1200, cachedInputTokens: 200, outputTokens: 300, reasoningOutputTokens: 50, totalTokens: 1500 }, modelContextWindow: 200000 } } });
       if (txt.includes('HOLD')) {
         // Garde le tour ouvert pour tester steer ou interrupt
@@ -262,8 +286,63 @@ function waitFor(fn, ms) {
   assert.strictEqual(s2.cxLast, 'EXEC_OK:bonjour ancien codex');
   ok('6. Repli automatique vers cxSendExec sur ancien binaire Codex');
 
+  // 7) Grosse reponse thread/resume (16 Mo sur 1 ligne en morceaux de 32 Ko) : parsing O(N) rapide (< 2 s) sans timeout
+  const eBig = makeEnv('resume_big');
+  const sBig = { id: 'sbig', engine: 'codex', codexThread: 'th-orig-big', cwd: tmpDir, status: 'idle', done: true, queue: [], buffer: [], perms: new Map() };
+  eBig.sessions.set('sbig', sBig);
+  const tBig0 = Date.now();
+  eBig.ctx.send(sBig, 'MAKE_IMG suite planches', []);
+  await waitFor(() => eBig.finishes.length === 1, 5000);
+  const bigMs = Date.now() - tBig0;
+  assert.strictEqual(eBig.finishes[0].ev.is_error, false, 'resume_big ne doit pas echouer');
+  assert.strictEqual(sBig.codexThread, 'th-orig-big');
+  assert.ok(bigMs < 4000, 'resume_big trop lent: ' + bigMs + 'ms');
+  const imgRes = eBig.events.find(x => x.ev.type === 'user' && x.ev.message?.content?.[0]?.content?.includes('generated-planche.png'));
+  assert.ok(imgRes, 'imageGeneration doit utiliser savedPath au lieu du base64');
+  assert.strictEqual(imgRes.ev.message.content[0].content, 'Image : /tmp/generated-planche.png');
+  if (sBig.cxApp) sBig.cxApp.kill('SIGKILL');
+  ok('7. thread/resume 16 Mo en ' + bigMs + ' ms + imageGeneration affiche savedPath');
+
+  // 8) Timeout sur thread/resume : ne bascule PAS vers thread/start, conserve codexThread, tue le processus zombie et ignore thread/started fantome
+  const eHang = makeEnv('resume_hang');
+  // Raccourcir le timeout uniquement pour ce test via wrapper sur cxAppReq
+  vm.runInContext(`
+    const _origReq = cxAppReq;
+    cxAppReq = (s, method, params, timeoutMs) => _origReq(s, method, params, method === 'thread/resume' ? 80 : timeoutMs);
+  `, eHang.ctx);
+  const sHang = { id: 'shang', engine: 'codex', codexThread: 'th-orig-keep', cwd: tmpDir, status: 'idle', done: true, queue: [], buffer: [], perms: new Map() };
+  eHang.sessions.set('shang', sHang);
+  eHang.ctx.send(sHang, 'message pendant surcharge', []);
+  await waitFor(() => eHang.finishes.length === 1, 3000);
+  await new Promise(r => setTimeout(r, 250)); // laisser le temps a un eventuel thread/started tardif
+  assert.strictEqual(eHang.finishes[0].ev.is_error, true);
+  assert.ok(eHang.finishes[0].ev.result.includes('thread/resume'), 'doit signaler timeout thread/resume, eu: ' + eHang.finishes[0].ev.result);
+  assert.strictEqual(sHang.codexThread, 'th-orig-keep', 'codexThread ne doit JAMAIS etre ecrase apres un timeout');
+  assert.strictEqual(sHang.cxApp, null, 'processus zombie doit etre tue et detache');
+  ok('8. Timeout thread/resume conserve codexThread, tue le zombie et bloque thread/started fantome');
+
+  // 9) Fil reellement introuvable (no rollout found) : bascule vers thread/start EN TRANSPORTANT l historique de la discussion
+  const eMiss = makeEnv('resume_missing');
+  const sMiss = {
+    id: 'smiss', engine: 'codex', codexThread: 'th-dead-rollout', cwd: tmpDir, status: 'idle', done: true, queue: [], perms: new Map(),
+    buffer: [
+      { type: 'kloni', subtype: 'user', text: 'On prepare une BD sur Bava Metzia 23b' },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Parfait, je dessine les poissons.' }] } },
+    ],
+  };
+  eMiss.sessions.set('smiss', sMiss);
+  sMiss.buffer.push({ type: 'kloni', subtype: 'user', text: 'alors?' });
+  eMiss.ctx.send(sMiss, 'alors?', []);
+  await waitFor(() => eMiss.finishes.length === 1, 4000);
+  assert.strictEqual(eMiss.finishes[0].ev.is_error, false);
+  assert.strictEqual(sMiss.codexThread, 'th-app-1');
+  assert.ok(sMiss.cxLast.includes('Bava Metzia 23b'), 'le contexte doit etre transmis lors du fallback no rollout found, eu: ' + sMiss.cxLast);
+  assert.ok(sMiss.cxLast.includes('alors?'), 'la demande actuelle doit etre conservee');
+  if (sMiss.cxApp) sMiss.cxApp.kill('SIGKILL');
+  ok('9. Fallback no rollout found ouvre un nouveau fil AVEC le contexte precedent');
+
   fs.rmSync(tmpDir, { recursive: true, force: true });
-  console.log('ALL PASS (' + pass + '/7)');
+  console.log('ALL PASS (' + pass + '/10)');
   process.exit(0);
 })().catch(e => {
   console.error('FAIL:', e);

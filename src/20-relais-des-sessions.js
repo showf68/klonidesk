@@ -31,18 +31,23 @@ class RelayProc extends EventEmitter {
   attach(ms) {
     const t0 = Date.now();
     const go = () => {
-      const c = net.connect(this.sock); let buf = '';
+      const c = net.connect(this.sock); let parts = [];
       c.setEncoding('utf8');
       c.on('data', d => {
-        buf += d; let i;
-        while ((i = buf.indexOf('\n')) >= 0) {
-          const l = buf.slice(0, i); buf = buf.slice(i + 1); if (!l) continue;
+        let start = 0, i;
+        while ((i = d.indexOf('\n', start)) >= 0) {
+          parts.push(d.slice(start, i));
+          const l = parts.length === 1 ? parts[0] : parts.join('');
+          parts = [];
+          start = i + 1;
+          if (!l) continue;
           let m; try { m = JSON.parse(l); } catch (e) { continue; }
           if (m.pid !== undefined) { this.pid = m.pid; if (!this.ready) { this.ready = true; this.c = c; const q = this.q; this.q = []; for (const x of q) c.write(x); this.emit('attached'); } }
           if (m.o !== undefined) this.stdout.emit('data', m.o);
           if (m.e !== undefined) this.stderr.emit('data', m.e);
           if (m.x !== undefined && this.exitCode === null) { this.exitCode = m.x; this.emit('exit', m.x); }
         }
+        if (start < d.length) parts.push(d.slice(start));
       });
       c.on('error', e => {
         if (this.ready) return;

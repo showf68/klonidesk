@@ -9,6 +9,25 @@
 //   - repli automatique vers `cxSendExec` si un ancien binaire Codex ne connait pas `app-server`.
 
 let cxAppSupported = true;
+const CX_THREAD_MISSING_RE = /no rollout found|thread.{0,20}not found|rollout.{0,20}not found|does not exist|unknown thread|invalid thread/i;
+
+function cxAppFallbackText(s, text) {
+  const turns = [];
+  const buf = Array.isArray(s.buffer) ? s.buffer.slice(0, -1) : [];
+  for (const ev of buf) {
+    if (ev.type === 'kloni' && ev.subtype === 'user' && ev.text && !/^\s*<task-notification>/.test(ev.text)) {
+      turns.push('Moi : ' + ev.text);
+    } else if (ev.type === 'assistant' && !ev.parent_tool_use_id && ev.message && Array.isArray(ev.message.content)) {
+      const t = ev.message.content.filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
+      if (t) turns.push('Assistant : ' + t);
+    }
+  }
+  if (!turns.length) return text;
+  const cut = t => (t.length > 1500 ? t.slice(0, 1000) + ' [...] ' + t.slice(-400) : t);
+  let hist = turns.slice(-14).map(cut).join('\n\n');
+  if (hist.length > 16000) hist = hist.slice(-16000);
+  return 'Historique de la discussion (contexte uniquement, l’ancien fil Codex etait introuvable) :\n' + hist + '\n\nDemande actuelle :\n' + text;
+}
 
 function cxAppWrite(s, obj) {
   const p = s.cxApp;
@@ -174,7 +193,8 @@ function cxAppOnMsg(s, o) {
   }
   const m = o.method || '', p = o.params || {};
   if (m === 'thread/started' && p.thread && p.thread.id) {
-    if (s.codexThread !== p.thread.id) { s.codexThread = p.thread.id; saveOpen(); }
+    // Ne jamais ecraser un codexThread deja connu via une notification asynchrone (cxAppEnsure met a jour s.codexThread explicitement).
+    if (!s.codexThread) { s.codexThread = p.thread.id; saveOpen(); }
     return;
   }
   if (m === 'turn/started') {
@@ -240,8 +260,9 @@ function cxAppOnMsg(s, o) {
         ? String(it.aggregatedOutput || '') + (it.exitCode ? '\n[code de sortie ' + it.exitCode + ']' : '')
         : it.type === 'fileChange' ? 'Fichiers modifies'
         : it.error ? String(it.error.message || JSON.stringify(it.error)).slice(0, MAX_TOOL_RESULT)
-        : it.result ? JSON.stringify(it.result).slice(0, MAX_TOOL_RESULT)
         : it.savedPath ? 'Image : ' + it.savedPath
+        : it.type === 'imageGeneration' ? 'Image generee'
+        : it.result ? JSON.stringify(it.result).slice(0, MAX_TOOL_RESULT)
         : 'fait';
       const isErr = it.status === 'failed' || it.status === 'declined' || (it.exitCode !== undefined && it.exitCode !== null && it.exitCode !== 0) || !!it.error;
       cxEmit(s, trimEvent({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: mid, content: out, is_error: isErr }] } }));
@@ -302,24 +323,33 @@ async function cxAppEnsure(s, acc) {
     setTimeout(() => killTree(old), 1500);
   }
   s.cxStarting = true;
+  let p = null;
   try {
     const args = ['app-server', '--stdio'];
     const kloniChrome = typeof extOn === 'function' && extOn();
     if (kloniChrome) args.push(...extCodexArgs(s));
     const cxEnv = Object.assign({}, process.env, { CODEX_HOME: home, NO_COLOR: '1' });
     if (kloniChrome) extEnv(s, cxEnv);
-    const p = spawn(CODEX[0], CODEX.slice(1).concat(args), { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: cxEnv });
+    p = spawn(CODEX[0], CODEX.slice(1).concat(args), { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: cxEnv });
     s.cxApp = p; s.proc = p; s.cxAppHome = home; s.cxAppReady = false; s.cxAppWait = new Map(); s.cxAppSeq = 0;
-    let buf = '', errTail = '';
+    let parts = [], errTail = '';
+    const feedLine = raw => {
+      const l = raw.trim();
+      if (!l) return;
+      let o; try { o = JSON.parse(l); } catch (e) { return; }
+      if (s.cxApp === p) cxAppOnMsg(s, o);
+    };
     p.stdout.setEncoding('utf8');
     p.stdout.on('data', d => {
-      buf += d; let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-        if (!l) continue;
-        let o; try { o = JSON.parse(l); } catch (e) { continue; }
-        if (s.cxApp === p) cxAppOnMsg(s, o);
+      let start = 0, i;
+      while ((i = d.indexOf('\n', start)) >= 0) {
+        parts.push(d.slice(start, i));
+        const l = parts.length === 1 ? parts[0] : parts.join('');
+        parts = [];
+        feedLine(l);
+        start = i + 1;
       }
+      if (start < d.length) parts.push(d.slice(start));
     });
     p.stderr.setEncoding('utf8');
     p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
@@ -341,7 +371,7 @@ async function cxAppEnsure(s, acc) {
       closedDone = true;
       if (exitTmo) { clearTimeout(exitTmo); exitTmo = null; }
       if (s.cxApp !== p) return; // ancien compte fermé pendant le démarrage du suivant
-      if (buf.trim()) { try { cxAppOnMsg(s, JSON.parse(buf.trim())); } catch (e) { /* tronque */ } buf = ''; }
+      if (parts.length) { feedLine(parts.length === 1 ? parts[0] : parts.join('')); parts = []; }
       if (s.cxApp === p) { s.cxApp = null; s.cxAppReady = false; s.cxTurnId = null; }
       if (s.proc === p) s.proc = null;
       if (s.cxLive === p) s.cxLive = null;
@@ -369,7 +399,7 @@ async function cxAppEnsure(s, acc) {
       }, 1500);
     });
 
-    await cxAppReq(s, 'initialize', { clientInfo: { name: 'klonidesk', version: '1.0' }, capabilities: { experimentalApi: true } }, 15000);
+    await cxAppReq(s, 'initialize', { clientInfo: { name: 'klonidesk', version: '1.0' }, capabilities: { experimentalApi: true } }, 25000);
     cxAppWrite(s, { jsonrpc: '2.0', method: 'initialized', params: {} });
 
     const base = { cwd: s.cwd, approvalPolicy: 'never', sandbox: 'danger-full-access' };
@@ -378,17 +408,37 @@ async function cxAppEnsure(s, acc) {
     let thRes = null;
     if (s.codexThread) {
       try {
-        thRes = await cxAppReq(s, 'thread/resume', Object.assign({ threadId: s.codexThread }, base), 20000);
+        thRes = await cxAppReq(s, 'thread/resume', Object.assign({ threadId: s.codexThread }, base), 60000);
       } catch (e) {
-        log('codex app-server resume fallback', s.id, e.message);
-        thRes = await cxAppReq(s, 'thread/start', base, 20000);
+        const emsg = String(e && e.message || e);
+        if (!CX_THREAD_MISSING_RE.test(emsg)) {
+          log('codex app-server resume echec (fil conserve)', s.id, s.codexThread, emsg);
+          throw e;
+        }
+        log('codex app-server resume fallback', s.id, emsg);
+        thRes = await cxAppReq(s, 'thread/start', base, 30000);
+        s.cxResumeFallback = true;
       }
     } else {
-      thRes = await cxAppReq(s, 'thread/start', base, 20000);
+      thRes = await cxAppReq(s, 'thread/start', base, 30000);
     }
     const tid = thRes && thRes.thread && thRes.thread.id;
     if (tid && s.codexThread !== tid) { s.codexThread = tid; saveOpen(); }
     s.cxAppReady = true;
+  } catch (err) {
+    if (s.cxApp === p) { s.cxApp = null; s.cxAppReady = false; s.cxTurnId = null; }
+    if (s.proc === p) s.proc = null;
+    if (s.cxLive === p) s.cxLive = null;
+    if (s.cxAppWait) {
+      for (const w of s.cxAppWait.values()) { if (w.tmo) clearTimeout(w.tmo); }
+      s.cxAppWait.clear();
+    }
+    if (p) {
+      try { if (p.stdout) p.stdout.destroy(); if (p.stderr) p.stderr.destroy(); } catch (e) { /* ferme */ }
+      try { if (p.stdin) p.stdin.end(); } catch (e) { /* ferme */ }
+      if (p.exitCode === null) killTree(p);
+    }
+    throw err;
   } finally {
     s.cxStarting = false;
   }
@@ -422,7 +472,13 @@ async function cxAppSend(s, text, images) {
     return;
   }
   try {
-    const input = cxAppBuildInput(text, images, s.cxTmp);
+    let sendText = text;
+    if (s.cxResumeFallback) {
+      s.cxResumeFallback = false;
+      sendText = cxAppFallbackText(s, text);
+      if (sendText !== text) cxEmit(s, { type: 'kloni', subtype: 'notice', text: 'Codex : ancien fil introuvable, reprise dans un nouveau fil avec l’historique.' });
+    }
+    const input = cxAppBuildInput(sendText, images, s.cxTmp);
     const params = {
       threadId: s.codexThread,
       input,

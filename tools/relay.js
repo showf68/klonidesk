@@ -46,18 +46,23 @@ const server = net.createServer(c => {
   client = c;
   c.write(JSON.stringify({ pid: p.pid }) + '\n');
   const q = pend; pend = []; for (const l of q) c.write(l);
-  let buf = '';
+  let parts = [];
   c.setEncoding('utf8');
   c.on('data', d => {
-    buf += d; let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const l = buf.slice(0, i); buf = buf.slice(i + 1); if (!l) continue;
+    let start = 0, i;
+    while ((i = d.indexOf('\n', start)) >= 0) {
+      parts.push(d.slice(start, i));
+      const l = parts.length === 1 ? parts[0] : parts.join('');
+      parts = [];
+      start = i + 1;
+      if (!l) continue;
       let m; try { m = JSON.parse(l); } catch (e) { continue; }
       if (m.i !== undefined && p.stdin.writable) p.stdin.write(m.i);
       if (m.end) { try { p.stdin.end(); } catch (e) { /* ferme */ } }
       // 22/11 : apres l'arret demande, le relais s'en va aussi (avant : sans client, il restait jusqu'a 1 h, vide)
       if (m.kill) { killTree(); setTimeout(() => process.exit(0), 2000); }
     }
+    if (start < d.length) parts.push(d.slice(start));
   });
   c.on('error', () => { /* serveur parti */ });
   c.on('close', () => { if (client === c) client = null; });

@@ -248,17 +248,20 @@ function startProcess(s) {
 // Sorties de Claude -> evenements de la session (processus direct OU relais rebranche apres une relance)
 function wireProc(s, p) {
   p.stdin.on('error', e => log('stdin', s.id, e.message)); // claude.exe mort pendant un envoi : pas de plantage
-  let buf = '';
+  let parts = [];
   p.stdout.setEncoding('utf8');
   p.stdout.on('data', d => {
-    buf += d;
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const l = buf.slice(0, i); buf = buf.slice(i + 1);
+    let start = 0, i;
+    while ((i = d.indexOf('\n', start)) >= 0) {
+      parts.push(d.slice(start, i));
+      const l = parts.length === 1 ? parts[0] : parts.join('');
+      parts = [];
+      start = i + 1;
       if (!l.trim()) continue;
       let o; try { o = JSON.parse(l); } catch (e) { emit(s, { type: 'kloni', subtype: 'raw', text: l.slice(0, 2000) }); continue; }
       onEvent(s, o);
     }
+    if (start < d.length) parts.push(d.slice(start));
   });
   p.stderr.setEncoding('utf8');
   p.stderr.on('data', d => { const t = String(d).trim(); if (t) emit(s, { type: 'kloni', subtype: 'stderr', text: t.slice(0, 4000) }); });
