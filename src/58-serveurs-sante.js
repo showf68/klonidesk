@@ -26,7 +26,7 @@ function fleetExec(bin, args, opts) {
   return new Promise(resolve => {
     const t0 = Date.now();
     let out = '', err = '', done = false;
-    const cp = child_process.spawn(bin, args, Object.assign({ stdio: ['ignore', 'pipe', 'pipe'] }, opts || {}));
+    const cp = require('child_process').spawn(bin, args, Object.assign({ stdio: ['ignore', 'pipe', 'pipe'] }, opts || {}));
     const timer = setTimeout(() => { if (!done) { done = true; try { cp.kill('SIGKILL'); } catch (e) { } resolve({ ok: false, out, err: 'timeout', ms: Date.now() - t0 }); } }, (opts && opts.timeoutMs) || 6000);
     cp.stdout.on('data', d => { if (out.length < 16000) out += d.toString('utf8'); });
     cp.stderr.on('data', d => { if (err.length < 4000) err += d.toString('utf8'); });
