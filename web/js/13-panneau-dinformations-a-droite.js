@@ -67,13 +67,15 @@ function renderInfo() {
     ? 'Interrompre le travail et libérer la mémoire sans fermer la session'
     : 'Libérer la mémoire sans fermer la session · reprise au prochain message';
   const clokIt = (!s && !liveSid && typeof clokCurrentItem === 'function') ? clokCurrentItem() : null;
-  const st = !s ? (clokIt ? (clokIt.active ? ['work', 'travaille'] : clokIt.status === 'error' ? ['wait', 'erreur'] : ['idle', 'terminée · lecture seule']) : null)
+  const ampIt = (!s && !liveSid && !clokIt && typeof clokCurrentAmp === 'function') ? clokCurrentAmp() : null;
+  const st = !s ? (clokIt ? (clokIt.active ? ['work', 'travaille'] : clokIt.status === 'error' ? ['wait', 'erreur'] : ['idle', 'terminée · lecture seule']) : ampIt ? ['wait', 'décision requise'] : null)
     : paused ? ['idle', 'en pause'] : s.status === 'waiting' ? ['wait', 'attend ta réponse'] : (s.status === 'working' || s.status === 'starting') ? ['work', 'travaille'] : s.bg ? ['work', bgText(s.bg).toLowerCase()] : s.askGo ? ['wait', 'attend ton ' + goLabel(s.askGo)] : s.canClose ? ['done', 'fini : tu peux fermer'] : s.later ? ['later', 'plus tard'] : ['idle', s.status === 'stopped' ? 'en pause' : 'au repos'];
   const fam = clokIt ? (clokIt.engine === 'google' ? 'google' : clokIt.engine === 'claude' ? (famOf(clokIt.model || '') || 'sonnet') : 'codex')
+    : ampIt ? 'fable'
     : isCx ? (s.opencode ? 'opencode' : s.agy ? 'google' : 'codex') : famOf(d.model || (s && s.model) || '');
-  const mdlTxt = clokIt ? ((clokIt.kind === 'clop' ? 'CLOP' : 'CLOK') + (clokIt.model ? ' · ' + clokIt.model : '')) : infoModelLabel(s, d, isCx, fam);
-  const mdlTip = clokIt ? (clokIt.model || clokIt.engine || '') : (d.ocmodel || d.gmodel || d.model || (s && s.model) || '');
-  let h = '<div class="ih"><b dir="auto" title="' + esc(clokIt ? clokIt.title : ((d.cwd || '') + (d.git && d.git.branch ? ' · ' + d.git.branch : ''))) + '">' + esc(s ? s.title : clokIt ? clokIt.title : liveSid ? 'Session du terminal' : 'Aucune session') + '</b>'
+  const mdlTxt = clokIt ? ((clokIt.kind === 'clop' ? 'CLOP' : 'CLOK') + (clokIt.model ? ' · ' + clokIt.model : '')) : ampIt ? ('AMP · #' + ampIt.id) : infoModelLabel(s, d, isCx, fam);
+  const mdlTip = clokIt ? (clokIt.model || clokIt.engine || '') : ampIt ? (ampIt.agentEmail || '') : (d.ocmodel || d.gmodel || d.model || (s && s.model) || '');
+  let h = '<div class="ih"><b dir="auto" title="' + esc(clokIt ? clokIt.title : ampIt ? ampIt.subject : ((d.cwd || '') + (d.git && d.git.branch ? ' · ' + d.git.branch : ''))) + '">' + esc(s ? s.title : clokIt ? clokIt.title : ampIt ? ampIt.subject : liveSid ? 'Session du terminal' : 'Aucune session') + '</b>'
     + (st ? '<div class="ist"><span class="pill ' + st[0] + '"><i></i>' + esc(st[1]) + '</span>' + (fam ? '<span class="mb ' + fam + '" title="' + esc(mdlTip) + '">' + esc(mdlTxt) + '</span>' : '') + (s && !isCx && s.rc ? '<button type="button" class="irc on" id="inforc" title="Remote Control actif : clic = ouvrir sur claude.ai, 2e clic = couper"><i></i>RC actif</button>' : '') + (s && s.quotaAt > Date.now() ? '<span class="pill quota">quota plein : reprend ' + esc(new Date(s.quotaAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })) + '</span>' : '') + '</div>' : '')
     + '';
   // Gestes rapides sur la session

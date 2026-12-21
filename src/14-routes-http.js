@@ -268,6 +268,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/search') return json(res, 200, await searchAll(u.searchParams.get('q')));
     if (u.pathname === '/api/live') return json(res, 200, await listLiveAsync()); // 06/12 : lecture en arriere-plan (11-sessions-du-terminal.js)
     if (u.pathname === '/api/clok/sessions') return json(res, 200, await clokListAsync(u.searchParams.get('fresh') === '1')); // 59-clok-live.js
+    if (u.pathname === '/api/clok/amp') return json(res, 200, await clokAmpListAsync(u.searchParams.get('fresh') === '1')); // 59-clok-live.js
     if (u.pathname === '/api/changes') {
       const s = sessions.get(u.searchParams.get('id'));
       if (!s) return json(res, 404, { error: 'session inconnue' });
@@ -481,6 +482,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST') {
       const b = await readBody(req);
+      if (u.pathname === '/api/clok/amp/decide') { const r = await clokAmpDecide(b); return json(res, r.ok ? 200 : (r.code || 400), r); }
+      if (u.pathname === '/api/clok/amp/revert') { const r = await clokAmpRevert(b); return json(res, r.ok ? 200 : (r.code || 400), r); }
       if (u.pathname === '/api/new') {
         // 06/12 : meme `nonce` = meme reponse (la page peut refaire la demande par fetch si le WebSocket tarde : jamais 2 sessions)
         const nonce = typeof b.nonce === 'string' && /^[a-z0-9]{6,40}$/.test(b.nonce) ? b.nonce : '';

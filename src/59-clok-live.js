@@ -6,11 +6,116 @@
 // 100 % lecture seule, asynchrone (cache 3 s), aucun impact si le dossier est absent.
 
 const CLOK_LIVE_CACHE = { at: 0, data: null, busy: null };
+const CLOK_AMP_CACHE = { at: 0, data: null, busy: null };
 const CLOK_TICK_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const CLOK_CLOP_ID_RE = /^\d{1,12}$/;
+const CLOK_AMP_TOKEN_RE = /^[A-Za-z0-9_-]{12,64}$/;
+const CLOK_AMP_CHOICE_RE = /^[A-Za-z0-9_-]{1,48}$/;
 const CLOK_ACTIVE_IDLE_MS = 10 * 60 * 1000;
 const CLOK_RECENT_WINDOW_MS = 6 * 60 * 60 * 1000;
 const CLOK_MAX_REPLAY_BYTES = 2 * 1024 * 1024;
+const CLOK_MAX_PROMPT_BYTES = 160 * 1024;
+
+function clokSplitFrom(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return { name: '', email: '' };
+  const m = s.match(/^(.*?)\s*<([^<>\s]+@[^<>\s]+)>\s*$/);
+  if (m) return { name: m[1].replace(/^["']|["']$/g, '').trim(), email: m[2].trim() };
+  if (/^[^\s<>]+@[^\s<>]+$/.test(s)) return { name: '', email: s };
+  return { name: s.replace(/^["']|["']$/g, '').trim(), email: '' };
+}
+
+function clokParseThreadMessages(promptText) {
+  const txt = String(promptText || '');
+  const idx = txt.search(/(?:^|\n)###\s+Thread\s+r[eé]cent\b/i);
+  if (idx < 0) return [];
+  const after = txt.slice(idx);
+  const nextSec = after.slice(5).search(/\n#{2,3}\s+|\n---\n/);
+  const block = nextSec > 0 ? after.slice(0, nextSec + 5) : after.slice(0, 24000);
+  const parts = block.split(/\n(?=-\s*msg#\d+\b)/i).slice(1);
+  const msgs = [];
+  for (const p of parts) {
+    const lines = p.split(/\r?\n/);
+    const h = lines[0] || '';
+    const numM = h.match(/msg#(\d+)/i);
+    const idM = h.match(/\bid=([^\s]+)/i);
+    const dateM = h.match(/\bdate=(.+?)\s+from=/i);
+    const fromM = h.match(/\bfrom=(.+)$/i);
+    let subject = '', bodyLines = [], inBody = false;
+    for (let i = 1; i < lines.length; i++) {
+      const l = lines[i];
+      if (!inBody) {
+        const sm = l.match(/^\s{1,6}subject\s*:\s*(.*)$/i);
+        if (sm) { subject = sm[1].trim(); continue; }
+        const bm = l.match(/^\s{1,6}body\s*:\s*(.*)$/i);
+        if (bm) { inBody = true; if (bm[1]) bodyLines.push(bm[1]); continue; }
+      } else {
+        bodyLines.push(l.replace(/^\s{2}/, ''));
+      }
+    }
+    const f = clokSplitFrom(fromM ? fromM[1] : '');
+    msgs.push({
+      num: numM ? Number(numM[1]) : msgs.length + 1,
+      id: idM ? idM[1] : '',
+      date: dateM ? dateM[1].trim() : '',
+      fromName: f.name,
+      fromEmail: f.email,
+      subject,
+      body: bodyLines.join('\n').trim(),
+    });
+  }
+  return msgs;
+}
+
+function clokBuildHeader(item, promptFile, streamFile) {
+  const f = clokSplitFrom(item.from);
+  let promptText = '', promptTotalBytes = 0, messages = [];
+  if (item.kind === 'tick' && promptFile) {
+    try {
+      const st = fs.statSync(promptFile);
+      promptTotalBytes = st.size;
+      const full = clokReadHeadSync(promptFile, CLOK_MAX_PROMPT_BYTES);
+      messages = clokParseThreadMessages(full);
+      // Si le prompt depasse 160 Ko, relire aussi la queue pour ne pas manquer ### Thread recent
+      if (!messages.length && st.size > CLOK_MAX_PROMPT_BYTES) {
+        messages = clokParseThreadMessages(clokReadTailSync(promptFile, 120000).text);
+      }
+      promptText = full;
+    } catch (e) { /* prompt absent */ }
+  } else if (item.kind === 'clop' && streamFile) {
+    try {
+      const head = clokReadHeadSync(streamFile, 48 * 1024);
+      const lines = head.split(/\r?\n/);
+      const pre = [];
+      for (const l of lines) {
+        if (l.trim().startsWith('{')) break;
+        pre.push(l);
+      }
+      promptText = pre.join('\n').trim();
+      promptTotalBytes = Buffer.byteLength(promptText, 'utf8');
+    } catch (e) { /* absent */ }
+  }
+  return {
+    type: 'kloni',
+    subtype: 'clok_header',
+    id: item.id,
+    kind: item.kind,
+    tickId: item.tickId || item.jobId || '',
+    threadId: item.threadId || '',
+    title: item.title || item.id,
+    fromName: f.name,
+    fromEmail: f.email,
+    model: item.model || item.engine || '',
+    mode: item.mode || '',
+    active: !!item.active,
+    status: item.status || '',
+    startedAt: item.startedAt || 0,
+    messages,
+    promptText,
+    promptTotalBytes,
+    promptTruncated: promptTotalBytes > Buffer.byteLength(promptText, 'utf8'),
+  };
+}
 
 function clokPeekLiveAction(streamFile) {
   const txt = clokReadTailSync(streamFile, 6144).text;
@@ -417,12 +522,13 @@ function clokTranslateLine(line, ctx) {
 async function clokFeed(req, res, rawId) {
   const root = clokLogsRoot();
   const id = String(rawId || '');
-  let streamFile = '', resultFile = '', item = null;
+  let streamFile = '', resultFile = '', promptFile = '', item = null;
   if (root && id.startsWith('tick:')) {
     const tid = id.slice(5);
     if (!CLOK_TICK_ID_RE.test(tid)) { res.writeHead(400); res.end(); return; }
     streamFile = path.join(root, 'ticks', tid, 'stream.jsonl');
     resultFile = path.join(root, 'ticks', tid, 'result.json');
+    promptFile = path.join(root, 'ticks', tid, 'prompt.md');
     item = await clokInspectTick(path.join(root, 'ticks'), tid, Date.now());
   } else if (root && id.startsWith('clop:')) {
     const jid = id.slice(5);
@@ -443,17 +549,8 @@ async function clokFeed(req, res, rawId) {
   const sendEv = ev => { try { res.write('data: ' + JSON.stringify(ev) + '\n\n'); } catch (e) { /* ferme */ } };
   const ctx = { id, model: item.model || item.engine || 'codex', tools: new Set(), seq: 0, ended: !item.active, lastText: '' };
 
-  // En-tete de contexte de la session CLOK (texte brut propre, sans markdown non parse)
-  const headerLines = [
-    item.title,
-    [
-      item.kind === 'tick' && item.threadId ? 'Thread ' + item.threadId : '',
-      item.from || '',
-      item.model || item.engine || '',
-      item.active ? 'En cours' : (item.status === 'error' ? 'Terminé (erreur)' : 'Terminé'),
-    ].filter(Boolean).join(' · '),
-  ];
-  sendEv({ type: 'kloni', subtype: 'user', text: headerLines.join('\n') });
+  // En-tete structure de la session CLOK (carte bidi-safe + fil Gmail + prompt complet depliable)
+  sendEv(clokBuildHeader(item, promptFile, streamFile));
 
   // Relecture initiale (bornee a 2 Mo en fin de fichier pour ne jamais surcharger la RAM)
   let pos = 0, rest = '';
@@ -506,4 +603,124 @@ async function clokFeed(req, res, rawId) {
   }, 800);
 
   req.on('close', () => { closed = true; clearInterval(timer); });
+}
+
+// ---------- Decisions AMP en attente (100 % generique : commande + URL configurees dans config.json) ----------
+function clokAmpConfig() {
+  const listCmd = String(process.env.CLOK_AMP_LIST_CMD || (typeof CONFIG !== 'undefined' && CONFIG.clokAmpListCmd) || '').trim();
+  const postUrl = String(process.env.CLOK_AMP_POST_URL || (typeof CONFIG !== 'undefined' && CONFIG.clokAmpPostUrl) || '').trim();
+  return { listCmd, postUrl };
+}
+
+function clokSplitCmd(cmdStr) {
+  const args = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m;
+  while ((m = re.exec(cmdStr)) !== null) args.push(m[1] ?? m[2] ?? m[3]);
+  return args;
+}
+
+async function clokAmpListAsync(fresh) {
+  const { listCmd, postUrl } = clokAmpConfig();
+  if (!listCmd) return { ok: true, enabled: false, at: Date.now(), pending: [], recentResolved: [] };
+  const now = Date.now();
+  if (!fresh && CLOK_AMP_CACHE.data && (now - CLOK_AMP_CACHE.at) < 5000) return CLOK_AMP_CACHE.data;
+  if (CLOK_AMP_CACHE.busy) return CLOK_AMP_CACHE.busy;
+
+  CLOK_AMP_CACHE.busy = (async () => {
+    const parts = clokSplitCmd(listCmd);
+    if (!parts.length) return { ok: false, enabled: true, error: 'commande AMP vide', pending: [], recentResolved: [] };
+    const out = await new Promise(resolve => {
+      try {
+        require('child_process').execFile(parts[0], parts.slice(1), { encoding: 'utf8', timeout: 10000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+          resolve(err ? null : String(stdout || ''));
+        });
+      } catch (e) { resolve(null); }
+    });
+    if (!out) {
+      return CLOK_AMP_CACHE.data || { ok: false, enabled: true, at: Date.now(), error: 'lecture AMP indisponible', pending: [], recentResolved: [] };
+    }
+    try {
+      const parsed = JSON.parse(out);
+      const data = {
+        ok: parsed.ok !== false,
+        enabled: true,
+        canSubmit: !!postUrl,
+        at: Date.now(),
+        pending: Array.isArray(parsed.pending) ? parsed.pending : [],
+        recentResolved: Array.isArray(parsed.recentResolved) ? parsed.recentResolved : [],
+      };
+      CLOK_AMP_CACHE.at = Date.now();
+      CLOK_AMP_CACHE.data = data;
+      return data;
+    } catch (e) {
+      return { ok: false, enabled: true, at: Date.now(), error: 'JSON AMP invalide', pending: [], recentResolved: [] };
+    }
+  })();
+  try { return await CLOK_AMP_CACHE.busy; } finally { CLOK_AMP_CACHE.busy = null; }
+}
+
+function clokAmpPostForm(postUrl, fields) {
+  return new Promise(resolve => {
+    let u;
+    try { u = new URL(postUrl); } catch (e) { return resolve({ ok: false, code: 500, error: 'URL AMP invalide' }); }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return resolve({ ok: false, code: 400, error: 'protocole non autorise' });
+    const body = new URLSearchParams(fields).toString();
+    const mod = u.protocol === 'https:' ? require('https') : require('http');
+    const req = mod.request({
+      hostname: u.hostname,
+      port: u.port || (u.protocol === 'https:' ? 443 : 80),
+      path: u.pathname + u.search,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+        'Accept': 'application/json, text/plain, */*',
+      },
+      timeout: 20000,
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        let parsed = null;
+        try { parsed = JSON.parse(raw); } catch (e) { /* HTML possible */ }
+        const httpOk = res.statusCode >= 200 && res.statusCode < 300;
+        const appOk = parsed && typeof parsed === 'object' ? (parsed.error ? false : parsed.ok !== false) : httpOk;
+        const ok = httpOk && appOk;
+        const msg = (parsed && (parsed.message || parsed.error || parsed.chosen_label))
+          || raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+        resolve({ ok, code: res.statusCode || 500, message: msg, data: parsed });
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve({ ok: false, code: 504, error: 'delai depasse' }); });
+    req.on('error', e => resolve({ ok: false, code: 502, error: e.message || 'erreur reseau' }));
+    req.write(body);
+    req.end();
+  });
+}
+
+async function clokAmpDecide(body) {
+  const { postUrl } = clokAmpConfig();
+  if (!postUrl) return { ok: false, code: 503, error: 'clokAmpPostUrl non configure' };
+  const token = String((body && body.token) || '').trim();
+  const choice = String((body && body.choice) || '').trim();
+  const comment = String((body && body.comment) || '').trim().slice(0, 4000);
+  if (!CLOK_AMP_TOKEN_RE.test(token)) return { ok: false, code: 400, error: 'token invalide' };
+  if (!CLOK_AMP_CHOICE_RE.test(choice)) return { ok: false, code: 400, error: 'choix invalide' };
+  const fields = { token, choice };
+  if (comment) fields.comment = comment;
+  const r = await clokAmpPostForm(postUrl, fields);
+  CLOK_AMP_CACHE.at = 0;
+  return r;
+}
+
+async function clokAmpRevert(body) {
+  const { postUrl } = clokAmpConfig();
+  if (!postUrl) return { ok: false, code: 503, error: 'clokAmpPostUrl non configure' };
+  const token = String((body && body.token) || '').trim();
+  if (!CLOK_AMP_TOKEN_RE.test(token)) return { ok: false, code: 400, error: 'token invalide' };
+  const r = await clokAmpPostForm(postUrl, { token, revert: '1' });
+  CLOK_AMP_CACHE.at = 0;
+  return r;
 }

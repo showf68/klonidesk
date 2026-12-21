@@ -227,6 +227,7 @@ function onEv(o) {
       case 'error': st.replayResult = null; conv.querySelectorAll('.replybar').forEach(b => b.remove()); note(o.text, 'err'); setWorking(false); break;
       case 'exit': st.replayResult = null; conv.querySelectorAll('.replybar').forEach(b => b.remove()); note('Processus Claude terminé (code ' + o.code + '). Le prochain message le relance en reprenant la conversation.', o.code ? 'warn' : ''); setWorking(false); break;
       case 'notice': note(o.text); break;
+      case 'clok_header': if (typeof renderClokHeader === 'function') renderClokHeader(o); break;
       case 'quota': if (typeof renderQuotaCard === 'function') renderQuotaCard(o); else note(o.msg || 'Quota atteint'); break;
       case 'quota_state': if (typeof updateQuotaCards === 'function') updateQuotaCards(o); break;
       case 'review': note(o.text); if (cur && typeof canClose !== 'undefined') { canClose.delete(cur); if (!st.replaying) updateSendBtn(); } break; // 29/11 : relecteur (src/41-relecteur.js) retire « Fermer »

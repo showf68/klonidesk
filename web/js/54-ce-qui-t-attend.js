@@ -11,6 +11,9 @@ if (!EMBED) {
   let open = false;
   const items = () => {
     const out = [];
+    for (const d of (typeof window.kClokAmpPending === 'function' ? window.kClokAmpPending() : [])) {
+      out.push({ amp: d, kind: 'amp', rank: 0 });
+    }
     for (const s of (typeof sessions !== 'undefined' ? sessions : [])) {
       if (s.later) continue;
       if (s.status === 'waiting' && s.ask) out.push({ s, kind: s.ask.question ? 'q' : 'perm', rank: 0 });
@@ -21,6 +24,33 @@ if (!EMBED) {
   };
   const act = async (fn, okMsg) => { try { const r = await fn(); if (r && r.error) toast(r.error); else if (okMsg) toast(okMsg); } catch (e) { toast('Échec : ' + e.message); } setTimeout(render, 300); };
   function card(it) {
+    if (it.kind === 'amp') {
+      const d = it.amp, c = el('div', 'wcard w-amp');
+      const head = el('div', 'wh');
+      const wt = el('span', 'wtitle', esc(d.subject || ('Décision #' + d.id))); wt.dir = dirOf(d.subject || '');
+      head.appendChild(wt);
+      head.appendChild(el('span', 'wkind', 'Décision CLOK'));
+      head.onclick = () => { closePane(); if (typeof window.openClokAmp === 'function') window.openClokAmp(d); };
+      c.appendChild(head);
+      const qt = el('div', 'wtext', esc(d.question || '')); qt.dir = dirOf(d.question || '');
+      c.appendChild(qt);
+      const row = el('div', 'wact');
+      const reco = (d.options || []).find(o => o.recommended && o.key !== 'silent_close');
+      if (reco && typeof window.clokAmpQuickDecide === 'function') {
+        const rb = el('button', 'wb ok', '✓ Recommandé');
+        rb.title = reco.label;
+        rb.onclick = () => act(() => window.clokAmpQuickDecide(d, reco.key, ''), '');
+        row.appendChild(rb);
+      }
+      if (typeof window.clokAmpTakeOver === 'function') {
+        const tb = el('button', 'wb go', 'Je m’en occupe');
+        tb.onclick = () => { closePane(); window.clokAmpTakeOver(d, ''); };
+        row.appendChild(tb);
+      }
+      const o = el('button', 'wb', 'Ouvrir'); o.onclick = () => { closePane(); if (typeof window.openClokAmp === 'function') window.openClokAmp(d); }; row.appendChild(o);
+      c.appendChild(row);
+      return c;
+    }
     const s = it.s, c = el('div', 'wcard w-' + it.kind);
     const head = el('div', 'wh'); head.appendChild(el('span', 'wtitle', esc(s.title || 'Session'))); 
     head.appendChild(el('span', 'wkind', { perm: 'Autorisation', q: 'Question', go: 'Attend ton GO', store: 'GO Store', done: 'Fini · tu peux fermer' }[it.kind]));
@@ -50,6 +80,12 @@ if (!EMBED) {
   function closePane() { open = false; pane.classList.remove('on'); }
   btn.onclick = () => { open = !open; pane.classList.toggle('on', open); render(); };
   let sig = '';
-  setInterval(() => { const ss = typeof sessions !== 'undefined' ? sessions : []; const k = ss.map(s => s.id + s.status + (s.ask && s.ask.reqId) + s.askGo + s.canClose + s.later).join('|'); if (k !== sig) { sig = k; render(); } }, 700); // liste deja en memoire : aucun appel reseau
-  window.kWaitItems = () => items().map(x => ({ id: x.s.id, kind: x.kind }));
+  setInterval(() => {
+    const ss = typeof sessions !== 'undefined' ? sessions : [];
+    const aa = typeof window.kClokAmpPending === 'function' ? window.kClokAmpPending() : [];
+    const k = ss.map(s => s.id + s.status + (s.ask && s.ask.reqId) + s.askGo + s.canClose + s.later).join('|') + '##' + aa.map(d => d.token).join(',');
+    if (k !== sig) { sig = k; render(); }
+  }, 700); // liste deja en memoire : aucun appel reseau
+  window.kWaitRefresh = () => { sig = ''; render(); };
+  window.kWaitItems = () => items().map(x => ({ id: x.s ? x.s.id : ('amp:' + x.amp.id), kind: x.kind }));
 }

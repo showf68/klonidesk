@@ -1,8 +1,9 @@
-// Test unitaire du suivi live CLOK / CLOP (src/59-clok-live.js) :
+// Test unitaire du suivi live CLOK / CLOP + decisions AMP (src/59-clok-live.js) :
 // 1) dossier absent -> enabled:false ; 2) tick actif + tick fini + job CLOP ;
-// 3) flux SSE lecture seule + mise a jour incrementale ; 4) rejet path traversal.
+// 3) flux SSE lecture seule + clok_header (fil + prompt complet) + CLOV_REPLY + filtre bruit ;
+// 4) rejet path traversal ; 5) cycle AMP complet (list, decide, revert, validation).
 'use strict';
-const fs = require('fs'), path = require('path'), os = require('os'), vm = require('vm'), { EventEmitter } = require('events');
+const fs = require('fs'), path = require('path'), os = require('os'), vm = require('vm'), http = require('http'), { EventEmitter } = require('events');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-clok-'));
 let ok = true;
@@ -11,13 +12,15 @@ const check = (name, cond, detail) => {
   if (!cond) ok = false;
 };
 
-function makeSandbox(envLogsDir) {
+function makeSandbox(envLogsDir, extraCfg) {
   const env = Object.assign({}, process.env);
   if (envLogsDir) env.CLOK_LOGS_DIR = envLogsDir; else delete env.CLOK_LOGS_DIR;
+  delete env.CLOK_AMP_LIST_CMD;
+  delete env.CLOK_AMP_POST_URL;
   const sb = {
-    fs, path, os, Buffer, setInterval, clearInterval, Date, JSON, Math, RegExp, Set, Map, Promise, Number, String, Array, Object,
+    fs, path, os, Buffer, URL, URLSearchParams, setInterval, clearInterval, Date, JSON, Math, RegExp, Set, Map, Promise, Number, String, Array, Object, require,
     process: Object.assign(Object.create(process), { env }),
-    CONFIG: {},
+    CONFIG: Object.assign({}, extraCfg || {}),
     MAX_TOOL_RESULT: 8000,
     cxToolName: it => it.type === 'command_execution' ? 'Bash' : (it.type === 'mcp_tool_call' ? 'mcp__' + it.server + '__' + it.tool : it.type),
     cxToolInput: it => it.type === 'command_execution' ? { command: it.command || '' } : (it.arguments || {}),
@@ -33,6 +36,8 @@ function makeSandbox(envLogsDir) {
   const sbOff = makeSandbox('');
   const rOff = await sbOff.clokListAsync(true);
   check('desactive sans CLOK_LOGS_DIR', rOff.ok === true && rOff.enabled === false && rOff.active.length === 0, rOff);
+  const aOff = await sbOff.clokAmpListAsync(true);
+  check('AMP desactive sans clokAmpListCmd', aOff.ok === true && aOff.enabled === false && aOff.pending.length === 0, aOff);
 
   // 2. Fixtures reelles (tick actif, tick fini, job CLOP actif)
   const ticks = path.join(tmp, 'ticks');
@@ -50,7 +55,7 @@ function makeSandbox(envLogsDir) {
     mode: 'todo',
   }));
   fs.writeFileSync(path.join(tAct, 'prompt.md'),
-    '### Thread recent\n- msg#1 id=1a299f679c8c09b3 date=Mon, 21 Dec 2026 from="Agent" <agent@example.com>\n  subject: Verification fax urgent [TKT:70136]\n');
+    '# Prompt complet\n### Thread recent\n- msg#1 id=1a299f679c8c09b3 date=Mon, 21 Dec 2026 from="אברהם יצחק" <agent@example.com>\n  subject: Verification fax urgent [TKT:70136]\n  body: Bonjour, merci de verifier le fax 70136.\n');
   fs.writeFileSync(path.join(tAct, 'stream.jsonl'), [
     JSON.stringify({ type: 'thread.started', thread_id: 'th-1' }),
     JSON.stringify({ type: 'item.started', item: { id: 'i_wrap', type: 'tool_call', tool: 'exec' } }),
@@ -83,8 +88,9 @@ function makeSandbox(envLogsDir) {
   const clopAct = list.active.find(x => x.id === 'clop:16840');
   check('sujet et expediteur extraits du prompt reel', tickAct && tickAct.title === 'Verification fax urgent [TKT:70136]' && tickAct.from.includes('agent@example.com'), tickAct);
   check('job CLOP actif reconnu avec modele', clopAct && clopAct.title === 'Audit nocturne' && clopAct.model === 'gpt-6.3-astra', clopAct);
+  check('action en cours extraite sur tick actif', tickAct && tickAct.currentAction === 'Bash : echo hi', tickAct);
 
-  // 3. Flux SSE lecture seule
+  // 3. Flux SSE lecture seule + clok_header
   const chunks = [];
   const req = new EventEmitter();
   let code = 0;
@@ -92,16 +98,48 @@ function makeSandbox(envLogsDir) {
   await sb.clokFeed(req, res, 'tick:20261221T190500Z-act001');
   req.emit('close');
   const raw = chunks.join('');
-  check('flux SSE 200 avec contexte, message, outil et replay_end', code === 200 && raw.includes('Verification fax urgent') && raw.includes('Verification du ticket en cours.') && raw.includes('"name":"Bash"') && raw.includes('replay_end'), { code, len: raw.length });
-  check('en-tete sans markdown brut (** ni backticks)', !raw.includes('**Verification fax urgent') && !raw.includes('Thread `'), raw.slice(0, 300));
+  const firstData = chunks.map(c => c.replace(/^data:\s*/, '').trim()).find(Boolean);
+  const hdr = JSON.parse(firstData || '{}');
+  check('clok_header structure avec fromName/fromEmail, messages et promptText',
+    hdr.subtype === 'clok_header' && hdr.fromName === 'אברהם יצחק' && hdr.fromEmail === 'agent@example.com'
+    && Array.isArray(hdr.messages) && hdr.messages.length === 1 && hdr.messages[0].body.includes('70136')
+    && hdr.promptText.includes('# Prompt complet'), hdr);
+  check('flux SSE 200 avec message, outil et replay_end', code === 200 && raw.includes('Verification du ticket en cours.') && raw.includes('"name":"Bash"') && raw.includes('replay_end'), { code, len: raw.length });
   check('bruit wrapper tool_call exec filtre', !raw.includes('"name":"tool_call"'), raw);
   check('bloc CLOV_REPLY formate en markdown + citation RTL', raw.includes('### Réponse CLOV') && raw.includes('> שלום') && !raw.includes('<CLOV_REPLY>'), raw);
-  check('action en cours extraite sur tick actif', tickAct && tickAct.currentAction === 'Bash : echo hi', tickAct);
 
   // 4. Securite path traversal refusee
   let badCode = 0;
   await sb.clokFeed(new EventEmitter(), { writeHead(c) { badCode = c; }, write() {}, end() {} }, 'tick:../../etc/passwd');
   check('path traversal refuse (400)', badCode === 400, badCode);
+
+  // 5. Cycle AMP complet (mock commande list + serveur HTTP local)
+  const ampScript = path.join(tmp, 'amp_list.js');
+  fs.writeFileSync(ampScript, 'console.log(JSON.stringify({ok:true,pending:[{id:42,token:"11111111-2222-4333-8444-555555555555",threadId:"th42",agentEmail:"a@b.c",subject:"Test AMP",summary:"Res",question:"Go ?",options:[{key:"go_dev",label:"GO",recommended:true}]}],recentResolved:[]}));\n');
+  const posted = [];
+  const srv = http.createServer((rq, rs) => {
+    const bufs = [];
+    rq.on('data', c => bufs.push(c));
+    rq.on('end', () => {
+      posted.push(Buffer.concat(bufs).toString('utf8'));
+      rs.writeHead(200, { 'Content-Type': 'application/json' });
+      rs.end(JSON.stringify({ ok: true, message: 'Decision enregistree' }));
+    });
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  const sbAmp = makeSandbox(tmp, {
+    clokAmpListCmd: process.execPath + ' ' + ampScript,
+    clokAmpPostUrl: 'http://127.0.0.1:' + port + '/decision',
+  });
+  const ampList = await sbAmp.clokAmpListAsync(true);
+  check('AMP list lit les decisions en attente', ampList.ok && ampList.enabled && ampList.canSubmit && ampList.pending.length === 1 && ampList.pending[0].id === 42, ampList);
+  const badDec = await sbAmp.clokAmpDecide({ token: '../bad', choice: 'go_dev' });
+  check('AMP decide rejette token invalide', badDec.ok === false && badDec.code === 400, badDec);
+  const dec = await sbAmp.clokAmpDecide({ token: '11111111-2222-4333-8444-555555555555', choice: 'go_dev', comment: 'ok fonce' });
+  const rev = await sbAmp.clokAmpRevert({ token: '11111111-2222-4333-8444-555555555555' });
+  srv.close();
+  check('AMP decide + revert envoient le form exact', dec.ok && rev.ok && posted[0] === 'token=11111111-2222-4333-8444-555555555555&choice=go_dev&comment=ok+fonce' && posted[1] === 'token=11111111-2222-4333-8444-555555555555&revert=1', { dec, rev, posted });
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(ok ? 'TOUT OK' : 'ECHECS');
