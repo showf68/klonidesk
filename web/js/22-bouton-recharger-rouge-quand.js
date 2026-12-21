@@ -20,7 +20,7 @@ async function checkVersion() {
 let lastInputAt = Date.now();
 ['keydown', 'pointerdown', 'input'].forEach(k => addEventListener(k, () => { lastInputAt = Date.now(); }, true));
 function autoReload() {
-  const busy = (typeof atts !== 'undefined' && atts.length) || document.querySelector('.pinmodal, #pinbox.on, .permcard:focus-within') || (document.activeElement === input && input.value.trim() && Date.now() - lastInputAt < 120000);
+  const busy = (typeof atts !== 'undefined' && atts.length) || document.querySelector('.pinmodal, #pinbox.on, .permcard:focus-within') || (input.value.trim() && (!document.hidden || Date.now() - lastInputAt < 120000));
   if (busy) return;
   try { if (Date.now() - Number(sessionStorage.getItem('kloni.autoreload') || 0) < 120000) return; } catch (e) { /* sans stockage */ } // jamais en boucle
   if (!document.hidden && Date.now() - lastInputAt < 20000) { setTimeout(checkVersion, 21000); return; }

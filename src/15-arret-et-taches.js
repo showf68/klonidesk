@@ -19,6 +19,7 @@ function shutdown(keep) {
     setTimeout(() => process.exit(0), 300);
     return;
   }
+  saveOpen(true);
   if (typeof agyRamSyncNow === 'function') agyRamSyncNow(true);
   try { const busy = [...sessions.values()].filter(s => s.status === 'working' || s.status === 'waiting').map(s => s.id); if (busy.length) fs.writeFileSync(INTERRUPTED_FILE, JSON.stringify(busy)); } catch (e) { /* best effort */ }
   for (const s of sessions.values()) { try { s.proc && s.proc.stdin.end(); } catch (e) { /* ferme */ } }

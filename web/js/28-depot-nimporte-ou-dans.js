@@ -9,7 +9,7 @@ const boxEl = $('#box');
 function insertAtCursor(t) {
   const a = input.selectionStart ?? input.value.length, b = input.selectionEnd ?? a;
   const pre = input.value.slice(0, a), sp = pre && !/\s$/.test(pre) ? ' ' : '';
-  input.value = pre + sp + t + ' ' + input.value.slice(b); input.focus(); autosize(); updateSendBtn();
+  input.value = pre + sp + t + ' ' + input.value.slice(b); if (typeof touchDraft === 'function') touchDraft(); input.focus(); autosize(); updateSendBtn();
 }
 let dragDepth = 0;
 const isFileDrag = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');

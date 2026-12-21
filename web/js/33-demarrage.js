@@ -69,7 +69,14 @@
     renderLive();
     splitCheck();
     { const me = sessions.find(x => x.id === cur), k = me ? closeReady(me) + '|' + me.status : ''; if (k !== onList.ready) { onList.ready = k; infoSoon(); if (cur) refreshStatus(); } } // « Fermer » rouge du panneau suit l'etat (19/11)
-    if (cur && !sessions.some(x => x.id === cur)) { showWelcome(); return; }
+    if (cur && !sessions.some(x => x.id === cur)) {
+      const lost = input.value.trim();
+      const deliberate = typeof closing !== 'undefined' && closing.has(cur);
+      if (lost && !deliberate && typeof keepLostDraft === 'function') keepLostDraft(input.value);
+      showWelcome();
+      if (typeof showLostDraftBanner === 'function') showLostDraftBanner();
+      return;
+    }
     if (cur) updateTop();
     if (typeof bgBanner === 'function') bgBanner();
     renderQueue();
@@ -81,4 +88,5 @@
     }
   };
   listOpen();
+  if (typeof showLostDraftBanner === 'function') showLostDraftBanner();
 })();

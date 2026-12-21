@@ -977,15 +977,21 @@ async function clokCostsAsync(force) {
       addRun(at, 'tick', prov, model || prov, cost);
     }
 
-    // 2. Jobs CLOP des 30 derniers jours
+    // 2. Jobs CLOP des 30 derniers jours (tri par job_id decroissant + arret anticipe apres 25 vieux fichiers)
     const clopDir = path.join(root, 'clop_jobs');
     let clopFiles = [];
-    try { clopFiles = (await fs.promises.readdir(clopDir)).filter(f => /^clop_\d+\.out$/.test(f)); } catch (e) { /* absent */ }
+    try {
+      clopFiles = (await fs.promises.readdir(clopDir))
+        .filter(f => /^clop_\d+\.out$/.test(f))
+        .sort((a, b) => Number(b.match(/\d+/)[0]) - Number(a.match(/\d+/)[0]));
+    } catch (e) { /* absent */ }
+    let oldStreak = 0;
     for (const f of clopFiles) {
       if (++step % 40 === 0) await new Promise(r => setImmediate(r));
       const full = path.join(clopDir, f);
       const st = await fs.promises.stat(full).catch(() => null);
-      if (!st || st.mtimeMs < cutoff30) continue;
+      if (!st || st.mtimeMs < cutoff30) { if (++oldStreak >= 25) break; continue; }
+      oldStreak = 0;
       const head = clokReadHeadSync(full, 600);
       const first = head.split('\n')[0] || '';
       const modelM = first.match(/resolved_model=([^\s]+)/);

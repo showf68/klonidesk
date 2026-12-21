@@ -8,7 +8,54 @@ function saveDraft() {
   if (draftDirty) { drafts[cur] = input.value; storeDrafts(); draftDirty = false; }
 }
 let draftTimer = null;
-input.addEventListener('input', () => { draftDirty = true; clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 300); });
+function touchDraft() { draftDirty = true; clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 300); }
+input.addEventListener('input', touchDraft);
+// Filet de secours (21/12/2026) : si la session ouverte disparait pendant une saisie (relance d'un ancien serveur, crash,
+// autre onglet), le texte non envoye est sauve a part et propose en 1 clic (Coller ici / Copier) au lieu d'etre perdu.
+const LOST_DRAFT_KEY = 'kloni.lostDraft';
+function readLostDraft() {
+  try {
+    const o = JSON.parse(localStorage.getItem(LOST_DRAFT_KEY) || 'null');
+    if (o && typeof o.text === 'string' && o.text.trim() && Date.now() - (o.at || 0) < 86400e3) return o;
+  } catch (e) { /* illisible */ }
+  return null;
+}
+function clearLostDraft() {
+  try { localStorage.removeItem(LOST_DRAFT_KEY); } catch (e) { /* sans stockage */ }
+  const b = $('#lostdraft'); if (b) b.classList.remove('on');
+}
+function showLostDraftBanner() {
+  if (EMBED) return;
+  const o = readLostDraft();
+  const old = $('#lostdraft');
+  if (!o) { if (old) old.classList.remove('on'); return; }
+  const b = old || (() => { const d = el('div', ''); d.id = 'lostdraft'; document.body.appendChild(d); return d; })();
+  b.innerHTML = '<span>Texte non envoyé gardé (' + o.text.length + ' car.)</span>';
+  if (cur) {
+    const paste = el('button', 'rlnow', 'Coller ici'); paste.type = 'button';
+    paste.onclick = () => {
+      input.value = input.value.trim() ? input.value + '\n' + o.text : o.text;
+      touchDraft(); saveDraft(); autosize(); if (typeof updateSendBtn === 'function') updateSendBtn(); input.focus();
+      clearLostDraft();
+    };
+    b.appendChild(paste);
+  }
+  const cp = el('button', cur ? 'rlnow2' : 'rlnow', 'Copier'); cp.type = 'button';
+  cp.onclick = () => {
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(o.text).then(() => toast('Texte copié')).catch(() => {});
+    else { const ta = document.createElement('textarea'); ta.value = o.text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast('Texte copié'); } catch (e) { /* rien */ } ta.remove(); }
+  };
+  b.appendChild(cp);
+  const x = el('button', 'rlcancel', '×'); x.type = 'button'; x.title = 'Ignorer ce texte'; x.setAttribute('aria-label', x.title);
+  x.onclick = clearLostDraft;
+  b.appendChild(x);
+  b.classList.add('on');
+}
+function keepLostDraft(text) {
+  if (!text || !text.trim()) return;
+  try { localStorage.setItem(LOST_DRAFT_KEY, JSON.stringify({ text, at: Date.now() })); } catch (e) { /* sans stockage */ }
+  showLostDraftBanner();
+}
 addEventListener('storage', e => { if (e.key !== 'kloni.drafts') return; try { const d = JSON.parse(e.newValue || '{}'); for (const k of Object.keys(drafts)) delete drafts[k]; Object.assign(drafts, d); } catch (x) { /* illisible */ } });
 addEventListener('beforeunload', saveDraft);
 addEventListener('pagehide', saveDraft);
@@ -26,7 +73,7 @@ function esOpen(id, full) {
   const me = es = kSource('/api/events?t=' + TOKEN + '&id=' + id + (full ? '&full=1' : ''));
   me.onmessage = m => { esSeen = Date.now(); try { onEv(JSON.parse(m.data)); } catch (e) { console.error(e); } };
   me.addEventListener('ping', () => { esSeen = Date.now(); esArmed = true; });
-  me.onerror = () => { if (es === me && me.readyState === 2) { const id = cur; setTimeout(() => { if (cur === id && es === me && sessions.some(x => x.id === id)) openSession(id); }, 2000); } };
+  me.onerror = () => { if (es === me && me.readyState === 2) { const id = cur; setTimeout(() => { if (cur === id && es === me && sessions.some(x => x.id === id)) esOpen(id, esFull); }, 2000); } };
 }
 // rouvre le flux de la session affichee SANS vider l'ecran : le serveur renvoie « reset » puis l'historique, la page se redessine
 function esRevive(why) { if (!cur) return; console.warn('flux rouvert : ' + why); esOpen(cur, esFull); if (typeof listRevive === 'function') listRevive(why); }
@@ -56,4 +103,5 @@ function openSession(id, full) {
   if (!EMBED) try { localStorage.setItem('kloni.cur', id); } catch (e) { /* sans stockage */ } // la 2e moitie (cote a cote) ne change pas la session de reprise
   if (swapTo) splitOpen(swapTo);
   if (EMBED && parent !== window) try { parent.splitSync(id); } catch (e) { /* page parente absente */ }
+  showLostDraftBanner();
 }

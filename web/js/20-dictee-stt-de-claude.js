@@ -134,7 +134,7 @@ function voiceOff(cancel) {
 $('#micbtn').onclick = () => { if (rec) voiceOff(); else voiceOn(); };
 // Espace : appui court = espace normal ; maintenu = dictee (comme le terminal)
 let spaceTimer = null, spaceRec = false;
-function insertAtCaret(t) { const a = input.selectionStart, b2 = input.selectionEnd; input.value = input.value.slice(0, a) + t + input.value.slice(b2); input.selectionStart = input.selectionEnd = a + t.length; autosize(); }
+function insertAtCaret(t) { const a = input.selectionStart, b2 = input.selectionEnd; input.value = input.value.slice(0, a) + t + input.value.slice(b2); input.selectionStart = input.selectionEnd = a + t.length; if (typeof touchDraft === 'function') touchDraft(); autosize(); }
 input.addEventListener('beforeinput', e => {
   if (rec && !spaceRec && e.isTrusted) voiceOff(true);
 });

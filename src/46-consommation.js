@@ -171,8 +171,14 @@ function consoLoad() {
     const accD = String((typeof CONFIG !== 'undefined' && CONFIG.clokAccount) || USER_NAME);
     const localClok = typeof clokCostsEntries === 'function' ? clokCostsEntries() : [];
     if (localClok.length) {
+      const clokAccFor = p => {
+        if (p === 'codex') return (typeof CX !== 'undefined' && CX && CX.active) || accD;
+        if (p === 'google') return (typeof GG !== 'undefined' && GG && GG.active) || accD;
+        return (typeof CONFIG !== 'undefined' && CONFIG.clokAccount) || (typeof ACC !== 'undefined' && ACC && ACC.active) || accD;
+      };
       for (const r of localClok) {
-        if (r.at >= cutoff) consoMem.clokLed.push({ at: r.at, p: r.p || 'codex', acc: accD, fam: consoFam(r.p || 'codex', r.m), sid: '__clok', est: false, w: Number(r.w) || 0, clok: true });
+        const p = r.p || 'codex';
+        if (r.at >= cutoff) consoMem.clokLed.push({ at: r.at, p, acc: clokAccFor(p), fam: consoFam(p, r.m), sid: '__clok', est: false, w: Number(r.w) || 0, clok: true });
       }
     } else {
       try {
