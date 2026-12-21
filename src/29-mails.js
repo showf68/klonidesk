@@ -264,7 +264,7 @@ function mailHtmlText(h) {
 }
 function mailAttr(tag, name) { const m = tag.match(new RegExp('\\s' + name + '\\s*=\\s*("([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i')); return m ? mailUnent(m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4]) : ''; }
 async function mailFetchImg(url) {
-  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36', Accept: 'image/*' }, redirect: 'follow', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(8000) });
+  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36', Accept: 'image/*' }, redirect: 'follow', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(3500) });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const ct = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (!/^image\/(png|jpe?g|gif|webp|svg\+xml|bmp|x-icon|vnd\.microsoft\.icon|avif)$/.test(ct)) throw new Error('pas une image (' + ct + ')');
@@ -308,8 +308,11 @@ async function mailSafe(mid, ak) {
 async function mailThreadHtml(id, fresh, acct) {
   const box = mailBoxOf(acct), ak = box.email.toLowerCase();
   const t = await mailThread(id, fresh, box.email);
-  const messages = [];
-  for (const m of t.messages) { let s = null; try { s = await mailSafe(m.mid, ak); } catch (e) { /* texte seul */ } messages.push(Object.assign({}, m, s ? { html: s.html, blocked: s.blocked.length, blockedBy: [...new Set(s.blocked)].slice(0, 6) } : {})); }
+  const messages = await Promise.all(t.messages.map(async m => {
+    let s = null;
+    try { s = await mailSafe(m.mid, ak); } catch (e) { /* texte seul */ }
+    return Object.assign({}, m, s ? { html: s.html, blocked: s.blocked.length, blockedBy: [...new Set(s.blocked)].slice(0, 6) } : {});
+  }));
   return Object.assign({}, t, { messages });
 }
 async function mailRead(id, acct) {

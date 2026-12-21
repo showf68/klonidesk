@@ -8,6 +8,8 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -185,6 +187,12 @@ private fun msgsOf(a: JSONArray?) = if (a == null) emptyList() else List(a.lengt
 private object MailMem {
     val threads = HashMap<String, Pair<String, List<MailMsg>>>()
     val att = HashMap<String, Pair<List<String>, Int>>()
+    val heights = HashMap<Int, Int>()
+    fun putHeight(key: Int, h: Int) {
+        if (h <= 0) return
+        if (heights.size > 240) heights.clear()
+        heights[key] = h
+    }
 }
 
 private val MailTnum = TextStyle(fontFeatureSettings = "tnum")
@@ -253,6 +261,30 @@ private fun Skeleton(rows: Int = 6) {
                     Box(Modifier.fillMaxWidth(0.62f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(Kc.code.copy(alpha = 0.65f)))
                 }
             }
+        }
+    }
+}
+
+/** Squelette d'un message ouvert (pendant le court chargement HTML direct : aucun flash texte brut -> HTML) */
+@Composable
+private fun MessageSkeleton(compact: Boolean = false) {
+    Column(Modifier.fillMaxWidth().background(Kc.card).padding(horizontal = if (compact) 12.dp else 16.dp, vertical = 14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(if (compact) 34.dp else 40.dp).clip(CircleShape).background(Kc.code))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.fillMaxWidth(0.45f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(Kc.code))
+                Box(Modifier.fillMaxWidth(0.28f).height(9.dp).clip(RoundedCornerShape(5.dp)).background(Kc.code.copy(alpha = 0.65f)))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Box(Modifier.fillMaxWidth(0.95f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(Kc.code.copy(alpha = 0.7f)))
+            Box(Modifier.fillMaxWidth(0.88f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(Kc.code.copy(alpha = 0.65f)))
+            Box(Modifier.fillMaxWidth(0.76f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(Kc.code.copy(alpha = 0.55f)))
+            Spacer(Modifier.height(4.dp))
+            Box(Modifier.fillMaxWidth(0.92f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(Kc.code.copy(alpha = 0.55f)))
+            Box(Modifier.fillMaxWidth(0.55f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(Kc.code.copy(alpha = 0.45f)))
         }
     }
 }
@@ -341,6 +373,7 @@ fun MailsPane(
     var labelMenu by remember { mutableStateOf(false) }
     var query by remember(acctKey) { mutableStateOf("") }
     var onlyUnread by remember(acctKey) { mutableStateOf(false) }
+    var onlyUnreplied by remember(acctKey) { mutableStateOf(false) }
     var undo by remember(acctKey) { mutableStateOf<Pair<String, String>?>(null) }
     var actionsFor by remember { mutableStateOf<MailItem?>(null) }
     var aiFor by remember { mutableStateOf<MailItem?>(null) }
@@ -439,9 +472,11 @@ fun MailsPane(
     val q = query.trim().lowercase()
     val shown = mails.filter {
         (!onlyUnread || it.unread) &&
+            (!onlyUnreplied || !it.replied) &&
             (q.isEmpty() || globalQ.isNotEmpty() || (it.from + " " + it.who + " " + it.subject + " " + it.snippet).lowercase().contains(q))
     }
     val unreadN = mails.count { it.unread }
+    val unrepliedN = mails.count { !it.replied }
     val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
 
     // Clavier physique dans les mails : GAUCHE/DROITE = mail prec./suiv., MILIEU = IA, HAUT = Traite
@@ -624,50 +659,75 @@ fun MailsPane(
                     }
                 }
 
-                // --- 2. Sous-en-tete discret facon Gmail : nom du libelle · filtre Non lus · actualiser ---
+                // --- 2. Barre de filtres legere facon Gmail : Libelle · Non lus · Sans reponse · Actualiser ---
                 Row(
-                    Modifier.fillMaxWidth().padding(start = if (narrow) 12.dp else 16.dp, end = if (narrow) 8.dp else 12.dp, top = 2.dp, bottom = 4.dp),
+                    Modifier.fillMaxWidth().padding(start = if (narrow) 10.dp else 14.dp, end = if (narrow) 6.dp else 10.dp, top = 2.dp, bottom = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
-                        Modifier.clip(RoundedCornerShape(8.dp)).clickable { labelMenu = true }.padding(vertical = 3.dp, horizontal = 2.dp),
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            labelName.uppercase(),
-                            fontSize = if (narrow) 11.sp else 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.7.sp,
-                            color = Kc.mute,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = if (narrow) 130.dp else 190.dp),
-                        )
-                        if (shown.isNotEmpty()) {
-                            Text(" · ${shown.size}", fontSize = 11.sp, color = Kc.mute.copy(alpha = 0.75f), style = MailTnum)
-                        }
-                        Text(" ▾", fontSize = 10.sp, color = Kc.mute)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (unreadN > 0 || onlyUnread) {
                         Row(
-                            Modifier.clip(RoundedCornerShape(999.dp))
-                                .background(if (onlyUnread) Kc.clay else pillBg)
-                                .border(1.dp, if (onlyUnread) Kc.clay else Kc.line.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                                .clickable { onlyUnread = !onlyUnread }
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            Modifier.clip(RoundedCornerShape(8.dp)).clickable { labelMenu = true }.padding(vertical = 4.dp, horizontal = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            if (onlyUnread) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(12.dp))
                             Text(
-                                "Non lus ($unreadN)",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (onlyUnread) Color.White else Kc.ink,
-                                style = MailTnum,
+                                labelName.uppercase(),
+                                fontSize = if (narrow) 11.sp else 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp,
+                                color = Kc.mute,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = if (narrow) 120.dp else 180.dp),
                             )
+                            if (shown.isNotEmpty()) {
+                                Text(" · ${shown.size}", fontSize = 11.sp, color = Kc.mute.copy(alpha = 0.75f), style = MailTnum)
+                            }
+                            Text(" ▾", fontSize = 10.sp, color = Kc.mute)
+                        }
+                        if (unreadN > 0 || onlyUnread) {
+                            Row(
+                                Modifier.clip(RoundedCornerShape(999.dp))
+                                    .background(if (onlyUnread) Kc.clay else pillBg)
+                                    .border(1.dp, if (onlyUnread) Kc.clay else Kc.line.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                                    .clickable { onlyUnread = !onlyUnread }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (onlyUnread) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                Text(
+                                    "Non lus ($unreadN)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (onlyUnread) Color.White else Kc.ink,
+                                    style = MailTnum,
+                                )
+                            }
+                        }
+                        if ((unrepliedN in 1 until mails.size) || onlyUnreplied) {
+                            Row(
+                                Modifier.clip(RoundedCornerShape(999.dp))
+                                    .background(if (onlyUnreplied) Color(0xFF1A73E8) else pillBg)
+                                    .border(1.dp, if (onlyUnreplied) Color(0xFF1A73E8) else Kc.line.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                                    .clickable { onlyUnreplied = !onlyUnreplied }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (onlyUnreplied) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                Text(
+                                    "À répondre ($unrepliedN)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (onlyUnreplied) Color.White else Kc.ink,
+                                    style = MailTnum,
+                                )
+                            }
                         }
                     }
                     Box(
@@ -870,32 +930,34 @@ fun MailsPane(
         val nxt = if (at >= 0) vis.getOrNull(at + 1) else null
         val prv = if (at > 0) vis.getOrNull(at - 1) else null
         Box(Modifier.fillMaxSize()) {
-            MailDetail(
-                id = openId,
-                subject = openSubject,
-                doneLabel = if (sysLabel) "" else label,
-                labelName = labelName,
-                account = account,
-                accountEmail = accountEmail,
-                back = { openId = "" },
-                onRead = { rid ->
-                    mails = mails.map {
-                        if (it.id == rid && it.unread) MailItem(it.id, it.subject, it.from, it.who, it.date, it.n, it.snippet, false, it.replied, it.important)
-                        else it
-                    }
-                },
-                launch = { to, note, subj -> launchAi(openId, to, note, subj) },
-                sending = launching,
-                onDone = { id, subj ->
-                    openId = if (wide && nxt != null) { openSubject = nxt.subject; nxt.id } else ""
-                    markDone(id, subj)
-                },
-                next = if (nxt == null) null else ({ openSubject = nxt.subject; openId = nxt.id }),
-                prev = if (prv == null) null else ({ openSubject = prv.subject; openId = prv.id }),
-                place = if (at >= 0) "${at + 1}/${vis.size}" else "",
-                wide = wide,
-                onReplied = { fresh = true; tick++ },
-            )
+            androidx.compose.runtime.key(acctKey, openId) {
+                MailDetail(
+                    id = openId,
+                    subject = openSubject,
+                    doneLabel = if (sysLabel) "" else label,
+                    labelName = labelName,
+                    account = account,
+                    accountEmail = accountEmail,
+                    back = { openId = "" },
+                    onRead = { rid ->
+                        mails = mails.map {
+                            if (it.id == rid && it.unread) MailItem(it.id, it.subject, it.from, it.who, it.date, it.n, it.snippet, false, it.replied, it.important)
+                            else it
+                        }
+                    },
+                    launch = { to, note, subj -> launchAi(openId, to, note, subj) },
+                    sending = launching,
+                    onDone = { id, subj ->
+                        openId = if (wide && nxt != null) { openSubject = nxt.subject; nxt.id } else ""
+                        markDone(id, subj)
+                    },
+                    next = if (nxt == null) null else ({ openSubject = nxt.subject; openId = nxt.id }),
+                    prev = if (prv == null) null else ({ openSubject = prv.subject; openId = prv.id }),
+                    place = if (at >= 0) "${at + 1}/${vis.size}" else "",
+                    wide = wide,
+                    onReplied = { fresh = true; tick++ },
+                )
+            }
             AiBanner(
                 aiNote,
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 66.dp),
@@ -1091,8 +1153,11 @@ private fun MailRow(
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
+                if (m.important) {
+                    Text("★", fontSize = 12.sp, color = Color(0xFFF29900), modifier = Modifier.padding(start = 6.dp))
+                }
                 if (m.unread) {
-                    Box(Modifier.padding(start = 8.dp).size(7.dp).clip(CircleShape).background(Kc.clay))
+                    Box(Modifier.padding(start = 6.dp).size(7.dp).clip(CircleShape).background(Kc.clay))
                 }
             }
         }
@@ -1151,6 +1216,7 @@ private fun MailDetail(
     var error by remember(memKey) { mutableStateOf("") }
     var picker by remember { mutableStateOf(false) }
     var replyOpen by remember(memKey) { mutableStateOf(false) }
+    var replyAutoDictate by remember(memKey) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var open by remember(memKey) { mutableStateOf(if (msgs.isEmpty()) setOf() else setOf(msgs.size - 1)) }
     var showOld by remember(memKey) { mutableStateOf(false) }
@@ -1159,19 +1225,17 @@ private fun MailDetail(
 
     LaunchedEffect(memKey, reload) {
         loading = true
-        if (msgs.isEmpty() && reload == 0) try {
-            val t = Net.getJson("/api/mail?id=$id$acctParam", 20000)
-            val tl = msgsOf(t.optJSONArray("messages"))
-            if (tl.isNotEmpty() && msgs.isEmpty()) {
-                if (t.optString("subject").isNotBlank()) title = t.optString("subject")
-                open = setOf(tl.size - 1)
-                msgs = tl
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Exception) { }
         try {
-            val j = Net.getJson("/api/mail?html=1&id=$id$acctParam" + if (reload > 0) "&fresh=1" else "", 60000)
+            // 21/12 : charger directement le HTML nettoye (plus d'affichage temporaire en texte brut suivi d'un saut vers HTML)
+            val j = try {
+                Net.getJson("/api/mail?html=1&id=$id$acctParam" + if (reload > 0) "&fresh=1" else "", 35000)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: ReloginException) {
+                throw e
+            } catch (_: Exception) {
+                Net.getJson("/api/mail?id=$id$acctParam" + if (reload > 0) "&fresh=1" else "", 20000)
+            }
             val l = msgsOf(j.optJSONArray("messages"))
             if (l.any { it.unread }) scope.launch {
                 try {
@@ -1304,7 +1368,6 @@ private fun MailDetail(
             HorizontalDivider(color = Kc.line.copy(alpha = 0.55f))
 
             if (error.isNotEmpty()) Text("⚠ $error", color = Kc.err, fontSize = 12.5.sp, modifier = Modifier.padding(16.dp))
-            if (loading && msgs.isEmpty()) Skeleton(3)
 
             // --- Fil de lecture plein bord style Gmail ---
             LazyColumn(
@@ -1344,6 +1407,10 @@ private fun MailDetail(
                     HorizontalDivider(color = Kc.line.copy(alpha = 0.45f))
                 }
 
+                if (loading && msgs.isEmpty()) {
+                    item(key = "msg_skel") { MessageSkeleton(compact = narrow) }
+                }
+
                 itemsIndexed(idx, key = { _, i -> i }) { pos, i ->
                     if (i == -1) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1366,7 +1433,7 @@ private fun MailDetail(
                             expanded = i in open,
                             threadId = id,
                             accountEmail = accountEmail,
-                            onReply = { replyOpen = true },
+                            onReply = { replyAutoDictate = false; replyOpen = true },
                             copy = { copyMail(msgs[i].mid) },
                             compact = narrow,
                             toggle = { open = if (i in open) open - i else open + i },
@@ -1375,13 +1442,13 @@ private fun MailDetail(
                 }
             }
 
-            // --- Barre d'actions en bas style Gmail (boutons pilules aeres) ---
+            // --- Barre d'actions en bas style Gmail (Repondre · Dicter 1 appui · Traite · IA) ---
             HorizontalDivider(color = Kc.line.copy(alpha = 0.65f))
             val barH = if (narrow) 40.dp else 44.dp
             Row(
                 Modifier.fillMaxWidth().background(Kc.card).navigationBarsPadding()
-                    .padding(horizontal = if (narrow) 10.dp else 14.dp, vertical = if (narrow) 7.dp else 9.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (narrow) 7.dp else 10.dp),
+                    .padding(horizontal = if (narrow) 8.dp else 14.dp, vertical = if (narrow) 7.dp else 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (narrow) 6.dp else 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // Repondre (pilule contour Gmail)
@@ -1390,14 +1457,24 @@ private fun MailDetail(
                         .clip(RoundedCornerShape(999.dp))
                         .background(Kc.card)
                         .border(1.dp, Kc.line, RoundedCornerShape(999.dp))
-                        .clickable(enabled = msgs.isNotEmpty()) { replyOpen = true }
-                        .padding(horizontal = 12.dp),
+                        .clickable(enabled = msgs.isNotEmpty()) { replyAutoDictate = false; replyOpen = true }
+                        .padding(horizontal = if (narrow) 9.dp else 12.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Reply, null, tint = Kc.ink, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(if (narrow) "Répondre" else "Répondre", color = Kc.ink, fontWeight = FontWeight.SemiBold, fontSize = if (narrow) 13.sp else 14.sp, maxLines = 1)
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (narrow) "Rép." else "Répondre", color = Kc.ink, fontWeight = FontWeight.SemiBold, fontSize = if (narrow) 13.sp else 14.sp, maxLines = 1)
+                }
+                // Micro direct : 1 appui = ouvre la reponse et demarre la dictee tout de suite
+                Box(
+                    Modifier.size(barH).clip(CircleShape)
+                        .background(Color(0xFF1A73E8).copy(alpha = 0.12f))
+                        .border(1.dp, Color(0xFF1A73E8).copy(alpha = 0.35f), CircleShape)
+                        .clickable(enabled = msgs.isNotEmpty()) { replyAutoDictate = true; replyOpen = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.Mic, "Dicter une réponse", tint = Color(0xFF1A73E8), modifier = Modifier.size(19.dp))
                 }
                 // Traite (pilule verte douce si label perso)
                 if (doneLabel.isNotEmpty()) {
@@ -1407,7 +1484,7 @@ private fun MailDetail(
                             .background(Color(0xFF1E8E3E).copy(alpha = 0.11f))
                             .border(1.dp, Color(0xFF1E8E3E).copy(alpha = 0.35f), RoundedCornerShape(999.dp))
                             .clickable { onDone(id, title) }
-                            .padding(horizontal = if (narrow) 11.dp else 15.dp),
+                            .padding(horizontal = if (narrow) 11.dp else 14.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1443,9 +1520,11 @@ private fun MailDetail(
             account = account.ifBlank { accountEmail },
             accountEmail = accountEmail,
             msgs = msgs,
-            onDismiss = { replyOpen = false },
+            autoDictate = replyAutoDictate,
+            onDismiss = { replyOpen = false; replyAutoDictate = false },
             onSent = { isDraft ->
                 replyOpen = false
+                replyAutoDictate = false
                 if (!isDraft) {
                     reload++
                     onReplied()
@@ -1466,6 +1545,7 @@ private fun MailReplySheet(
     account: String,
     accountEmail: String,
     msgs: List<MailMsg>,
+    autoDictate: Boolean = false,
     onDismiss: () -> Unit,
     onSent: (Boolean) -> Unit,
 ) {
@@ -1504,6 +1584,12 @@ private fun MailReplySheet(
             me.icall.klonidesk.VoiceHub.startDraft(body) { body = it }
         } else {
             micPerm.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    LaunchedEffect(autoDictate) {
+        if (autoDictate && !me.icall.klonidesk.VoiceHub.isDraftDictating) {
+            delay(180)
+            toggleMic()
         }
     }
     DisposableEffect(Unit) {
@@ -2004,7 +2090,7 @@ private fun AiBanner(n: AiNote?, modifier: Modifier, open: (String) -> Unit, dis
     }
 }
 
-/** Page HTML d'un message : styles du mail en tete, CSP = aucune connexion, aucun script du mail */
+/** Page HTML d'un message : ajustement instantane AVANT premier affichage (zero saut de zoom / 160 dp), CSP fermee */
 private fun mailPage(html: String): String {
     val styles = Regex("(?is)<style\\b[^>]*>.*?</style>").findAll(html).joinToString("\n") { it.value }
     val bodyM = Regex("(?is)<body\\b[^>]*>(.*)</body>").find(html)
@@ -2012,67 +2098,105 @@ private fun mailPage(html: String): String {
     body = body.replace(Regex("(?is)<style\\b[^>]*>.*?</style>"), "").replace(Regex("(?is)<head\\b[^>]*>.*?</head>"), "").replace(Regex("(?is)</?(html|body)\\b[^>]*>"), "")
     return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'nonce-kd1'">
-<style>html,body{margin:0;padding:0;background:#fff;color:#202124;font-family:Roboto,Arial,sans-serif;font-size:15px;line-height:1.48;overflow-wrap:break-word}
-#kd{padding:6px 14px 10px} img{max-width:100%;height:auto} pre{white-space:pre-wrap}
+<style>html,body{margin:0;padding:0;background:#fff;color:#202124;font-family:Roboto,Arial,sans-serif;font-size:15px;line-height:1.5;overflow-wrap:break-word;-webkit-text-size-adjust:100%}
+html:not(.kd-r) #kd{visibility:hidden}
+#kd{padding:6px 14px 12px;box-sizing:border-box} a{color:#1a73e8} img{max-width:100%;height:auto} pre{white-space:pre-wrap}
 .kq-hide{display:none!important} a.kq{display:inline-block;margin:8px 0 4px;padding:0 12px;border-radius:10px;background:#e8eaed;color:#5f6368;font:bold 15px/22px sans-serif;text-decoration:none;letter-spacing:2px}</style>
 $styles</head><body><div id="kd" dir="auto">$body</div>
 <script nonce="kd1">
 (function(){var sel='.gmail_quote,blockquote[type=cite],.yahoo_quoted,#appendonsend,div[id^=divRplyFwdMsg],#divRplyFwdMsg';
 var all=[].slice.call(document.querySelectorAll('#kd '+sel.split(',').join(',#kd ')));
 all.forEach(function(q){for(var p=q.parentElement;p;p=p.parentElement){if(all.indexOf(p)>=0)return;}var a=document.createElement('a');a.className='kq';a.href='kloni:q';a.textContent='•••';q.parentNode.insertBefore(a,q);q.classList.add('kq-hide');q.setAttribute('data-kq','1');});
-window.kFit=function(){var b=document.body,d=document.getElementById('kd');b.style.zoom='';var w=d.scrollWidth,vw=document.documentElement.clientWidth||window.innerWidth;var z=1;if(w>vw+2){z=vw/w;b.style.zoom=z;}var r=d.getBoundingClientRect().height;return Math.ceil(Math.max(r,d.offsetHeight*z))+4;};
-window.kToggle=function(){[].forEach.call(document.querySelectorAll('[data-kq]'),function(q){q.classList.toggle('kq-hide');});return kFit();};})();
+window.kFit=function(){var b=document.body,d=document.getElementById('kd');b.style.zoom='';var w=d.scrollWidth,vw=document.documentElement.clientWidth||window.innerWidth;var z=1;if(vw>0&&w>vw+2){z=Math.max(0.35,vw/w);b.style.zoom=z;}document.documentElement.classList.add('kd-r');var r=d.getBoundingClientRect().height;var h=Math.ceil(Math.max(r,d.offsetHeight*z))+8;if(window.Kd&&window.Kd.setHeight){try{window.Kd.setHeight(h);}catch(e){}}return h;};
+window.kToggle=function(){[].forEach.call(document.querySelectorAll('[data-kq]'),function(q){q.classList.toggle('kq-hide');});return kFit();};
+kFit();
+window.addEventListener('load',function(){kFit();setTimeout(kFit,120);});
+if(window.ResizeObserver){try{new ResizeObserver(function(){kFit();}).observe(document.getElementById('kd'));}catch(e){}}
+})();
 </script></body></html>"""
 }
 
-/** Message HTML dans une WebView SANS reseau : hauteur = celle du contenu, liens ouverts hors de l'appli */
+private class KdHeightBridge(private val onHeight: (Int) -> Unit) {
+    @android.webkit.JavascriptInterface
+    fun setHeight(h: Int) {
+        if (h > 0) android.os.Handler(android.os.Looper.getMainLooper()).post { onHeight(h) }
+    }
+}
+
+/** Message HTML dans une WebView SANS reseau : invisible tant que kFit() n'a pas donne la vraie hauteur, puis fondu doux sans aucun saut */
 @Composable
 private fun HtmlMail(html: String, modifier: Modifier) {
     val ctx = LocalContext.current
-    var hDp by remember(html) { mutableIntStateOf(0) }
-    val page = remember(html) { mailPage(html) }
-    androidx.compose.ui.viewinterop.AndroidView(
-        factory = { c ->
-            android.webkit.WebView(c).apply {
-                settings.javaScriptEnabled = true
-                settings.blockNetworkLoads = true
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                settings.domStorageEnabled = false
-                settings.setSupportZoom(false)
-                settings.textZoom = 100
-                isVerticalScrollBarEnabled = false
-                isHorizontalScrollBarEnabled = false
-                overScrollMode = android.view.View.OVER_SCROLL_NEVER
-                setBackgroundColor(android.graphics.Color.WHITE)
-                fun measure(v: android.webkit.WebView) = v.evaluateJavascript("window.kFit?kFit():document.documentElement.scrollHeight") { r ->
-                    r?.trim('"')?.toFloatOrNull()?.let { if (it > 0) hDp = it.toInt() }
-                }
-                webViewClient = object : android.webkit.WebViewClient() {
-                    override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): Boolean {
-                        val u = r.url
-                        if (u.scheme == "kloni") {
-                            v.evaluateJavascript("kToggle()") { x -> x?.trim('"')?.toFloatOrNull()?.let { if (it > 0) hDp = it.toInt() } }
+    val hKey = remember(html) { html.hashCode() }
+    val cachedH = remember(hKey) { MailMem.heights[hKey] ?: 0 }
+    var hDp by remember(hKey) { mutableIntStateOf(cachedH) }
+    var ready by remember(hKey) { mutableStateOf(cachedH > 0) }
+    val alpha by animateFloatAsState(if (ready) 1f else 0f, tween(130), label = "htmlFade")
+    val page = remember(hKey) { mailPage(html) }
+    val onHeightRef = remember { arrayOf<(Int) -> Unit>({}) }
+    onHeightRef[0] = { h ->
+        val clamped = h.coerceIn(40, 24000)
+        MailMem.putHeight(hKey, clamped)
+        if (kotlin.math.abs(hDp - clamped) >= 2 || !ready) hDp = clamped
+        if (!ready) ready = true
+    }
+    val bridge = remember { KdHeightBridge { h -> onHeightRef[0](h) } }
+    Box(modifier.fillMaxWidth().height(if (hDp > 0) hDp.dp else 180.dp)) {
+        if (!ready) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Box(Modifier.fillMaxWidth(0.92f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(Kc.code.copy(alpha = 0.65f)))
+                Box(Modifier.fillMaxWidth(0.84f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(Kc.code.copy(alpha = 0.55f)))
+                Box(Modifier.fillMaxWidth(0.68f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(Kc.code.copy(alpha = 0.45f)))
+            }
+        }
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { c ->
+                android.webkit.WebView(c).apply {
+                    settings.javaScriptEnabled = true
+                    settings.blockNetworkLoads = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.domStorageEnabled = false
+                    settings.setSupportZoom(false)
+                    settings.textZoom = 100
+                    isVerticalScrollBarEnabled = false
+                    isHorizontalScrollBarEnabled = false
+                    overScrollMode = android.view.View.OVER_SCROLL_NEVER
+                    setBackgroundColor(android.graphics.Color.WHITE)
+                    addJavascriptInterface(bridge, "Kd")
+                    fun measure(v: android.webkit.WebView) = v.evaluateJavascript("window.kFit?kFit():document.documentElement.scrollHeight") { r ->
+                        r?.trim('"')?.toFloatOrNull()?.toInt()?.let { h -> if (h > 0) onHeightRef[0](h) }
+                    }
+                    webViewClient = object : android.webkit.WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): Boolean {
+                            val u = r.url
+                            if (u.scheme == "kloni") {
+                                v.evaluateJavascript("kToggle()") { x -> x?.trim('"')?.toFloatOrNull()?.toInt()?.let { if (it > 0) onHeightRef[0](it) } }
+                                return true
+                            }
+                            if (u.scheme == "http" || u.scheme == "https" || u.scheme == "mailto" || u.scheme == "tel") {
+                                try { ctx.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                catch (_: Exception) { Toast.makeText(ctx, "Lien impossible à ouvrir", Toast.LENGTH_SHORT).show() }
+                            }
                             return true
                         }
-                        if (u.scheme == "http" || u.scheme == "https" || u.scheme == "mailto" || u.scheme == "tel") {
-                            try { ctx.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                            catch (_: Exception) { Toast.makeText(ctx, "Lien impossible à ouvrir", Toast.LENGTH_SHORT).show() }
+                        override fun shouldInterceptRequest(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? =
+                            if (r.url.scheme == "data" || r.url.toString() == "about:blank") null
+                            else android.webkit.WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                        override fun onPageFinished(v: android.webkit.WebView, url: String?) {
+                            measure(v)
+                            v.postDelayed({ measure(v) }, 220)
                         }
-                        return true
-                    }
-                    override fun shouldInterceptRequest(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? =
-                        if (r.url.scheme == "data" || r.url.toString() == "about:blank") null
-                        else android.webkit.WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
-                    override fun onPageFinished(v: android.webkit.WebView, url: String?) {
-                        measure(v)
-                        v.postDelayed({ measure(v) }, 350)
-                        v.postDelayed({ measure(v) }, 1200)
                     }
                 }
-            }
-        },
-        update = { w -> if (w.tag != page) { w.tag = page; w.loadDataWithBaseURL("about:blank", page, "text/html", "utf-8", null) } },
-        modifier = modifier.height(if (hDp > 0) hDp.dp else 160.dp),
-    )
+            },
+            update = { w ->
+                if (w.tag != page) {
+                    w.tag = page
+                    w.loadDataWithBaseURL("about:blank", page, "text/html", "utf-8", null)
+                }
+            },
+            modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }.let { m -> if (Kc.dark) m.clip(RoundedCornerShape(10.dp)) else m },
+        )
+    }
 }
