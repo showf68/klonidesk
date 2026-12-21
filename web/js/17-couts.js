@@ -85,23 +85,44 @@ window._openCosts = async function (force) {
       + '</div>';
 
     // Repartition 7 jours : barre KloniDesk vs CLOK + 3 cartes fournisseurs (Claude / Codex / Google)
+    const tot7All = kd7 + ck7;
     const provCard = (key, name, col) => {
       const k7 = kd7Days.reduce((n, x) => n + kdProvOf(x, key), 0);
       const c7 = hasClok ? (Number((clokC.d7.byProv || {})[key]) || 0) : kd7Days.reduce((n, x) => n + ckProvOf(x, key), 0);
       const t7 = k7 + c7;
       const pc = pct(c7, t7), pk = t7 > 0 ? (100 - pc) : 0;
-      return '<div class="cprov"><div class="cprov-h"><i style="background:' + col + '"></i><span>' + name + '</span><strong>' + usd(t7) + '</strong></div>'
+      const share = pct(t7, tot7All);
+      return '<div class="cprov" style="--pcol:' + col + '">'
+        + '<div class="cprov-h"><span class="cprov-n"><i></i>' + name + '</span>'
+        + (t7 > 0 && share > 0 ? '<span class="cprov-sh">' + share + ' %</span>' : '')
+        + '<strong>' + usd(t7) + '</strong></div>'
         + (t7 > 0
-          ? '<div class="cprov-s">KD ' + pk + ' % (' + usd(k7) + ')' + (hasClok || c7 > 0 ? ' · CLOK ' + pc + ' % (' + usd(c7) + ')' : '') + '</div>'
-          : '<div class="cprov-s">Aucune dépense sur 7 j</div>')
+          ? '<div class="cprov-bar">'
+            + (pk > 0 ? '<i class="kd" style="width:' + pk + '%"></i>' : '')
+            + (pc > 0 ? '<i class="ck" style="width:' + pc + '%"></i>' : '')
+            + '</div>'
+            + '<div class="cprov-sp">'
+            + '<div class="cp-side' + (pk < 5 ? ' dim' : '') + '"><span class="cp-l"><i class="kd"></i>KD <b>' + pk + ' %</b></span><small>' + usd(k7) + '</small></div>'
+            + '<div class="cp-side r' + (pc < 5 ? ' dim' : '') + '"><span class="cp-l"><b>' + pc + ' %</b> CLOK<i class="ck"></i></span><small>' + usd(c7) + '</small></div>'
+            + '</div>'
+          : '<div class="cprov-empty">Aucune dépense sur 7 j</div>')
         + '</div>';
     };
 
     sh += '<div class="clok-share">';
     if (hasClok) {
-      sh += '<div class="csbar"><i class="kd" style="width:' + (100 - p7) + '%"></i><i class="ck" style="width:' + p7 + '%"></i></div>'
-        + '<div class="csleg"><span><i class="kd"></i>KloniDesk (7 j) : <strong>' + (100 - p7) + ' %</strong> (' + usd(kd7) + ')</span>'
-        + '<span><i class="ck"></i>CLOK / CLOP (7 j) : <strong>' + p7 + ' %</strong> (' + usd(ck7) + ' · ' + clokC.d7.ticks + ' ticks, ' + clokC.d7.clops + ' CLOP)</span></div>';
+      const runsMeta = Number(clokC.d7.ticks || 0).toLocaleString('fr-FR') + ' ticks · ' + Number(clokC.d7.clops || 0).toLocaleString('fr-FR') + ' CLOP';
+      sh += '<div class="cs-top"><span class="cs-ttl">Répartition sur 7 jours</span><span class="cs-meta">' + runsMeta + '</span></div>'
+        + '<div class="csbar">'
+        + (100 - p7 > 0 ? '<i class="kd" style="width:' + (100 - p7) + '%"></i>' : '')
+        + (p7 > 0 ? '<i class="ck" style="width:' + p7 + '%"></i>' : '')
+        + '</div>'
+        + '<div class="csleg">'
+        + '<div class="csl"><i class="kd"></i><span class="csl-k">KloniDesk</span><strong>' + (100 - p7) + ' %</strong><em>' + usd(kd7) + '</em></div>'
+        + '<div class="csl r"><em>' + usd(ck7) + '</em><strong>' + p7 + ' %</strong><span class="csl-k">CLOK</span><i class="ck"></i></div>'
+        + '</div>';
+    } else {
+      sh += '<div class="cs-top"><span class="cs-ttl">Répartition par fournisseur · 7 jours</span></div>';
     }
     sh += '<div class="cprovs">'
       + provCard('claude', 'Claude', 'var(--opus)')
@@ -113,7 +134,7 @@ window._openCosts = async function (force) {
       const mods = clokC.byModel.slice(0, 6);
       const totM = clokC.d30.cost || 1;
       const modCol = m => /astra|neon|fable/i.test(m) ? '#8a5cc2' : /sol|opus/i.test(m) ? '#c2603f' : /sonnet|helium|hydrogen/i.test(m) ? '#3c6db0' : '#10a37f';
-      sh += '<details class="clok-det"><summary>Détail CLOK / CLOP par modèle (30 jours · ' + clokC.d30.runs + ' runs)</summary><div class="clok-mods">'
+      sh += '<details class="clok-det"><summary><span class="cd-t">Détail CLOK / CLOP par modèle</span><span class="cd-b">30 j · ' + Number(clokC.d30.runs || 0).toLocaleString('fr-FR') + ' runs</span></summary><div class="clok-mods">'
         + mods.map(x => '<div class="cmr"><span><i style="background:' + modCol(x.model) + '"></i>' + esc(x.model) + ' <small>(' + x.runs + ')</small></span><span class="ckb"><i style="width:' + (100 * x.cost / totM).toFixed(1) + '%;background:' + modCol(x.model) + '"></i></span><b>' + usd(x.cost) + '</b><em>' + Math.round(100 * x.cost / totM) + ' %</em></div>').join('')
         + '</div></details>';
     }
