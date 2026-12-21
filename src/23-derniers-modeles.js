@@ -44,7 +44,7 @@ async function modelsRefresh() {
         m.id = fam.id; m.name = fam.name.replace(/^Claude\s+/, ''); changed = true;
       }
     }
-    if (changed) saveSettings();
+    if (changed) { saveSettings(); if (typeof broadcastList === 'function') broadcastList(); }
   } catch (e) { log('modeles', e.message); }
 }
 // 09/12 : utilitaire complet pour le panneau Outils (« verifier & mettre a jour les derniers modeles » sur les 3 fournisseurs)
@@ -128,15 +128,15 @@ async function modelsStatusAndUpdate(apply) {
     for (const [, r] of ggRates) if (r && Array.isArray(r.models)) for (const m of r.models) ggSet.add(m);
   }
   const ggArr = [...ggSet];
-  const pickG = (re, fb) => ggArr.find(x => re.test(x)) || (ggArr.length ? fb : '—');
+  const pickG = (re, fb) => ggArr.filter(x => re.test(x)).sort((a, b) => mdlCmp(b, a))[0] || (ggArr.length ? fb : '—');
   const ggItems = [
     { key: 'neon', label: 'Neon', current: pickG(/^gemini-4-neon/, 'gemini-4-neon-high') },
     { key: 'carbon', label: 'Carbon', current: pickG(/^gemini-4-carbon/, 'gemini-4-carbon-high') },
     { key: 'orch', label: 'Orchestrator', current: pickG(/^gemini-pro-orchestrator-neon$/, pickG(/^gemini-pro-orchestrator/, 'gemini-pro-orchestrator-neon')) },
     { key: 'hydrogen', label: 'Hydrogen', current: pickG(/^gemini-4-hydrogen/, 'gemini-4-hydrogen-medium') },
     { key: 'helium', label: 'Helium', current: pickG(/^gemini-helium/, 'gemini-helium-medium') },
-    { key: 'opus-g', label: 'Opus G', current: pickG(/^claude-opus-5-5/, pickG(/^claude-opus-/, '—')) },
-    { key: 'sonnet-g', label: 'Sonnet G', current: pickG(/^claude-sonnet-5-5/, pickG(/^claude-sonnet-/, '—')) },
+    { key: 'opus-g', label: 'Opus G', current: pickG(/^claude-opus-/, '—') },
+    { key: 'sonnet-g', label: 'Sonnet G', current: pickG(/^claude-sonnet-/, '—') },
   ].map(x => Object.assign(x, { latest: ggArr.length && x.current !== '—' ? x.current : '', outdated: false }));
 
   const clOut = clItems.filter(x => x.outdated).length;

@@ -3,8 +3,16 @@
 // Mode de depart d'une session lancee par un bouton : « tout autoriser » seulement si le reglage lockBypassDefault le dit
 // (version publique : Claude demande son accord avant d'agir).
 const PRESET_MODE = CONFIG.lockBypassDefault === true ? 'bypassPermissions' : 'default';
+function wtSyncPreset(p, ms) {
+  const raw = String((p.id || '') + ' ' + (p.model || '') + ' ' + (p.name || ''));
+  const fam = ['fable', 'opus', 'sonnet', 'haiku'].find(k => new RegExp('\\b' + k + '\\b|-' + k + '(-|$)', 'i').test(raw));
+  const m = fam && ms.find(x => x.key === fam);
+  if (!m) return p;
+  return Object.assign({}, p, { model: m.id || p.model, name: m.name || p.name });
+}
 function wtPresets() {
-  if (Array.isArray(CONFIG.presets) && CONFIG.presets.length) return CONFIG.presets.map(p => Object.assign({ mode: PRESET_MODE, cwd: DEFAULT_CWD, env: null, multi: 5 }, p));
+  const ms = (typeof wtModels === 'function' ? wtModels() : []) || [];
+  if (Array.isArray(CONFIG.presets) && CONFIG.presets.length) return CONFIG.presets.map(p => wtSyncPreset(Object.assign({ mode: PRESET_MODE, cwd: DEFAULT_CWD, env: null, multi: 5 }, p), ms));
   const fallback = [
     { id: 'opus', name: 'Opus', model: 'opus', mode: PRESET_MODE, cwd: DEFAULT_CWD, env: null, multi: 5 },
     { id: 'sonnet', name: 'Sonnet', model: 'sonnet', mode: PRESET_MODE, cwd: DEFAULT_CWD, env: null, multi: 5 },
@@ -15,7 +23,7 @@ function wtPresets() {
     const pkg = fs.readdirSync(dir).find(d => /^Microsoft\.WindowsTerminal_/.test(d));
     const txt = fs.readFileSync(path.join(dir, pkg, 'LocalState', 'settings.json'), 'utf8').replace(/^\s*\/\/.*$/mg, '');
     j = JSON.parse(txt);
-  } catch (e) { return fallback; }
+  } catch (e) { return fallback.map(p => wtSyncPreset(p, ms)); }
   const list = (j.profiles && (j.profiles.list || j.profiles)) || [];
   const multi = {};
   for (const a of (j.actions || [])) {

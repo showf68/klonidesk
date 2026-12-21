@@ -154,9 +154,14 @@ function extModelsView() {
   if (CODEX) {
     const cxs = cxModels() || [];
     const tierCx = { astra: 1, sol: 2, terra: 3 };
-    const verOf = x => Number((String(x.slug || '').match(/(\d+(?:\.\d+)?)/) || [0, 0])[1]);
+    const verCmp = (a, b) => {
+      const pa = (String(a && a.slug || '').match(/(\d+(?:\.\d+)*)/) || ['', '0'])[1].split('.').map(Number);
+      const pb = (String(b && b.slug || '').match(/(\d+(?:\.\d+)*)/) || ['', '0'])[1].split('.').map(Number);
+      for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+      return 0;
+    };
     for (const fam of ['astra', 'sol', 'terra']) {
-      const m = cxs.filter(x => new RegExp('-' + fam + '$', 'i').test(x.slug)).sort((a, b) => verOf(b) - verOf(a))[0];
+      const m = cxs.filter(x => new RegExp('-' + fam + '$', 'i').test(x.slug)).sort((a, b) => verCmp(b, a))[0];
       if (m) models.push({ key: 'cx:' + fam, label: fam[0].toUpperCase() + fam.slice(1), group: 'Codex', engine: 'codex', model: m.slug, tier: tierCx[fam], ver: extVerNum(m.name || m.slug), desc: m.name || m.slug });
     }
   }

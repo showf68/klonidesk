@@ -40,8 +40,9 @@ function infoModelLabel(s, d, isCx, fam) {
   }
   if (isCx && s && s.agy) {
     const clean = raw.replace(/^Google\s*·\s*/i, '').replace(/-(low|medium|high|xhigh)$/i, '');
-    const map = { 'gemini-4-neon': 'Neon', 'gemini-4-carbon': 'Carbon', 'gemini-4-hydrogen': 'Hydrogen', 'gemini-helium': 'Helium', 'claude-opus-5-5': 'Opus', 'claude-sonnet-5-5': 'Sonnet', 'orchestrator': 'Orchestrator' };
-    const nice = map[clean.toLowerCase()] || clean;
+    const lo = clean.toLowerCase();
+    const map = { 'gemini-4-neon': 'Neon', 'gemini-4-carbon': 'Carbon', 'gemini-4-hydrogen': 'Hydrogen', 'gemini-helium': 'Helium', 'orchestrator': 'Orchestrator' };
+    const nice = map[lo] || (/^claude-opus-/i.test(lo) ? 'Opus' : /^claude-sonnet-/i.test(lo) ? 'Sonnet' : /neon/i.test(lo) ? 'Neon' : /carbon/i.test(lo) ? 'Carbon' : /hydrogen/i.test(lo) ? 'Hydrogen' : /helium/i.test(lo) ? 'Helium' : /orchestrator/i.test(lo) ? 'Orchestrator' : clean);
     return nice ? 'Google · ' + nice : 'Google';
   }
   if (isCx) {

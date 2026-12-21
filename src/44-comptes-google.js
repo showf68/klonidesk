@@ -411,11 +411,18 @@ const AGY_EFFORTS = {
   'claude-opus-5-5': ['low', 'medium', 'high'],
   'claude-sonnet-5-5': ['low', 'medium', 'high'],
 };
+function agyAllowedEfforts(base) {
+  if (AGY_EFFORTS[base]) return AGY_EFFORTS[base];
+  if (/^claude-(?:opus|sonnet)-\d+(?:-\d+)*$/i.test(base)) return ['low', 'medium', 'high'];
+  if (/^gemini-(?:\d+-)?carbon/i.test(base)) return ['low', 'medium', 'high'];
+  if (/^gemini-(?:\d+-)?(?:neon|hydrogen|argon|helium)/i.test(base)) return ['low', 'medium', 'high', 'xhigh'];
+  return null;
+}
 function agyModelParts(model, effortOverride) {
   const raw = /^[\w.-]{3,60}$/.test(model || '') && !/^codex$/i.test(model) ? model : 'gemini-4-neon-high';
-  const m = raw.match(/^(gemini-4-(?:neon|carbon|hydrogen|argon)|gemini-helium|claude-(?:opus|sonnet)-5-5)-(low|medium|high|xhigh)$/);
+  const m = raw.match(/^(gemini-(?:\d+-)?(?:neon|carbon|hydrogen|argon|helium)|claude-(?:opus|sonnet)-\d+(?:-\d+)*)-(low|medium|high|xhigh)$/);
   const base = m ? m[1] : raw;
-  const allowed = AGY_EFFORTS[base] || null;
+  const allowed = agyAllowedEfforts(base);
   const savedDef = typeof ggEffortFor === 'function' ? ggEffortFor(base) : '';
   let eff = effortOverride && effortOverride !== 'auto' ? effortOverride : (savedDef || (m ? m[2] : (base === 'gemini-4-hydrogen' ? 'medium' : 'high')));
   if (allowed) {

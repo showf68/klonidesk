@@ -483,7 +483,7 @@ function updateTop(info) {
       const ix = v => { const k = LV.findIndex(x => x[0] === v); return k >= 0 ? k : (isGg ? LV.length - 1 : 0); };
       const fam = famOf(s.model || (initInfo && initInfo.model) || '') || '';
       const famName = isOc ? 'OpenCode' : isGg
-        ? ({ 'gemini-4-neon': 'Neon', 'gemini-4-carbon': 'Carbon', 'gemini-4-hydrogen': 'Hydrogen', 'gemini-helium': 'Helium', 'claude-opus-5-5': 'Opus G', 'claude-sonnet-5-5': 'Sonnet G' }[ggBase] || 'ce modèle')
+        ? ({ 'gemini-4-neon': 'Neon', 'gemini-4-carbon': 'Carbon', 'gemini-4-hydrogen': 'Hydrogen', 'gemini-helium': 'Helium' }[ggBase] || (/^claude-opus-/i.test(ggBase) ? 'Opus G' : /^claude-sonnet-/i.test(ggBase) ? 'Sonnet G' : 'ce modèle'))
         : (isCx ? ({ astra: 'Astra', sol: 'Sol', terra: 'Terra', luna: 'Luna' }[cxFam] || 'Codex')
           : ({ fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }[fam] || 'ce modèle'));
       let dflt = s.effortDefault || (isGg ? (/hydrogen/i.test(s.model || '') ? 'medium' : 'high') : 'auto');

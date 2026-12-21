@@ -221,7 +221,8 @@ function settingsApply(b) {
   if (b.ggEfforts !== undefined) {
     if (!b.ggEfforts || typeof b.ggEfforts !== 'object' || Array.isArray(b.ggEfforts)) return 'ggEfforts : objet invalide';
     const out = Object.assign({}, SETTINGS.ggEfforts || {});
-    for (const k of ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-helium', 'claude-opus-5-5', 'claude-sonnet-5-5']) {
+    const allowedGgKeys = Object.keys(b.ggEfforts).filter(k => /^(?:gemini-(?:\d+-)?(?:neon|carbon|hydrogen|argon|helium)|claude-(?:opus|sonnet)-\d+(?:-\d+)*)$/i.test(k));
+    for (const k of allowedGgKeys) {
       if (b.ggEfforts[k] === undefined) continue;
       const v = String(b.ggEfforts[k] || '').trim().toLowerCase();
       if (v && !GG_EFFORTS_VAL.includes(v)) return 'google ' + k + ' : reflexion invalide';

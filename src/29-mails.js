@@ -201,7 +201,18 @@ async function mailToAI(id, to, note, acct) {
   const title = 'Mail : ' + (t.subject || 'sans objet').slice(0, 50);
   let ns;
   const OC_MAP = { 'oc-neon': 'google-ai-plan/gemini-4-neon', 'oc-carbon': 'google-ai-plan/gemini-4-carbon', 'oc-hydrogen': 'google-ai-plan/gemini-4-hydrogen', 'oc-savant': 'opencode/subq-savant-1.4-free', 'oc-deepseek': 'opencode/deepseek-v4.1-flash-free', 'oc-mimo': 'opencode/mimo-v2.6-flash-free' };
-  const GG_MAP = { neon: 'gemini-4-neon-high', carbon: 'gemini-4-carbon-high', orchestrator: 'gemini-pro-orchestrator-neon', hydrogen: 'gemini-4-hydrogen-medium', helium: 'gemini-helium-medium', 'opus-g': 'claude-opus-5-5-medium', 'sonnet-g': 'claude-sonnet-5-5-medium' };
+  const ggModelsAll = [];
+  if (typeof ggRates !== 'undefined') for (const [, r] of ggRates) if (r && Array.isArray(r.models)) ggModelsAll.push(...r.models);
+  const ggLatest = (re, fb) => ggModelsAll.filter(x => re.test(x)).sort((a, b) => (typeof mdlCmp === 'function' ? mdlCmp(b, a) : b.localeCompare(a)))[0] || fb;
+  const GG_MAP = {
+    neon: ggLatest(/^gemini-4-neon-high$/, ggLatest(/^gemini-4-neon/, 'gemini-4-neon-high')),
+    carbon: ggLatest(/^gemini-4-carbon-high$/, ggLatest(/^gemini-4-carbon/, 'gemini-4-carbon-high')),
+    orchestrator: ggLatest(/^gemini-pro-orchestrator-neon$/, ggLatest(/^gemini-pro-orchestrator/, 'gemini-pro-orchestrator-neon')),
+    hydrogen: ggLatest(/^gemini-4-hydrogen-medium$/, ggLatest(/^gemini-4-hydrogen/, 'gemini-4-hydrogen-medium')),
+    helium: ggLatest(/^gemini-helium-medium$/, ggLatest(/^gemini-helium/, 'gemini-helium-medium')),
+    'opus-g': ggLatest(/^claude-opus-.*-medium$/, ggLatest(/^claude-opus-/, 'claude-opus-5-5-medium')),
+    'sonnet-g': ggLatest(/^claude-sonnet-.*-medium$/, ggLatest(/^claude-sonnet-/, 'claude-sonnet-5-5-medium')),
+  };
   const p0 = wtPresets()[0];
   const defCwd = p0 && p0.cwd && fs.existsSync(p0.cwd) ? p0.cwd : DEFAULT_CWD;
   const defMode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (p0 && p0.mode) || 'bypassPermissions';
@@ -212,14 +223,19 @@ async function mailToAI(id, to, note, acct) {
     if (typeof ocReady !== 'function' || !ocReady()) throw new Error('OpenCode n’est pas configure sur ce serveur');
     ns = createSession({ cwd: defCwd, engine: 'codex', opencode: true, model: ocModel, mode: defMode, title, autoTitle: false });
     ns.permissionMode = defMode;
-  } else if (Object.hasOwn(GG_MAP, to) || /^gemini-|^claude-(?:opus|sonnet)-5-5/i.test(to)) {
+  } else if (Object.hasOwn(GG_MAP, to) || /^gemini-|^claude-(?:opus|sonnet)-\d+(?:-\d+)*/i.test(to)) {
     if (typeof ggReady !== 'function' || !ggReady()) throw new Error('Google (agy) n’est pas configure sur ce serveur');
     ns = createSession({ cwd: defCwd, engine: 'codex', agy: true, model: Object.hasOwn(GG_MAP, to) ? GG_MAP[to] : to, mode: defMode, title, autoTitle: false });
     ns.permissionMode = defMode;
   } else if (to === 'codex' || /^(astra|sol|terra|luna)$/.test(to)) {
     if (!CODEX) throw new Error('Codex n’est pas installe sur ce serveur');
-    const ver = m => (m.slug.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1] * 1;
-    const fam = to === 'codex' ? null : (cxModels() || []).filter(m => new RegExp('-' + to + '$', 'i').test(m.slug)).sort((a, b) => ver(b) - ver(a))[0];
+    const verCmp = (a, b) => {
+      const pa = (String(a && a.slug || '').match(/(\d+(?:\.\d+)*)/) || ['', '0'])[1].split('.').map(Number);
+      const pb = (String(b && b.slug || '').match(/(\d+(?:\.\d+)*)/) || ['', '0'])[1].split('.').map(Number);
+      for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+      return 0;
+    };
+    const fam = to === 'codex' ? null : (cxModels() || []).filter(m => new RegExp('-' + to + '$', 'i').test(m.slug)).sort((a, b) => verCmp(b, a))[0];
     ns = createSession({ cwd: DEFAULT_CWD, engine: 'codex', model: fam ? fam.slug : '', title, autoTitle: false });
   } else {
     const re = to === 'fable' ? /fable/i : to === 'sonnet' ? /sonnet/i : /opus/i;
