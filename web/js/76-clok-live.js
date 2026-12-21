@@ -217,9 +217,7 @@ function renderAmpDock() {
 function renderClokList() {
   const tab = $('#tabClok'), box = $('#clokList');
   if (!tab || !box) return;
-  const hasLogs = !!(clokData && clokData.enabled);
-  const hasAmp = !!(clokAmpData && clokAmpData.enabled);
-  if (!hasLogs && !hasAmp) {
+  if (!clokData || !clokData.enabled) {
     tab.style.display = 'none';
     if (typeof sideTab !== 'undefined' && sideTab === 'clok' && typeof setSideTab === 'function') setSideTab('open', false);
     return;
@@ -228,31 +226,25 @@ function renderClokList() {
   const q = clokQuery();
   const activeAll = (clokData && clokData.active) || [];
   const recentAll = (clokData && clokData.recent) || [];
-  const ampAll = (clokAmpData && clokAmpData.pending) || [];
   const active = activeAll.filter(x => clokMatches(x, q));
   const recent = recentAll.filter(x => clokMatches(x, q));
-  const amps = ampAll.filter(x => clokAmpMatches(x, q));
-  const totalAll = activeAll.length + recentAll.length + ampAll.length;
-  const shown = active.length + recent.length + amps.length;
+  const totalAll = activeAll.length + recentAll.length;
+  const shown = active.length + recent.length;
 
   tab.classList.toggle('has-live', activeAll.length > 0);
-  tab.classList.toggle('has-amp', ampAll.length > 0);
-  if (ampAll.length > 0) {
-    sectCount('#cClok', (ampAll.length > 99 ? '99+' : ampAll.length) + '❓');
-  } else if (activeAll.length > 0) {
+  tab.classList.remove('has-amp');
+  if (activeAll.length > 0) {
     sectCount('#cClok', (activeAll.length > 99 ? '99+' : activeAll.length) + '/' + (totalAll > 99 ? '99+' : totalAll));
   } else {
     sectCount('#cClok', totalAll);
   }
   tab.title = [
-    ampAll.length > 0 ? ampAll.length + ' décision(s) AMP en attente' : '',
     activeAll.length > 0 ? activeAll.length + ' run(s) actif(s)' : '',
-    (activeAll.length + recentAll.length) + ' sessions CLOK / CLOP',
+    totalAll + ' sessions CLOK / CLOP',
     'Ctrl+clic : rechercher',
   ].filter(Boolean).join(' · ');
 
   const sig = JSON.stringify([
-    amps.map(x => [x.token, x.subject, x.createdAt, clokAmpOpening.has(x.token)]),
     active.concat(recent).map(x => [x.id, x.status, x.title, x.model, x.currentAction, Math.floor((x.durationSec || 0) / 5), x.updatedAt]),
     clokLiveId, q,
   ]);
@@ -263,24 +255,6 @@ function renderClokList() {
   if (!shown) {
     box.appendChild(el('div', 'empty', q ? 'Aucun résultat' : 'Aucune session CLOK récente'));
     return;
-  }
-
-  if (amps.length) {
-    box.appendChild(el('div', 'dsep', 'Décisions à prendre (' + amps.length + ')'));
-    for (const d of amps) {
-      const busy = clokAmpOpening.has(d.token);
-      const it = itemEl({
-        title: d.subject || ('Décision #' + d.id),
-        metaHtml: '<span class="tag amp-tag">AMP</span><span class="stx wait">' + esc(busy ? 'Ouverture…' : (d.agentEmail ? d.agentEmail.split('@')[0] : 'en attente')) + '</span>',
-        dot: busy ? 'working' : 'waiting',
-        sel: false,
-        extra: '<span class="when">' + esc(d.createdAt ? ago(d.createdAt) : '') + '</span>',
-        onclick: () => clokAmpStartChat(d),
-      });
-      it.classList.add('clok-ro', 'st-wait');
-      it.title = (d.subject || '') + '\n' + (d.question || '') + '\n(Clic : ferme l’AMP et ouvre une discussion KloniDesk)';
-      box.appendChild(it);
-    }
   }
 
   const addItem = item => {
@@ -324,7 +298,7 @@ function renderClokList() {
     for (const item of active) addItem(item);
   }
   if (recent.length) {
-    if (active.length || amps.length) box.appendChild(el('div', 'dsep', 'Terminées'));
+    if (active.length) box.appendChild(el('div', 'dsep', 'Terminées'));
     for (const item of recent) addItem(item);
   }
 }
