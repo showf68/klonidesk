@@ -11,15 +11,15 @@
   "presets": [
     {
       "id": "opus",
-      "name": "Opus 5.5",
-      "model": "claude-opus-5-5",
+      "name": "Opus 5.6",
+      "model": "claude-opus-5-6",
       "mode": "bypassPermissions",
       "multi": 5
     },
     {
       "id": "sonnet",
-      "name": "Sonnet 5.5",
-      "model": "claude-sonnet-5-5",
+      "name": "Sonnet 5.6",
+      "model": "claude-sonnet-5-6",
       "mode": "bypassPermissions",
       "multi": 5
     }
@@ -32,13 +32,13 @@
     },
     {
       "key": "opus",
-      "id": "claude-opus-5-5",
-      "name": "Opus 5.5"
+      "id": "claude-opus-5-6",
+      "name": "Opus 5.6"
     },
     {
       "key": "sonnet",
-      "id": "claude-sonnet-5-5",
-      "name": "Sonnet 5.5"
+      "id": "claude-sonnet-5-6",
+      "name": "Sonnet 5.6"
     },
     {
       "key": "haiku",
