@@ -62,11 +62,21 @@ body.dragging-sess #sidetabs .stab[data-k="later"], body.dragging-sess #sidetabs
 #clokList .item.sel::after { display: none; }
 #clokList .item.sel .tt { font-weight: 650; }
 #clokList .clok-tag { font-size: 9.5px; font-weight: 650; letter-spacing: .3px; padding: 0 4px; border-radius: 4px; border: 0; background: color-mix(in srgb, #0ea5e9 14%, var(--panel)); color: #0284c7; }
+#clokList .item .s .mdl { font-weight: 650; letter-spacing: .01em; }
+#clokList .item .s .mdl.cx-astra, #clokList .item .s .mdl.fable, #clokList .item .s .mdl.gg-neon { color: var(--t1, #8a5cc2); }
+#clokList .item .s .mdl.cx-sol, #clokList .item .s .mdl.opus { color: var(--t2, #c2603f); }
+#clokList .item .s .mdl.sonnet, #clokList .item .s .mdl.gg-helium, #clokList .item .s .mdl.gg-hydrogen { color: var(--t3, #3c6db0); }
+#clokList .item .s .mdl.cx-terra, #clokList .item .s .mdl.codex { color: var(--codex, #10a37f); }
+#clokList .item .s .mdl.cx-luna, #clokList .item .s .mdl.gg-carbon { color: #7c3aed; }
+#clokList .item .s .mdl.google { color: #4285f4; }
+#clokList .item .s .mdl.haiku { color: #7a8794; }
 #clokList .amp-tag { font-size: 9.5px; font-weight: 700; letter-spacing: .3px; padding: 0 5px; border-radius: 4px; border: 0; background: color-mix(in srgb, #7c3aed 16%, var(--panel)); color: #7c3aed; }
 #clokList .clok-act { font-size: 10.5px; color: #b45309; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
 #sidetabs .stab.has-amp::before { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: #7c3aed; box-shadow: 0 0 0 2px color-mix(in srgb, #7c3aed 28%, transparent); }
 #clokTakeBtn { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 650; }
 #clokTakeBtn:hover { filter: brightness(1.08); }
+#clokTakeBtn.stop { background: #d97706; border-color: #d97706; }
+#clokTakeBtn.stop.armed { background: var(--err); border-color: var(--err); }
 
 /* ---- Carte d'en-tete CLOK / CLOP (bidi-safe + message/prompt complet depliable) ---- */
 .clok-head { margin: 4px 0 14px; padding: 14px 16px; border-radius: 14px; border: 1px solid color-mix(in srgb, #0ea5e9 26%, var(--line)); background: color-mix(in srgb, #0ea5e9 5%, var(--panel)); display: flex; flex-direction: column; gap: 8px; }

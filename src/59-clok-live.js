@@ -222,10 +222,10 @@ function clokExtractTicket(text) {
   try { return JSON.parse(m[1]); } catch (e) { return null; }
 }
 
-function clokDetectEngine(meta, resObj, streamHead) {
-  const b = String((resObj && resObj._backend) || (meta && (meta.backend_used || meta.llm_backend)) || '').toLowerCase();
-  const m = String((resObj && resObj._model) || (meta && meta.model) || '');
-  if (b || m) return { engine: b || (/claude/i.test(m) ? 'claude' : /gemini|neon|carbon|hydrogen/i.test(m) ? 'google' : 'codex'), model: m };
+function clokDetectEngine(meta, resObj, streamHead, liveModel) {
+  const b = String((resObj && resObj._backend) || (meta && (meta.backend_used || meta.llm_backend)) || (liveModel && liveModel.engine) || '').toLowerCase();
+  const m = String((resObj && resObj._model) || (meta && meta.model) || (liveModel && liveModel.model) || '');
+  if (b || m) return { engine: b || (/claude/i.test(m) ? 'claude' : /gemini|neon|carbon|hydrogen|helium/i.test(m) ? 'google' : 'codex'), model: m };
   if (streamHead) {
     if (/"type"\s*:\s*"thread\.started"/.test(streamHead)) return { engine: 'codex', model: 'codex' };
     const cm = streamHead.match(/"model"\s*:\s*"([^"]+)"/);
@@ -234,7 +234,23 @@ function clokDetectEngine(meta, resObj, streamHead) {
   return { engine: 'codex', model: '' };
 }
 
-async function clokInspectTick(ticksDir, name, now) {
+function clokLiveModelsFromLog(root) {
+  const map = new Map();
+  const logFile = path.join(root, 'orchestrator.log');
+  const txt = clokReadTailSync(logFile, 48 * 1024).text;
+  if (!txt) return map;
+  const re = /spawn LLM\s*\(\s*([A-Z]+)\s+([^\s/)]+)(?:\/[^\s)]+)?\s*\)\s+tick=([A-Za-z0-9_-]{8,64})/g;
+  let m;
+  while ((m = re.exec(txt)) !== null) {
+    const rawEng = m[1].toLowerCase();
+    const eng = rawEng === 'anthropic' || rawEng === 'claude' ? 'claude'
+      : (rawEng === 'gemini' || rawEng === 'google' || rawEng === 'antigravity') ? 'google' : 'codex';
+    map.set(m[3], { engine: eng, model: m[2] });
+  }
+  return map;
+}
+
+async function clokInspectTick(ticksDir, name, now, liveModels) {
   const dir = path.join(ticksDir, name);
   const metaPath = path.join(dir, 'meta.json');
   const streamPath = path.join(dir, 'stream.jsonl');
@@ -278,7 +294,7 @@ async function clokInspectTick(ticksDir, name, now) {
 
   const pm = clokParsePromptMeta(promptPath);
   const head = streamStat ? clokReadHeadSync(streamPath, 1500) : '';
-  const em = clokDetectEngine(meta, resObj, head);
+  const em = clokDetectEngine(meta, resObj, head, liveModels && liveModels.get(name));
 
   const threadId = String(meta.thread_id || meta.forced_thread || (ticket && ticket.thread_id) || '');
   const agent = String((ticket && ticket.agent_email) || meta.agent_email || pm.from || '');
@@ -368,6 +384,7 @@ async function clokListAsync(fresh) {
 
   CLOK_LIVE_CACHE.busy = (async () => {
     const items = [];
+    const liveModels = clokLiveModelsFromLog(root);
     const ticksDir = path.join(root, 'ticks');
     try {
       // Les noms sont YYYYMMDDTHHMMSSZ-xxxxxx -> tri lexicographique inverse = plus recents en tete (O(1) sans stat sur 3000 dossiers)
@@ -376,7 +393,7 @@ async function clokListAsync(fresh) {
         .sort()
         .reverse()
         .slice(0, 40);
-      const res = await Promise.all(names.map(n => clokInspectTick(ticksDir, n, now)));
+      const res = await Promise.all(names.map(n => clokInspectTick(ticksDir, n, now, liveModels)));
       for (const x of res) if (x) items.push(x);
     } catch (e) { /* ticks absent */ }
 
@@ -392,7 +409,7 @@ async function clokListAsync(fresh) {
 
     const active = items.filter(x => x.active).sort((a, b) => b.startedAt - a.startedAt);
     const recent = items.filter(x => !x.active).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20);
-    const data = { ok: true, enabled: true, at: Date.now(), active, recent };
+    const data = { ok: true, enabled: true, canStop: !!clokStopCmdConfig(), at: Date.now(), active, recent };
     CLOK_LIVE_CACHE.at = Date.now();
     CLOK_LIVE_CACHE.data = data;
     return data;
@@ -529,7 +546,7 @@ async function clokFeed(req, res, rawId) {
     streamFile = path.join(root, 'ticks', tid, 'stream.jsonl');
     resultFile = path.join(root, 'ticks', tid, 'result.json');
     promptFile = path.join(root, 'ticks', tid, 'prompt.md');
-    item = await clokInspectTick(path.join(root, 'ticks'), tid, Date.now());
+    item = await clokInspectTick(path.join(root, 'ticks'), tid, Date.now(), clokLiveModelsFromLog(root));
   } else if (root && id.startsWith('clop:')) {
     const jid = id.slice(5);
     if (!CLOK_CLOP_ID_RE.test(jid)) { res.writeHead(400); res.end(); return; }
@@ -753,4 +770,83 @@ async function clokAmpRevert(body) {
   const r = await clokAmpPostForm(postUrl, { token, revert: '1' });
   CLOK_AMP_CACHE.at = 0;
   return r;
+}
+
+// ---------- Arret propre d'un run CLOK / CLOP actif (commande configuree dans config.json) ----------
+function clokStopCmdConfig() {
+  return String(process.env.CLOK_STOP_CMD || (typeof CONFIG !== 'undefined' && CONFIG.clokStopCmd) || '').trim();
+}
+
+async function clokStopRun(body) {
+  const stopCmd = clokStopCmdConfig();
+  if (!stopCmd) return { ok: false, code: 503, error: 'clokStopCmd non configure' };
+  const id = String((body && body.id) || '').trim();
+  const threadId = String((body && body.threadId) || '').trim();
+  const validId = (id.startsWith('tick:') && CLOK_TICK_ID_RE.test(id.slice(5)))
+    || (id.startsWith('clop:') && CLOK_CLOP_ID_RE.test(id.slice(5)));
+  if (!validId) return { ok: false, code: 400, error: 'identifiant CLOK invalide' };
+  if (threadId && !/^[A-Za-z0-9_-]{4,64}$/.test(threadId)) return { ok: false, code: 400, error: 'threadId invalide' };
+  const parts = clokSplitCmd(stopCmd);
+  if (!parts.length) return { ok: false, code: 500, error: 'clokStopCmd vide' };
+  const args = parts.slice(1).concat([id, threadId]);
+  const res = await new Promise(resolve => {
+    try {
+      require('child_process').execFile(parts[0], args, { encoding: 'utf8', timeout: 15000, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+        if (err && !stdout) return resolve({ ok: false, code: 500, error: String(stderr || err.message || 'echec arret').trim().slice(0, 200) });
+        try {
+          const parsed = JSON.parse(String(stdout || '').trim());
+          resolve(Object.assign({ code: parsed.ok === false ? 500 : 200 }, parsed));
+        } catch (e) {
+          resolve({ ok: !err, code: err ? 500 : 200, message: String(stdout || stderr || '').trim().slice(0, 200) });
+        }
+      });
+    } catch (e) { resolve({ ok: false, code: 500, error: e.message || 'echec exec' }); }
+  });
+  CLOK_LIVE_CACHE.at = 0;
+  return res;
+}
+
+// ---------- Surveillance serveur des nouveaux AMP -> Web Push + Android FCM ----------
+const CLOK_AMP_SEEN = new Set();
+let clokAmpPushBooted = false;
+
+async function clokAmpPollNotify() {
+  const { listCmd } = clokAmpConfig();
+  if (!listCmd) return;
+  const data = await clokAmpListAsync(true).catch(() => null);
+  if (!data || !data.ok || !Array.isArray(data.pending)) return;
+  const fresh = [];
+  for (const d of data.pending) {
+    if (!d || !d.token) continue;
+    if (CLOK_AMP_SEEN.has(d.token)) continue;
+    CLOK_AMP_SEEN.add(d.token);
+    if (clokAmpPushBooted) fresh.push(d);
+  }
+  clokAmpPushBooted = true;
+  if (CLOK_AMP_SEEN.size > 500) {
+    const cur = new Set(data.pending.map(x => x && x.token).filter(Boolean));
+    CLOK_AMP_SEEN.clear();
+    for (const t of cur) CLOK_AMP_SEEN.add(t);
+  }
+  for (const d of fresh) {
+    const msg = {
+      title: '❓ Décision CLOK',
+      body: String(d.subject || d.question || ('Décision #' + d.id)).slice(0, 120),
+      id: 'amp:' + d.token,
+      url: '/?amp=' + encodeURIComponent(d.token),
+      tag: 'kloni-amp-' + d.id,
+    };
+    if (typeof pushSubs !== 'undefined' && Array.isArray(pushSubs) && pushSubs.length && typeof pushSend === 'function') {
+      pushSend(msg).catch(() => {});
+    }
+    if (typeof fcmSend === 'function') {
+      fcmSend(Object.assign({ kind: 'wait' }, msg)).catch(() => {});
+    }
+  }
+}
+
+if (!process.env.KLONIDESK_NO_ALERTS && typeof setInterval === 'function' && typeof clokAmpConfig === 'function' && clokAmpConfig().listCmd) {
+  setTimeout(() => clokAmpPollNotify(), 4000);
+  const _ampPushTimer = setInterval(() => clokAmpPollNotify(), 25000);
+  if (_ampPushTimer && typeof _ampPushTimer.unref === 'function') _ampPushTimer.unref();
 }

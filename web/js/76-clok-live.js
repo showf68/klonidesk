@@ -6,6 +6,18 @@ let clokData = { enabled: false, active: [], recent: [] };
 let clokAmpData = { enabled: false, canSubmit: false, pending: [], recentResolved: [] };
 let clokSig = '';
 let clokAmpDockSig = '';
+let clokAmpSeen = new Set();
+let clokAmpNotifBooted = false;
+let clokAmpPendingOpenToken = '';
+try {
+  const sp = new URLSearchParams(location.search || '');
+  clokAmpPendingOpenToken = sp.get('amp') || '';
+  if (clokAmpPendingOpenToken && history && history.replaceState) {
+    sp.delete('amp');
+    const qs = sp.toString();
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+  }
+} catch (e) { /* rien */ }
 let clokAmpDockClosed = false;
 try { clokAmpDockClosed = localStorage.getItem('kloni.ampdock.closed') === '1'; } catch (e) { /* rien */ }
 
@@ -39,10 +51,23 @@ function clokCopyText(txt, okMsg) {
 
 function clokModelBadge(item) {
   const m = String(item.model || item.engine || '');
-  const fam = item.engine === 'google' ? 'google' : item.engine === 'claude' ? (famOf(m) || 'sonnet') : 'codex';
-  let short = m ? m.replace(/^gpt-[\d.]+-/, '').replace(/^claude-/, '').replace(/^gemini-[\d.]+-/, '').slice(0, 14) : fam;
+  const lo = m.toLowerCase();
+  const cls = /astra/.test(lo) ? 'cx-astra'
+    : /sol/.test(lo) ? 'cx-sol'
+    : /terra/.test(lo) ? 'cx-terra'
+    : /luna/.test(lo) ? 'cx-luna'
+    : /neon/.test(lo) ? 'gg-neon'
+    : /helium/.test(lo) ? 'gg-helium'
+    : /hydrogen/.test(lo) ? 'gg-hydrogen'
+    : /carbon/.test(lo) ? 'gg-carbon'
+    : /fable/.test(lo) ? 'fable'
+    : /opus/.test(lo) ? 'opus'
+    : /sonnet/.test(lo) ? 'sonnet'
+    : /haiku/.test(lo) ? 'haiku'
+    : item.engine === 'google' ? 'google' : item.engine === 'claude' ? 'sonnet' : 'codex';
+  let short = m ? m.replace(/^gpt-[\d.]+-/, '').replace(/^claude-/, '').replace(/^gemini-[\d.]+-/, '').replace(/-(low|medium|high|xhigh)$/i, '').slice(0, 14) : cls;
   if (short) short = short[0].toUpperCase() + short.slice(1);
-  return '<span data-noi18n class="mdl ' + fam + '" title="' + esc(m || fam) + '">' + esc(short) + '</span>';
+  return '<span data-noi18n class="mdl ' + cls + '" title="' + esc(m || cls) + '">' + esc(short) + '</span>';
 }
 
 function clokCurrentItem() {
@@ -265,7 +290,7 @@ function renderClokList() {
     const stCls = isAct ? 'work' : (isErr ? 'wait' : 'pause');
     const stTxt = isAct ? 'Travaille…' : (isErr ? 'Erreur' : (item.updatedAt ? ago(item.updatedAt) : 'Terminé'));
     const dot = isAct ? 'working' : (isErr ? 'waiting' : 'hist');
-    const kindTag = '<span class="tag clok-tag">' + (item.kind === 'clop' ? 'CLOP' : 'CLOK') + '</span>';
+    const kindTag = item.kind === 'clop' ? '<span class="tag clok-tag">CLOP</span>' : '';
     const metaHtml = clokModelBadge(item) + kindTag + '<span class="msep">·</span><span class="stx ' + stCls + '">' + esc(stTxt) + '</span>';
     const when = clokFmtDur(item.durationSec);
     const it = itemEl({
@@ -313,14 +338,66 @@ async function loadClokSessions(fresh) {
   renderClokList();
 }
 
+function clokAmpBeep() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC(), osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = 'sine'; osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
+    g.gain.setValueAtTime(0.06, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.22);
+    osc.connect(g); g.connect(ctx.destination);
+    osc.start(); osc.stop(ctx.currentTime + 0.24);
+    setTimeout(() => { try { ctx.close(); } catch (e) { /* rien */ } }, 400);
+  } catch (e) { /* audio bloque */ }
+}
+
+function clokNotifyNewAmps(pending) {
+  if (!Array.isArray(pending)) return;
+  const fresh = [];
+  for (const d of pending) {
+    if (!d || !d.token || clokAmpSeen.has(d.token)) continue;
+    clokAmpSeen.add(d.token);
+    if (clokAmpNotifBooted) fresh.push(d);
+  }
+  clokAmpNotifBooted = true;
+  if (!fresh.length) return;
+  if (!document.hidden) {
+    clokAmpBeep();
+    toast('❓ Nouvelle décision CLOK : ' + (fresh[0].subject || ('#' + fresh[0].id)));
+  }
+  const canNotif = 'Notification' in window && Notification.permission === 'granted' && (document.hidden || prefGet('notif', 'off') === 'on');
+  if (canNotif) {
+    for (const d of fresh.slice(0, 3)) {
+      try {
+        const n = new Notification('❓ Décision CLOK', {
+          body: d.subject || d.question || ('Décision #' + d.id),
+          tag: 'kloni-amp-' + d.id,
+          icon: '/icon.png',
+        });
+        n.onclick = () => { try { window.focus(); } catch (e) { /* rien */ } clokAmpStartChat(d); };
+      } catch (e) { /* rien */ }
+    }
+  }
+}
+
 async function loadClokAmp(fresh) {
   if (EMBED) return;
   try {
     clokAmpData = await api('/api/clok/amp' + (fresh ? '?fresh=1' : ''));
   } catch (e) { return; }
+  const pend = (clokAmpData && clokAmpData.enabled && Array.isArray(clokAmpData.pending)) ? clokAmpData.pending : [];
+  clokNotifyNewAmps(pend);
   renderAmpDock();
   renderClokList();
   if (typeof window.kWaitRefresh === 'function') window.kWaitRefresh();
+  if (clokAmpPendingOpenToken) {
+    const tok = clokAmpPendingOpenToken;
+    clokAmpPendingOpenToken = '';
+    const match = pend.find(x => x.token === tok);
+    if (match) clokAmpStartChat(match);
+  }
 }
 
 function clokRestoreLiveBar() {
@@ -331,12 +408,30 @@ function clokRestoreLiveBar() {
   if (ct) ct.remove();
 }
 
-async function clokTakeOver(item) {
+async function clokTakeOver(item, stopFirst) {
   if (!item) return;
-  const r = await api('/api/new', { cwd: (typeof meta !== 'undefined' && meta.defaultCwd) || '', title: item.title || item.id });
+  let stopNote = '';
+  if (stopFirst) {
+    const st = await api('/api/clok/stop', { id: item.id, threadId: item.threadId || '' }).catch(e => ({ ok: false, error: e.message }));
+    if (!st || !st.ok) {
+      toast('Arrêt CLOK échoué : ' + ((st && (st.error || st.message)) || '?'));
+      return;
+    }
+    stopNote = 'Le run CLOK actif vient d’être arrêté proprement et verrouillé (statut SKIPPED / cancelled — CLOK ne répondra pas en double).';
+    loadClokSessions(true);
+  }
+  const pick = await clokPickAmpModel();
+  const newReq = Object.assign(
+    { cwd: (typeof meta !== 'undefined' && meta.defaultCwd) || '', title: item.title || item.id },
+    pick && pick.engine ? { engine: pick.engine } : {},
+    pick && pick.model ? { model: pick.model } : {},
+    pick && pick.account ? { account: pick.account } : {}
+  );
+  const r = await api('/api/new', newReq);
   if (!r || !r.id) { toast('Impossible d’ouvrir une session : ' + ((r && r.error) || '?')); return; }
   const ctxLines = [
     'Reprise manuelle d’une session ' + (item.kind === 'clop' ? 'CLOP' : 'CLOK') + ' : ' + (item.title || item.id),
+    stopNote,
     item.threadId ? 'Thread Gmail : ' + item.threadId : '',
     item.from ? 'Expéditeur / Origine : ' + item.from : '',
     item.logFile ? 'Journal : ' + item.logFile : '',
@@ -354,7 +449,8 @@ async function clokTakeOver(item) {
       inp.focus();
       inp.setSelectionRange(inp.value.length, inp.value.length);
     }
-    toast('Contexte CLOK prêt : dicte (Espace) ou écris ta consigne');
+    const pickLbl = pick ? pick.label : 'KloniDesk';
+    toast((stopFirst ? 'Tick CLOK stoppé · ' : '') + 'Contexte prêt en ' + pickLbl + ' (dicte avec Espace ou écris)');
   }, 150);
 }
 
@@ -524,10 +620,33 @@ function openClokLive(item) {
     ct = el('button', '', 'Reprendre ici');
     ct.id = 'clokTakeBtn';
     ct.type = 'button';
-    ct.title = 'Ouvre une session KloniDesk avec le contexte de ce run CLOK (prêt à dicter ou écrire)';
     bar.querySelector('div').appendChild(ct);
   }
-  ct.onclick = () => clokTakeOver(item);
+  const canStopNow = !!(item.active && clokData && clokData.canStop);
+  ct.classList.toggle('stop', canStopNow);
+  ct.classList.remove('armed');
+  ct.disabled = false;
+  ct.textContent = canStopNow ? '⏹ Stopper & reprendre ici' : 'Reprendre ici';
+  ct.title = canStopNow
+    ? 'Arrête proprement ce run CLOK (avec verrou anti-doublon) et ouvre une session KloniDesk pour reprendre la main'
+    : 'Ouvre une session KloniDesk avec le contexte de ce run CLOK (prêt à dicter ou écrire)';
+  ct.onclick = async () => {
+    if (canStopNow && !ct.classList.contains('armed')) {
+      ct.classList.add('armed');
+      ct.textContent = 'Confirmer : stopper CLOK ?';
+      setTimeout(() => {
+        if (ct && ct.classList.contains('armed')) {
+          ct.classList.remove('armed');
+          ct.textContent = '⏹ Stopper & reprendre ici';
+        }
+      }, 4000);
+      return;
+    }
+    ct.disabled = true;
+    ct.textContent = canStopNow ? 'Arrêt en cours…' : 'Ouverture…';
+    await clokTakeOver(item, canStopNow);
+    if (ct) { ct.disabled = false; ct.classList.remove('armed'); ct.textContent = canStopNow ? '⏹ Stopper & reprendre ici' : 'Reprendre ici'; }
+  };
   bar.querySelector('.lt').innerHTML = '<b>Session ' + (item.kind === 'clop' ? 'CLOP' : 'CLOK') + ' en direct</b> (lecture seule · mise à jour automatique)'
     + '<small>' + esc([item.threadId ? 'Thread ' + item.threadId : '', item.from, item.model || item.engine, item.active ? 'En cours' : 'Terminée'].filter(Boolean).join(' · ')) + '</small>';
 
@@ -577,6 +696,17 @@ window.clokAmpStartChat = clokAmpStartChat;
 window.clokAmpCloseSilent = clokAmpCloseSilent;
 
 if (!EMBED) {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', e => {
+      const id = e.data && e.data.id;
+      if (e.data && e.data.kloni === 'open' && typeof id === 'string' && id.startsWith('amp:')) {
+        const tok = id.slice(4);
+        const match = (clokAmpData && clokAmpData.pending || []).find(x => x.token === tok);
+        if (match) clokAmpStartChat(match);
+        else { clokAmpPendingOpenToken = tok; loadClokAmp(true); }
+      }
+    });
+  }
   const qclok = $('#qclok');
   if (qclok) qclok.addEventListener('input', () => { clokSig = ''; renderClokList(); });
   setTimeout(() => { loadClokSessions(false); loadClokAmp(false); }, 900);

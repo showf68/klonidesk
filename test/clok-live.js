@@ -18,7 +18,7 @@ function makeSandbox(envLogsDir, extraCfg) {
   delete env.CLOK_AMP_LIST_CMD;
   delete env.CLOK_AMP_POST_URL;
   const sb = {
-    fs, path, os, Buffer, URL, URLSearchParams, setInterval, clearInterval, Date, JSON, Math, RegExp, Set, Map, Promise, Number, String, Array, Object, require,
+    fs, path, os, Buffer, URL, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, Date, JSON, Math, RegExp, Set, Map, Promise, Number, String, Array, Object, require,
     process: Object.assign(Object.create(process), { env }),
     CONFIG: Object.assign({}, extraCfg || {}),
     MAX_TOOL_RESULT: 8000,
@@ -81,12 +81,15 @@ function makeSandbox(envLogsDir, extraCfg) {
     "[CLOP] START job=16840 title='Audit nocturne' resolved_model=codex:gpt-6.3-astra\n===\n"
     + JSON.stringify({ type: 'item.completed', item: { id: 'c0', type: 'agent_message', text: 'Lecture des logs.' } }) + '\n');
 
+  fs.writeFileSync(path.join(tmp, 'orchestrator.log'),
+    '[2026-12-21T19:05:01Z] [INFO] spawn LLM (CODEX gpt-6.3-astra/medium) tick=20261221T190500Z-act001 thread=1a299f679c8c09b3\n');
+
   const sb = makeSandbox(tmp);
   const list = await sb.clokListAsync(true);
   check('active=2 (tick + clop), recent=1 (tick fini)', list.enabled && list.active.length === 2 && list.recent.length === 1, { a: list.active.length, r: list.recent.length });
   const tickAct = list.active.find(x => x.id === 'tick:20261221T190500Z-act001');
   const clopAct = list.active.find(x => x.id === 'clop:16840');
-  check('sujet et expediteur extraits du prompt reel', tickAct && tickAct.title === 'Verification fax urgent [TKT:70136]' && tickAct.from.includes('agent@example.com'), tickAct);
+  check('sujet, expediteur et modele reel (Astra) extraits sur tick actif', tickAct && tickAct.title === 'Verification fax urgent [TKT:70136]' && tickAct.from.includes('agent@example.com') && tickAct.model === 'gpt-6.3-astra', tickAct);
   check('job CLOP actif reconnu avec modele', clopAct && clopAct.title === 'Audit nocturne' && clopAct.model === 'gpt-6.3-astra', clopAct);
   check('action en cours extraite sur tick actif', tickAct && tickAct.currentAction === 'Bash : echo hi', tickAct);
 
@@ -151,6 +154,26 @@ function makeSandbox(envLogsDir, extraCfg) {
   const rev = await sbAmp.clokAmpRevert({ token: '11111111-2222-4333-8444-555555555555' });
   srv.close();
   check('AMP decide + revert envoient le form exact', dec.ok && rev.ok && posted[0] === 'token=11111111-2222-4333-8444-555555555555&choice=go_dev&comment=ok+fonce' && posted[1] === 'token=11111111-2222-4333-8444-555555555555&revert=1', { dec, rev, posted });
+
+  // 6. Notifications push serveur sur nouvel AMP (jamais de spam au 1er tick)
+  const pushed = [], fcmed = [];
+  sbAmp.pushSubs = [{ endpoint: 'https://example.test/push' }];
+  sbAmp.pushSend = async m => { pushed.push(m); };
+  sbAmp.fcmSend = async m => { fcmed.push(m); };
+  await sbAmp.clokAmpPollNotify(); // 1er boot -> memorise sans notifier
+  check('AMP push ne spamme pas au demarrage', pushed.length === 0 && fcmed.length === 0, { pushed, fcmed });
+  fs.writeFileSync(ampScript, 'console.log(JSON.stringify({ok:true,pending:[{id:42,token:"11111111-2222-4333-8444-555555555555",subject:"Ancien"},{id:43,token:"22222222-2222-4333-8444-555555555555",subject:"Nouvel AMP urgent"}],recentResolved:[]}));\n');
+  await sbAmp.clokAmpPollNotify(); // 2e tick -> notifie uniquement #43
+  check('AMP push notifie uniquement le nouvel AMP (Web Push + FCM)', pushed.length === 1 && pushed[0].id === 'amp:22222222-2222-4333-8444-555555555555' && fcmed.length === 1 && fcmed[0].title.includes('CLOK'), { pushed, fcmed });
+
+  // 7. Arret propre d'un tick actif (/api/clok/stop) + validation stricte
+  const stopScript = path.join(tmp, 'stop_mock.js');
+  fs.writeFileSync(stopScript, 'console.log(JSON.stringify({ok:true,got:process.argv.slice(2)}));\n');
+  const sbStop = makeSandbox(tmp, { clokStopCmd: process.execPath + ' ' + stopScript });
+  const badStop = await sbStop.clokStopRun({ id: 'tick:../bad', threadId: 'th1' });
+  check('clokStopRun rejette identifiant invalide', badStop.ok === false && badStop.code === 400, badStop);
+  const okStop = await sbStop.clokStopRun({ id: 'tick:20261221T190500Z-act001', threadId: '1a299f679c8c09b3' });
+  check('clokStopRun passe id et threadId proprement', okStop.ok === true && okStop.got[0] === 'tick:20261221T190500Z-act001' && okStop.got[1] === '1a299f679c8c09b3', okStop);
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(ok ? 'TOUT OK' : 'ECHECS');

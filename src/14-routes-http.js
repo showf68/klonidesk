@@ -484,6 +484,7 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req);
       if (u.pathname === '/api/clok/amp/decide') { const r = await clokAmpDecide(b); return json(res, r.ok ? 200 : (r.code || 400), r); }
       if (u.pathname === '/api/clok/amp/revert') { const r = await clokAmpRevert(b); return json(res, r.ok ? 200 : (r.code || 400), r); }
+      if (u.pathname === '/api/clok/stop') { const r = await clokStopRun(b); return json(res, r.ok ? 200 : (r.code || 400), r); }
       if (u.pathname === '/api/new') {
         // 06/12 : meme `nonce` = meme reponse (la page peut refaire la demande par fetch si le WebSocket tarde : jamais 2 sessions)
         const nonce = typeof b.nonce === 'string' && /^[a-z0-9]{6,40}$/.test(b.nonce) ? b.nonce : '';
