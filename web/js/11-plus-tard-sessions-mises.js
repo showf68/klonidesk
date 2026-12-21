@@ -6,7 +6,7 @@ async function setLater(id, on) {
   if (r.error) { toast(r.error); return; }
   const s = sessions.find(x => x.id === id); if (s) s.later = on;
   if (on) { toast('Mise de côté en bas : éteinte (« Plus tard »)'); if (id === cur) showWelcome(); }
-  else { toast('Reactivee'); openSession(id); }
+  else { toast('Reactivee'); if (typeof setSideTab === 'function') setSideTab('open', false); openSession(id); }
   sigOpen = ''; renderLive();
 }
 function renderLater() {

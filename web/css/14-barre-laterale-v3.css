@@ -130,10 +130,13 @@ body.dragging-sess #sidetabs .stab[data-k="later"], body.dragging-sess #sidetabs
 .amp-tickbtn:hover { border-color: var(--accent); color: var(--accent); }
 .amp-vtitle { margin: 8px 0 4px; font: 750 19px/1.35 var(--sans); color: var(--text); overflow-wrap: anywhere; }
 .amp-vlbl { font: 700 10.5px var(--sans); text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin-bottom: 6px; }
-.amp-vsum { padding: 12px 14px; border-radius: 11px; background: color-mix(in srgb, #f59e0b 8%, var(--code-bg)); border: 1px solid color-mix(in srgb, #f59e0b 28%, var(--line)); }
-.amp-vsum-t { font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.amp-vsum { padding: 14px 16px; border-radius: 12px; background: color-mix(in srgb, #f59e0b 7%, var(--code-bg)); border: 1px solid color-mix(in srgb, #f59e0b 26%, var(--line)); }
+.amp-vp { margin: 0 0 8px; font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.amp-vp:last-child { margin-bottom: 0; }
 .amp-vq { padding: 14px 16px; border-radius: 12px; background: color-mix(in srgb, #7c3aed 8%, var(--code-bg)); border-inline-start: 4px solid #7c3aed; }
 .amp-vq-t { font: 650 15.5px/1.5 var(--sans); color: var(--text); white-space: pre-wrap; }
+.amp-vnote { margin-top: 10px; padding-top: 9px; border-top: 1px dashed color-mix(in srgb, #7c3aed 26%, var(--line)); font-size: 13px; line-height: 1.5; color: var(--muted); }
+.amp-vnote b { color: var(--text); font-weight: 650; }
 .amp-vcom-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .amp-mic { border: 1px solid var(--line); background: var(--code-bg); color: var(--text); border-radius: 8px; padding: 3px 9px; font: 600 11.5px var(--sans); cursor: pointer; }
 .amp-mic:hover { border-color: var(--accent); color: var(--accent); }

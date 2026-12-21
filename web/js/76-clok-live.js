@@ -114,7 +114,7 @@ function renderClokHeader(o) {
     if (last && last.body) {
       const mbox = el('div', 'ch-msgbox');
       const body = el('div', 'ch-msg' + (last.body.length > 260 ? ' clamp' : ''), esc(last.body));
-      body.dir = dirOf(last.body);
+      body.dir = 'auto';
       mbox.appendChild(body);
       if (last.body.length > 260) {
         const tog = el('button', 'ch-more', 'Lire le message en entier');
@@ -379,10 +379,12 @@ async function clokTakeOver(item) {
   }, 150);
 }
 
-// ---------- Vue dediee d'une decision AMP dans le panneau principal ----------
-async function clokAmpTakeOver(d, comment) {
+// ---------- Vue dediee d'une decision AMP : contexte clair + reponse libre -> ferme TOUJOURS l'AMP et lance ICI ----------
+async function clokAmpTakeOver(d, instruction, autoSend) {
   if (!d) return false;
-  const r = await api('/api/clok/amp/decide', { token: d.token, choice: 'silent_close', comment: comment || '[Pris en main dans KloniDesk]' });
+  const note = String(instruction || '').trim();
+  const closeNote = note ? ('[Traité dans KloniDesk] ' + note.slice(0, 300)) : '[Pris en main dans KloniDesk]';
+  const r = await api('/api/clok/amp/decide', { token: d.token, choice: 'silent_close', comment: closeNote });
   if (!r || !r.ok) {
     toast('Échec clôture AMP : ' + ((r && (r.error || r.message)) || '?'));
     return false;
@@ -393,40 +395,61 @@ async function clokAmpTakeOver(d, comment) {
     toast('AMP clôturé (silent_close), mais ouverture session impossible');
     return true;
   }
+  const reco = (d.options || []).find(o => o.recommended && o.key !== 'silent_close');
   const lines = [
-    'Prise en main de la décision CLOK #' + d.id + ' (AMP clôturée en silent_close — CLOK ne répond pas) :',
+    'Décision CLOK #' + d.id + ' reprise ici dans KloniDesk (AMP clôturé en silent_close — CLOK ne touche plus à ce fil).',
     'Sujet : ' + (d.subject || ''),
     d.threadId ? 'Thread Gmail : ' + d.threadId : '',
     d.agentEmail ? 'Demandeur : ' + d.agentEmail : '',
-    d.question ? 'Question CLOK : ' + d.question : '',
-    d.summary ? '\nRésumé d’investigation CLOK :\n' + d.summary : '',
-    comment ? '\nMa note : ' + comment : '',
-    '',
-    'Ma consigne : ',
+    d.question ? 'Question posée par CLOK : ' + d.question : '',
+    d.summary ? '\nContexte / investigation CLOK :\n' + d.summary : '',
+    reco ? '\nCe que CLOK proposait : ' + reco.label : '',
+    note ? ('\nMa décision / consigne :\n' + note) : '\nMa décision / consigne : ',
   ].filter(v => v !== '');
+  const fullText = lines.join('\n');
+
   openSession(nw.id);
   if (typeof setSideTab === 'function') setSideTab('open', false);
+
+  if (autoSend && note) {
+    const sr = await api('/api/send', {
+      id: nw.id,
+      text: fullText,
+      browser: typeof myMachine === 'function' ? myMachine() : undefined,
+    }).catch(e => ({ error: e.message }));
+    if (sr && sr.ok) {
+      toast('AMP fermé · lancé ici dans KloniDesk');
+    } else {
+      toast('AMP fermé · session ouverte (envoi à relancer)');
+      setTimeout(() => {
+        const inp = $('#input');
+        if (inp) { inp.value = fullText; inp.dispatchEvent(new Event('input')); inp.focus(); }
+      }, 150);
+    }
+    return true;
+  }
+
   setTimeout(() => {
     const inp = $('#input');
     if (inp) {
-      inp.value = lines.join('\n');
+      inp.value = fullText;
       inp.dispatchEvent(new Event('input'));
       inp.focus();
       inp.setSelectionRange(inp.value.length, inp.value.length);
     }
-    toast('AMP clôturée côté CLOK · session prête (dicte avec Espace ou écris)');
+    toast('AMP fermé · contexte prêt (dicte avec Espace ou écris)');
   }, 150);
   return true;
 }
 
-async function clokAmpQuickDecide(d, choice, comment) {
-  if (!d || !choice) return { ok: false, error: 'paramètres manquants' };
-  const r = await api('/api/clok/amp/decide', { token: d.token, choice, comment: comment || '' });
+async function clokAmpCloseSilent(d, comment) {
+  if (!d) return { ok: false, error: 'paramètres manquants' };
+  const r = await api('/api/clok/amp/decide', { token: d.token, choice: 'silent_close', comment: comment || '[Fermé depuis KloniDesk]' });
   if (r && r.ok) {
-    toast('Décision enregistrée : ' + choice);
+    toast('AMP fermé (CLOK ne répond pas)');
     await loadClokAmp(true);
   } else {
-    toast('Erreur AMP : ' + ((r && (r.error || r.message)) || '?'));
+    toast('Erreur fermeture AMP : ' + ((r && (r.error || r.message)) || '?'));
   }
   return r;
 }
@@ -449,7 +472,7 @@ function clokAttachAmpMic(btn, ta) {
       if (txt) { ta.value = (ta.value ? ta.value.trimEnd() + ' ' : '') + txt; ta.focus(); }
     };
     rec.onerror = () => {};
-    rec.onend = () => { rec = null; btn.classList.remove('on'); btn.title = 'Dicter un commentaire'; };
+    rec.onend = () => { rec = null; btn.classList.remove('on'); btn.title = 'Dicter ta consigne'; };
     try { rec.start(); } catch (e) { rec = null; btn.classList.remove('on'); }
   };
 }
@@ -473,13 +496,14 @@ function openClokAmp(d) {
   const rc = $('#rcbtn'); if (rc) rc.style.display = 'none';
 
   $('#ttl').textContent = d.subject || ('Décision CLOK #' + d.id);
-  $('#ttl').dir = dirOf(d.subject || '');
+  $('#ttl').dir = 'auto';
   $('#sub').dataset.base = 'Décision CLOK #' + d.id + (d.threadId ? ' · Thread ' + d.threadId : '');
   $('#sub').textContent = $('#sub').dataset.base;
 
   const wrap = el('div', 'amp-view');
   const created = d.createdAt ? new Date(d.createdAt).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
   const matchingTick = [].concat(clokData.active || [], clokData.recent || []).find(x => x.threadId && x.threadId === d.threadId);
+  const reco = (d.options || []).find(o => o.recommended && o.key !== 'silent_close');
 
   const head = el('div', 'amp-vhead');
   head.innerHTML = '<div class="amp-vtop">'
@@ -488,7 +512,7 @@ function openClokAmp(d) {
     + (created ? '<span class="ch-time">' + esc(created) + '</span>' : '')
     + (matchingTick ? '<button type="button" class="amp-tickbtn">Voir le run CLOK</button>' : '')
     + '</div>'
-    + '<h2 class="amp-vtitle" dir="' + dirOf(d.subject || '') + '">' + esc(d.subject || ('Décision #' + d.id)) + '</h2>'
+    + '<h2 class="amp-vtitle" dir="auto">' + esc(d.subject || ('Décision #' + d.id)) + '</h2>'
     + (d.agentEmail ? '<div class="ch-from"><span class="ch-lbl">Demandeur :</span><bdi class="ch-mail" dir="ltr">' + esc(d.agentEmail) + '</bdi></div>' : '');
   const tidBtn = head.querySelector('button.ch-tid');
   if (tidBtn) tidBtn.onclick = () => clokCopyText(d.threadId, 'Thread copié : ' + d.threadId);
@@ -496,51 +520,48 @@ function openClokAmp(d) {
   if (tkBtn && matchingTick) tkBtn.onclick = () => openClokLive(matchingTick);
   wrap.appendChild(head);
 
+  // Brief clair et COMPLET (jamais tronque, dir="auto" par paragraphe pour ne pas casser le francais s'il y a un mot hebreu)
   if (d.summary) {
     const sumBox = el('div', 'amp-vsum');
-    sumBox.innerHTML = '<div class="amp-vlbl">Investigation CLOK</div>';
-    const sumTxt = el('div', 'amp-vsum-t' + (d.summary.length > 420 ? ' clamp' : ''), esc(d.summary));
-    sumTxt.dir = dirOf(d.summary);
-    sumBox.appendChild(sumTxt);
-    if (d.summary.length > 420) {
-      const more = el('button', 'ch-more', 'Lire tout le résumé');
-      more.type = 'button';
-      more.onclick = () => {
-        const exp = !sumTxt.classList.toggle('clamp');
-        more.textContent = exp ? 'Réduire' : 'Lire tout le résumé';
-      };
-      sumBox.appendChild(more);
+    sumBox.innerHTML = '<div class="amp-vlbl">Ce qui se passe (contexte complet)</div>';
+    const paras = String(d.summary).split(/\n+|\s+\|\s+/).map(x => x.trim()).filter(Boolean);
+    for (const p of paras) {
+      const pe = el('p', 'amp-vp', esc(p));
+      pe.dir = 'auto';
+      sumBox.appendChild(pe);
     }
     wrap.appendChild(sumBox);
   }
 
   const qBox = el('div', 'amp-vq');
-  qBox.innerHTML = '<div class="amp-vlbl">Question</div><div class="amp-vq-t" dir="' + dirOf(d.question || '') + '">' + esc(d.question || '') + '</div>';
+  qBox.innerHTML = '<div class="amp-vlbl">Ce qu’il faut trancher</div>'
+    + '<div class="amp-vq-t" dir="auto">' + esc(d.question || '') + '</div>'
+    + (reco ? '<div class="amp-vnote" dir="auto"><b>Piste suggérée par CLOK :</b> ' + esc(reco.label.replace(/✓\s*Recommand[eé]\s*[·—-]?\s*/gi, '').trim()) + '</div>' : '');
   wrap.appendChild(qBox);
 
   const actZone = el('div', 'amp-vact');
   wrap.appendChild(actZone);
 
-  const renderDecided = (choiceKey, choiceLabel, commentTxt) => {
+  const renderClosed = (labelTxt, noteTxt) => {
     actZone.innerHTML = '';
     const okBox = el('div', 'amp-vdone');
-    okBox.innerHTML = '<div class="amp-vdone-h">✓ Décision enregistrée et synchronisée</div>'
-      + '<div class="amp-vdone-v" dir="' + dirOf(choiceLabel || choiceKey) + '">' + esc(choiceLabel || choiceKey) + '</div>'
-      + (commentTxt ? '<div class="amp-vdone-c" dir="' + dirOf(commentTxt) + '">' + esc(commentTxt) + '</div>' : '');
+    okBox.innerHTML = '<div class="amp-vdone-h">✓ AMP fermé côté CLOK</div>'
+      + '<div class="amp-vdone-v" dir="auto">' + esc(labelTxt) + '</div>'
+      + (noteTxt ? '<div class="amp-vdone-c" dir="auto">' + esc(noteTxt) + '</div>' : '');
     const row = el('div', 'amp-vdone-btns');
-    const rev = el('button', 'amp-btn-sec', '↶ Annuler ma décision');
+    const rev = el('button', 'amp-btn-sec', '↶ Rouvrir l’AMP');
     rev.type = 'button';
     rev.onclick = async () => {
-      rev.disabled = true; rev.textContent = 'Annulation…';
+      rev.disabled = true; rev.textContent = 'Réouverture…';
       const r = await api('/api/clok/amp/revert', { token: d.token });
       if (r && r.ok) {
-        toast('Décision annulée');
+        toast('AMP rouvert');
         await loadClokAmp(true);
         const fresh = (clokAmpData.pending || []).find(x => x.token === d.token) || d;
         openClokAmp(fresh);
       } else {
-        toast('Impossible d’annuler : ' + ((r && (r.error || r.message)) || 'déjà traitée par CLOK'));
-        rev.disabled = false; rev.textContent = '↶ Annuler ma décision';
+        toast('Impossible de rouvrir : ' + ((r && (r.error || r.message)) || '?'));
+        rev.disabled = false; rev.textContent = '↶ Rouvrir l’AMP';
       }
     };
     row.appendChild(rev);
@@ -556,62 +577,60 @@ function openClokAmp(d) {
   };
 
   if (d.status === 'resolved') {
-    renderDecided(d.decision, d.decision, d.comment);
+    renderClosed('Déjà clôturé (' + (d.decision || 'silent_close') + ')', d.comment);
   } else {
     const comWrap = el('div', 'amp-vcom');
-    comWrap.innerHTML = '<div class="amp-vcom-h"><span class="amp-vlbl">Commentaire ou contre-instruction (optionnel)</span><button type="button" class="amp-mic" title="Dicter un commentaire">🎤 Dicter</button></div>'
-      + '<textarea id="ampComment" rows="2" dir="auto" placeholder="Ajoute une nuance, une condition ou une règle pour CLOK…"></textarea>';
+    comWrap.innerHTML = '<div class="amp-vcom-h"><span class="amp-vlbl">Ta décision / instruction (traitée ici dans KloniDesk · ferme toujours l’AMP)</span><button type="button" class="amp-mic" title="Dicter ta consigne">🎤 Dicter</button></div>'
+      + '<textarea id="ampComment" rows="3" dir="auto" placeholder="Dis-moi quoi faire (ex. « oui fais-le et réponds à Israël », « refuse gentiment », « vérifie d’abord… ») — Entrée pour lancer ici tout de suite…"></textarea>';
     const ta = comWrap.querySelector('#ampComment');
     clokAttachAmpMic(comWrap.querySelector('.amp-mic'), ta);
     actZone.appendChild(comWrap);
 
-    const optsBox = el('div', 'amp-vopts');
-    const opts = Array.isArray(d.options) ? d.options : [];
-    const regularOpts = opts.filter(o => o.key !== 'silent_close');
-    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const takeRow = el('div', 'amp-vtake');
+    const goBtn = el('button', 'amp-btn-take', '▶ Fermer l’AMP et lancer ici dans KloniDesk');
+    goBtn.type = 'button';
+    const draftBtn = el('button', 'amp-btn-sec', 'Ouvrir ici (sans envoyer)');
+    draftBtn.type = 'button';
+    draftBtn.title = 'Ferme l’AMP côté CLOK et ouvre la session KloniDesk avec le contexte pré-rempli dans la saisie';
+    const silentBtn = el('button', 'amp-btn-sec', 'Fermer l’AMP (rien à faire)');
+    silentBtn.type = 'button';
+    silentBtn.title = 'Clôture l’AMP silencieusement sans ouvrir de session';
 
     const lockAll = on => actZone.querySelectorAll('button').forEach(b => { if (!b.classList.contains('amp-mic')) b.disabled = on; });
 
-    regularOpts.forEach((opt, idx) => {
-      const b = el('button', 'amp-opt' + (opt.recommended ? ' reco' : '') + (opt.key === 'ask_team' ? ' muted' : ''));
-      b.type = 'button';
-      b.innerHTML = '<span class="amp-lt">' + letters[idx] + '</span>'
-        + '<span class="amp-olbl" dir="' + dirOf(opt.label) + '">'
-        + (opt.recommended ? '<em class="amp-recotag">Recommandé</em> ' : '')
-        + esc(opt.label) + '</span>';
-      b.onclick = async () => {
-        lockAll(true);
-        const com = (ta.value || '').trim();
-        const r = await clokAmpQuickDecide(d, opt.key, com);
-        if (r && r.ok) renderDecided(opt.key, opt.label, com);
-        else lockAll(false);
-      };
-      optsBox.appendChild(b);
-    });
-    actZone.appendChild(optsBox);
-
-    // Barre dediee « Je m'en occupe » : cloture AMP + ouvre session KloniDesk en 1 clic
-    const takeRow = el('div', 'amp-vtake');
-    const takeBtn = el('button', 'amp-btn-take', '🛠️ Je m’en occupe dans KloniDesk (ferme l’AMP + ouvre la session)');
-    takeBtn.type = 'button';
-    takeBtn.onclick = async () => {
+    const runLaunch = async autoSend => {
+      const txt = (ta.value || '').trim();
+      if (autoSend && !txt) {
+        // S'il appuie sur Lancer sans rien ecrire, ouvre la session prete a dicter/ecrire
+        autoSend = false;
+      }
       lockAll(true);
-      takeBtn.textContent = 'Clôture AMP et ouverture de la session…';
-      const ok = await clokAmpTakeOver(d, (ta.value || '').trim());
-      if (!ok) { lockAll(false); takeBtn.textContent = '🛠️ Je m’en occupe dans KloniDesk (ferme l’AMP + ouvre la session)'; }
+      goBtn.textContent = autoSend ? 'Fermeture AMP et lancement ici…' : 'Fermeture AMP et ouverture session…';
+      const ok = await clokAmpTakeOver(d, txt, autoSend);
+      if (!ok) { lockAll(false); goBtn.textContent = '▶ Fermer l’AMP et lancer ici dans KloniDesk'; }
     };
-    const silentBtn = el('button', 'amp-btn-sec', 'Fermer silencieusement (sans session)');
-    silentBtn.type = 'button';
+
+    goBtn.onclick = () => runLaunch(true);
+    draftBtn.onclick = () => runLaunch(false);
     silentBtn.onclick = async () => {
       lockAll(true);
-      const com = (ta.value || '').trim();
-      const r = await clokAmpQuickDecide(d, 'silent_close', com);
-      if (r && r.ok) renderDecided('silent_close', 'Fermé silencieusement (CLOK ne répond pas)', com);
+      const txt = (ta.value || '').trim();
+      const r = await clokAmpCloseSilent(d, txt);
+      if (r && r.ok) renderClosed('Fermé silencieusement (CLOK ne répond pas)', txt);
       else lockAll(false);
     };
-    takeRow.appendChild(takeBtn);
+    ta.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey) {
+        ev.preventDefault();
+        runLaunch(true);
+      }
+    });
+
+    takeRow.appendChild(goBtn);
+    takeRow.appendChild(draftBtn);
     takeRow.appendChild(silentBtn);
     actZone.appendChild(takeRow);
+    setTimeout(() => { try { ta.focus(); } catch (e) { /* rien */ } }, 60);
   }
 
   conv.appendChild(wrap);
@@ -674,11 +693,13 @@ function openClokLive(item) {
   refreshStatus();
 }
 
-// Nettoie l'etat CLOK / AMP quand on repasse sur une session KloniDesk, un terminal ou l'accueil
+// Nettoie l'etat CLOK / AMP et bascule sur l'onglet « En cours » quand on ouvre une session normale
 if (typeof openSession === 'function') {
   const _clokOpenSession = openSession;
   openSession = function () { // eslint-disable-line no-func-assign
-    clokLiveId = null; clokAmpToken = null; clokRestoreLiveBar(); clokSig = ''; clokAmpDockSig = ''; renderAmpDock(); renderClokList();
+    clokLiveId = null; clokAmpToken = null; clokRestoreLiveBar(); clokSig = ''; clokAmpDockSig = '';
+    if (typeof sideTab !== 'undefined' && sideTab !== 'open' && typeof setSideTab === 'function') setSideTab('open', false);
+    renderAmpDock(); renderClokList();
     return _clokOpenSession.apply(this, arguments);
   };
 }
@@ -700,7 +721,7 @@ if (typeof showWelcome === 'function') {
 window.kClokAmpPending = () => (clokAmpData && clokAmpData.enabled && Array.isArray(clokAmpData.pending)) ? clokAmpData.pending : [];
 window.openClokAmp = openClokAmp;
 window.clokAmpTakeOver = clokAmpTakeOver;
-window.clokAmpQuickDecide = clokAmpQuickDecide;
+window.clokAmpCloseSilent = clokAmpCloseSilent;
 
 if (!EMBED) {
   const qclok = $('#qclok');

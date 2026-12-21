@@ -35,19 +35,14 @@ if (!EMBED) {
       const qt = el('div', 'wtext', esc(d.question || '')); qt.dir = dirOf(d.question || '');
       c.appendChild(qt);
       const row = el('div', 'wact');
-      const reco = (d.options || []).find(o => o.recommended && o.key !== 'silent_close');
-      if (reco && typeof window.clokAmpQuickDecide === 'function') {
-        const rb = el('button', 'wb ok', '✓ Recommandé');
-        rb.title = reco.label;
-        rb.onclick = () => act(() => window.clokAmpQuickDecide(d, reco.key, ''), '');
-        row.appendChild(rb);
+      const o = el('button', 'wb go', 'Ouvrir & faire ici');
+      o.onclick = () => { closePane(); if (typeof window.openClokAmp === 'function') window.openClokAmp(d); };
+      row.appendChild(o);
+      if (typeof window.clokAmpCloseSilent === 'function') {
+        const sb = el('button', 'wb', 'Fermer l’AMP');
+        sb.onclick = () => act(() => window.clokAmpCloseSilent(d, ''), '');
+        row.appendChild(sb);
       }
-      if (typeof window.clokAmpTakeOver === 'function') {
-        const tb = el('button', 'wb go', 'Je m’en occupe');
-        tb.onclick = () => { closePane(); window.clokAmpTakeOver(d, ''); };
-        row.appendChild(tb);
-      }
-      const o = el('button', 'wb', 'Ouvrir'); o.onclick = () => { closePane(); if (typeof window.openClokAmp === 'function') window.openClokAmp(d); }; row.appendChild(o);
       c.appendChild(row);
       return c;
     }
