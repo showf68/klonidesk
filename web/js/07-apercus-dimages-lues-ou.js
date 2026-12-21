@@ -159,8 +159,11 @@ function onEv(o) {
           else setFinOf(cur, null); // 10/12 (revue Codex) : l'historique finit par TON message => l'ancien GO/Fermer garde en memoire est consomme
         } else if (cur) setFinOf(cur, null);
         updateSendBtn();
-        if (idle && rr && !rr.is_error && last && last.classList.contains('msg-ai')) showReplies(rr.result || '');
-        else showReplies('');
+        if (idle && last && last.classList.contains('msg-ai')) {
+          if (rr && !rr.is_error && rr.result) showReplies(rr.result);
+          else if (o.fin && Array.isArray(o.fin.choices) && o.fin.choices.length) showReplies('', o.fin.choices, o.fin.pick || '');
+          else showReplies(last.innerText || last.textContent || '');
+        } else showReplies('');
         break;
       }
       case 'history_end': st.sepPending = true; break;

@@ -159,8 +159,10 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     androidx.compose.runtime.LaunchedEffect(rPage) { if (rPage != -99) { go(rPage); me.icall.klonidesk.RemoteCtl.page.value = -99 } }
     LaunchedEffect(startPage, lay) { if (startPage != reported && pager.currentPage != pageOf(startPage)) { reported = startPage; pager.scrollToPage(pageOf(startPage)) } }
     // 12/12 : retour = panneau de gauche ; 2e appui en moins de 0,6 s = fermer l'appli (tout a gauche : un petit mot le dit)
+    var activeClok by remember { mutableStateOf<Triple<ClokRun, Boolean, ClokBestLaunch?>?>(null) }
     var lastBack by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     BackHandler(enabled = true) {
+        if (activeClok != null) { activeClok = null; return@BackHandler }
         val now = System.currentTimeMillis()
         if (pager.currentPage < pageOf(0)) { lastBack = 0L; scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }; return@BackHandler }
         if (now - lastBack < 600L) { (ctx as? android.app.Activity)?.finish(); return@BackHandler }
@@ -185,7 +187,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     var hideL by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideL", false)) }
     var hideR by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideR", false)) }
     @Composable fun Mails() = MailsPane(active = pager.currentPage == pageOf(-1), openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE)
-    @Composable fun Sess() = SessionsPane(current, open = { focusMgr.clearFocus(force = true); setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks, toMails = if (lay != Layout.PHONE) ({ go(-1) }) else null, toHome = if (lay != Layout.PHONE) ({ go(3) }) else null, toServers = if (lay != Layout.PHONE) ({ go(4) }) else null, openClok = openClok, pendingAmpToken = pendingAmpToken, onAmpHandled = onAmpHandled)
+    @Composable fun Sess() = SessionsPane(current, open = { activeClok = null; focusMgr.clearFocus(force = true); setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks, toMails = if (lay != Layout.PHONE) ({ go(-1) }) else null, toHome = if (lay != Layout.PHONE) ({ go(3) }) else null, toServers = if (lay != Layout.PHONE) ({ go(4) }) else null, openClok = { run, canStop, best -> if (lay == Layout.PHONE) openClok(run, canStop, best) else { activeClok = Triple(run, canStop, best); go(1) } }, pendingAmpToken = pendingAmpToken, onAmpHandled = onAmpHandled)
     // key : tout l'etat de l'ecran (defilement, saisie, dictee) appartient a UNE session ; en changer repart de zero
     @Composable fun Chat(menu: () -> Unit = { go(0) }, info: () -> Unit = { go(2) }) = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = info, menu = menu, sharedFile = sharedFile, openSession = { setCurrent(it) }) } else Empty(list.isEmpty()) { if (lay != Layout.PHONE) { hideL = false; uiPrefs.edit().putBoolean("hideL", false).apply() } else go(0) }
     val infoActive = when (lay) {
@@ -211,10 +213,24 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         }
         EdgeRail(if (hideL) "›" else "‹") { hideL = !hideL; uiPrefs.edit().putBoolean("hideL", hideL).apply() }
         Box(Modifier.fillMaxHeight().weight(1f)) {
-            // 12/12 : sur tablette, ☰ et ⓘ de l'en-tete masquent / remontrent les panneaux (comme le site)
-            Chat(menu = { hideL = !hideL; uiPrefs.edit().putBoolean("hideL", hideL).apply() }, info = { if (withInfo) { hideR = !hideR; uiPrefs.edit().putBoolean("hideR", hideR).apply() } else go(2) })
+            val ct = activeClok
+            if (ct != null) {
+                // 21/12 : mode Tablette Studio — suivi CLOK en direct cote a cote avec la barre laterale Sessions/AMP
+                androidx.compose.runtime.key(ct.first.id) {
+                    ClokLiveScreen(
+                        run = ct.first,
+                        canStop = ct.second,
+                        bestLaunch = ct.third,
+                        back = { activeClok = null },
+                        openSession = { activeClok = null; setCurrent(it); go(1) },
+                    )
+                }
+            } else {
+                // 12/12 : sur tablette, ☰ et ⓘ de l'en-tete masquent / remontrent les panneaux (comme le site)
+                Chat(menu = { hideL = !hideL; uiPrefs.edit().putBoolean("hideL", hideL).apply() }, info = { if (withInfo) { hideR = !hideR; uiPrefs.edit().putBoolean("hideR", hideR).apply() } else go(2) })
+            }
         }
-        if (withInfo) {
+        if (withInfo && activeClok == null) {
             EdgeRail(if (hideR) "‹" else "›") { hideR = !hideR; uiPrefs.edit().putBoolean("hideR", hideR).apply() }
             AnimatedVisibility(!hideR, enter = expandHorizontally(tween(200), expandFrom = Alignment.End) + fadeIn(tween(160)), exit = shrinkHorizontally(tween(180), shrinkTowards = Alignment.End) + fadeOut(tween(120))) {
                 Box(Modifier.fillMaxHeight().width(300.dp)) { Info() }

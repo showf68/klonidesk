@@ -20,6 +20,7 @@ class ActionReceiver : BroadcastReceiver() {
         val kind = intent.getStringExtra("kind")
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
+            var clearNotif = true
             val msg = try {
                 when (kind) {
                     "allow", "always", "deny" -> {
@@ -47,11 +48,19 @@ class ActionReceiver : BroadcastReceiver() {
                         Sessions.op("/api/send", id, JSONObject().put("text", intent.getStringExtra("text") ?: "continue").put("queue", true))
                         "Envoyé"
                     }
+                    "amp_close" -> {
+                        val tok = intent.getStringExtra("token").orEmpty()
+                        if (tok.isNotBlank()) {
+                            val r = Net.post("/api/clok/amp/decide", JSONObject().put("token", tok).put("choice", "silent_close").put("comment", "[Fermé depuis notification Android]"), direct = true)
+                            if (r.optBoolean("ok")) "AMP fermé (CLOK ne répond pas)"
+                            else { clearNotif = false; "Erreur fermeture AMP : " + r.optString("error", r.optString("message", "?")) }
+                        } else null
+                    }
                     else -> null
                 }
-            } catch (e: Exception) { "Échec : " + (e.message ?: "réseau") }
+            } catch (e: Exception) { if (kind == "amp_close") clearNotif = false; "Échec : " + (e.message ?: "réseau") }
             withContext(Dispatchers.Main) {
-                Sessions.clearNotif(id, context)
+                if (clearNotif) Sessions.clearNotif(id, context)
                 if (msg != null) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
             pending.finish()

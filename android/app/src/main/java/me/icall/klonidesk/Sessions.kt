@@ -310,6 +310,13 @@ object Sessions {
                 .setGroup(NOTIF_GROUP)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
             logoIcon(app)?.let { b.setLargeIcon(it) }
+            // Action directe depuis la notification : fermer l'AMP silencieusement sans ouvrir l'appli
+            val closeIntent = Intent(app, ActionReceiver::class.java)
+                .putExtra("kind", "amp_close")
+                .putExtra("id", id)
+                .putExtra("token", tok)
+            val closePi = PendingIntent.getBroadcast(app, id.hashCode() * 8 + 1, closeIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(0, "Fermer l'AMP", closePi)
             try {
                 val nm = app.getSystemService(NotificationManager::class.java)
                 nm.notify(id.hashCode(), b.build())

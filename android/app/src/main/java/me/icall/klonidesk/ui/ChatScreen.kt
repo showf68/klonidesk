@@ -125,6 +125,21 @@ import org.json.JSONObject
 
 private data class QuotaPillData(val text: String, val effRem: Int)
 
+private val RE_SUITE_BLOCK = Regex("```suite[ \\t]*\\n([\\s\\S]*?)(?:```|$)", RegexOption.IGNORE_CASE)
+/** Filet local si le serveur n'a pas renvoye fin.choices : lit le dernier bloc ```suite de la derniere reponse IA. */
+private fun detectSuiteChoices(items: List<Item>): List<String> {
+    val lastIdx = items.indexOfLast { it is Item.Ai || it is Item.User }
+    if (lastIdx < 0) return emptyList()
+    val ai = items[lastIdx] as? Item.Ai ?: return emptyList()
+    val m = RE_SUITE_BLOCK.findAll(ai.text).lastOrNull() ?: return emptyList()
+    val out = ArrayList<String>()
+    for (raw in m.groupValues[1].lines()) {
+        val l = raw.replace(Regex("^\\s*(?:[-*•]|\\d+[.)])\\s*"), "").replace("**", "").replace("`", "").trim().replace(Regex("[.!\\s]+$"), "")
+        if (l.isNotEmpty() && l.length <= 44 && !Regex("^go$|^(fermer|tu peux fermer)$", RegexOption.IGNORE_CASE).matches(l) && l !in out) out.add(l)
+    }
+    return out.take(5)
+}
+
 /** Detecte un choix numerote (1. / 2. / 3.) en fin de derniere reponse IA pour proposer des boutons rapides 1 / 2 / 3. */
 private val RE_NUM_OPT = Regex("^\\s*(?:\\*{1,2})?([1-4])[.)](?:\\*{1,2})?\\s+(.+)$")
 private val RE_CHOICE_CUE = Regex("\\?|option|choix|préfères|preferes|veux-tu|tu veux|laquelle|lequel|réponds|reponds|dis-moi|choisis", RegexOption.IGNORE_CASE)
@@ -659,7 +674,14 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         }
         // --- reponses proposees par Claude / GO / choix numerotes 1-2-3 / Fermer (ligne dediee bien visible quand present) ---
         val hasGo = chat.goText.isNotEmpty() && !chat.working
-        val hasChoices = chat.choices.isNotEmpty() && !chat.working && !chat.replaying
+        val effChoices = remember(chat.choices, nItems, chat.working, chat.replaying) {
+            when {
+                chat.working || chat.replaying -> emptyList()
+                chat.choices.isNotEmpty() -> chat.choices.toList()
+                else -> detectSuiteChoices(chat.items)
+            }
+        }
+        val hasChoices = effChoices.isNotEmpty()
         val numChoices = remember(nItems, chat.working, chat.replaying, hasGo, hasChoices) {
             if (!chat.working && !chat.replaying && !hasGo && !hasChoices) detectNumberedChoices(chat.items) else emptyList()
         }
@@ -669,7 +691,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 if (hasGo) Text(chat.goLabel.ifBlank { "GO" }, fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.height(31.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ok).clickable { val t = chat.goText; chat.clearFin(); send(t, false) }.padding(horizontal = 16.dp, vertical = 6.dp))
                 if (hasChoices) {
-                    chat.choices.toList().forEachIndexed { idx, c ->
+                    effChoices.forEachIndexed { idx, c ->
                         val primary = idx == 0
                         Text(c, fontSize = 12.5.sp, color = if (primary) Color.White else Kc.clay, fontWeight = if (primary) FontWeight.Bold else FontWeight.SemiBold,
                             modifier = Modifier.height(31.dp).clip(RoundedCornerShape(999.dp))

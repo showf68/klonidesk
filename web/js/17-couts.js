@@ -20,13 +20,15 @@ window._openCosts = async function (force) {
 
   const today = ymdLocal(Date.now());
   const lim7 = ymdLocal(Date.now() - 6 * 86400000);
+  const lim30 = ymdLocal(Date.now() - 29 * 86400000);
   const pct = (part, tot) => tot > 0 ? Math.round(100 * part / tot) : 0;
 
-  // Squelette fixe : le haut (#costsSummary + #costsDaily) ne saute jamais pendant le chargement de ccusage (#costsApi)
+  // Squelette fixe : le haut (#costsSummary + #costsDaily + #costsKind) ne saute jamais pendant le chargement de ccusage (#costsApi)
   card.innerHTML = '<div class="chead"><h3>Coûts</h3><a href="#" id="cref" title="Recalculer maintenant">Actualiser</a><button class="cx" id="cclose" title="Fermer (Échap)">✕</button></div>'
     + '<div class="cnote">Équivalent <b>tarif API</b> (pas une facture : tes abonnements couvrent tout). Montre combien part dans <b>KloniDesk</b> et combien part dans <b>CLOK</b>.</div>'
     + '<div id="costsSummary"><div class="sub2">Chargement…</div></div>'
     + '<div id="costsDaily"></div>'
+    + '<div id="costsKind"></div>'
     + '<div id="costsApi"><div class="sub2">Chargement du détail des sessions…</div></div>'
     + '<div id="costsTech"></div>';
 
@@ -36,25 +38,28 @@ window._openCosts = async function (force) {
   let cdays = [], clokC = null;
   try {
     [cdays, clokC] = await Promise.all([
-      api('/api/conso-days?n=14').catch(() => []),
+      api('/api/conso-days?n=30').catch(() => []),
       api('/api/clok/costs' + (force ? '?force=1' : '')).catch(() => null),
     ]);
   } catch (e) { /* rien */ }
   if (seq !== costsSeq || !box.classList.contains('on')) return;
 
-  const hasClok = !!(clokC && clokC.enabled && clokC.ok);
+  const hasClokApi = !!(clokC && clokC.enabled && clokC.ok);
   const kdProvOf = (d, p) => (d && d[p] ? Number(d[p].w) || 0 : 0);
   const ckProvOf = (d, p) => (d && d[p] && d[p].clok ? Number(d[p].clok.w) || 0 : 0);
-  const kdDayAll = d => kdProvOf(d, 'claude') + kdProvOf(d, 'codex') + kdProvOf(d, 'google');
+  const ckDayFallback = d => ckProvOf(d, 'claude') + ckProvOf(d, 'codex') + ckProvOf(d, 'google');
 
   const clokDailyByDate = new Map();
-  if (hasClok) for (const x of (clokC.daily || [])) clokDailyByDate.set(x.date, x);
+  if (hasClokApi) for (const x of (clokC.daily || [])) clokDailyByDate.set(x.date, x);
 
   const cdToday = (cdays || []).find(x => x.date === today);
-  const kd1Conso = kdDayAll(cdToday);
   const kd7Days = (cdays || []).filter(x => x.date >= lim7);
-  const kd7Conso = kd7Days.reduce((n, x) => n + kdDayAll(x), 0);
-  const kd14Conso = (cdays || []).reduce((n, x) => n + kdDayAll(x), 0);
+  const kd30Days = (cdays || []).filter(x => x.date >= lim30);
+  const sumProv = (arr, p) => arr.reduce((n, x) => n + kdProvOf(x, p), 0);
+  const ck1Fallback = ckDayFallback(cdToday);
+  const ck7Fallback = kd7Days.reduce((n, x) => n + ckDayFallback(x), 0);
+  const ck30Fallback = kd30Days.reduce((n, x) => n + ckDayFallback(x), 0);
+  const hasClok = hasClokApi || ck30Fallback > 0.01;
 
   const kdTile = (lbl, kdVal, ckVal, isMain, approx) => {
     const tot = kdVal + ckVal;
@@ -70,25 +75,32 @@ window._openCosts = async function (force) {
 
   const renderSummary = (cc1, cc7, cc30) => {
     const sumEl = card.querySelector('#costsSummary'); if (!sumEl) return;
-    const kd1 = Math.max(kd1Conso, cc1 || 0);
-    const kd7 = Math.max(kd7Conso, cc7 || 0);
-    const kd30 = cc30 != null ? Math.max(cc30, kd14Conso) : kd14Conso;
-    const ck1 = hasClok ? (clokC.today.cost || 0) : 0;
-    const ck7 = hasClok ? (clokC.d7.cost || 0) : 0;
-    const ck30 = hasClok ? (clokC.d30.cost || 0) : 0;
+    // Formule coherente : max(conso.claude, ccusage) + codex + google (n'ecrase jamais Codex/Google)
+    const kd1Cl = Math.max(kdProvOf(cdToday, 'claude'), cc1 || 0);
+    const kd1 = kd1Cl + kdProvOf(cdToday, 'codex') + kdProvOf(cdToday, 'google');
+    const kd7Cl = Math.max(sumProv(kd7Days, 'claude'), cc7 || 0);
+    const kd7Cx = sumProv(kd7Days, 'codex');
+    const kd7Gg = sumProv(kd7Days, 'google');
+    const kd7 = kd7Cl + kd7Cx + kd7Gg;
+    const kd30Cl = Math.max(sumProv(kd30Days, 'claude'), cc30 || 0);
+    const kd30 = kd30Cl + sumProv(kd30Days, 'codex') + sumProv(kd30Days, 'google');
+    const ck1 = hasClokApi ? (clokC.today.cost || 0) : ck1Fallback;
+    const ck7 = hasClokApi ? (clokC.d7.cost || 0) : ck7Fallback;
+    const ck30 = hasClokApi ? (clokC.d30.cost || 0) : ck30Fallback;
     const p7 = pct(ck7, kd7 + ck7);
 
     let sh = '<div class="ctiles">'
       + kdTile('Aujourd’hui', kd1, ck1, true, false)
       + kdTile('7 derniers jours', kd7, ck7, false, false)
-      + kdTile('30 derniers jours', kd30, ck30, false, cc30 == null)
+      + kdTile('30 derniers jours', kd30, ck30, false, false)
       + '</div>';
 
-    // Repartition 7 jours : barre KloniDesk vs CLOK + 3 cartes fournisseurs (Claude / Codex / Google)
+    // Repartition 7 jours : barre KloniDesk vs CLOK + 3 cartes fournisseurs (Claude / Codex / Google, somme = tot7)
     const tot7All = kd7 + ck7;
+    const k7ByProv = { claude: kd7Cl, codex: kd7Cx, google: kd7Gg };
     const provCard = (key, name, col) => {
-      const k7 = kd7Days.reduce((n, x) => n + kdProvOf(x, key), 0);
-      const c7 = hasClok ? (Number((clokC.d7.byProv || {})[key]) || 0) : kd7Days.reduce((n, x) => n + ckProvOf(x, key), 0);
+      const k7 = k7ByProv[key] || 0;
+      const c7 = hasClokApi ? (Number((clokC.d7.byProv || {})[key]) || 0) : kd7Days.reduce((n, x) => n + ckProvOf(x, key), 0);
       const t7 = k7 + c7;
       const pc = pct(c7, t7), pk = t7 > 0 ? (100 - pc) : 0;
       const share = pct(t7, tot7All);
@@ -111,8 +123,8 @@ window._openCosts = async function (force) {
 
     sh += '<div class="clok-share">';
     if (hasClok) {
-      const runsMeta = Number(clokC.d7.ticks || 0).toLocaleString('fr-FR') + ' ticks · ' + Number(clokC.d7.clops || 0).toLocaleString('fr-FR') + ' CLOP';
-      sh += '<div class="cs-top"><span class="cs-ttl">Répartition sur 7 jours</span><span class="cs-meta">' + runsMeta + '</span></div>'
+      const runsMeta = hasClokApi ? (Number(clokC.d7.ticks || 0).toLocaleString('fr-FR') + ' ticks · ' + Number(clokC.d7.clops || 0).toLocaleString('fr-FR') + ' CLOP') : '';
+      sh += '<div class="cs-top"><span class="cs-ttl">Répartition sur 7 jours</span>' + (runsMeta ? '<span class="cs-meta">' + runsMeta + '</span>' : '') + '</div>'
         + '<div class="csbar">'
         + (100 - p7 > 0 ? '<i class="kd" style="width:' + (100 - p7) + '%"></i>' : '')
         + (p7 > 0 ? '<i class="ck" style="width:' + p7 + '%"></i>' : '')
@@ -130,7 +142,7 @@ window._openCosts = async function (force) {
       + provCard('google', 'Google', '#4285f4')
       + '</div>';
 
-    if (hasClok && (clokC.byModel || []).length) {
+    if (hasClokApi && (clokC.byModel || []).length) {
       const mods = clokC.byModel.slice(0, 6);
       const totM = clokC.d30.cost || 1;
       const modCol = m => /astra|neon|fable/i.test(m) ? '#8a5cc2' : /sol|opus/i.test(m) ? '#c2603f' : /sonnet|helium|hydrogen/i.test(m) ? '#3c6db0' : '#10a37f';
@@ -146,7 +158,7 @@ window._openCosts = async function (force) {
   const renderDailyTable = () => {
     const elDaily = card.querySelector('#costsDaily'); if (!elDaily) return;
     const dateSet = new Set((cdays || []).map(x => x.date));
-    if (hasClok) for (const x of (clokC.daily || [])) dateSet.add(x.date);
+    if (hasClokApi) for (const x of (clokC.daily || [])) dateSet.add(x.date);
     const dates = [...dateSet].sort().reverse().slice(0, 14);
     if (!dates.length) { elDaily.innerHTML = ''; return; }
     const cdMap = new Map((cdays || []).map(x => [x.date, x]));
@@ -163,9 +175,9 @@ window._openCosts = async function (force) {
     const rows = dates.map(dt => {
       const cd = cdMap.get(dt), cl = clokDailyByDate.get(dt);
       const bp = (cl && cl.byProv) || {};
-      const kCl = kdProvOf(cd, 'claude'), cCl = hasClok ? (Number(bp.claude) || 0) : ckProvOf(cd, 'claude');
-      const kCx = kdProvOf(cd, 'codex'),  cCx = hasClok ? (Number(bp.codex) || 0)  : ckProvOf(cd, 'codex');
-      const kGg = kdProvOf(cd, 'google'), cGg = hasClok ? (Number(bp.google) || 0) : ckProvOf(cd, 'google');
+      const kCl = kdProvOf(cd, 'claude'), cCl = hasClokApi ? (Number(bp.claude) || 0) : ckProvOf(cd, 'claude');
+      const kCx = kdProvOf(cd, 'codex'),  cCx = hasClokApi ? (Number(bp.codex) || 0)  : ckProvOf(cd, 'codex');
+      const kGg = kdProvOf(cd, 'google'), cGg = hasClokApi ? (Number(bp.google) || 0) : ckProvOf(cd, 'google');
       const totKd = kCl + kCx + kGg, totCk = cCl + cCx + cGg, tot = totKd + totCk;
       const pCk = pct(totCk, tot);
       const lbl = dt === today ? 'Aujourd’hui' : dayLabel(dt);
@@ -183,12 +195,23 @@ window._openCosts = async function (force) {
   renderSummary(null, null, null);
   renderDailyTable();
 
-  // Ancien tableau technique des quotas range en bas dans un accordeon (accessible sans polluer l'ecran)
+  // Ancien tableau technique des quotas range en bas dans un accordeon (14 derniers jours)
   const techEl = card.querySelector('#costsTech');
   if (techEl && typeof consoDaysHtml === 'function') {
-    const cq = consoDaysHtml(cdays);
+    const cq = consoDaysHtml((cdays || []).slice(-14));
     if (cq) techEl.innerHTML = '<details class="clok-det ctech"><summary>Détail technique des quotas par compte (avancé)</summary>' + cq + '</details>';
   }
+
+  // Par type de travail (/api/costs-kind) : charge en parallele sans attendre ccusage
+  (async () => {
+    const kEl = card.querySelector('#costsKind'); if (!kEl) return;
+    let rk; try { rk = await api('/api/costs-kind'); } catch (e) { rk = null; }
+    if (seq !== costsSeq || !box.classList.contains('on')) return;
+    if (!rk || !rk.kinds || !rk.kinds.length) { kEl.innerHTML = ''; return; }
+    const tot = rk.kinds.reduce((n, x) => n + x.w, 0) || 1, COL = { discussion: '#d9a21b', code: '#2e9d5b', lecture: '#3c6db0', commandes: '#7a8794', agents: '#8a5cc2', web: '#c2417a', autre: '#b9a37a' };
+    kEl.innerHTML = '<div class="ckind"><div class="csec">Par type de travail <span>7 derniers jours, ' + rk.turns + ' réponses</span></div>' + rk.kinds.map(x => '<div class="ckr"><span>' + esc(x.k[0].toUpperCase() + x.k.slice(1)) + '</span><span class="ckb"><i style="width:' + (100 * x.w / tot).toFixed(1) + '%;background:' + (COL[x.k] || '#999') + '"></i></span><b>' + Math.round(100 * x.w / tot) + ' %</b></div>').join('')
+      + '<div class="sub2">Part du coût estimée d’après les jetons de chaque réponse (sortie ×5, cache lu ×0,1), selon l’outil utilisé.</div></div>';
+  })();
 
   // Detail Claude Code (ccusage) : charge uniquement dans #costsApi sans jamais faire clignoter le haut
   const loadApiDetails = async isForce => {
@@ -235,16 +258,6 @@ window._openCosts = async function (force) {
     apiEl.innerHTML = h;
     const mb = apiEl.querySelector('.cmore'); if (mb) mb.onclick = () => { apiEl.querySelector('.cses').classList.add('all'); mb.remove(); };
     apiEl.querySelectorAll('.csr.open').forEach(x => { x.onclick = () => { box.classList.remove('on'); openSession(x.dataset.id); }; });
-
-    const k = el('div', 'ckind'); k.innerHTML = '<div class="csec">Par type de travail <span>7 derniers jours</span></div><div class="sub2">Calcul…</div>'; apiEl.appendChild(k);
-    let rk; try { rk = await api('/api/costs-kind'); } catch (e) { rk = null; }
-    if (seq !== costsSeq || !box.classList.contains('on')) return;
-    if (!rk || !rk.kinds) { k.innerHTML = '<div class="csec">Par type de travail</div><div class="sub2">Indisponible</div>'; }
-    else {
-      const tot = rk.kinds.reduce((n, x) => n + x.w, 0) || 1, COL = { discussion: '#d9a21b', code: '#2e9d5b', lecture: '#3c6db0', commandes: '#7a8794', agents: '#8a5cc2', web: '#c2417a', autre: '#b9a37a' };
-      k.innerHTML = '<div class="csec">Par type de travail <span>7 derniers jours, ' + rk.turns + ' réponses</span></div>' + rk.kinds.map(x => '<div class="ckr"><span>' + esc(x.k[0].toUpperCase() + x.k.slice(1)) + '</span><span class="ckb"><i style="width:' + (100 * x.w / tot).toFixed(1) + '%;background:' + (COL[x.k] || '#999') + '"></i></span><b>' + Math.round(100 * x.w / tot) + ' %</b></div>').join('')
-        + '<div class="sub2">Part du coût estimée d’après les jetons de chaque réponse (sortie ×5, cache lu ×0,1), selon l’outil utilisé.</div>';
-    }
   };
 
   loadApiDetails(force);

@@ -7,17 +7,19 @@
 // - jamais « go » (c'est le bouton GO) ni « tu peux fermer ».
 // replyChoices() : web/js/00-fin-de-tour.js (regle partagee avec le serveur et l'appli Android)
 let replyFor = null;
-function showReplies(text) {
+function showReplies(text, forcedChoices, forcedPick) {
   document.querySelectorAll('#quick .reply, #conv .replybar').forEach(b => b.remove());
   if (!cur || (st && (st.status === 'working' || st.status === 'starting' || st.status === 'waiting')) || document.body.classList.contains('working')) { replyFor = null; return; }
-  const ch = replyChoices(text || ''); replyFor = ch.length ? cur : null;
+  const ch = (Array.isArray(forcedChoices) && forcedChoices.length) ? forcedChoices.filter(Boolean) : replyChoices(text || '');
+  replyFor = ch.length ? cur : null;
   if (!ch.length) return;
   const g = goAsk.get(cur), bar = el('div', 'replybar');
+  const dflt = (forcedPick != null && forcedPick !== '') ? forcedPick : (Array.isArray(forcedChoices) && forcedChoices.length ? ch[0] : recommendedChoice(text || ''));
   bar.appendChild(el('span', 'rlbl', 'Répondre :'));
   for (const c of ch) {
     if (g && c.toLowerCase() === String(g.send).toLowerCase()) continue; // deja sur le bouton GO
     const b = el('button', 'reply'); b.type = 'button'; b.textContent = c; b.title = 'Envoyer « ' + c + ' » tout de suite';
-    if (c === recommendedChoice(text || '')) { b.classList.add('dflt'); b.title += ' (conseillé : Entrée ou clic droit l\'envoie)'; } // 04/12 : le conseille (1re ligne du bloc suite, ou le choix en gras)
+    if (c === dflt) { b.classList.add('dflt'); b.title += ' (conseillé : Entrée ou clic droit l\'envoie)'; } // 04/12 : le conseille (1re ligne du bloc suite, ou le choix en gras)
     b.onclick = async () => {
       if (!cur) return;
       const sid = cur;

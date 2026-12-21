@@ -60,8 +60,8 @@ object Net {
         try { read(c) } finally { c.disconnect() }
     }
 
-    suspend fun post(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
-        val c = open(path, "POST", 30000)
+    suspend fun post(path: String, body: JSONObject, direct: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
+        val c = open(path, "POST", 30000, direct = direct)
         try {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")

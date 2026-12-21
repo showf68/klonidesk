@@ -474,7 +474,7 @@ const server = http.createServer(async (req, res) => {
       for (const ev of s.buffer) chunk += 'data: ' + JSON.stringify(ev) + '\n\n';
       if (s.reviewNote && !s.buffer.some(ev => ev.subtype === 'review')) chunk += 'data: ' + JSON.stringify({ type: 'kloni', subtype: 'review', text: '🔎 Relecteur : ⚠️ « tu peux fermer » douteux - ' + s.reviewNote }) + '\n\n'; // avis garde (41-relecteur.js)
       res.write(chunk);
-      res.write('data: ' + JSON.stringify({ type: 'kloni', subtype: 'replay_end', status: s.status, fin: { pick: s.finPick || '', close: !!s.canClose, go: s.askGo || '', store: !!s.askGoStore, ici: !!s.askGoIci, amp: !!s.askGoAmp } }) + '\n\n');
+      res.write('data: ' + JSON.stringify({ type: 'kloni', subtype: 'replay_end', status: s.status, fin: { pick: s.finPick || '', close: !!s.canClose, go: s.askGo || '', store: !!s.askGoStore, ici: !!s.askGoIci, amp: !!s.askGoAmp, choices: s.finChoices || [] } }) + '\n\n');
       s.clients.add(res);
       sseLog(req, 'events', s.id);
       s.unread = false; broadcastList();
