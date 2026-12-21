@@ -27,16 +27,16 @@ if (!EMBED) {
     if (it.kind === 'amp') {
       const d = it.amp, c = el('div', 'wcard w-amp');
       const head = el('div', 'wh');
-      const wt = el('span', 'wtitle', esc(d.subject || ('Décision #' + d.id))); wt.dir = dirOf(d.subject || '');
+      const wt = el('span', 'wtitle', esc(d.subject || ('Décision #' + d.id))); wt.dir = 'auto';
       head.appendChild(wt);
       head.appendChild(el('span', 'wkind', 'Décision CLOK'));
-      head.onclick = () => { closePane(); if (typeof window.openClokAmp === 'function') window.openClokAmp(d); };
+      head.onclick = () => { closePane(); if (typeof window.clokAmpStartChat === 'function') window.clokAmpStartChat(d); };
       c.appendChild(head);
-      const qt = el('div', 'wtext', esc(d.question || '')); qt.dir = dirOf(d.question || '');
+      const qt = el('div', 'wtext', esc(d.question || '')); qt.dir = 'auto';
       c.appendChild(qt);
       const row = el('div', 'wact');
-      const o = el('button', 'wb go', 'Ouvrir & faire ici');
-      o.onclick = () => { closePane(); if (typeof window.openClokAmp === 'function') window.openClokAmp(d); };
+      const o = el('button', 'wb go', 'Ouvrir en discussion');
+      o.onclick = () => { closePane(); if (typeof window.clokAmpStartChat === 'function') window.clokAmpStartChat(d); };
       row.appendChild(o);
       if (typeof window.clokAmpCloseSilent === 'function') {
         const sb = el('button', 'wb', 'Fermer l’AMP');
