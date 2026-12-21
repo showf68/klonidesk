@@ -187,7 +187,7 @@ fun ModelBadge(m: String, agy: Boolean = false) {
 
 /** Panneau de gauche (barre laterale de la page) : 3 categories (En cours · Plus tard · Recentes), appui long = menu contextuel tactile, lancer, SUPERCHROME. */
 @Composable
-fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, toMails: (() -> Unit)? = null, toHome: (() -> Unit)? = null) {
+fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, toMails: (() -> Unit)? = null, toHome: (() -> Unit)? = null, toServers: (() -> Unit)? = null) {
     val list by Sessions.list.collectAsState()
     val online by Sessions.online.collectAsState()
     val accounts by Sessions.accounts.collectAsState()
@@ -297,6 +297,11 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             if (toHome != null) {
                 Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = toHome), contentAlignment = Alignment.Center) {
                     Text("⌂", fontSize = 16.sp, color = Kc.ink)
+                }
+            }
+            if (toServers != null) {
+                Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = toServers), contentAlignment = Alignment.Center) {
+                    Text("⚡", fontSize = 14.sp, color = Kc.ok)
                 }
             }
             if (narrow) {

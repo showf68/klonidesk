@@ -230,16 +230,32 @@ private fun VideoStream(path: String) {
     }, modifier = Modifier.fillMaxWidth(), onRelease = { it.stopPlayback() })
 }
 
-/** Son : lecteur maison (lecture / pause, barre pour avancer, temps) */
+/** Son : lecteur maison (lecture / pause, barre pour avancer, -5 s / +5 s, vitesse 1x / 1.5x / 2x) */
 @Composable
 private fun AudioStream(path: String) {
     val ctx = LocalContext.current
     var ready by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
+    var speed by remember { mutableFloatStateOf(1f) }
     var pos by remember { mutableFloatStateOf(0f) }
     var dur by remember { mutableIntStateOf(0) }
     var err by remember { mutableStateOf<String?>(null) }
     val mp = remember(path) { MediaPlayer() }
+    fun applySpeed(s: Float) {
+        speed = s
+        try {
+            val wasPlaying = mp.isPlaying
+            mp.playbackParams = mp.playbackParams.setSpeed(s)
+            if (!wasPlaying && mp.isPlaying) mp.pause()
+        } catch (_: Exception) { }
+    }
+    fun skipBy(deltaMs: Int) {
+        try {
+            val target = (mp.currentPosition + deltaMs).coerceIn(0, dur.coerceAtLeast(1))
+            mp.seekTo(target)
+            pos = target.toFloat()
+        } catch (_: Exception) { }
+    }
     DisposableEffect(mp) {
         try {
             mp.setDataSource(ctx, Uri.parse(Net.url(Files.api(path))), Net.authHeaders())
@@ -260,12 +276,31 @@ private fun AudioStream(path: String) {
         if (err != null) { Text(err ?: "", color = Kc.err, fontSize = 13.sp); return@Column }
         if (!ready) { Loading(); return@Column }
         Slider(value = pos, onValueChange = { pos = it }, onValueChangeFinished = { mp.seekTo(pos.toInt()) }, valueRange = 0f..dur.coerceAtLeast(1).toFloat())
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(t(pos.toInt()), color = Kc.mute, fontSize = 12.sp); Text(t(dur), color = Kc.mute, fontSize = 12.sp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(t(pos.toInt()), color = Kc.mute, fontSize = 12.sp)
+            val spdLabel = if (speed == 1.5f) "1,5×" else "${speed.toInt()}×"
+            Text(
+                spdLabel, color = if (speed > 1f) Color.White else Kc.clay, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(if (speed > 1f) Kc.clay else Kc.claySoft)
+                    .clickable { applySpeed(when { speed < 1.25f -> 1.5f; speed < 1.75f -> 2f; else -> 1f }) }
+                    .padding(horizontal = 11.dp, vertical = 4.dp),
+            )
+            Text(t(dur), color = Kc.mute, fontSize = 12.sp)
         }
-        Spacer(Modifier.height(10.dp))
-        Box(Modifier.size(64.dp).clip(CircleShape).background(Kc.clay).clickable { if (mp.isPlaying) { mp.pause(); playing = false } else { mp.start(); playing = true } }, contentAlignment = Alignment.Center) {
-            Text(if (playing) "❚❚" else "▶", color = Color.White, fontSize = 22.sp)
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Box(Modifier.size(48.dp).clip(CircleShape).background(Kc.code).clickable { skipBy(-5000) }, contentAlignment = Alignment.Center) {
+                Text("−5 s", color = Kc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(Modifier.size(64.dp).clip(CircleShape).background(Kc.clay).clickable {
+                if (mp.isPlaying) { mp.pause(); playing = false } else { mp.start(); playing = true; if (speed != 1f) applySpeed(speed) }
+            }, contentAlignment = Alignment.Center) {
+                Text(if (playing) "❚❚" else "▶", color = Color.White, fontSize = 22.sp)
+            }
+            Box(Modifier.size(48.dp).clip(CircleShape).background(Kc.code).clickable { skipBy(5000) }, contentAlignment = Alignment.Center) {
+                Text("+5 s", color = Kc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

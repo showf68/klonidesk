@@ -1,9 +1,13 @@
 package me.icall.klonidesk.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,10 +47,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,6 +61,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -61,7 +69,9 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -109,13 +119,13 @@ import org.json.JSONObject
 
 private class MailItem(val id: String, val subject: String, val from: String, val who: String, val date: Long, val n: Int, val snippet: String,
                        val unread: Boolean, val replied: Boolean, val important: Boolean)
-private class MailMsg(val from: String, val email: String, val me: Boolean, val to: String, val date: String, val ts: Long, val body: String, val mid: String = "",
+private class MailMsg(val from: String, val email: String, val me: Boolean, val to: String, val cc: String, val date: String, val ts: Long, val body: String, val mid: String = "",
                       val html: String = "", val blocked: Int = 0, val blockedBy: String = "", val unread: Boolean = false)
 
 private fun mailOf(o: JSONObject) = MailItem(o.optString("id"), o.optString("subject"), o.optString("from"), o.optString("who"), o.optLong("date"), o.optInt("n"),
     o.optString("snippet"), o.optBoolean("unread"), o.optBoolean("replied"), o.optBoolean("important"))
 private fun msgsOf(a: JSONArray?) = if (a == null) emptyList() else List(a.length()) { i -> val o = a.getJSONObject(i)
-    MailMsg(o.optString("from"), o.optString("email"), o.optBoolean("me"), o.optString("to"), o.optString("date"), o.optLong("ts"), o.optString("body"), o.optString("mid"),
+    MailMsg(o.optString("from"), o.optString("email"), o.optBoolean("me"), o.optString("to"), o.optString("cc"), o.optString("date"), o.optLong("ts"), o.optString("body"), o.optString("mid"),
         o.optString("html"), o.optInt("blocked"), o.optJSONArray("blockedBy")?.let { a -> List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }.joinToString(", ") } ?: "", o.optBoolean("unread")) }
 
 /** Fils deja ouverts (memoire de l'appli) : rouvrir un mail = immediat, puis mise a jour discrete */
@@ -189,25 +199,42 @@ private fun openInGmail(ctx: android.content.Context, account: String, id: Strin
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> Unit = {}, toHome: () -> Unit = {}, wide: Boolean = false) {
+fun MailsPane(
+    active: Boolean,
+    openSession: (String) -> Unit,
+    toSessions: () -> Unit = {},
+    toHome: () -> Unit = {},
+    wide: Boolean = false,
+    accountEmail: String = "",
+    defaultLabel: String = "traiting",
+    boxTag: String = "",
+    otherBoxLabel: String = "",
+    onSwitchBox: (() -> Unit)? = null,
+) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("kloni", android.content.Context.MODE_PRIVATE) }
-    var label by remember { mutableStateOf(prefs.getString("mailLabel", "traiting") ?: "traiting") }
+    val acctKey = remember(accountEmail) { accountEmail.trim().lowercase().ifBlank { "default" } }
+    val acctParam = remember(accountEmail) { if (accountEmail.isBlank()) "" else "&account=" + java.net.URLEncoder.encode(accountEmail, "UTF-8") }
+    fun withAcct(o: JSONObject): JSONObject = if (accountEmail.isBlank()) o else o.put("account", accountEmail)
+    val prefLabKey = if (acctKey == "default") "mailLabel" else "mailLabel.$acctKey"
+    val prefLabNameKey = if (acctKey == "default") "mailLabelName" else "mailLabelName.$acctKey"
+    fun listPrefKey(l: String) = if (acctKey == "default") "mailList.$l" else "mailList.$acctKey.$l"
+    var label by remember(acctKey) { mutableStateOf(prefs.getString(prefLabKey, defaultLabel) ?: defaultLabel) }
     // derniere liste connue de ce label : l'ecran s'ouvre plein, la mise a jour arrive ensuite
-    fun saved(l: String): List<MailItem> = try { val a = JSONArray(prefs.getString("mailList.$l", "[]")); List(a.length()) { mailOf(a.getJSONObject(it)) } } catch (e: Exception) { emptyList() }
-    var mails by remember { mutableStateOf(saved(label)) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf("") }
-    var more by remember { mutableStateOf(false) }
-    var n by remember { mutableIntStateOf(30) }
-    var tick by remember { mutableIntStateOf(0) }
-    var fresh by remember { mutableStateOf(false) }
-    var openId by remember { mutableStateOf("") }
-    var openSubject by remember { mutableStateOf("") }
-    var account by remember { mutableStateOf(me.icall.klonidesk.Store.email) }
-    var labelName by remember { mutableStateOf(prefs.getString("mailLabelName", label) ?: label) }
-    var sysLabel by remember { mutableStateOf(false) }
+    fun saved(l: String): List<MailItem> = try { val a = JSONArray(prefs.getString(listPrefKey(l), "[]")); List(a.length()) { mailOf(a.getJSONObject(it)) } } catch (e: Exception) { emptyList() }
+    var mails by remember(acctKey) { mutableStateOf(saved(label)) }
+    var loading by remember(acctKey) { mutableStateOf(true) }
+    var error by remember(acctKey) { mutableStateOf("") }
+    var more by remember(acctKey) { mutableStateOf(false) }
+    var n by remember(acctKey) { mutableIntStateOf(30) }
+    var tick by remember(acctKey) { mutableIntStateOf(0) }
+    var fresh by remember(acctKey) { mutableStateOf(false) }
+    var openId by remember(acctKey) { mutableStateOf("") }
+    var openSubject by remember(acctKey) { mutableStateOf("") }
+    var account by remember(acctKey) { mutableStateOf(accountEmail.ifBlank { me.icall.klonidesk.Store.email }) }
+    var labelName by remember(acctKey) { mutableStateOf(prefs.getString(prefLabNameKey, if (label == "INBOX") "Boîte de réception" else label) ?: label) }
+    var sysLabel by remember(acctKey) { mutableStateOf(label in setOf("INBOX", "STARRED", "UNREAD", "IMPORTANT")) }
     var labels by remember { mutableStateOf<List<Triple<String, String, Boolean>>>(emptyList()) } // id, nom, systeme
     var labelMenu by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -233,14 +260,14 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
         loading = true
         try {
             val gq = globalQ
-            val j = Net.getJson("/api/mails?n=$n&label=" + java.net.URLEncoder.encode(label, "UTF-8") + (if (fresh) "&fresh=1" else "") + if (gq.isNotEmpty()) "&q=" + java.net.URLEncoder.encode(gq, "UTF-8") else "")
+            val j = Net.getJson("/api/mails?n=$n&label=" + java.net.URLEncoder.encode(label, "UTF-8") + acctParam + (if (fresh) "&fresh=1" else "") + if (gq.isNotEmpty()) "&q=" + java.net.URLEncoder.encode(gq, "UTF-8") else "")
             fresh = false
             if (gq.isEmpty()) { labelName = j.optString("labelName", label); sysLabel = j.optBoolean("sys") }; account = j.optString("account", account)
             j.optJSONArray("labels")?.let { la -> labels = List(la.length()) { i -> val o = la.getJSONObject(i); Triple(o.optString("id"), o.optString("name"), o.optBoolean("sys")) } }
             val a = j.optJSONArray("mails") ?: JSONArray()
             mails = List(a.length()) { i -> mailOf(a.getJSONObject(i)) }
             more = j.optBoolean("more")
-            if (gq.isEmpty()) prefs.edit().putString("mailList.$label", a.toString()).putString("mailLabelName", labelName).apply()
+            if (gq.isEmpty()) prefs.edit().putString(listPrefKey(label), a.toString()).putString(prefLabNameKey, labelName).apply()
             error = ""
         } catch (e: ReloginException) { Sessions.relogin.value = true
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
@@ -248,7 +275,7 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
         loading = false
     }
     // 17/12 : toutes les 2 min SEULEMENT quand le panneau Mails est affiche (batterie/reseau) ; un retour sur le panneau recharge tout de suite
-    LaunchedEffect(n, tick, label, globalQ, active) { if (!active) return@LaunchedEffect; while (true) { load(); delay(120000) } }
+    LaunchedEffect(n, tick, label, globalQ, active, acctKey) { if (!active) return@LaunchedEffect; while (true) { load(); delay(120000) } }
     if (refreshing) LaunchedEffect(true) { fresh = true; try { load() } finally { refreshing = false } }
 
     fun markDone(id: String, subj: String) {
@@ -256,8 +283,8 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
         mails = mails.filter { it.id != id }; undo = id to subj
         scope.launch {
             try {
-                Net.post("/api/mail/label", JSONObject().put("id", id).put("done", true).put("label", label))
-                if (wasUnread) Net.post("/api/mail/read", JSONObject().put("id", id))
+                Net.post("/api/mail/label", withAcct(JSONObject().put("id", id).put("done", true).put("label", label)))
+                if (wasUnread) Net.post("/api/mail/read", withAcct(JSONObject().put("id", id)))
             } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show(); tick++ }
         }
     }
@@ -267,7 +294,7 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
         val model = quickModelCatalog().firstOrNull { it.key == to }?.short ?: to
         aiNote = AiNote(true, false, "Ouverture de la session $model…", "")
         scope.launch {
-            aiNote = launchMailAi(id, to, note, model, subject)
+            aiNote = launchMailAi(id, to, note, model, subject, accountEmail)
             launching = false
         }
     }
@@ -345,15 +372,36 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
                         Icon(Icons.Default.Close, "Fermer la recherche", tint = Kc.mute, modifier = Modifier.size(17.dp).clip(CircleShape).clickable { query = ""; searchOpen = false; if (globalQ.isNotEmpty()) { globalQ = ""; mails = saved(label) } })
                     }
                 }
+                if (boxTag.isNotBlank() && !searchOpen) {
+                    Text(
+                        boxTag,
+                        fontSize = if (narrow) 10.5.sp else 11.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (accountEmail.isNotBlank()) Color.White else Kc.clay,
+                        maxLines = 1,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(if (accountEmail.isNotBlank()) Kc.sonnet else Kc.claySoft)
+                            .border(1.dp, if (accountEmail.isNotBlank()) Kc.sonnet else Kc.clay.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                            .clickable(enabled = onSwitchBox != null) { onSwitchBox?.invoke() }
+                            .padding(horizontal = if (narrow) 7.dp else 9.dp, vertical = if (narrow) 4.dp else 5.dp),
+                    )
+                }
                 Box(if (searchOpen) Modifier else Modifier.weight(1f, fill = false)) {
                     Row(Modifier.height(if (narrow) 32.dp else 36.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ink).clickable { labelMenu = true }.padding(horizontal = if (narrow) 10.dp else 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(labelName, fontSize = if (narrow) 12.sp else 13.sp, fontWeight = FontWeight.Bold, color = Kc.bg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = if (searchOpen) 75.dp else if (narrow) 115.dp else 170.dp))
+                        Text(labelName, fontSize = if (narrow) 12.sp else 13.sp, fontWeight = FontWeight.Bold, color = Kc.bg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = if (searchOpen) 75.dp else if (narrow) 100.dp else 160.dp))
                         Text(" ▾", fontSize = 10.5.sp, color = Kc.bg.copy(alpha = 0.8f))
                     }
                     DropdownMenu(expanded = labelMenu, onDismissRequest = { labelMenu = false }) {
+                        if (onSwitchBox != null && otherBoxLabel.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("Boîte $otherBoxLabel", fontWeight = FontWeight.ExtraBold, color = Kc.clay) },
+                                onClick = { labelMenu = false; onSwitchBox() }
+                            )
+                            HorizontalDivider(color = Kc.line)
+                        }
                         for ((lid, lname, lsys) in labels) DropdownMenuItem(
                             text = { Text(lname, fontWeight = if (lid == label) FontWeight.Bold else FontWeight.Normal, color = if (lsys) Kc.mute else Kc.ink) },
-                            onClick = { labelMenu = false; if (lid != label) { label = lid; labelName = lname; mails = saved(lid); n = 30; query = ""; prefs.edit().putString("mailLabel", lid).apply() } })
+                            onClick = { labelMenu = false; if (lid != label) { label = lid; labelName = lname; sysLabel = lsys; mails = saved(lid); n = 30; query = ""; prefs.edit().putString(prefLabKey, lid).apply() } })
                     }
                 }
                 // rond = nombre de non lus ; le toucher n'affiche que les non lus (rempli quand le filtre est mis)
@@ -430,7 +478,7 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
                 Text("✓ Traité · " + usubj, color = Kc.bg, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text("ANNULER", color = Kc.clay, fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
                     undo = null
-                    scope.launch { try { Net.post("/api/mail/label", JSONObject().put("id", uid).put("done", false).put("label", label)); fresh = true; tick++ } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() } }
+                    scope.launch { try { Net.post("/api/mail/label", withAcct(JSONObject().put("id", uid).put("done", false).put("label", label))); fresh = true; tick++ } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() } }
                 }.padding(horizontal = 10.dp, vertical = 9.dp))
             }
         }
@@ -455,9 +503,9 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
         val nxt = if (at >= 0) vis.getOrNull(at + 1) else null
         val prv = if (at > 0) vis.getOrNull(at - 1) else null
         Box(Modifier.fillMaxSize()) {
-            MailDetail(openId, openSubject, if (sysLabel) "" else label, labelName, account, back = { openId = "" }, onRead = { rid -> mails = mails.map { if (it.id == rid && it.unread) MailItem(it.id, it.subject, it.from, it.who, it.date, it.n, it.snippet, false, it.replied, it.important) else it } }, launch = { to, note, subj -> launchAi(openId, to, note, subj) }, sending = launching,
+            MailDetail(openId, openSubject, if (sysLabel) "" else label, labelName, account, accountEmail = accountEmail, back = { openId = "" }, onRead = { rid -> mails = mails.map { if (it.id == rid && it.unread) MailItem(it.id, it.subject, it.from, it.who, it.date, it.n, it.snippet, false, it.replied, it.important) else it } }, launch = { to, note, subj -> launchAi(openId, to, note, subj) }, sending = launching,
                 onDone = { id, subj -> openId = if (wide && nxt != null) { openSubject = nxt.subject; nxt.id } else ""; markDone(id, subj) }, next = if (nxt == null) null else ({ openSubject = nxt.subject; openId = nxt.id }),
-                prev = if (prv == null) null else ({ openSubject = prv.subject; openId = prv.id }), place = if (at >= 0) (at + 1).toString() + " / " + vis.size else "", wide = wide)
+                prev = if (prv == null) null else ({ openSubject = prv.subject; openId = prv.id }), place = if (at >= 0) (at + 1).toString() + " / " + vis.size else "", wide = wide, onReplied = { fresh = true; tick++ })
             AiBanner(aiNote, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp), open = { sid -> aiNote = null; openSession(sid) }, dismiss = { aiNote = null })
         }
     }
@@ -507,7 +555,7 @@ fun MailsPane(active: Boolean, openSession: (String) -> Unit, toSessions: () -> 
                 for ((lid, lname, lsys) in labels) if (!lsys && lid != label) SheetAction("→", lname, Kc.ink) {
                     moveFor = null; mails = mails.filter { it.id != m.id }
                     scope.launch {
-                        try { Net.post("/api/mail/move", JSONObject().put("id", m.id).put("from", label).put("to", lid)); Toast.makeText(ctx, "Déplacé vers « $lname »", Toast.LENGTH_SHORT).show() }
+                        try { Net.post("/api/mail/move", withAcct(JSONObject().put("id", m.id).put("from", label).put("to", lid))); Toast.makeText(ctx, "Déplacé vers « $lname »", Toast.LENGTH_SHORT).show() }
                         catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show(); tick++ }
                     }
                 }
@@ -581,39 +629,49 @@ private fun linkify(t: String): AnnotatedString = buildAnnotatedString {
     append(t.substring(i))
 }
 
-/** Un fil ouvert : messages dans l'ordre (le dernier ouvert, deja a l'ecran), anciens replies, barre d'actions en bas */
+/** Un fil ouvert : messages dans l'ordre (le dernier ouvert, deja a l'ecran), anciens replies, barre d'actions en bas (Copier, Repondre par dictee, Traite, IA) */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MailDetail(id: String, subject: String, doneLabel: String, labelName: String, account: String, back: () -> Unit, onRead: (String) -> Unit = {}, launch: (String, String, String) -> Unit, sending: Boolean, onDone: (String, String) -> Unit, next: (() -> Unit)? = null, prev: (() -> Unit)? = null, place: String = "", wide: Boolean = false) {
+private fun MailDetail(id: String, subject: String, doneLabel: String, labelName: String, account: String, accountEmail: String = "", back: () -> Unit, onRead: (String) -> Unit = {}, launch: (String, String, String) -> Unit, sending: Boolean, onDone: (String, String) -> Unit, next: (() -> Unit)? = null, prev: (() -> Unit)? = null, place: String = "", wide: Boolean = false, onReplied: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    val mem = MailMem.threads[id]
-    var msgs by remember(id) { mutableStateOf(mem?.second ?: emptyList()) }
-    var title by remember(id) { mutableStateOf(mem?.first?.ifBlank { subject } ?: subject) }
-    var loading by remember(id) { mutableStateOf(true) }
-    var error by remember(id) { mutableStateOf("") }
+    val acctKey = remember(accountEmail) { accountEmail.trim().lowercase().ifBlank { "default" } }
+    val acctParam = remember(accountEmail) { if (accountEmail.isBlank()) "" else "&account=" + java.net.URLEncoder.encode(accountEmail, "UTF-8") }
+    val memKey = "$acctKey:$id"
+    val mem = MailMem.threads[memKey]
+    var msgs by remember(memKey) { mutableStateOf(mem?.second ?: emptyList()) }
+    var title by remember(memKey) { mutableStateOf(mem?.first?.ifBlank { subject } ?: subject) }
+    var loading by remember(memKey) { mutableStateOf(true) }
+    var error by remember(memKey) { mutableStateOf("") }
     var picker by remember { mutableStateOf(false) }
+    var replyOpen by remember(memKey) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var open by remember(id) { mutableStateOf(if (msgs.isEmpty()) setOf() else setOf(msgs.size - 1)) }
-    var showOld by remember(id) { mutableStateOf(false) }
-    var reload by remember(id) { mutableIntStateOf(0) }
+    var open by remember(memKey) { mutableStateOf(if (msgs.isEmpty()) setOf() else setOf(msgs.size - 1)) }
+    var showOld by remember(memKey) { mutableStateOf(false) }
+    var reload by remember(memKey) { mutableIntStateOf(0) }
     val lazy = rememberLazyListState()
 
-    LaunchedEffect(id, reload) {
+    LaunchedEffect(memKey, reload) {
         loading = true
         // 12/12 (essai tablette : 30 s de squelette) : le TEXTE du fil d'abord (rapide), la version mise en page ensuite la remplace
         if (msgs.isEmpty() && reload == 0) try {
-            val t = Net.getJson("/api/mail?id=$id", 20000); val tl = msgsOf(t.optJSONArray("messages"))
+            val t = Net.getJson("/api/mail?id=$id$acctParam", 20000); val tl = msgsOf(t.optJSONArray("messages"))
             if (tl.isNotEmpty() && msgs.isEmpty()) { if (t.optString("subject").isNotBlank()) title = t.optString("subject"); open = setOf(tl.size - 1); msgs = tl }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
         try {
-            val j = Net.getJson("/api/mail?html=1&id=$id" + if (reload > 0) "&fresh=1" else "", 60000)
+            val j = Net.getJson("/api/mail?html=1&id=$id$acctParam" + if (reload > 0) "&fresh=1" else "", 60000)
             val l = msgsOf(j.optJSONArray("messages"))
             // 12/12 : ouvrir un mail = « lu » aussi dans Gmail (seulement s'il ne l'etait pas)
-            if (l.any { it.unread }) scope.launch { try { Net.post("/api/mail/read", JSONObject().put("id", id)); onRead(id) } catch (e: Exception) { Toast.makeText(ctx, "Pas marqué lu dans Gmail : " + (e.message ?: "erreur"), Toast.LENGTH_SHORT).show() } }
+            if (l.any { it.unread }) scope.launch {
+                try {
+                    val body = JSONObject().put("id", id)
+                    if (accountEmail.isNotBlank()) body.put("account", accountEmail)
+                    Net.post("/api/mail/read", body); onRead(id)
+                } catch (e: Exception) { Toast.makeText(ctx, "Pas marqué lu dans Gmail : " + (e.message ?: "erreur"), Toast.LENGTH_SHORT).show() }
+            }
             if (j.optString("subject").isNotBlank()) title = j.optString("subject")
             if (l.size != msgs.size) open = setOf(l.size - 1)
-            msgs = l; MailMem.threads[id] = title to l
+            msgs = l; MailMem.threads[memKey] = title to l
             error = ""
         } catch (e: ReloginException) { Sessions.relogin.value = true
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
@@ -634,7 +692,7 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
     val limit = with(androidx.compose.ui.platform.LocalDensity.current) { 84.dp.toPx() }
     fun copyMail(mid: String) = scope.launch {
         try {
-            val r = Net.getJson("/api/mail/copy?id=" + id + if (mid.isNotEmpty()) "&m=$mid" else "")
+            val r = Net.getJson("/api/mail/copy?id=" + id + acctParam + if (mid.isNotEmpty()) "&m=$mid" else "")
             val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             cm.setPrimaryClip(android.content.ClipData.newPlainText("KloniDesk", r.optString("text")))
             Toast.makeText(ctx, if (mid.isEmpty()) "Fil copié (" + r.optInt("messages") + " messages) : colle-le dans une discussion" else "Message copié : colle-le dans une discussion", Toast.LENGTH_SHORT).show()
@@ -693,41 +751,246 @@ private fun MailDetail(id: String, subject: String, doneLabel: String, labelName
                             modifier = Modifier.padding(horizontal = 8.dp).clip(RoundedCornerShape(999.dp)).background(Kc.claySoft).clickable { showOld = true }.padding(horizontal = 12.dp, vertical = 6.dp))
                         HorizontalDivider(Modifier.weight(1f), color = Kc.line)
                     }
-                } else MessageCard(msgs[i], i in open, id, copy = { copyMail(msgs[i].mid) }, compact = narrow) { open = if (i in open) open - i else open + i }
+                } else MessageCard(msgs[i], i in open, id, accountEmail = accountEmail, copy = { copyMail(msgs[i].mid) }, compact = narrow) { open = if (i in open) open - i else open + i }
             }
         }
-        // --- barre d'actions en bas, a portee du pouce (compacte sur M5S pour ne jamais tronquer « Lancer l'IA ») ---
+        // --- barre d'actions en bas, a portee du pouce (Copier, Repondre par dictee, Traite, Lancer l'IA) ---
         HorizontalDivider(color = Kc.line.copy(alpha = 0.75f))
         val barH = if (narrow) 38.dp else 44.dp
         Row(Modifier.fillMaxWidth().background(Kc.card).padding(horizontal = if (narrow) 6.dp else 12.dp, vertical = if (narrow) 5.dp else 7.dp), horizontalArrangement = Arrangement.spacedBy(if (narrow) 5.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (narrow) {
                 Box(Modifier.size(barH).clip(RoundedCornerShape(12.dp)).background(Kc.code).clickable(enabled = msgs.isNotEmpty()) { copyMail("") }, contentAlignment = Alignment.Center) {
-                    Text("⧉", color = Kc.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("⧉", color = Kc.ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             } else {
-                Row(Modifier.height(barH).clip(RoundedCornerShape(14.dp)).background(Kc.code).clickable(enabled = msgs.isNotEmpty()) { copyMail("") }.padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("⧉  Copier", color = Kc.ink, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
+                Row(Modifier.height(barH).clip(RoundedCornerShape(14.dp)).background(Kc.code).clickable(enabled = msgs.isNotEmpty()) { copyMail("") }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("⧉  Copier", color = Kc.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                 }
             }
-            if (doneLabel.isNotEmpty()) Row(Modifier.height(barH).clip(RoundedCornerShape(if (narrow) 12.dp else 14.dp)).background(Kc.ok.copy(alpha = 0.10f)).border(1.dp, Kc.ok.copy(alpha = 0.45f), RoundedCornerShape(if (narrow) 12.dp else 16.dp)).clickable { onDone(id, title) }.padding(horizontal = if (narrow) 10.dp else 13.dp),
+            Row(
+                Modifier.height(barH).clip(RoundedCornerShape(if (narrow) 12.dp else 14.dp))
+                    .background(Kc.sonnet.copy(alpha = 0.12f))
+                    .border(1.dp, Kc.sonnet.copy(alpha = 0.45f), RoundedCornerShape(if (narrow) 12.dp else 14.dp))
+                    .clickable(enabled = msgs.isNotEmpty()) { replyOpen = true }
+                    .padding(horizontal = if (narrow) 9.dp else 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(if (narrow) "↩ Rép." else "↩  Répondre", color = Kc.sonnet, fontWeight = FontWeight.Bold, fontSize = if (narrow) 12.5.sp else 13.5.sp, maxLines = 1)
+            }
+            if (doneLabel.isNotEmpty()) Row(Modifier.height(barH).clip(RoundedCornerShape(if (narrow) 12.dp else 14.dp)).background(Kc.ok.copy(alpha = 0.10f)).border(1.dp, Kc.ok.copy(alpha = 0.45f), RoundedCornerShape(if (narrow) 12.dp else 16.dp)).clickable { onDone(id, title) }.padding(horizontal = if (narrow) 8.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("✓  Traité", color = Kc.ok, fontWeight = FontWeight.Bold, fontSize = if (narrow) 12.5.sp else 13.5.sp, maxLines = 1)
+                Text(if (narrow) "✓" else "✓  Traité", color = Kc.ok, fontWeight = FontWeight.Bold, fontSize = if (narrow) 14.sp else 13.5.sp, maxLines = 1)
             }
             if (wide) Spacer(Modifier.weight(1f))
-            Row((if (wide) Modifier.widthIn(min = 190.dp, max = 260.dp) else Modifier.weight(1f)).height(barH).clip(RoundedCornerShape(if (narrow) 12.dp else 14.dp)).background(Kc.clay).clickable(enabled = !sending && msgs.isNotEmpty()) { picker = true }.padding(horizontal = if (narrow) 10.dp else 18.dp),
+            Row((if (wide) Modifier.widthIn(min = 170.dp, max = 240.dp) else Modifier.weight(1f)).height(barH).clip(RoundedCornerShape(if (narrow) 12.dp else 14.dp)).background(Kc.clay).clickable(enabled = !sending && msgs.isNotEmpty()) { picker = true }.padding(horizontal = if (narrow) 8.dp else 16.dp),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 if (sending) { Spinner(13, Color.White); Spacer(Modifier.width(6.dp)) }
-                Text("✦  Lancer l'IA", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (narrow) 13.5.sp else 15.sp, maxLines = 1)
+                Text(if (narrow) "✦ IA" else "✦  Lancer l'IA", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (narrow) 13.5.sp else 15.sp, maxLines = 1)
             }
         }
     }
     }
     if (picker) AiPicker(title, onPick = { to, note -> picker = false; toAi(to, note) }, onDismiss = { picker = false })
+    if (replyOpen && msgs.isNotEmpty()) {
+        MailReplySheet(
+            threadId = id,
+            subject = title,
+            account = account.ifBlank { accountEmail },
+            accountEmail = accountEmail,
+            msgs = msgs,
+            onDismiss = { replyOpen = false },
+            onSent = { isDraft ->
+                replyOpen = false
+                if (!isDraft) {
+                    reload++
+                    onReplied()
+                }
+            },
+        )
+    }
+}
+
+private val RE_EMAIL_ADDR = Regex("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}")
+
+/** Feuille de reponse directe a un mail avec dictee vocale serveur (VoiceHub.startDraft) + Brouillon ou Envoyer. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MailReplySheet(
+    threadId: String,
+    subject: String,
+    account: String,
+    accountEmail: String,
+    msgs: List<MailMsg>,
+    onDismiss: () -> Unit,
+    onSent: (Boolean) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lastExt = remember(msgs) { msgs.lastOrNull { !it.me } ?: msgs.last() }
+    val primaryTo = remember(lastExt, account) {
+        if (!lastExt.me && lastExt.email.isNotBlank()) lastExt.email
+        else RE_EMAIL_ADDR.find(lastExt.to)?.value ?: lastExt.email
+    }
+    val extraCc = remember(msgs, primaryTo, account) {
+        val own = setOf(account.lowercase(), accountEmail.lowercase(), primaryTo.lowercase()).filter { it.isNotBlank() }.toSet()
+        val found = LinkedHashSet<String>()
+        for (raw in listOf(lastExt.to, lastExt.cc)) {
+            for (m in RE_EMAIL_ADDR.findAll(raw)) {
+                val a = m.value.trim()
+                if (a.lowercase() !in own) found.add(a)
+            }
+        }
+        found.joinToString(", ")
+    }
+    var toField by remember(threadId) { mutableStateOf(primaryTo) }
+    var replyAll by remember(threadId) { mutableStateOf(false) }
+    var body by remember(threadId) { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val dictating = me.icall.klonidesk.VoiceHub.isDraftDictating
+
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) me.icall.klonidesk.VoiceHub.startDraft(body) { body = it }
+        else Toast.makeText(ctx, "Micro refusé : autorise-le dans les réglages", Toast.LENGTH_LONG).show()
+    }
+    fun toggleMic() {
+        if (me.icall.klonidesk.VoiceHub.isDraftDictating) {
+            me.icall.klonidesk.VoiceHub.stopAndKeep()
+        } else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            me.icall.klonidesk.VoiceHub.startDraft(body) { body = it }
+        } else {
+            micPerm.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { if (me.icall.klonidesk.VoiceHub.isDraftDictating) me.icall.klonidesk.VoiceHub.stopAndKeep() }
+    }
+
+    fun submit(asDraft: Boolean) {
+        if (me.icall.klonidesk.VoiceHub.isDraftDictating) me.icall.klonidesk.VoiceHub.stopAndKeep()
+        val txt = body.trim()
+        val dest = toField.trim()
+        if (dest.isEmpty()) { Toast.makeText(ctx, "Destinataire vide", Toast.LENGTH_SHORT).show(); return }
+        if (txt.isEmpty()) { Toast.makeText(ctx, "Écris ou dicte ta réponse", Toast.LENGTH_SHORT).show(); return }
+        busy = true
+        scope.launch {
+            try {
+                val payload = JSONObject()
+                    .put("id", threadId)
+                    .put("to", dest)
+                    .put("subject", if (subject.startsWith("Re:", true)) subject else "Re: $subject")
+                    .put("body", txt)
+                    .put("draft", asDraft)
+                if (replyAll && extraCc.isNotBlank()) payload.put("cc", extraCc)
+                if (accountEmail.isNotBlank()) payload.put("account", accountEmail)
+                Net.post("/api/mail/reply", payload)
+                Toast.makeText(ctx, if (asDraft) "✓ Brouillon enregistré dans Gmail" else "✓ Réponse envoyée", Toast.LENGTH_SHORT).show()
+                onSent(asDraft)
+            } catch (e: Exception) {
+                Toast.makeText(ctx, "⛔ " + (e.message ?: "envoi impossible"), Toast.LENGTH_LONG).show()
+            }
+            busy = false
+        }
+    }
+
+    val st = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = { if (!busy) onDismiss() },
+        sheetState = st,
+        containerColor = Kc.card,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp).padding(bottom = 18.dp).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Répondre au mail", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink)
+                    if (account.isNotBlank()) Text("Depuis : $account", fontSize = 11.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Row(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(if (dictating) Kc.err else Kc.clay)
+                        .clickable(enabled = !busy) { toggleMic() }
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(if (dictating) Icons.Default.Stop else Icons.Default.Mic, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Text(if (dictating) "Arrêter" else "Dicter", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.bg).border(1.dp, Kc.line, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("À :", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.mute)
+                    BasicTextField(
+                        value = toField,
+                        onValueChange = { toField = it },
+                        singleLine = true,
+                        textStyle = TextStyle(fontSize = 13.sp, color = Kc.ink),
+                        cursorBrush = SolidColor(Kc.clay),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (extraCc.isNotBlank()) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { replyAll = !replyAll }.padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(if (replyAll) "☑ Répondre à tous" else "☐ Répondre à tous", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (replyAll) Kc.clay else Kc.mute)
+                        if (replyAll) Text("Cc : $extraCc", fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
+                }
+                Text("Objet : Re: $subject", fontSize = 11.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = dirOf(subject)))
+            }
+            if (dictating) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(8.dp).background(Kc.err, CircleShape))
+                    Text(me.icall.klonidesk.VoiceHub.stateText.ifBlank { "Écoute en cours… parle maintenant" }, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.err)
+                }
+            }
+            OutlinedTextField(
+                value = body,
+                onValueChange = { body = it },
+                placeholder = { Text("Dicte avec le micro ou écris ta réponse…", fontSize = 14.sp, color = Kc.mute) },
+                textStyle = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, color = Kc.ink, textDirection = dirOf(body)),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 260.dp),
+                shape = RoundedCornerShape(14.dp),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.height(44.dp).clip(RoundedCornerShape(13.dp)).background(Kc.code)
+                        .clickable(enabled = !busy && body.isNotBlank()) { submit(asDraft = true) }
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Brouillon", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = if (!busy && body.isNotBlank()) Kc.ink else Kc.mute)
+                }
+                Row(
+                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(13.dp))
+                        .background(if (!busy && body.isNotBlank()) Kc.clay else Kc.clay.copy(alpha = 0.45f))
+                        .clickable(enabled = !busy && body.isNotBlank()) { submit(asDraft = false) }
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (busy) { Spinner(14, Color.White); Spacer(Modifier.width(8.dp)) }
+                    else { Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color.White, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(7.dp)) }
+                    Text(if (busy) "Envoi…" else "Envoyer", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                }
+            }
+        }
+    }
 }
 
 /** Un message : replie = une ligne (nom, date, debut du texte) ; ouvert = en-tete complet, texte selectionnable, liens */
 @Composable
-private fun MessageCard(m: MailMsg, expanded: Boolean, threadId: String = "", copy: (() -> Unit)? = null, compact: Boolean = false, toggle: () -> Unit) {
+private fun MessageCard(m: MailMsg, expanded: Boolean, threadId: String = "", accountEmail: String = "", copy: (() -> Unit)? = null, compact: Boolean = false, toggle: () -> Unit) {
     val ctx = LocalContext.current
     val name = if (m.me) m.from.ifBlank { "moi" } else m.from.ifBlank { m.email }
     val bg = if (m.me) Kc.user else Kc.card
@@ -773,15 +1036,17 @@ private fun MessageCard(m: MailMsg, expanded: Boolean, threadId: String = "", co
                 modifier = Modifier.padding(start = 14.dp, bottom = 8.dp).clip(RoundedCornerShape(999.dp)).background(Kc.code).clickable { copy() }.padding(horizontal = 12.dp, vertical = 6.dp))
             // 25/11 : pieces jointes du message, a la demande (images dans la visionneuse, PDF et autres dans le lecteur)
             if (threadId.isNotEmpty() && m.mid.isNotEmpty()) {
-                var att by remember(m.mid) { mutableStateOf(MailMem.att[m.mid]) }
-                var busy by remember(m.mid) { mutableStateOf(false) }
+                val attKey = (accountEmail.trim().lowercase().ifBlank { "default" }) + ":" + m.mid
+                val acctParam = if (accountEmail.isBlank()) "" else "&account=" + java.net.URLEncoder.encode(accountEmail, "UTF-8")
+                var att by remember(attKey) { mutableStateOf(MailMem.att[attKey]) }
+                var busy by remember(attKey) { mutableStateOf(false) }
                 val sc = rememberCoroutineScope()
                 val a = att
                 if (a == null) Text(if (busy) "Recherche des pièces jointes…" else "📎 Pièces jointes", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (busy) Kc.mute else Kc.clay,
                     modifier = Modifier.padding(start = 14.dp, bottom = 12.dp).clip(RoundedCornerShape(999.dp)).background(Kc.claySoft).clickable(enabled = !busy) {
                         busy = true
                         sc.launch {
-                            try { val j = Net.getJson("/api/mail/att?id=" + threadId + "&m=" + m.mid); val r = me.icall.klonidesk.strs(j, "files") to me.icall.klonidesk.strs(j, "skipped").size; MailMem.att[m.mid] = r; att = r }
+                            try { val j = Net.getJson("/api/mail/att?id=" + threadId + "&m=" + m.mid + acctParam); val r = me.icall.klonidesk.strs(j, "files") to me.icall.klonidesk.strs(j, "skipped").size; MailMem.att[attKey] = r; att = r }
                             catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() }
                             busy = false
                         }
@@ -861,8 +1126,10 @@ private fun AiPicker(subject: String, onPick: (String, String) -> Unit, onDismis
 private class AiNote(val busy: Boolean, val ok: Boolean, val text: String, val sid: String)
 
 /** Lance l'IA sur un fil SANS quitter les mails, puis verifie que la session est bien dans la liste du serveur (10 s max) */
-private suspend fun launchMailAi(id: String, to: String, note: String, model: String, subject: String): AiNote = try {
-    val r = Net.post("/api/mail/ai", JSONObject().put("id", id).put("to", to).put("note", note))
+private suspend fun launchMailAi(id: String, to: String, note: String, model: String, subject: String, accountEmail: String = ""): AiNote = try {
+    val body = JSONObject().put("id", id).put("to", to).put("note", note)
+    if (accountEmail.isNotBlank()) body.put("account", accountEmail)
+    val r = Net.post("/api/mail/ai", body)
     val sid = r.optString("id")
     if (sid.isEmpty()) AiNote(false, false, "⛔ Session NON ouverte : le serveur n'a rien créé", "")
     else {
