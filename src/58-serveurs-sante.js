@@ -14,12 +14,31 @@ function fleetFmtUptime(sec) {
   return m + ' min';
 }
 
-function fleetLevel(ok, cpuPct, ramPct, diskPct, ageSec) {
+function fleetLevel(ok, cpuPct, ramPct, diskPct, ageSec, tempC) {
   if (!ok) return 'err';
   if (ageSec != null && ageSec > 420) return 'err';
-  if ((ramPct != null && ramPct >= 90) || (diskPct != null && diskPct >= 92)) return 'err';
-  if ((ageSec != null && ageSec > 180) || (ramPct != null && ramPct >= 80) || (diskPct != null && diskPct >= 85) || (cpuPct != null && cpuPct >= 95)) return 'warn';
+  if ((ramPct != null && ramPct >= 90) || (diskPct != null && diskPct >= 92) || (tempC != null && tempC >= 85)) return 'err';
+  if ((ageSec != null && ageSec > 180) || (ramPct != null && ramPct >= 80) || (diskPct != null && diskPct >= 85) || (cpuPct != null && cpuPct >= 90) || (tempC != null && tempC >= 78)) return 'warn';
   return 'ok';
+}
+
+function fleetReadProcCpu() {
+  try {
+    const first = fs.readFileSync('/proc/stat', 'utf8').split('\n')[0] || '';
+    const nums = first.trim().split(/\s+/).slice(1).map(Number).filter(n => !isNaN(n));
+    if (nums.length < 4) return null;
+    const idle = (nums[3] || 0) + (nums[4] || 0);
+    const total = nums.reduce((a, b) => a + b, 0);
+    return { idle, total };
+  } catch (e) { return null; }
+}
+
+function fleetReadTempC() {
+  try {
+    const v = Number(fs.readFileSync('/sys/class/thermal/thermal_zone0/temp', 'utf8').trim());
+    if (v > 1000 && v < 120000) return Math.round(v / 1000);
+  } catch (e) { }
+  return null;
 }
 
 function fleetExec(bin, args, opts) {
@@ -37,24 +56,32 @@ function fleetExec(bin, args, opts) {
 
 async function fleetProbeLocal(spec) {
   const t0 = Date.now();
+  const c1 = fleetReadProcCpu();
+  let diskPct = null;
+  const dfP = fleetExec('df', ['-P', '/'], { timeoutMs: 2500 }).then(r => {
+    const m = r.out.split('\n')[1] && r.out.split('\n')[1].match(/\s(\d+)%\s/);
+    if (m) diskPct = Number(m[1]);
+  }).catch(() => {});
+  await new Promise(r => setTimeout(r, 250));
+  const c2 = fleetReadProcCpu();
+  await dfP;
   const mv = typeof memView === 'function' ? memView() : {};
   const tot = Number(mv.totalMB || 0), avail = Number(mv.availMB || 0);
   const ramPct = tot > 0 ? Math.round(100 * (tot - avail) / tot) : null;
   const ramTxt = tot > 0 ? ((tot - avail) / 1024).toFixed(1).replace('.', ',') + ' / ' + Math.round(tot / 1024) + ' Go' : '';
   const cpus = Math.max(1, os.cpus().length);
   const load1 = Number((os.loadavg()[0] || 0).toFixed(2));
-  const cpuPct = Math.min(100, Math.round((load1 / cpus) * 100));
-  let diskPct = null;
-  try {
-    const r = await fleetExec('df', ['-P', '/'], { timeoutMs: 2500 });
-    const m = r.out.split('\n')[1] && r.out.split('\n')[1].match(/\s(\d+)%\s/);
-    if (m) diskPct = Number(m[1]);
-  } catch (e) { }
+  let cpuPct = Math.min(100, Math.round((load1 / cpus) * 100));
+  if (c1 && c2 && c2.total > c1.total) {
+    const dt = c2.total - c1.total, di = c2.idle - c1.idle;
+    cpuPct = Math.max(0, Math.min(100, Math.round(100 * (dt - di) / dt)));
+  }
+  const tempC = fleetReadTempC();
   const ioNote = mv.ioD >= 2 && mv.ioPct >= 25 ? ('I/O ' + mv.ioPct + '% (' + mv.ioD + 'D)') : (mv.ioPct != null ? 'I/O ' + mv.ioPct + '%' : '');
   return {
     id: spec.id, name: spec.name, role: spec.role || '', group: spec.group || 'home',
-    ok: true, level: fleetLevel(true, cpuPct, ramPct, diskPct, 0),
-    cpuPct, ramPct, ramTxt, diskPct,
+    ok: true, level: fleetLevel(true, cpuPct, ramPct, diskPct, 0, tempC),
+    cpuPct, ramPct, ramTxt, diskPct, tempC,
     load: String(load1), uptime: fleetFmtUptime(os.uptime()),
     latencyMs: Date.now() - t0, note: ioNote,
   };
@@ -65,6 +92,8 @@ const SSH_PROBE_CMD = [
   "df -P / | awk 'NR==2{gsub(/%/,\"\",$5);printf \"D=%s\\n\",$5}'",
   "awk '{printf \"L=%s\\n\",$1}' /proc/loadavg",
   "nproc | awk '{printf \"C=%s\\n\",$1}'",
+  "awk 'BEGIN{getline < \"/proc/stat\";close(\"/proc/stat\");n1=split($0,a);t1=0;for(i=2;i<=n1;i++)t1+=a[i];id1=a[5]+a[6];system(\"sleep 0.25\");getline < \"/proc/stat\";close(\"/proc/stat\");n2=split($0,b);t2=0;for(i=2;i<=n2;i++)t2+=b[i];id2=b[5]+b[6];dt=t2-t1;if(dt>0)printf \"P=%d\\n\",int(100*(dt-(id2-id1))/dt+0.5)}'",
+  "[ -r /sys/class/thermal/thermal_zone0/temp ] && awk '{if($1>1000&&$1<120000)printf \"T=%d\\n\",int($1/1000+0.5)}' /sys/class/thermal/thermal_zone0/temp",
   "awk '{printf \"U=%d\\n\",$1}' /proc/uptime",
   "(docker ps -q 2>/dev/null || sudo -n docker ps -q 2>/dev/null) | wc -l | awk '{printf \"K=%s\\n\",$1}'",
 ].join('; ');
@@ -82,7 +111,7 @@ async function fleetProbeSsh(spec) {
   if (spec.key) args.push('-i', spec.key);
   if (spec.port) args.push('-p', String(spec.port));
   args.push(spec.host, SSH_PROBE_CMD);
-  const r = await fleetExec('ssh', args, { env, timeoutMs: 6500 });
+  const r = await fleetExec('ssh', args, { env, timeoutMs: 7000 });
   if (!r.ok) {
     return {
       id: spec.id, name: spec.name, role: spec.role || '', group: spec.group || 'prod',
@@ -106,12 +135,13 @@ async function fleetProbeSsh(spec) {
   const diskPct = kv.D ? Number(kv.D) : null;
   const load1 = kv.L ? Number(kv.L) : null;
   const cores = Math.max(1, Number(kv.C) || 1);
-  const cpuPct = load1 != null ? Math.min(100, Math.round((load1 / cores) * 100)) : null;
+  const cpuPct = kv.P != null && kv.P !== '' ? Math.max(0, Math.min(100, Number(kv.P))) : (load1 != null ? Math.min(100, Math.round((load1 / cores) * 100)) : null);
+  const tempC = kv.T ? Number(kv.T) : null;
   const containers = kv.K ? Number(kv.K) : 0;
   return {
     id: spec.id, name: spec.name, role: spec.role || '', group: spec.group || 'prod',
-    ok: true, level: fleetLevel(true, cpuPct, ramPct, diskPct, 0),
-    cpuPct, ramPct, ramTxt, diskPct,
+    ok: true, level: fleetLevel(true, cpuPct, ramPct, diskPct, 0, tempC),
+    cpuPct, ramPct, ramTxt, diskPct, tempC,
     load: load1 != null ? load1.toFixed(1) : '',
     uptime: kv.U ? fleetFmtUptime(Number(kv.U)) : '',
     containers, latencyMs: r.ms,
@@ -162,7 +192,7 @@ async function fleetView(fresh) {
         return {
           id: spec.id, name: spec.name, role: spec.role || '', group: spec.group || 'prod',
           ok: true, level: mq.ms > 400 ? 'warn' : 'ok',
-          latencyMs: mq.ms, uptime: fleetFmtUptime(up),
+          latencyMs: mq.ms, uptime: fleetFmtUptime(up), threads: th,
           note: th + ' connexions actives · ' + mq.ms + ' ms',
         };
       }
@@ -196,12 +226,15 @@ async function fleetView(fresh) {
     });
     const servers = await Promise.all(probes);
     const core = servers.filter(s => s.group !== 'clients');
+    const ramVals = core.map(s => s.ramPct).filter(v => typeof v === 'number');
+    const ramAvg = ramVals.length ? Math.round(ramVals.reduce((a, b) => a + b, 0) / ramVals.length) : null;
     const summary = {
       up: core.filter(s => s.ok).length,
       total: core.length,
       warn: core.filter(s => s.level === 'warn').length,
       down: core.filter(s => !s.ok || s.level === 'err').length,
       calls: servers.reduce((a, s) => a + (Number(s.calls) || 0), 0),
+      ramAvg,
     };
     const data = { ok: true, at: Date.now(), summary, servers };
     fleetCache = { at: Date.now(), data };
