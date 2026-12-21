@@ -71,7 +71,7 @@ fun layoutOf(): Layout { val w = androidx.compose.ui.platform.LocalConfiguration
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageChange: (Int) -> Unit = {}, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, sharedFile: Uri? = null) {
+fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageChange: (Int) -> Unit = {}, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, sharedFile: Uri? = null, openClok: (ClokRun, Boolean, ClokBestLaunch?) -> Unit = { _, _, _ -> }, pendingAmpToken: String? = null, onAmpHandled: () -> Unit = {}) {
     val lay = layoutOf()
     // panneaux logiques : -1 mails (avec bascule de boite en haut), 0 sessions, 1 conversation, 2 infos, 3 accueil, 4 serveurs
     fun pageOf(p: Int): Int = when (lay) {
@@ -185,7 +185,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     var hideL by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideL", false)) }
     var hideR by remember { androidx.compose.runtime.mutableStateOf(uiPrefs.getBoolean("hideR", false)) }
     @Composable fun Mails() = MailsPane(active = pager.currentPage == pageOf(-1), openSession = { setCurrent(it); go(1) }, toSessions = { go(0) }, toHome = { go(3) }, wide = lay != Layout.PHONE)
-    @Composable fun Sess() = SessionsPane(current, open = { focusMgr.clearFocus(force = true); setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks, toMails = if (lay != Layout.PHONE) ({ go(-1) }) else null, toHome = if (lay != Layout.PHONE) ({ go(3) }) else null, toServers = if (lay != Layout.PHONE) ({ go(4) }) else null)
+    @Composable fun Sess() = SessionsPane(current, open = { focusMgr.clearFocus(force = true); setCurrent(it); go(1) }, settings = settings, superchrome = superchrome, costs = costs, tasks = tasks, toMails = if (lay != Layout.PHONE) ({ go(-1) }) else null, toHome = if (lay != Layout.PHONE) ({ go(3) }) else null, toServers = if (lay != Layout.PHONE) ({ go(4) }) else null, openClok = openClok, pendingAmpToken = pendingAmpToken, onAmpHandled = onAmpHandled)
     // key : tout l'etat de l'ecran (defilement, saisie, dictee) appartient a UNE session ; en changer repart de zero
     @Composable fun Chat(menu: () -> Unit = { go(0) }, info: () -> Unit = { go(2) }) = if (current != null) androidx.compose.runtime.key(current) { ChatScreen(current, shared, sharedImage, onShared, back = { go(0) }, info = info, menu = menu, sharedFile = sharedFile, openSession = { setCurrent(it) }) } else Empty(list.isEmpty()) { if (lay != Layout.PHONE) { hideL = false; uiPrefs.edit().putBoolean("hideL", false).apply() } else go(0) }
     val infoActive = when (lay) {

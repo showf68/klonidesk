@@ -185,13 +185,25 @@ fun ModelBadge(m: String, agy: Boolean = false) {
     Text(name, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(modelColor(m)).padding(horizontal = 5.dp, vertical = 0.5.dp))
 }
 
-/** Panneau de gauche (barre laterale de la page) : 3 categories (En cours · Plus tard · Recentes), appui long = menu contextuel tactile, lancer, SUPERCHROME. */
+/** Panneau de gauche (barre laterale de la page) : 4 onglets (En cours + dock AMP · CLOK · Plus tard · Fermees), appui long = menu contextuel tactile, lancer, SUPERCHROME. */
 @Composable
-fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, toMails: (() -> Unit)? = null, toHome: (() -> Unit)? = null, toServers: (() -> Unit)? = null) {
+fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, toMails: (() -> Unit)? = null, toHome: (() -> Unit)? = null, toServers: (() -> Unit)? = null, openClok: (ClokRun, Boolean, ClokBestLaunch?) -> Unit = { _, _, _ -> }, pendingAmpToken: String? = null, onAmpHandled: () -> Unit = {}) {
     val list by Sessions.list.collectAsState()
     val online by Sessions.online.collectAsState()
     var searchMode by remember { mutableStateOf(0) } // 0 ferme, 1 anciennes sessions, 2 recherche
-    var catTab by remember { mutableStateOf(0) } // 0 = En cours, 1 = Plus tard, 2 = Fermees (3 categories du site)
+    var catTab by remember { mutableStateOf(0) } // 0 = En cours, 1 = CLOK, 2 = Plus tard, 3 = Fermees
+    var clokEnabled by remember { mutableStateOf(false) }
+    var clokCanStop by remember { mutableStateOf(false) }
+    var clokActive by remember { mutableStateOf<List<ClokRun>>(emptyList()) }
+    var clokRecent by remember { mutableStateOf<List<ClokRun>>(emptyList()) }
+    var clokQuery by remember { mutableStateOf("") }
+    var ampPending by remember { mutableStateOf<List<ClokAmpItem>>(emptyList()) }
+    var ampBestLaunch by remember { mutableStateOf<ClokBestLaunch?>(null) }
+    var ampDockOpen by remember { mutableStateOf(true) }
+    var ampOpening by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var ampArmClose by remember { mutableStateOf("") }
+    var clokTick by remember { mutableStateOf(0) }
+    LaunchedEffect(ampArmClose) { if (ampArmClose.isNotEmpty()) { kotlinx.coroutines.delay(3000); ampArmClose = "" } }
     var actionSession by remember { mutableStateOf<SessionInfo?>(null) }
     var renameSession by remember { mutableStateOf<SessionInfo?>(null) }
     // 22/11 : MEME ORDRE QUE LA PAGE : epinglees d'abord, puis nouvelles en haut, puis ordre manuel (/api/order)
@@ -242,6 +254,50 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             peers = me.icall.klonidesk.Servers.list()
         } catch (e: Exception) { }
         bridged = me.icall.klonidesk.Servers.fetchBridged()
+    }
+
+    LaunchedEffect(catTab, clokTick) {
+        while (true) {
+            if (Sessions.fg) {
+                try {
+                    val cs = Net.getJson("/api/clok/sessions")
+                    clokEnabled = cs.optBoolean("enabled")
+                    clokCanStop = cs.optBoolean("canStop")
+                    val aArr = cs.optJSONArray("active") ?: org.json.JSONArray()
+                    val rArr = cs.optJSONArray("recent") ?: org.json.JSONArray()
+                    clokActive = List(aArr.length()) { parseClokRun(aArr.getJSONObject(it)) }
+                    clokRecent = List(rArr.length()) { parseClokRun(rArr.getJSONObject(it)) }
+                } catch (_: Exception) { }
+                try {
+                    val ca = Net.getJson("/api/clok/amp")
+                    if (ca.optBoolean("enabled")) {
+                        val pArr = ca.optJSONArray("pending") ?: org.json.JSONArray()
+                        ampPending = List(pArr.length()) { parseClokAmp(pArr.getJSONObject(it)) }
+                        ampBestLaunch = parseClokBestLaunch(ca.optJSONObject("bestLaunch"))
+                    } else {
+                        ampPending = emptyList()
+                    }
+                } catch (_: Exception) { }
+            }
+            val fast = catTab == 1 || clokActive.isNotEmpty()
+            kotlinx.coroutines.delay(if (fast) 8_000L else 20_000L)
+        }
+    }
+
+    LaunchedEffect(pendingAmpToken, ampPending) {
+        val tok = pendingAmpToken
+        if (tok.isNullOrBlank()) return@LaunchedEffect
+        val match = ampPending.firstOrNull { it.token == tok }
+        if (match != null && tok !in ampOpening) {
+            onAmpHandled()
+            ampOpening = ampOpening + tok
+            val ok = clokStartAmpChat(ctx, match, ampBestLaunch) { nid -> catTab = 0; open(nid) }
+            if (ok) ampPending = ampPending.filter { it.token != tok }
+            ampOpening = ampOpening - tok
+            clokTick++
+        } else if (ampPending.isEmpty()) {
+            clokTick++
+        }
     }
 
     val cfgW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
@@ -500,41 +556,152 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
         }
         if (cwdPick) DirPicker(cwdNow, onPick = { d -> Store.newCwd = d; cwdNow = d; cwdPick = false }, onDismiss = { cwdPick = false })
         if (editQuick) QuickModelsSheet(avail, onDismiss = { editQuick = false })
-        // 21/12 : les 3 categories : En cours · Plus tard · Fermees
+        // 21/12 : les 4 onglets alignes sur le site : En cours · CLOK · Plus tard · Fermees
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
                 .clip(RoundedCornerShape(12.dp)).background(Kc.code).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            @Composable fun CatTabBtn(idxTab: Int, title: String, count: Int? = null) {
+            @Composable fun CatTabBtn(idxTab: Int, title: String, badge: String? = null, liveDot: Boolean = false) {
                 val on = catTab == idxTab
                 Row(
                     Modifier.weight(1f).height(if (narrow) 30.dp else 32.dp).clip(RoundedCornerShape(9.dp))
                         .background(if (on) Kc.card else Color.Transparent)
                         .clickable { catTab = idxTab }
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    Text(title, fontSize = if (narrow) 11.sp else 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) Kc.ink else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (count != null && count > 0) {
-                        Spacer(Modifier.width(4.dp))
+                    if (liveDot) {
+                        Box(Modifier.size(6.dp).background(Kc.ok, CircleShape))
+                        Spacer(Modifier.width(3.dp))
+                    }
+                    Text(title, fontSize = if (narrow) 10.sp else 11.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) Kc.ink else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!badge.isNullOrEmpty()) {
+                        Spacer(Modifier.width(3.dp))
                         Text(
-                            count.toString(),
-                            fontSize = 10.sp,
+                            badge,
+                            fontSize = if (narrow) 9.sp else 9.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (on) Kc.clay else Kc.mute,
-                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (on) Kc.claySoft else Kc.line.copy(alpha = 0.6f)).padding(horizontal = 5.dp, vertical = 0.5.dp),
+                            color = if (liveDot) Kc.ok else if (on) Kc.clay else Kc.mute,
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(if (liveDot) Kc.ok.copy(alpha = 0.14f) else if (on) Kc.claySoft else Kc.line.copy(alpha = 0.6f))
+                                .padding(horizontal = 4.dp, vertical = 0.5.dp),
                         )
                     }
                 }
             }
-            CatTabBtn(0, "En cours", active.size)
-            CatTabBtn(1, "Plus tard", later.size)
-            CatTabBtn(2, "Fermées")
+            val clokTotal = clokActive.size + clokRecent.size
+            val clokBadge = when {
+                clokActive.isNotEmpty() -> "${clokActive.size}/$clokTotal"
+                clokTotal > 0 -> clokTotal.toString()
+                else -> null
+            }
+            CatTabBtn(0, "En cours", if (active.isNotEmpty()) active.size.toString() else null)
+            if (clokEnabled) CatTabBtn(1, "CLOK", clokBadge, liveDot = clokActive.isNotEmpty())
+            CatTabBtn(2, if (narrow) "P. tard" else "Plus tard", if (later.isNotEmpty()) later.size.toString() else null)
+            CatTabBtn(3, "Fermées")
         }
         when (catTab) {
             0 -> LazyColumn(Modifier.fillMaxSize(), state = lazy, contentPadding = PaddingValues(bottom = 16.dp)) {
+                if (ampPending.isNotEmpty()) {
+                    item(key = "amp_dock", contentType = "amp") {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Color(0xFF7C5CBF).copy(alpha = if (Kc.dark) 0.14f else 0.08f))
+                                .border(1.dp, Color(0xFF7C5CBF).copy(alpha = 0.35f), RoundedCornerShape(13.dp)),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { ampDockOpen = !ampDockOpen }.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(if (ampDockOpen) "▾" else "▸", fontSize = 12.sp, color = Color(0xFF7C5CBF), fontWeight = FontWeight.Bold)
+                                Text("Décisions CLOK", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF7C5CBF), modifier = Modifier.weight(1f))
+                                Text(
+                                    ampPending.size.toString(),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFF7C5CBF)).padding(horizontal = 7.dp, vertical = 1.dp),
+                                )
+                            }
+                            if (ampDockOpen) {
+                                Column(Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    for (d in ampPending) {
+                                        val isOpening = d.token in ampOpening
+                                        val isArmed = ampArmClose == d.token
+                                        Column(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Kc.card)
+                                                .border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !isOpening) {
+                                                    ampOpening = ampOpening + d.token
+                                                    scope.launch {
+                                                        val ok = clokStartAmpChat(ctx, d, ampBestLaunch) { nid -> catTab = 0; open(nid) }
+                                                        if (ok) ampPending = ampPending.filter { it.token != d.token }
+                                                        ampOpening = ampOpening - d.token
+                                                        clokTick++
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    d.subject,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Kc.ink,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(d.subject)),
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Text(
+                                                    if (isArmed) "Fermer ?" else "✕",
+                                                    fontSize = if (isArmed) 10.5.sp else 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isArmed) Color.White else Kc.mute,
+                                                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                                        .background(if (isArmed) Kc.err else Kc.code)
+                                                        .clickable(enabled = !isOpening) {
+                                                            if (!isArmed) {
+                                                                ampArmClose = d.token
+                                                            } else {
+                                                                ampArmClose = ""
+                                                                ampOpening = ampOpening + d.token
+                                                                scope.launch {
+                                                                    if (clokCloseAmpSilent(ctx, d)) ampPending = ampPending.filter { it.token != d.token }
+                                                                    ampOpening = ampOpening - d.token
+                                                                    clokTick++
+                                                                }
+                                                            }
+                                                        }
+                                                        .padding(horizontal = if (isArmed) 7.dp else 6.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    if (isOpening) "Ouverture de la discussion…" else d.question.ifBlank { d.agentEmail },
+                                                    fontSize = 11.sp,
+                                                    color = if (isOpening) Color(0xFF7C5CBF) else Kc.mute,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(d.question)),
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                if (d.createdAt > 0 && !isOpening) {
+                                                    Text(ago(d.createdAt), fontSize = 10.sp, color = Kc.mute)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (online && active.isEmpty()) item(key = "empty_active", contentType = "note") {
                     Text("Aucune session en cours. Lance-en une ci-dessus.", color = Kc.mute, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                 }
@@ -552,7 +719,41 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                     )
                 }
             }
-            1 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            1 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val cq = clokQuery.trim().lowercase()
+                val actF = clokActive.filter { cq.isEmpty() || (it.title + " " + it.from + " " + it.model + " " + it.threadId + " " + it.currentAction).lowercase().contains(cq) }
+                val recF = clokRecent.filter { cq.isEmpty() || (it.title + " " + it.from + " " + it.model + " " + it.threadId + " " + it.summary).lowercase().contains(cq) }
+                if (clokActive.size + clokRecent.size > 4) {
+                    item(key = "clok_q") {
+                        OutlinedTextField(
+                            value = clokQuery,
+                            onValueChange = { clokQuery = it },
+                            singleLine = true,
+                            placeholder = { Text("Filtrer CLOK / CLOP…", fontSize = 12.5.sp) },
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                    }
+                }
+                if (actF.isEmpty() && recF.isEmpty()) {
+                    item(key = "clok_empty") {
+                        Text(if (cq.isNotEmpty()) "Aucun résultat." else "Aucune session CLOK récente.", fontSize = 12.5.sp, color = Kc.mute, modifier = Modifier.padding(14.dp))
+                    }
+                }
+                if (actF.isNotEmpty()) {
+                    item(key = "clok_h_act") { Text("EN COURS (${actF.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.ok, letterSpacing = 0.8.sp, modifier = Modifier.padding(start = 4.dp, top = 2.dp)) }
+                    items(actF, key = { it.id }) { item ->
+                        ClokRunRow(item, compact = narrow) { openClok(item, clokCanStop, ampBestLaunch) }
+                    }
+                }
+                if (recF.isNotEmpty()) {
+                    item(key = "clok_h_rec") { Text("TERMINÉES (${recF.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.mute, letterSpacing = 0.8.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp)) }
+                    items(recF, key = { it.id }) { item ->
+                        ClokRunRow(item, compact = narrow) { openClok(item, clokCanStop, ampBestLaunch) }
+                    }
+                }
+            }
+            2 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                 if (later.isEmpty()) item(key = "empty_later", contentType = "note") {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.Schedule, null, tint = Kc.mute, modifier = Modifier.size(30.dp))

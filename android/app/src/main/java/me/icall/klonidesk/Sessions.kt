@@ -284,10 +284,35 @@ object Sessions {
         } catch (e: SecurityException) { /* notifications refusees */ }
     }
 
-    /** Message Firebase (serveur) : meme notification et memes boutons que la veille */
+    /** Message Firebase (serveur) : meme notification et memes boutons que la veille (+ alertes AMP CLOK 21/12) */
     fun pushed(c: Context, d: Map<String, String>) {
         app = c.applicationContext
         val id = d["id"].orEmpty()
+        if (id.startsWith("amp:")) {
+            val tok = id.removePrefix("amp:")
+            val title = d["title"].orEmpty().ifBlank { "❓ Décision CLOK" }
+            val body = d["body"].orEmpty().ifBlank { "CLOK attend ta décision" }
+            val i = Intent(app, MainActivity::class.java).putExtra("openAmp", tok).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val pi = PendingIntent.getActivity(app, id.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val b = NotificationCompat.Builder(app, KloniApp.CH_ALERT)
+                .setSmallIcon(R.drawable.ic_notif)
+                .setColor(0xFF7C5CBF.toInt())
+                .setSubText("Décision CLOK")
+                .setContentTitle(title.take(64))
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body).setSummaryText("Décision CLOK · 1 appui pour en parler"))
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .setShowWhen(true)
+                .setWhen(System.currentTimeMillis())
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setGroup(NOTIF_GROUP)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+            logoIcon(app)?.let { b.setLargeIcon(it) }
+            try { app.getSystemService(NotificationManager::class.java).notify(id.hashCode(), b.build()) } catch (_: SecurityException) { }
+            return
+        }
         if (id.isNotEmpty() && id == shown && fg) return
         val existing = list.value.firstOrNull { it.id == id }
         val s = existing ?: SessionInfo.of(JSONObject().put("id", id).put("title", d["title"].orEmpty()))

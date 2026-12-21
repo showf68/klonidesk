@@ -51,14 +51,16 @@ object PromptNav {
     @Volatile var lrEaten: Boolean = false
 }
 
-/** Ecrans : connexion, accueil a trois panneaux (sessions · conversation · infos), parametres, SUPERCHROME. */
-enum class Screen { Home, Settings, SuperChrome, Costs, Tasks }
+/** Ecrans : connexion, accueil a trois panneaux (sessions · conversation · infos), parametres, SUPERCHROME, CLOK live. */
+enum class Screen { Home, Settings, SuperChrome, Costs, Tasks, ClokLive }
 
 class MainActivity : ComponentActivity() {
     private var screen by mutableStateOf(Screen.Home)
     private var logged by mutableStateOf(false)
     private var current by mutableStateOf<String?>(null)
     private var page by mutableIntStateOf(1)
+    private var clokTarget by mutableStateOf<Triple<me.icall.klonidesk.ui.ClokRun, Boolean, me.icall.klonidesk.ui.ClokBestLaunch?>?>(null)
+    private var pendingAmpToken by mutableStateOf<String?>(null)
     /** Texte ou image partages vers l'appli : deposes dans la saisie de la session ouverte */
     var shared by mutableStateOf<String?>(null)
     var sharedImage by mutableStateOf<android.net.Uri?>(null)
@@ -108,11 +110,18 @@ class MainActivity : ComponentActivity() {
                     BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
                     when (screen) {
                         Screen.Home -> Home(current, page, setCurrent = { current = it; Store.last = it; page = 1 }, onPageChange = { page = it }, shared, sharedImage, onShared = { shared = null; sharedImage = null; sharedFile = null }, sharedFile = sharedFile,
-                            settings = { screen = Screen.Settings }, superchrome = { screen = Screen.SuperChrome }, costs = { screen = Screen.Costs }, tasks = { screen = Screen.Tasks })
+                            settings = { screen = Screen.Settings }, superchrome = { screen = Screen.SuperChrome }, costs = { screen = Screen.Costs }, tasks = { screen = Screen.Tasks },
+                            openClok = { run, canStop, best -> clokTarget = Triple(run, canStop, best); screen = Screen.ClokLive },
+                            pendingAmpToken = pendingAmpToken, onAmpHandled = { pendingAmpToken = null })
                         Screen.Settings -> SettingsScreen(back = { screen = Screen.Home }, logout = { Store.logout(); WatchService.sync(this@MainActivity); logged = false })
                         Screen.SuperChrome -> SuperChromeScreen(back = { screen = Screen.Home })
                         Screen.Tasks -> me.icall.klonidesk.ui.TasksScreen(back = { screen = Screen.Home }, open = { current = it; Store.last = it; page = 1; screen = Screen.Home })
                         Screen.Costs -> me.icall.klonidesk.ui.CostsScreen(back = { screen = Screen.Home }, open = { current = it; Store.last = it; page = 1; screen = Screen.Home })
+                        Screen.ClokLive -> {
+                            val t = clokTarget
+                            if (t == null) { screen = Screen.Home }
+                            else me.icall.klonidesk.ui.ClokLiveScreen(t.first, t.second, t.third, back = { screen = Screen.Home }, openSession = { current = it; Store.last = it; page = 1; screen = Screen.Home })
+                        }
                     }
                 }
             }
@@ -199,6 +208,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(i: Intent?) {
+        i?.getStringExtra("openAmp")?.takeIf { it.isNotBlank() }?.let { pendingAmpToken = it; screen = Screen.Home; page = 0 }
         i?.getStringExtra("open")?.let { current = it; Store.last = it; screen = Screen.Home; page = if (i.getBooleanExtra("info", false)) 2 else 1 }
         if (i?.getBooleanExtra("sessions", false) == true) { screen = Screen.Home; page = 0 }
         if (i?.getBooleanExtra("settings", false) == true) screen = Screen.Settings
