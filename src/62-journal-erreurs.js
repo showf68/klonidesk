@@ -36,13 +36,14 @@ function errOfResponse(res, code, o) {
   if (ERR_QUIET.has(code) || (code === 403 && !(res.req && res.req._authOk))) return;
   const r = res.req || {}, p = String(r.url || '').split('?')[0].replace(/\/[0-9a-f]{8,}(?=\/|$)/g, '/:id');
   if (p === '/api/errlog') return;
+  if (code === 409 && /^mode verrouill/.test(o && o.error || '')) return; // reglage choisi par l'utilisateur : le refus est voulu
   const ua = String(r.headers && r.headers['user-agent'] || '');
   if (code === 404 && o && o.error === 'session inconnue' && r.method === 'GET') return; // session fermee ailleurs : l'ecran le dit deja, ce n'est pas une panne
   errNote({ src: 'serveur', where: (r.method || '') + ' ' + p, code, msg: o && (o.error || o.message) || '', dev: /Dalvik|KloniDesk/i.test(ua) ? 'appli ' + ((ua.match(/; ([^;)]+?)(?: Build|\))/) || [])[1] || '') : /Mozilla/.test(ua) ? 'page' : ua.slice(0, 20) });
 }
 // POST /api/errlog { items: [{ at, where, code, msg, stack, n, net }], src, ver, dev }
-function errIncoming(b) {
+function errIncoming(b) { // « ResizeObserver loop » = avertissement du navigateur, rien n'est casse
   const src = b.src === 'page' ? 'page' : 'appli'; let n = 0;
-  for (const i of (Array.isArray(b.items) ? b.items : []).slice(0, 200)) { if (!i || (!i.msg && !i.where)) continue; const at = Number(i.at) || 0; errNote(Object.assign({}, { where: i.where, code: i.code, msg: i.msg, stack: !!i.stack, n: i.n, net: i.net }, { src, ver: b.ver, dev: b.dev, at: at > Date.now() - 40 * 86400e3 && at < Date.now() + 86400e3 ? at : Date.now() })); n++; }
+  for (const i of (Array.isArray(b.items) ? b.items : []).slice(0, 200)) { if (!i || (!i.msg && !i.where)) continue; if (/^ResizeObserver loop/.test(i.msg || '')) continue; const at = Number(i.at) || 0; errNote(Object.assign({}, { where: i.where, code: i.code, msg: i.msg, stack: !!i.stack, n: i.n, net: i.net }, { src, ver: b.ver, dev: b.dev, at: at > Date.now() - 40 * 86400e3 && at < Date.now() + 86400e3 ? at : Date.now() })); n++; }
   return n;
 }
