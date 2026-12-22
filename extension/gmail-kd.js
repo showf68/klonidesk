@@ -659,7 +659,9 @@
     panelEl.classList.toggle('dark', dark);
     const srvHost = serverInfo && serverInfo.url ? serverInfo.url.replace(/^https?:\/\//, '') : 'KDC';
     const srvOk = !!(serverInfo && serverInfo.connected);
-    const srvName = s => s.local ? 'Ce PC' + (s.name ? ' (' + s.name + ')' : '') : (s.name || s.url.replace(/^https?:\/\//, '').replace(/\/$/, ''));
+    // s.name = nom du NAVIGATEUR donne a la liaison (ex. « ESHEL (win) »), pas celui du KloniDesk : on nomme par le lieu (mesure 22/12)
+    const remotes = serverList.filter(x => !x.local).length;
+    const srvName = s => s.local ? 'Ce PC' : remotes > 1 ? s.url.replace(/^https?:\/\//, '').replace(/\/$/, '') : 'Cloud';
     const many = serverList.length > 1;
     let h = '<div class="ph"><div class="ph-l"><b>Envoyer à ' + (many ? '' : 'KDC') + '</b>' + (many ? '' : '<span class="srv' + (srvOk ? '' : ' off') + '" title="' + escHtml(srvHost) + '"><i></i>' + escHtml(srvHost) + '</span>') + '</div>'
       + '<div class="ph-r"><button type="button" class="icbtn p-edit' + (panelEdit ? ' on' : '') + '" title="Choisir les modèles de la barre" aria-label="Choisir les modèles de la barre"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" class="icbtn p-ref" title="Actualiser les modèles">&#8635;</button><button type="button" class="icbtn p-x" aria-label="Fermer">&#10005;</button></div></div>';

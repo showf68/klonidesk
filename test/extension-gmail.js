@@ -367,9 +367,9 @@ async function cdpClient(wsUrl) {
       window.__testLog.srvSet = '';
       return { names, curBefore, afterSame, set: window.__testLog.lastSet, curAfter, modelsBack, launches };
     })()`);
-    check(srvRes.names.length === 2 && /KDC/.test(srvRes.curBefore), 'menu Gmail : 2 KloniDesk relies affiches, KDC choisi', JSON.stringify(srvRes));
+    check(srvRes.names.length === 2 && srvRes.curBefore === 'Cloud', 'menu Gmail : 2 KloniDesk relies affiches, Cloud choisi', JSON.stringify(srvRes));
     check(srvRes.afterSame === '', 'temoin : clic sur le KloniDesk deja choisi -> aucun changement', JSON.stringify(srvRes));
-    check(/Ce PC \(PC-A\)/.test(srvRes.curAfter) && srvRes.modelsBack && srvRes.launches === 0, 'clic « Ce PC » : choisi, modeles recharges, aucun mail envoye', JSON.stringify(srvRes));
+    check(srvRes.curAfter === 'Ce PC' && srvRes.names.join('|') === 'Cloud|Ce PC' && srvRes.modelsBack && srvRes.launches === 0, 'clic « Ce PC » : choisi, modeles recharges, aucun mail envoye', JSON.stringify(srvRes));
 
     // Ctrl+clic -> ouvre le panneau de modeles -> clic Sonnet -> memorise + lance
     const ctrlRes = await cdp.evalJs(`(async () => {
