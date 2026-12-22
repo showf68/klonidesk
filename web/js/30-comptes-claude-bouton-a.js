@@ -396,7 +396,7 @@ function cxHtml(c) {
     const on = a.alias === c.active;
     h += '<div class="acc cx' + (on ? ' on' : '') + '" data-a="' + esc(a.alias) + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + (a.plan ? ' \u00b7 ' + esc(a.plan) : '') + '</small>' : '') + '</span>'
       + '<span class="tag">' + (a.pending ? 'connexion en cours' : on ? 'actif' : 'utiliser') + '</span>'
-      + '<button class="ic ren-b" title="Renommer">&#9998;</button>' + '' + '</div>' + (on ? '' : '<button class="use-b">Utiliser ce compte</button>')
+      + '<button class="ic ren-b" title="Renommer">&#9998;</button>' + '' + '</div>' + (a.revoked ? '<button class="use-b relog-b">Reconnecter ce compte</button>' : on ? '' : '<button class="use-b">Utiliser ce compte</button>')
       + accMini([...(a.h5 || !a.d7 ? [['5 h', a.h5]] : []), ['7 j', a.d7]]) + '<div class="bd"><div class="rings">' + (a.h5 || !a.d7 ? accRing('5 h', a.h5) : '') + accRing('7 j', a.d7) + '</div></div>' // forfait sans fenetre de 5 h : une seule jauge
       + '<div class="meta">' + (a.error ? esc(a.error) : accAgo(a.at)) + (a.sub && a.sub.until && a.sub.plan && a.sub.plan !== 'free' ? ' · abonnement jusqu’au ' + new Date(a.sub.until).toLocaleDateString('fr-FR') : '') + (a.sessions ? ' \u00b7 ' + a.sessions + ' session(s) au travail' : '') + '</div></div>';
   }
@@ -404,6 +404,7 @@ function cxHtml(c) {
 }
 async function cxClick(t, card) {
   const alias = card.dataset.a;
+  if (t.closest('.relog-b')) return cxForm(alias);
   if (t.classList.contains('ren-b')) {
     const nm = card.querySelector('.nm'); nm.innerHTML = '<input class="ren" maxlength="24" value="' + esc(alias) + '">';
     const inp = nm.querySelector('input'); inp.focus(); inp.select();
@@ -422,7 +423,7 @@ async function cxClick(t, card) {
   if (r.error) return toast(r.error);
   toast('Compte Codex actif : ' + alias + ' (prochain message des sessions Codex)'); loadAcc();
 }
-function cxForm() {
+function cxForm(relogin) { // relogin = nom d'un compte coupe par OpenAI, a reconnecter sur place
   const f = accFormEl(); if (!f) return;
   const seq = ++accFormSeq;
   f.dataset.prov = 'codex';
@@ -438,7 +439,7 @@ function cxForm() {
   const msg = (h, err) => { if (seq !== accFormSeq) return; const m = f.querySelector('.msg'); if (m) { m.className = 'msg' + (err ? ' err' : ''); m.innerHTML = h; } };
   (async () => {
     const post = typeof apiHttp === 'function' ? apiHttp : api;
-    const r = await post('/api/account', { op: 'cx-add' }).catch(e => ({ error: e.message || 'erreur réseau' }));
+    const r = await post('/api/account', relogin ? { op: 'cx-relogin', alias: relogin } : { op: 'cx-add' }).catch(e => ({ error: e.message || 'erreur réseau' }));
     if (seq !== accFormSeq) { try { if (w && !w.closed) w.close(); } catch (e) { /* ok */ } if (r && r.alias) api('/api/account', { op: 'cx-remove', alias: r.alias, onlyPending: true }).catch(() => {}); return; }
     if (r.error) { if (w) w.close(); f.innerHTML = '<div class="row"><button id="acccancel">Fermer</button></div><div class="msg err"></div>'; f.querySelector('#acccancel').onclick = close; return msg(esc(r.error), true); }
     const alias = r.alias, code = String(r.code || '').trim();

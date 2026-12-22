@@ -78,7 +78,8 @@ function killTool(s, command, cb) {
 
 // Detecteur de GEL du serveur (03/12 : des requetes locales ont expire a 5 s sans rien au journal) : la boucle d'evenements est mesuree chaque seconde ;
 // plus de 1,5 s de retard = ligne « serveur fige » (heure + duree) pour retrouver ce qui bloquait (recherche, calcul, disque...).
-{ let lastTick = Date.now(); setInterval(() => { const now = Date.now(), lag = now - lastTick - 1000; lastTick = now; if (lag > 1500) log('serveur fige', lag + ' ms (boucle d\u2019evenements bloquee)'); }, 1000); }
+// Horloge MONOTONE (22/12) : au demarrage du Pi, la mise a l'heure par le reseau (+42 min) etait annoncee « fige 2516 s ».
+{ let lastTick = performance.now(); setInterval(() => { const now = performance.now(), lag = Math.round(now - lastTick - 1000); lastTick = now; if (lag > 1500) log('serveur fige', lag + ' ms (boucle d\u2019evenements bloquee)'); }, 1000); }
 
 // Battement de coeur des flux SSE : sans octet pendant ~60 s, Cloudflare (desk.example.com) coupe le flux ;
 // le navigateur se reconnecte et la page redessine toute la conversation (« tout saute »). Mesure 16/11 :

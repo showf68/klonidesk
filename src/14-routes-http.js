@@ -248,7 +248,7 @@ const server = http.createServer(async (req, res) => {
       const alias = u.searchParams.get('alias') || '';
       const L = cxLogins.get(alias);
       const a = cxGet(alias);
-      if (L && !L.done && a && cxAuth(a) && ((cxAuth(a).tokens && cxAuth(a).tokens.access_token) || cxAuth(a).OPENAI_API_KEY)) {
+      if (L && !L.done && a && cxLoginReady(a, L)) {
         cxFinishLogin(a, L);
         setTimeout(() => { try { killTree(L.p); } catch (e) { /* fini */ } }, 500);
       }
@@ -634,15 +634,16 @@ const server = http.createServer(async (req, res) => {
         const a = cxGet(b.alias);
         if (b.op === 'cx-use') { if (!a || a.pending) return json(res, 400, { error: 'compte inconnu ou pas encore connecte' }); CX.active = a.alias; cxSave(); return json(res, 200, { ok: true }); }
         if (b.op === 'cx-rename') { const nv = String(b.to || '').trim(); if (!a || !ALIAS_RE.test(nv) || cxGet(nv)) return json(res, 400, { error: 'nom invalide ou deja pris' }); if (CX.active === a.alias) CX.active = nv; cxRates.delete(a.alias); a.alias = nv; cxSave(); return json(res, 200, { ok: true }); }
-        if (b.op === 'cx-remove') { if (!a) return json(res, 400, { error: 'compte inconnu' }); if (b.onlyPending && !a.pending) return json(res, 200, { ok: true, skipped: true }); if (CX.list.length < 2) return json(res, 400, { error: 'dernier compte : il en faut au moins un' }); { const L = cxLogins.get(a.alias); if (L && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } } } /* connexion en cours abandonnee (22/11) */ if (CX.active === a.alias) { const nx = CX.list.find(x => x !== a && !x.pending) || CX.list.find(x => x !== a); CX.active = nx.alias; } CX.list = CX.list.filter(x => x !== a); cxSave(); try { if (a.id !== 'main') fs.rmSync(cxHome(a), { recursive: true, force: true }); /* principal = ~/.codex lui-meme : jamais efface */ } catch (e) { /* deja parti */ } return json(res, 200, { ok: true }); }
-        if (b.op === 'cx-add') {
+        if (b.op === 'cx-remove') { if (!a) return json(res, 400, { error: 'compte inconnu' }); if (b.onlyPending && !a.pending) { const L = cxLogins.get(a.alias); if (L && L.stage && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } } return json(res, 200, { ok: true, skipped: true }); } if (CX.list.length < 2) return json(res, 400, { error: 'dernier compte : il en faut au moins un' }); { const L = cxLogins.get(a.alias); if (L && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } } } /* connexion en cours abandonnee (22/11) */ if (CX.active === a.alias) { const nx = CX.list.find(x => x !== a && !x.pending) || CX.list.find(x => x !== a); CX.active = nx.alias; } CX.list = CX.list.filter(x => x !== a); cxSave(); try { if (a.id !== 'main') fs.rmSync(cxHome(a), { recursive: true, force: true }); /* principal = ~/.codex lui-meme : jamais efface */ } catch (e) { /* deja parti */ } return json(res, 200, { ok: true }); }
+        if (b.op === 'cx-add' || b.op === 'cx-relogin') {
           if (!CODEX) return json(res, 400, { error: 'Codex n\u2019est pas installe sur cette machine' });
+          const re = b.op === 'cx-relogin'; if (re && (!a || a.pending)) return json(res, 400, { error: 'compte inconnu' });
           let alias = String(b.alias || '').trim(), auto = false;
           if (!alias) { const pa = CX.list.find(x => x.pending && x.auto); alias = pa ? pa.alias : freeAlias('codex', x => cxGet(x)); auto = true; } // 22/11 : nom facultatif, renomme d'apres l'e-mail une fois connecte
           if (!ALIAS_RE.test(alias)) return json(res, 400, { error: 'nom : 1 a 24 lettres, chiffres, espace . _ -' });
-          let acc = cxGet(alias); if (acc && !acc.pending) return json(res, 400, { error: 'nom deja pris' });
+          let acc = cxGet(alias); if (acc && !acc.pending && !re) return json(res, 400, { error: 'nom deja pris' });
           if (!acc) { acc = { alias, id: crypto.randomBytes(6).toString('hex'), pending: true, auto }; CX.list.push(acc); cxSave(); }
-          const L = cxLogin(acc);
+          const L = cxLogin(acc, re);
           for (let i = 0; i < 60 && !(L.url && L.code) && !L.done; i++) await new Promise(r => setTimeout(r, 250));
           const here = !req.appService && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(String(req.headers.host || ''));
           let copied = false;

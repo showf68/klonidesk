@@ -149,13 +149,31 @@ function saveOpen(now) {
   const list = [...sessions.values()].filter(s => !s.closing && !s.kdReplaced)
     .map(s => ({ queue: s.queue && s.queue.length ? s.queue : undefined, relay: s.proc && s.proc.sock || undefined, status: s.proc && s.proc.sock ? s.status : undefined, pending: s.proc && s.proc.sock ? !!s.pending : undefined, perms: s.proc && s.proc.sock && s.perms.size ? [...s.perms] : undefined, tasks: s.proc && s.proc.sock && s.tasks && s.tasks.size ? [...s.tasks] : undefined, rc: s.proc && s.proc.sock && s.rc && s.rc.url ? { url: s.rc.url } : undefined, engine: s.engine || undefined, agy: s.agy || undefined, opencode: s.opencode || undefined, ocHadTurn: s.opencode && s._ocHadTurn ? true : undefined, codexThread: s.codexThread || undefined, kdMixed: s.kdMixed || undefined, kdCarry: s.kdCarry || undefined, cxCarry: s.cxCarry || undefined, cxAccount: s.cxAccount || undefined, quotaAt: s.quotaAt || undefined, forceAccount: s.forceAccount || undefined, taskId: s.taskId || undefined, id: s.id, cwd: s.cwd, model: s.model, mode: s.permissionMode || s.mode, env: s.env || null, resume: s.claudeSession, fork: !!s.fork, title: s.title, cost: s.cost, autoTitle: !!s.autoTitle, created: s.created, renamed: !!s.renamed, rcOff: !!s.rcOff, rcOn: s.rcOn === true || undefined, effort: s.effort || undefined, later: !!s.later, laterAt: s.laterAt || 0, napped: !!s.napped || undefined, reviewNote: s.reviewNote || undefined, reviewAt: s.reviewNote ? s.lastTurnAt : undefined })); // napped : au repos (pause auto / Liberer la memoire), reste dans En cours, pas reveillee a la relance
   const data = JSON.stringify(list);
-  if (now) { try { fs.writeFileSync(OPEN_FILE, data); } catch (e) { log('saveOpen', e.message); } return; }
+  // 22/12/2026 (disque de pi6 decroche en pleine ecriture : liste videe, 13 sessions perdues) : contenu force sur le disque (flush)
+  // AVANT le renommage, jamais d'ecriture en place, et une copie .bak de la derniere liste non vide, relue par restoreOpen().
+  if (now) {
+    saveGen++; const tmp = OPEN_FILE + '.sync.tmp';
+    try { fs.writeFileSync(tmp, data, { flush: true }); fs.renameSync(tmp, OPEN_FILE); } catch (e) { log('saveOpen', e.message); }
+    return;
+  }
   if (saveBusy) { savePending = true; return; }
-  saveBusy = true; const tmp = OPEN_FILE + '.tmp';
-  fs.writeFile(tmp, data, e => {
-    if (e) { saveBusy = false; log('saveOpen', e.message); return; }
-    fs.rename(tmp, OPEN_FILE, e2 => { saveBusy = false; if (e2) log('saveOpen', e2.message); if (savePending) { savePending = false; saveOpen(); } });
+  saveBusy = true; const tmp = OPEN_FILE + '.tmp', gen = saveGen;
+  const done = e => { saveBusy = false; if (e) log('saveOpen', e.message); if (savePending) { savePending = false; saveOpen(); } };
+  fs.writeFile(tmp, data, { flush: true }, e => {
+    if (e || gen !== saveGen) return done(e); // une ecriture synchrone, plus recente, est passee entre-temps
+    fs.rename(tmp, OPEN_FILE, e2 => { if (!e2 && list.length && Date.now() - bakAt > 60000) { bakAt = Date.now(); openBackup(data); } done(e2); });
   });
+}
+const OPEN_BAK = OPEN_FILE + '.bak';
+let bakAt = 0, saveGen = 0;
+function openBackup(data) { const t = OPEN_BAK + '.tmp'; fs.writeFile(t, data, { flush: true }, e => { if (e) return log('saveOpen copie', e.message); fs.rename(t, OPEN_BAK, e2 => { if (e2) log('saveOpen copie', e2.message); }); }); }
+// Liste illisible (vide, tronquee, absente) = la copie ; une liste valide mais vide ([]) est un vrai etat : on la garde.
+function readOpen() {
+  for (const f of [OPEN_FILE, OPEN_BAK]) {
+    try { const l = JSON.parse(fs.readFileSync(f, 'utf8')); if (Array.isArray(l)) { if (f === OPEN_BAK) log('sessions.json illisible : reprise de la copie', l.length, 'session(s)'); return l; } }
+    catch (e) { if (e.code !== 'ENOENT') log('restore', path.basename(f), e.message); }
+  }
+  return [];
 }
 process.on('exit', () => { try { saveOpen(true); } catch (e) { /* sortie */ } });
 // Titre genere (aiTitle) ou donne a la main (customTitle) ecrit dans la conversation, sinon ''
@@ -175,8 +193,7 @@ function genTitle(f) {
   } catch (e) { return ''; }
 }
 function restoreOpen() {
-  let list = [];
-  try { list = JSON.parse(fs.readFileSync(OPEN_FILE, 'utf8')); } catch (e) { return; }
+  const list = readOpen();
   for (const x of list) {
     try {
       const s = createSession(Object.assign({}, x, { fork: !!x.fork }));

@@ -1,0 +1,54 @@
+'use strict';
+// 22/12/2026 : disque decroche (liste des sessions videe) + connexions Codex revoquees par OpenAI. Sans appel fournisseur.
+// Usage : node test/coupure-et-codex-revoque.js
+const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kd-coupure-'));
+const F = path.join(tmp, 'sessions.json'), BAK = F + '.bak';
+Object.assign(process.env, { HOME: tmp, KLONIDESK_DATA: tmp, CODEX_HOME: path.join(tmp, 'cx'), KLONIDESK_NO_ALERTS: '1', KLONIDESK_LOGIN_GATE: 'off', KLONIDESK_NO_RC: '1' });
+// depart : liste VIDEE par la coupure, copie intacte
+fs.writeFileSync(F, ''); fs.writeFileSync(BAK, JSON.stringify([{ id: 'aaaaaaaaaaaa', cwd: tmp, title: 'Survivante', engine: 'codex', codexThread: 't1', napped: true }]));
+process.argv.push('--no-open', '--port=0');
+require('../kloni.js');
+const delay = ms => new Promise(r => setTimeout(r, ms));
+const run = code => require('vm').runInThisContext(code);
+const jwt = uid => 'h.' + Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_user_id: uid } })).toString('base64url') + '.s';
+const auth = uid => JSON.stringify({ tokens: { access_token: jwt(uid), refresh_token: 'r' } });
+(async () => {
+  for (let i = 0; i < 100 && !fs.existsSync(path.join(tmp, 'server.json')); i++) await delay(50);
+  assert([...run('sessions').values()].some(s => s.title === 'Survivante'));
+  console.log('OK liste vide au demarrage : reprise de la copie');
+  fs.writeFileSync(F, '[]'); assert.deepEqual(run('readOpen()'), []);
+  console.log('OK liste valide mais vide : respectee, pas de session ressuscitee');
+
+  run('saveOpen()'); run('saveOpen(true)'); await delay(400);
+  assert.equal(JSON.parse(fs.readFileSync(F, 'utf8')).length, 1);
+  run('bakAt = 0'); fs.unlinkSync(BAK); run('saveOpen()'); await delay(400);
+  assert.equal(JSON.parse(fs.readFileSync(BAK, 'utf8')).length, 1);
+  // disque qui refuse d'ecrire : l'ancienne liste reste entiere
+  const before = fs.readFileSync(F, 'utf8'), wf = fs.writeFile, wfs = fs.writeFileSync;
+  fs.writeFile = (f, d, o, cb) => cb(new Error('EIO')); fs.writeFileSync = () => { throw new Error('EIO'); };
+  run('saveOpen()'); run('saveOpen(true)'); fs.writeFile = wf; fs.writeFileSync = wfs;
+  assert.equal(fs.readFileSync(F, 'utf8'), before);
+  run('saveOpen()'); await delay(200); assert(!run('saveBusy'));
+  console.log('OK ecriture en echec : ancienne liste intacte, sauvegarde suivante possible');
+
+  const home = path.join(tmp, 'cx'); fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(path.join(home, 'auth.json'), auth('u1'));
+  const real = globalThis.fetch;
+  const answer = (status, body) => { globalThis.fetch = async () => new Response(JSON.stringify(body), { status }); };
+  answer(401, { error: { code: 'token_revoked' } });
+  let v = (await run('cxView(true)')).list[0]; assert(v.revoked && /reconnecter/.test(v.error));
+  answer(401, { error: { code: 'token_expired' } });
+  v = (await run('cxView(true)')).list[0]; assert(!v.revoked && v.error);
+  answer(200, { plan_type: 'team', rate_limit: { primary_window: { used_percent: 12, limit_window_seconds: 604800 } } });
+  v = (await run('cxView(true)')).list[0]; assert(!v.revoked && !v.error && v.d7.pct === 12);
+  console.log('OK revoque / expire / retabli distingues');
+
+  const relog = uid => { const stage = path.join(home, '.relogin'); fs.mkdirSync(stage, { recursive: true }); if (uid) fs.writeFileSync(path.join(stage, 'auth.json'), auth(uid)); globalThis.LT = { stage, out: '' }; const ok = run('cxFinishLogin(CX.list[0], LT)'); assert(!fs.existsSync(stage)); return ok; };
+  const cur = () => run('cxUserOf(cxAuth(CX.list[0]))');
+  assert.equal(relog(''), false); assert.equal(cur(), 'u1');
+  assert.equal(relog('u2'), false); assert.equal(cur(), 'u1'); assert(/m\u00eame compte/.test(globalThis.LT.out));
+  assert.equal(relog('u1'), true); assert.equal(cur(), 'u1');
+  await delay(100); globalThis.fetch = real;
+  console.log('OK reconnexion : annulee / mauvais compte = rien ne change ; bon compte = remplacee');
+})().then(() => fin(0), e => { console.error(e); fin(1); });
+function fin(c) { fs.rmSync(tmp, { recursive: true, force: true }); process.exit(c); }

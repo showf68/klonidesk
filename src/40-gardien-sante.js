@@ -7,8 +7,8 @@
 // healthView() existent deja (19-appli-android.js, surveillance du service) : ne pas les reutiliser.
 const HEALTH = { at: 0, checks: [], lag: [], rtt: [], adbOpens: [], sent: {}, lastOom: null };
 // boucle du serveur figee : retard d'un minuteur de 1 s
-let healthTick = Date.now();
-setInterval(() => { const now = Date.now(); HEALTH.lag.push(Math.max(0, now - healthTick - 1000)); if (HEALTH.lag.length > 120) HEALTH.lag.shift(); healthTick = now; }, 1000).unref();
+let healthTick = performance.now(); // monotone : une remise a l'heure de la machine n'est pas un gel (22/12)
+setInterval(() => { const now = performance.now(); HEALTH.lag.push(Math.max(0, Math.round(now - healthTick - 1000))); if (HEALTH.lag.length > 120) HEALTH.lag.shift(); healthTick = now; }, 1000).unref();
 function healthRtt(ms) { const v = Number(ms); if (v > 0 && v < 60000) { HEALTH.rtt.push({ at: Date.now(), v }); if (HEALTH.rtt.length > 300) HEALTH.rtt.shift(); } }
 function healthAdbOpen() { HEALTH.adbOpens.push(Date.now()); if (HEALTH.adbOpens.length > 500) HEALTH.adbOpens.shift(); }
 function healthMed(a) { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; }

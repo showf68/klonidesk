@@ -54,7 +54,13 @@ async function cxReadUsage(a, force) {
   if (!t || !t.access_token) { const r = { at: Date.now(), error: 'pas connecte' }; cxRates.set(a.alias, r); return r; }
   try {
     const r = await fetch('https://chatgpt.com/backend-api/wham/usage', { headers: { Authorization: 'Bearer ' + t.access_token, 'ChatGPT-Account-Id': t.account_id || '', 'User-Agent': 'codex_cli_rs/KloniDesk' }, signal: AbortSignal.timeout(10000) });
-    if (!r.ok) { const x = { at: Date.now(), error: r.status === 401 ? 'connexion expiree (relancer une session Codex la rafraichit)' : 'quota illisible (' + r.status + ')' }; cxRates.set(a.alias, Object.assign({}, old || {}, x)); return cxRates.get(a.alias); }
+    if (!r.ok) {
+      // 22/12/2026 : `token_revoked` = OpenAI a coupe la connexion (jeton de renouvellement refuse aussi) : seule une reconnexion la retablit.
+      const body = await r.text().catch(() => ''), revoked = r.status === 401 && /token_revoked|invalidated oauth token/i.test(body);
+      const x = { at: Date.now(), revoked, error: revoked ? 'déconnecté par OpenAI : reconnecter ce compte' : r.status === 401 ? 'connexion expirée (une session Codex la rafraîchit)' : 'quota illisible (' + r.status + ')' };
+      if (!old || old.error !== x.error) log('quota codex ERREUR', a.alias, 'HTTP', r.status, revoked ? 'token_revoked' : '');
+      cxRates.set(a.alias, Object.assign({}, old || {}, x)); return cxRates.get(a.alias);
+    }
     const j = await r.json(), rl = j.rate_limit || {};
     const out = { at: Date.now(), plan: j.plan_type || '', email: j.email || '', h5: null, d7: null, reached: !!rl.limit_reached, availability: cxAvailability(j) };
     for (const w of [rl.primary_window, rl.secondary_window]) {
@@ -62,6 +68,7 @@ async function cxReadUsage(a, force) {
       const v = { pct: Math.round(Number(w.used_percent) || 0), resetsAt: w.reset_at ? Number(w.reset_at) : 0 };
       if ((w.limit_window_seconds || 0) <= 6 * 3600) out.h5 = v; else out.d7 = v;
     }
+    if (old && old.error) log('quota codex retabli', a.alias);
     cxRates.set(a.alias, out); if (typeof poolJournal === 'function') poolJournal('codex', a.alias, '', out.d7 || out.h5, out.d7 ? 604800 : 18000); return out;
   } catch (e) { const x = Object.assign({}, old || {}, { at: Date.now(), error: 'quota injoignable' }); cxRates.set(a.alias, x); return x; }
 }
@@ -75,14 +82,35 @@ async function cxView(force = false) {
   });
   await Promise.all(visible.map(a => cxUsage(a, force)));
   return { active: visible.some(a => a.alias === CX.active) ? CX.active : (visible[0] ? visible[0].alias : ''), available: !!CODEX, list: visible.map(a => { const r = cxRates.get(a.alias) || {};
-    return { alias: a.alias, kind: a.id === 'main' ? 'main' : 'login', pending: !!a.pending, email: r.email || '', plan: r.plan || '', availability: r.error ? null : r.availability, h5: cxFresh(r.h5), d7: cxFresh(r.d7), at: r.at || null, error: r.error || '', sub: typeof cxSubOf === 'function' ? cxSubOf(a) : null,
+    return { alias: a.alias, kind: a.id === 'main' ? 'main' : 'login', pending: !!a.pending, email: r.email || '', plan: r.plan || '', availability: r.error ? null : r.availability, h5: cxFresh(r.h5), d7: cxFresh(r.d7), at: r.at || null, error: r.error || '', revoked: !!r.revoked, sub: typeof cxSubOf === 'function' ? cxSubOf(a) : null,
       sessions: [...sessions.values()].filter(s => s.engine === 'codex' && s.proc && s.account === a.alias).length }; }) };
 }
 
 // ---- connexion d'un compte de plus : codex login --device-auth (lien + code) ----
 const cxLogins = new Map();
+// RECONNEXION d'un compte coupe par OpenAI (22/12/2026) : la nouvelle connexion se fait dans un dossier a part (L.stage) et ne
+// remplace l'ancienne que reussie ET du meme utilisateur ChatGPT : annuler ou se tromper de compte ne casse rien.
+function cxHasAuth(au) { return !!(au && ((au.tokens && au.tokens.access_token) || au.OPENAI_API_KEY)); }
+function cxReadAuth(dir) { try { return JSON.parse(fs.readFileSync(path.join(dir, 'auth.json'), 'utf8')); } catch (e) { return null; } }
+function cxUserOf(au) { try { return JSON.parse(Buffer.from(au.tokens.access_token.split('.')[1], 'base64url').toString())['https://api.openai.com/auth'].chatgpt_user_id || ''; } catch (e) { return ''; } }
+function cxLoginReady(a, L) { return cxHasAuth(L && L.stage ? cxReadAuth(L.stage) : cxAuth(a)); }
+function cxFinishRelogin(a, L) {
+  const neu = cxReadAuth(L.stage), was = cxUserOf(cxAuth(a)), now = cxUserOf(neu);
+  let ok = cxHasAuth(neu);
+  if (ok && was && now !== was) { ok = false; L.out += '\nCe n\u2019est pas le m\u00eame compte ChatGPT que \u00ab ' + a.alias + ' \u00bb.'; }
+  if (ok) {
+    const dst = path.join(cxHome(a), 'auth.json'), tmp = dst + '.kd-' + process.pid;
+    try { fs.writeFileSync(tmp, JSON.stringify(neu, null, 2), { mode: 0o600, flush: true }); fs.renameSync(tmp, dst); }
+    catch (e) { ok = false; L.out += '\n' + e.message; }
+  }
+  try { fs.rmSync(L.stage, { recursive: true, force: true }); } catch (e) { /* refait a la prochaine */ }
+  L.done = true; L.ok = ok;
+  if (ok) { cxRates.delete(a.alias); log('compte codex reconnecte', a.alias); cxUsage(a, true).catch(() => {}); }
+  return ok;
+}
 function cxFinishLogin(a, L) {
   if (!a || (L && L._finished)) return !!cxAuth(a);
+  if (L && L.stage) { L._finished = true; return cxFinishRelogin(a, L); }
   if (L) L._finished = true;
   const ok = !!(cxAuth(a) && ((cxAuth(a).tokens && cxAuth(a).tokens.access_token) || cxAuth(a).OPENAI_API_KEY));
   if (L) { L.done = true; L.ok = ok; }
@@ -95,15 +123,17 @@ function cxFinishLogin(a, L) {
   }
   return ok;
 }
-function cxLogin(a) {
+function cxLogin(a, relogin) {
   const old = cxLogins.get(a.alias);
   if (old && !old.done) { try { killTree(old.p); } catch (e) { /* fini */ } }
-  const home = cxHome(a); fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  const stage = relogin ? path.join(cxHome(a), '.relogin') : '', home = stage || cxHome(a);
+  if (stage) fs.rmSync(stage, { recursive: true, force: true });
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   if (a.pending) { try { fs.unlinkSync(path.join(home, 'auth.json')); } catch (e) { /* neuf */ } }
   // reglages du compte principal (modele, raisonnement...) : copies, jamais l'identite
   try { if (!fs.existsSync(path.join(home, 'config.toml'))) fs.copyFileSync(path.join(CX_MAIN, 'config.toml'), path.join(home, 'config.toml')); } catch (e) { /* pas de config */ }
   const p = spawn(CODEX[0], CODEX.slice(1).concat(['login', '--device-auth']), { cwd: HOME, env: Object.assign({}, process.env, { CODEX_HOME: home, NO_COLOR: '1' }), detached: !IS_WIN, windowsHide: true });
-  const L = { p, out: '', url: '', code: '', done: false, ok: false, _finished: false };
+  const L = { p, stage, out: '', url: '', code: '', done: false, ok: false, _finished: false };
   cxLogins.set(a.alias, L);
   const onData = d => {
     L.out = (L.out + String(d).replace(ANSI_RE, '')).slice(-20000);
