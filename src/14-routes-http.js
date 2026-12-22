@@ -174,7 +174,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (u.pathname === '/api/app/me') return json(res, 200, appDev ? { email: appDev.email, name: appDev.name, server: SERVER_VER, host: SERVER_NAME, peers: PEERS } : { error: 'pas une appli' });
     if (u.pathname === '/api/app/uimg') { const im = appUImgGet(u.searchParams.get('h')); if (!im) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'Content-Type': im.type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' }); res.end(im.buf); return; } // 19-appli-android.js
-    if (u.pathname === '/api/app/events') { const s = sessions.get(u.searchParams.get('id')); if (!s) return json(res, 404, { error: 'session inconnue' }); appEvents(req, res, s, u.searchParams.get('full') === '1', u.searchParams.get('gz') === '1', u.searchParams.get('peek') === '1'); return; }
+    if (u.pathname === '/api/app/events') { const s = sessions.get(u.searchParams.get('id')); if (!s) return json(res, 404, { error: 'session inconnue' }); appEvents(req, res, s, u.searchParams.get('full') === '1', appGz(u.searchParams), u.searchParams.get('peek') === '1'); return; }
     if (u.pathname === '/api/app/update' && req.method === 'GET') return json(res, 200, await appUpdateView(u.searchParams.get('code'), appDev));
     if (u.pathname === '/api/app/apk' && req.method === 'GET') { // l'appli telecharge SA mise a jour (SelfUpdate.kt)
       let a; try { a = await appApk(); } catch (e) { return json(res, 503, { error: String(e.message || e).slice(0, 160) }); }

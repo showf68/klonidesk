@@ -30,7 +30,14 @@ const CHAT = [
   { k: 'perm', reqId: 'r1', tool: 'AskUserQuestion', title: '', desc: '', body: '', always: false, questions: [{ question: 'Je deploie la correction sur les deux serveurs maintenant ?', multi: false, options: [{ label: 'Oui, deploie', description: 'Les deux noeuds, avec verification' }, { label: 'Seulement le serveur de test', description: '' }, { label: 'Attends', description: '' }] }] },
   { k: 'replay_end', status: 'waiting' },
 ];
-const sse = (res) => res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store' });
+const sse = (res, gz) => {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', ...(gz ? { 'X-Kloni-Gz': '1' } : {}) });
+  if (!gz) return;
+  // comme le vrai serveur (appEvents) : sans cela l'essai ne voyait pas un lecteur qui garde la fin du flux (1.57.1)
+  const zlib = require('zlib'), z = zlib.createGzip({ level: 6 }), write = res.write.bind(res), end = res.end.bind(res);
+  z.on('data', c => write(c)); z.on('end', () => end()); z.on('error', () => {});
+  res.write = t => { z.write(t); z.flush(zlib.constants.Z_SYNC_FLUSH); return true; }; res.end = () => { z.end(); return res; };
+};
 const json = (res, o) => { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
 // ---- Partie VIVANTE (essai.py, 22/12) : les gestes de l'appli changent vraiment l'etat, tout est note, et le reseau se coupe a la demande ----
 //  GET /ctl/mode?m=ok|down|e500|slow   down = coupe net toutes les connexions ; slow = 6 s par reponse
@@ -103,7 +110,7 @@ const srvHttp = http.createServer((q, res) => {
     return json(res, { label: lab, labelName: 'Boîte de réception', sys: true, labels: [{ id: 'INBOX', name: 'Boîte de réception', sys: true }, { id: 'devis', name: 'devis', sys: false }], more: false, account: 'dev@example.com', mails: DEV.filter(m => !live.moved.has('dev@example.com|' + lab + '|' + m.id)) });
   }
   if (u.pathname === '/api/list') { sse(res); lists.add(res); q.on('close', () => lists.delete(res)); res.write('data: ' + JSON.stringify(LIST) + '\n\n'); const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
-  if (u.pathname === '/api/app/events') { sse(res); const fid = u.searchParams.get('id'); if (!feeds.has(fid)) feeds.set(fid, new Set()); feeds.get(fid).add(res); q.on('close', () => feeds.get(fid).delete(res));
+  if (u.pathname === '/api/app/events') { sse(res, u.searchParams.get('gz') === '2'); const fid = u.searchParams.get('id'); if (!feeds.has(fid)) feeds.set(fid, new Set()); feeds.get(fid).add(res); q.on('close', () => feeds.get(fid).delete(res));
     for (const it of [{ k: 'reset', info: LIST.find(x => x.id === fid) || LIST[0] }, ...(fid === 's1' ? CHAT.slice(1, -1) : []), ...(live.extra[fid] || []), CHAT[CHAT.length - 1]]) res.write('data: ' + JSON.stringify(it) + '\n\n'); if (u.searchParams.get('peek') === '1') { feeds.get(fid).delete(res); return res.end(); } const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
   if (u.pathname === '/api/settings') return json(res, { quick: [{ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }, { label: '/oucaenest', text: '/oucaenest' }, { label: '/goafond', text: '/goafond' }, { label: '/ameliore', text: '/ameliore' }] });
   if (u.pathname === '/api/accounts') return json(res, { codex: { available: true, active: 'codex', list: [{ alias: 'codex', kind: 'main', plan: 'prolite', h5: null, d7: { pct: 69, resetsAt: Math.floor(now / 1000) + 4 * 86400 } }] }, active: 'principal', list: [

@@ -79,9 +79,10 @@ const upload = async name => (await post('/api/upload-chunk', { up: 'a' + crypto
     check((await post('/api/voice/file', { path: f2, _idem: 'dictee-0003' })).s === 410, 'audio absent : 410 (l’appli le renvoie)');
     check((await post('/api/voice/file', { path: '/etc/passwd' })).s === 400 && (await post('/api/voice/file', { path: path.join(DATA, 'uploads', '..', 'config.json') })).s === 400, 'chemin etranger refuse');
 
-    const clair = await stream('id=' + id, 900), gz = await stream('id=' + id + '&gz=1', 900), peek = await stream('id=' + id + '&gz=1&peek=1', 4000);
+    const clair = await stream('id=' + id, 900), gz = await stream('id=' + id + '&gz=2', 900), vieux = await stream('id=' + id + '&gz=1', 900), peek = await stream('id=' + id + '&gz=1&peek=1', 4000);
     const txt = zlib.unzipSync(gz.b, { finishFlush: zlib.constants.Z_SYNC_FLUSH }).toString();
     check(gz.h['x-kloni-gz'] === '1' && !gz.ended && txt.includes('replay_end') && txt.replace(/"uptime":\d+/g, '').length === clair.b.toString().length, 'flux compresse = meme contenu, reste ouvert (' + clair.b.length + ' -> ' + gz.b.length + ' octets)');
+    check(!vieux.h['x-kloni-gz'] && vieux.b.toString().includes('replay_end'), 'applis 1.57.0 / 1.57.1 (gz=1) : direct jamais compresse');
     check(peek.ended && zlib.gunzipSync(peek.b).toString().includes('replay_end'), 'peek : complet puis ferme');
     // journal d'erreurs (src/62-journal-erreurs.js)
     const inc = await post('/api/errlog', { ver: '1.57.0', dev: 'essai', items: [{ at: Date.now(), where: 'Mails', msg: 'label refuse pour jean@exemple.fr token=abc123secret', n: 2 }] });

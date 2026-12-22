@@ -169,7 +169,7 @@ class Chat(val id: String, private val scope: CoroutineScope) {
     /** relecture complete vers le disque, sans suivre le direct ni toucher a l'ecran */
     suspend fun peekToDisk() {
         val f = diskFile() ?: return; val batch = ArrayList<JSONObject>()
-        Net.sse("/api/app/events?peek=1&id=$id" + if (Store.machineId.isBlank()) "&gz=1" else "") { batch.add(JSONObject(it)) }
+        Net.sse("/api/app/events?peek=1&id=$id" + if (Store.machineId.isBlank()) "&gz=2" else "") { batch.add(JSONObject(it)) }
         if (batch.none { it.optString("k") == "replay_end" }) return // coupe en route : on garde l'ancienne copie
         val snap = withContext(Dispatchers.Main) { applyBatch(batch); items.toList() }
         if (snap.isNotEmpty()) write(f, ItemsDisk.write(snap))
@@ -201,7 +201,7 @@ class Chat(val id: String, private val scope: CoroutineScope) {
         var inReplay = false
         while (true) {
             try {
-                Net.sse("/api/app/events?id=$id" + (if (full) "&full=1" else "") + if (Store.machineId.isBlank()) "&gz=1" else "") { d ->
+                Net.sse("/api/app/events?id=$id" + (if (full) "&full=1" else "") + if (Store.machineId.isBlank()) "&gz=2" else "") { d ->
                     wait = 1000L; n404 = 0
                     val o = JSONObject(d)
                     val k = o.optString("k")

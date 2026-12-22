@@ -327,6 +327,9 @@ function appItems(o, st) {
 // SSE de l'appli : meme source que /api/events (historique + tampon + direct), elements allegés
 // gz (22/12, reseau faible) : flux compresse par NOUS et decode par l'appli (pas de Content-Encoding : un intermediaire le retirerait ou le
 // mettrait en tampon). peek : la conversation pour la garder sur le telephone, sans suivre le direct ni marquer la session comme lue.
+// ⛔ gz=1 (applis 1.57.0 et 1.57.1) : leur lecteur gardait la fin du flux jusqu'aux ~8 Ko suivants (« réfléchit… » fige, reponse visible
+// seulement apres le message suivant) -> compresse pour une copie (peek, qui se termine), JAMAIS pour le direct. gz=2 = lecteur corrige.
+function appGz(q) { const g = q.get('gz'); return g === '2' || (g === '1' && q.get('peek') === '1'); }
 function appEvents(req, res, s, full, gz, peek) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive', ...(gz ? { 'X-Kloni-Gz': '1' } : {}) });
   const z = gz ? zlib.createGzip({ level: 6 }) : null;

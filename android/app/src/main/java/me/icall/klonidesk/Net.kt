@@ -19,6 +19,12 @@ class ReloginException : Exception("reconnexion necessaire")
 class HttpException(val code: Int, msg: String, /** refus ecrit par KloniDesk (JSON), pas par un intermediaire */ val ours: Boolean = true, val unsure: Boolean = false) : Exception(msg)
 
 /**
+ * Flux compresse lu EN DIRECT. ⛔ GZIPInputStream.available() rend toujours 1 (« il reste des donnees ») : InputStreamReader attendait alors
+ * de remplir ses 8 Ko avant de livrer la derniere ligne -> la fin d'une reponse restait invisible jusqu'au message suivant (1.57.0 et 1.57.1).
+ */
+private class LiveGzip(s: java.io.InputStream) : java.util.zip.GZIPInputStream(s, 8192) { override fun available() = 0 }
+
+/**
  * Acces au serveur KloniDesk (local LAN/Tailscale ou Cloud) sans bibliotheque : HttpURLConnection + org.json.
  * Supporte l'appairage natif X-Kloni-App (open source), les en-tetes Cloudflare Access optionnels, et le pont Option A (/api/m/<id>/...).
  */
@@ -204,7 +210,7 @@ object Net {
                 if (code != 200) { read(c); return@coroutineScope }
                 NetState.ok()
                 // flux compresse par le serveur (~5 fois moins a telecharger a l'ouverture d'une longue session)
-                val ins = if (c.getHeaderField("X-Kloni-Gz") == "1") java.util.zip.GZIPInputStream(c.inputStream, 8192) else c.inputStream
+                val ins = if (c.getHeaderField("X-Kloni-Gz") == "1") LiveGzip(c.inputStream) else c.inputStream
                 val r = BufferedReader(InputStreamReader(ins, Charsets.UTF_8))
                 pump(r, onData)
             } finally { guard.cancel(); c.disconnect() }
