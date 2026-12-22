@@ -268,6 +268,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/dirs') return json(res, 200, dirList(u.searchParams.get('p'))); // dossier de depart (11-sessions-du-terminal.js)
     if (u.pathname === '/api/history') return json(res, 200, await listHistoryAsync(u.searchParams.get('cwd') || DEFAULT_CWD, u.searchParams.get('limit')));
     if (u.pathname === '/api/search') return json(res, 200, await searchAll(u.searchParams.get('q')));
+    if (u.pathname === '/api/archive') { const a = await archiveGet(u.searchParams.get('id')); return json(res, a ? 200 : 404, a || { error: 'resume introuvable' }); }
     if (u.pathname === '/api/live') return json(res, 200, await listLiveAsync()); // 06/12 : lecture en arriere-plan (11-sessions-du-terminal.js)
     if (u.pathname === '/api/clok/sessions') return json(res, 200, await clokListAsync(u.searchParams.get('fresh') === '1')); // 59-clok-live.js
     if (u.pathname === '/api/clok/amp') return json(res, 200, await clokAmpListAsync(u.searchParams.get('fresh') === '1')); // 59-clok-live.js

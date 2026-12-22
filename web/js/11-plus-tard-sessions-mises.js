@@ -83,6 +83,33 @@ function histSearchContent() {
     histHits = { q, list: r }; sigHist = ''; renderHist();
   }, 350);
 }
+// Resultat de recherche : conversation encore la = rouverte ; effacee (plus de 7 jours) = son resume, a lire ou a reprendre dans une session neuve.
+function openFound(x) { return x.archive ? openArchive(x.id) : resume({ id: x.id, title: x.title, engine: x.engine }, x.cwd || meta.defaultCwd); }
+async function openArchive(id) {
+  let a; try { a = await api('/api/archive?id=' + encodeURIComponent(id)); } catch (e) { a = null; }
+  if (!a || a.error) return toast('Résumé introuvable');
+  let m = $('#archive');
+  if (!m) {
+    m = el('div', 'modal'); m.id = 'archive'; m.appendChild(el('div', 'card')); document.body.appendChild(m);
+    m.addEventListener('mousedown', e => { if (e.target === m) m.classList.remove('on'); });
+    addEventListener('keydown', e => { if (e.key === 'Escape' && m.classList.contains('on')) { e.stopPropagation(); m.classList.remove('on'); } }, true);
+  }
+  const clean = t => String(t).replace(/<command-message>[^<]*<\/command-message>/g, '').replace(/<\/?command-[a-z]+>/g, ' ').trim(), day = new Date(a.date + 'T12:00').toLocaleDateString(document.documentElement.lang || 'fr', { day: 'numeric', month: 'long', year: 'numeric' });
+  const card = m.firstChild;
+  card.innerHTML = '<h3 dir="auto">' + esc(a.title) + '</h3><div class="sub2">' + esc(day) + ' · <span>Résumé gardé, la conversation complète a été effacée</span></div><div class="archbody">'
+    + '<h4>Tes messages</h4>' + (a.mine.length ? a.mine.map(t => '<p dir="auto">' + esc(clean(t)) + '</p>').join('') : '<p>—</p>')
+    + (a.last ? '<h4>Dernière réponse</h4><div class="archlast" dir="auto">' + md(a.last) + '</div>' : '') + '</div>'
+    + '<div class="archbtns"><button type="button" class="archgo">Reprendre dans une nouvelle session</button><button type="button" class="archx">Fermer</button></div>';
+  card.querySelector('.archx').onclick = () => m.classList.remove('on');
+  card.querySelector('.archgo').onclick = async e => {
+    e.currentTarget.disabled = true;
+    const r = await api('/api/new', { preset: ((meta.presets || [])[0] || {}).id, title: a.title }).catch(() => ({}));
+    if (!r.id) { e.target.disabled = false; return toast('Échec : ' + (r.error || '?')); }
+    drafts[r.id] = 'Je reprends une discussion du ' + day + ' (« ' + a.title + ' »). Résumé gardé :\n\nMes messages :\n' + a.mine.map(t => '- ' + clean(t)).join('\n') + '\n\nDernière réponse :\n' + a.last + '\n\nOù en est-on ?';
+    storeDrafts(); m.classList.remove('on'); if (typeof setSideTab === 'function') setSideTab('open', false); openSession(r.id); // rien n'est envoye : le texte attend dans la saisie
+  };
+  m.classList.add('on'); card.scrollTop = 0; card.querySelector('.archgo').focus({ preventScroll: true });
+}
 function renderHist() {
   const q = histQuery();
   const sig = JSON.stringify([histList.map(h => [h.id, h.mtime, h.title]), liveList.map(l => l.sessionId), sessions.map(x => x.claudeSession || x.codexThread), q, histHits.q === q ? histHits.list.map(x => x.id) : 0, histLimit]);
@@ -108,7 +135,8 @@ function renderHist() {
   if (inside.length) {
     box.appendChild(el('div', 'dsep', 'Dans le contenu'));
     for (const x of inside) {
-      const it = itemEl({ title: x.title, metaHtml: '<span class="snip">' + esc(x.snippet || '') + '</span>', dot: 'hist', onclick: () => resume({ id: x.id, title: x.title, engine: x.engine }, x.cwd || meta.defaultCwd) });
+      const it = itemEl({ title: x.title, metaHtml: '<span class="snip">' + esc(x.snippet || '') + '</span>', dot: 'hist', onclick: () => openFound(x) });
+      if (x.archive) it.classList.add('archived');
       it.title = x.title + '\n' + (x.who || '') + ' : ' + (x.snippet || ''); box.appendChild(it);
     }
   }

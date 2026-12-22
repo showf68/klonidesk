@@ -251,6 +251,42 @@ function lastModel(file, size) {
 // Les fichiers de conversation des 90 derniers jours (les plus recents d'abord), texte des messages de l'utilisateur et de
 // Claude seulement. Bornes : 30 resultats, 6 s, 40 Mo par fichier. Rend de quoi rouvrir la conversation (dossier + id).
 let searchGen = 0;
+// 22/12 : les conversations de plus de 7 jours sont effacees la nuit (ICALL SCRIPTS/MEMORY/mem_purge_conversations.py) ; il en reste un RESUME
+// (titre, ce que l'utilisateur a ecrit, derniere reponse), garde 180 jours. La recherche les lit aussi, sinon elle s'arretait a 7 jours.
+const ARCHIVE_DIR = path.join(DATA_DIR, 'conversations-resumes');
+function archTitle(o) { return String(o.titre || (o.yossef || []).map(t => String(t).replace(/<command-message>[^<]*<\/command-message>/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()).find(t => t.length > 3) || '(sans titre)').slice(0, 90); }
+async function archiveLines(fn) { // du mois le plus recent au plus ancien ; fn rend true pour arreter
+  let names = []; try { names = (await fs.promises.readdir(ARCHIVE_DIR)).filter(f => /^\d{4}-\d\d\.jsonl$/.test(f)).sort().reverse(); } catch (e) { return; }
+  for (const f of names) {
+    let txt; try { txt = await fs.promises.readFile(path.join(ARCHIVE_DIR, f), 'utf8'); } catch (e) { continue; }
+    if (fn(txt.split('\n').reverse())) return;
+  }
+}
+async function searchArchive(needle, max) {
+  const hits = [], seen = new Set();
+  await archiveLines(lines => {
+    for (const l of lines) {
+      if (!l || !l.toLowerCase().includes(needle)) continue;
+      let o; try { o = JSON.parse(l); } catch (e) { continue; }
+      const mine = (o.yossef || []).map(String), i = [archTitle(o), ...mine, String(o.fin || '')].findIndex(t => t.toLowerCase().includes(needle));
+      if (i < 0) continue;
+      const key = mine.length ? mine[0].slice(0, 200) : o.id; if (seen.has(key)) continue; seen.add(key); // Google : le journal et la base donnent le meme texte
+      const text = [archTitle(o), ...mine, String(o.fin || '')][i], at = text.toLowerCase().indexOf(needle);
+      hits.push({ id: o.id, archive: true, cwd: DEFAULT_CWD, mtime: Date.parse(o.date) || 0, title: archTitle(o), who: i > mine.length ? 'IA' : 'toi',
+        snippet: (at > 60 ? '\u2026' : '') + text.slice(Math.max(0, at - 60), at + needle.length + 100).replace(/\s+/g, ' ') + '\u2026' });
+    }
+    return false;
+  });
+  return hits.sort((a, b) => b.mtime - a.mtime).slice(0, max);
+}
+async function archiveGet(id) {
+  let r = null;
+  if (/^[0-9a-f-]{12,36}$/.test(String(id || ''))) await archiveLines(lines => {
+    for (const l of lines) if (l.includes('"' + id + '"')) { try { const o = JSON.parse(l); if (o.id === id) { r = { id, date: o.date, title: archTitle(o), mine: o.yossef || [], last: o.fin || '' }; return true; } } catch (e) { /* ligne coupee */ } }
+    return false;
+  });
+  return r;
+}
 // 03/12 : ASYNCHRONE. Avant, la boucle lisait des centaines de journaux en lecture synchrone : tout le serveur (page, envois, flux) gelait ~6 s a chaque recherche
 // (mesure : /api/ping repondait en 5,6 s pendant une recherche). On rend la main a chaque fichier, et une recherche plus recente annule la precedente.
 async function searchAll(q) {
@@ -311,7 +347,9 @@ async function searchAll(q) {
       ? { id: x.eng.thread, cwd: cwd || DEFAULT_CWD, mtime: x.mtime, title: x.eng.title || '(sans titre)', engine: x.eng.opencode ? 'opencode' : x.eng.agy ? 'agy' : 'codex', who: hit.who, snippet: hit.snippet }
       : { id: x.f.slice(0, -6), cwd: cwd || DEFAULT_CWD, mtime: x.mtime, title: sessionTitle(x.p, x.size), who: hit.who, snippet: hit.snippet });
   }
-  return out;
+  if (gen !== searchGen) return out;
+  const alive = new Set(out.map(x => x.id));
+  return out.concat((await searchArchive(needle, 30)).filter(x => !alive.has(x.id)).slice(0, Math.max(10, 30 - out.length)));
 }
 
 // Texte d'une session Codex / Google (agy) : son journal (codex-transcripts/<id>.jsonl) a nos lignes « kloni/user » (ce que l’auteur a ecrit)
@@ -397,4 +435,5 @@ function closedEngRemember(s) {
 }
 function closedEngPeek(thread) { return closedEng.find(x => x.thread === thread) || null; }
 function closedEngTake(thread) { const i = closedEng.findIndex(x => x.thread === thread); if (i < 0) return null; const x = closedEng.splice(i, 1)[0]; closedEngSave(); return x; } // a appeler APRES la reouverture reussie
-function closedEngRows() { return closedEng.map(x => ({ id: x.thread, mtime: x.mtime, size: 0, title: x.title || '(sans titre)', engine: x.opencode ? 'opencode' : x.agy ? 'agy' : 'codex' })); }
+// journal efface (plus de 7 jours) = plus rien a rouvrir : son resume reste trouvable par la recherche
+function closedEngRows() { return closedEng.filter(x => Date.now() - x.mtime < 7 * 86400000 || fs.existsSync(path.join(DATA_DIR, 'codex-transcripts', x.sid + '.jsonl'))).map(x => ({ id: x.thread, mtime: x.mtime, size: 0, title: x.title || '(sans titre)', engine: x.opencode ? 'opencode' : x.agy ? 'agy' : 'codex' })); }

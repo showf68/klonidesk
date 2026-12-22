@@ -27,7 +27,7 @@ function palCommands() {
   // recherche dans le TEXTE de toutes les conversations (90 jours) : resultats affiches dans la palette
   const q0 = ($('#palette input') || {}).value || '';
   if (q0.trim().length >= 3) L.push({ k: 'Chercher', t: '« ' + q0.trim() + ' » dans toutes les conversations', keep: true, run: () => palSearch(q0.trim()) });
-  for (const r of palFound) L.push({ k: 'Trouve', t: r.title + ' — ' + r.who + ' : ' + r.snippet, run: () => resume({ id: r.id, title: r.title, engine: r.engine }, r.cwd) });
+  for (const r of palFound) L.push({ k: 'Trouve', t: r.title + ' — ' + r.who + ' : ' + r.snippet, run: () => openFound(r) });
   L.push({ k: 'Outil', t: 'Accueil (modèles, comptes, stats & réglages)', run: () => typeof goHome === 'function' && goHome(false) });
   L.push({ k: 'Outil', t: 'Comptes IA & quotas', run: () => typeof openAccountsHub === 'function' && openAccountsHub() });
   L.push({ k: 'Outil', t: 'Coûts au tarif API', run: () => openCosts() });

@@ -316,3 +316,13 @@ body.dragging-sess #sidetabs .stab[data-k="later"], body.dragging-sess #sidetabs
 #lpanel .lpr .lpp { display: inline-flex; gap: 3px; } #lpanel .lpp i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); } #lpanel .lpp i.on { background: var(--c); }
 #lpanel .lpr.t1 { --c: var(--t1); } #lpanel .lpr.t2 { --c: var(--t2); } #lpanel .lpr.t3 { --c: var(--t3); }
 #lpanel .lpg .lpv { margin-inline-start: auto; color: var(--accent); font-weight: 600; }
+
+/* Resume d'une conversation effacee (22/12) */
+#archive .card { width: min(720px, calc(100vw - 24px)); max-height: min(84vh, 900px); display: flex; flex-direction: column; }
+#archive .archbody { overflow: auto; padding-inline-end: 14px; min-height: 0; overflow-wrap: anywhere; line-height: 1.55; }
+#archive h4 { margin: 14px 0 6px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+#archive .archbody > p { margin: 0 0 8px; white-space: pre-wrap; }
+#archive .archbtns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding-top: 14px; }
+#archive .archbtns button { min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+#archive .archgo { border-color: var(--accent, currentColor); font-weight: 600; }
+#hist .archived { opacity: .82; }
