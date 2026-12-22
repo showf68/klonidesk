@@ -216,8 +216,8 @@ private fun copy(ctx: Context, t: String) {
     Toast.makeText(ctx, "Copie", Toast.LENGTH_SHORT).show()
 }
 
-/** Image jointe : apercu + contenu JPEG en base64 (reduite a 1600 px : moins de jetons, meme lisibilite). */
-class Attach(val thumb: Bitmap, val b64: String)
+/** Image jointe : apercu + contenu JPEG en base64 + bitmap plein format pour annotation (reduite a 1600 px). */
+class Attach(val thumb: Bitmap, val b64: String, val full: Bitmap? = null, val annotated: Boolean = false)
 private suspend fun loadImage(ctx: Context, uri: Uri): Attach? = withContext(Dispatchers.IO) {
     try {
         val src = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return@withContext null
@@ -225,7 +225,7 @@ private suspend fun loadImage(ctx: Context, uri: Uri): Attach? = withContext(Dis
         val bmp = if (k < 1f) Bitmap.createScaledBitmap(src, (src.width * k).toInt(), (src.height * k).toInt(), true) else src
         val out = java.io.ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
         val t = 160f / maxOf(bmp.width, bmp.height)
-        Attach(Bitmap.createScaledBitmap(bmp, maxOf(1, (bmp.width * t).toInt()), maxOf(1, (bmp.height * t).toInt()), true), android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP))
+        Attach(Bitmap.createScaledBitmap(bmp, maxOf(1, (bmp.width * t).toInt()), maxOf(1, (bmp.height * t).toInt()), true), android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP), full = bmp)
     } catch (e: Exception) { null }
 }
 
@@ -256,6 +256,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     var text by remember(id) { mutableStateOf(Store.draft(id)) }
     val quick = remember { mutableStateListOf<Pair<String, String>>() }
     val attach = remember(id) { mutableStateListOf<Attach>() }
+    var annotateIdx by remember(id) { mutableStateOf(-1) }
     var sending by remember { mutableStateOf(false) }
     val size = Store.textSizeState.intValue
     var tune by remember { mutableStateOf(false) } // feuille « modele, reflexion, taille du texte » (pastille du modele, en haut)
@@ -609,7 +610,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                             is Item.Peer -> PeerCard(it, size, onOpenUrl)
                             is Item.Sep -> Unit
                             is Item.More -> TextButton(onClick = { chat.loadAll() }) { Text("↑ Afficher le debut de la conversation", fontSize = 12.sp) }
-                            is Item.Quota -> QuotaCard(it, id, accounts, onReloadAcc)
+                            is Item.Quota -> QuotaCard(it, id, accounts, onReloadAcc, onSnoozed = back)
                         }
                     }
                 }
@@ -756,9 +757,58 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             Text("Envoi de $upName… $upPct %", fontSize = 12.sp, color = Kc.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
         if (attach.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (a in attach.toList()) Box {
-                Image(a.thumb.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp).background(Kc.code, RoundedCornerShape(8.dp)))
-                Box(Modifier.align(Alignment.TopEnd).size(20.dp).background(Kc.ink, CircleShape).clickable { attach.remove(a) }, contentAlignment = Alignment.Center) { Icon(Icons.Default.Close, "Retirer", tint = Kc.bg, modifier = Modifier.size(14.dp)) }
+            attach.forEachIndexed { idx, a ->
+                Box {
+                    Image(
+                        a.thumb.asImageBitmap(), null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(58.dp).clip(RoundedCornerShape(8.dp))
+                            .background(Kc.code, RoundedCornerShape(8.dp))
+                            .border(if (a.annotated) 1.5.dp else 1.dp, if (a.annotated) Kc.clay else Kc.line, RoundedCornerShape(8.dp))
+                            .clickable { annotateIdx = idx },
+                    )
+                    Box(
+                        Modifier.align(Alignment.BottomStart).padding(3.dp).size(18.dp)
+                            .clip(CircleShape)
+                            .background(if (a.annotated) Kc.clay else Color(0xCC12141A))
+                            .clickable { annotateIdx = idx },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("✎", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    Box(Modifier.align(Alignment.TopEnd).size(20.dp).background(Kc.ink, CircleShape).clickable { attach.remove(a) }, contentAlignment = Alignment.Center) { Icon(Icons.Default.Close, "Retirer", tint = Kc.bg, modifier = Modifier.size(14.dp)) }
+                }
+            }
+        }
+        if (annotateIdx in attach.indices) {
+            val target = attach[annotateIdx]
+            val srcBmp = remember(target) {
+                target.full ?: try {
+                    val bytes = android.util.Base64.decode(target.b64, android.util.Base64.DEFAULT)
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                } catch (_: Exception) { null }
+            }
+            if (srcBmp != null) {
+                ImageAnnotatorDialog(
+                    source = srcBmp,
+                    onDismiss = { annotateIdx = -1 },
+                    onApply = { edited, hasMarks ->
+                        val idx0 = annotateIdx
+                        annotateIdx = -1
+                        if (idx0 in attach.indices) {
+                            scope.launch(Dispatchers.IO) {
+                                val out = java.io.ByteArrayOutputStream()
+                                edited.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                                val b64 = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+                                val t = 160f / maxOf(edited.width, edited.height)
+                                val th = Bitmap.createScaledBitmap(edited, maxOf(1, (edited.width * t).toInt()), maxOf(1, (edited.height * t).toInt()), true)
+                                withContext(Dispatchers.Main) {
+                                    if (idx0 in attach.indices) attach[idx0] = Attach(th, b64, full = srcBmp, annotated = hasMarks)
+                                    Toast.makeText(ctx, if (hasMarks) "Image annotée prête" else "Annotations retirées", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    },
+                )
+            } else {
+                annotateIdx = -1
             }
         }
         // --- commandes « / » (25/11, « taper un skill avec slash et ca autocomplete ») : liste sous les doigts des le « / »,
@@ -930,7 +980,19 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                             if (e.isCtrlPressed &&
                                 (e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter) &&
                                 (text.isNotBlank() || attach.isNotEmpty())) {
-                                send(text, chat.working && !canInject, true); true
+                                send(text, chat.working && !canInject, true)
+                                val ordered = Sessions.orderedActiveIds.ifEmpty { list.filter { !it.later }.map { it.id } }
+                                val pos = ordered.indexOf(id)
+                                val ring = if (pos >= 0) ordered.drop(pos + 1) + ordered.take(pos) else ordered.filter { it != id }
+                                val byId = list.associateBy { it.id }
+                                val cand = ring.mapNotNull { byId[it] }.filter { !it.later }
+                                val next = cand.firstOrNull { it.status == "waiting" || it.goLabel.isNotEmpty() || it.unread || it.canClose }
+                                    ?: cand.firstOrNull { !it.busy }
+                                if (next != null) {
+                                    openSession(next.id)
+                                    Toast.makeText(ctx, "→ " + next.title, Toast.LENGTH_SHORT).show()
+                                }
+                                true
                             } else if (!e.isCtrlPressed && e.key == androidx.compose.ui.input.key.Key.DirectionDown && histPos >= 0) {
                                 stepHistory(1)
                             } else false
@@ -1433,7 +1495,7 @@ private fun fmtQuotaClock(ms: Long): String = try {
 private data class QAcc(val alias: String, val pct: Int?)
 
 @Composable
-private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, reloadAcc: () -> Unit) {
+private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, reloadAcc: () -> Unit, onSnoozed: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -1525,7 +1587,31 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                     }
                 }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 11.dp)) { Text("Réessayer", fontSize = 12.sp, maxLines = 1) }
 
-                if (q.at > nowMs && q.state.isEmpty()) OutlinedButton(enabled = !busy, onClick = {
+                val isArmed = q.at > nowMs && (q.state.isEmpty() || q.state == "snoozed")
+                if (isArmed && q.state != "snoozed") OutlinedButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            Net.post("/api/quota-action", JSONObject().put("id", sessionId).put("action", "snooze"))
+                            Toast.makeText(ctx, "En veille jusqu'au reset · reprendra seule", Toast.LENGTH_SHORT).show()
+                            onSnoozed()
+                        } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                        busy = false
+                    }
+                }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 11.dp)) { Text("Veille jusqu'au reset", fontSize = 12.sp, maxLines = 1) }
+
+                if (!isStartup && !isArmed) OutlinedButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            Net.post("/api/quota-action", JSONObject().put("id", sessionId).put("action", "arm"))
+                            Toast.makeText(ctx, "Reprise auto programmée au reset", Toast.LENGTH_SHORT).show()
+                        } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                        busy = false
+                    }
+                }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 11.dp)) { Text("Reprendre au reset", fontSize = 12.sp, maxLines = 1) }
+
+                if (isArmed) OutlinedButton(enabled = !busy, onClick = {
                     busy = true
                     scope.launch {
                         try { Net.post("/api/quota-action", JSONObject().put("id", sessionId).put("action", "cancel")) }

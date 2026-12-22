@@ -165,7 +165,7 @@ if (typeof onEv === 'function') {
     if (o && !o.localEcho && ((o.type === 'kloni' && o.subtype === 'user') || o.type === 'user' || o.type === 'assistant')) clearRestoredIfDelivered();
   };
 }
-async function sendMsg() {
+async function sendMsg(opts) {
   if (typeof dictBusy !== 'undefined' && dictBusy) return; // 2e Entree pendant l'attente de la fin de dictee : ignoree (elle envoyait le texte partiel)
   if (typeof rec !== 'undefined' && rec && rec.sid === cur && typeof dictFinish === 'function') { // 12/12 : derniers mots de la dictee (seulement SA session)
     const sid0 = cur; dictBusy = true; try { await dictFinish(); } finally { dictBusy = false; }
@@ -197,6 +197,7 @@ async function sendMsg() {
   }
   // Echo LOCAL immediat (0 ms, y compris images seules) : la bulle s'affiche tout de suite, le vrai message du serveur la remplace
   if (!busy) localUserEcho(text, images);
+  if (opts && typeof opts.onCaptured === 'function') opts.onCaptured(sid);
   let r = null;
   try { r = await api('/api/send', { id: sid, text, images, browser: myMachine(), queue: !!busy, mid }); }
   catch (e) { r = { error: e.message || 'serveur injoignable' }; }

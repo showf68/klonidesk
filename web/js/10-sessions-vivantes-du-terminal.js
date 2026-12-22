@@ -137,6 +137,32 @@ addEventListener('pagehide', () => {
     try { fetch('/api/close', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: JSON.stringify({ id, force }) }); } catch (e) { /* rien */ }
   }
 });
+let undoAct = null, undoTimer = 0;
+function showUndoToast(label, onUndo, onExpire) {
+  const u = $('#undo'); if (!u) return;
+  clearTimeout(undoTimer);
+  u.querySelector('span').textContent = label;
+  const b = u.querySelector('button');
+  b.innerHTML = 'Annuler<kbd>Ctrl+Z</kbd>';
+  u.classList.add('on');
+  undoAct = () => {
+    clearTimeout(undoTimer); undoAct = null;
+    u.classList.remove('on');
+    if (typeof onUndo === 'function') onUndo();
+  };
+  b.onclick = () => { if (undoAct) undoAct(); };
+  undoTimer = setTimeout(() => {
+    undoAct = null; u.classList.remove('on');
+    if (typeof onExpire === 'function') onExpire();
+  }, 5000);
+}
+document.addEventListener('keydown', e => {
+  if (!undoAct || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'z') return;
+  const ae = document.activeElement;
+  if (ae && (ae.isContentEditable || ((ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && ae.value))) return;
+  e.preventDefault(); e.stopPropagation();
+  undoAct();
+});
 function closeLater(ids, force) {
   ids = ids.filter(id => {
     if (closing.has(id)) return false;
@@ -153,13 +179,100 @@ function closeLater(ids, force) {
   const pos = openOrder.indexOf(cur), nextId = openOrder.slice(pos + 1).concat(openOrder.slice(0, pos).reverse()).find(id => !closing.has(id));
   if (ids.includes(cur)) { if (nextId) openSession(nextId); else showWelcome(); }
   sigOpen = ''; renderLive();
-  const u = $('#undo'); u.querySelector('span').textContent = ids.length > 1 ? ids.length + ' sessions fermées' : 'Session fermée';
-  u.classList.add('on');
-  clearTimeout(closeLater.t);
-  const timer = setTimeout(() => { u.classList.remove('on'); flushCloses(); }, 5000);
-  closeLater.t = timer;
-  u.querySelector('button').onclick = () => { clearTimeout(timer); const o = closeStore(); ids.forEach(id => { closing.delete(id); delete o[id]; }); closeStore(o); u.classList.remove('on'); sigOpen = ''; renderLive(); toast('Fermeture annulee'); };
+  showUndoToast(
+    ids.length > 1 ? ids.length + ' sessions fermées' : 'Session fermée',
+    () => { const o = closeStore(); ids.forEach(id => { closing.delete(id); delete o[id]; }); closeStore(o); sigOpen = ''; renderLive(); toast('Fermeture annulee'); },
+    () => flushCloses()
+  );
 }
+// ---------- Glisser-pour-fermer / Plus tard en rafale (#7, drag-to-settle) ----------
+let sweep = null, sweepSuppressUntil = 0;
+function sweepBadge() {
+  let b = $('#sweepbadge');
+  if (!b) { b = el('div', ''); b.id = 'sweepbadge'; document.body.appendChild(b); }
+  return b;
+}
+function sweepClear() {
+  if (sweep && sweep.startEl) sweep.startEl.draggable = true;
+  sweep = null;
+  document.body.classList.remove('sweeping-sess');
+  document.querySelectorAll('#open .item.sweep-hit, #open .item.sweep-skip').forEach(x => x.classList.remove('sweep-hit', 'sweep-later', 'sweep-skip'));
+  const b = $('#sweepbadge'); if (b) b.remove();
+}
+function sweepUpdate(clientX, clientY) {
+  if (!sweep) return;
+  const rows = [...document.querySelectorAll('#open .item[data-id]')];
+  if (!rows.length) return;
+  let endIdx = sweep.endIdx;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i].getBoundingClientRect();
+    if (clientY >= r.top && clientY <= r.bottom) { endIdx = i; break; }
+  }
+  sweep.endIdx = endIdx;
+  const lo = Math.min(sweep.startIdx, endIdx), hi = Math.max(sweep.startIdx, endIdx);
+  const pickedIds = [];
+  rows.forEach((row, idx) => {
+    row.classList.remove('sweep-hit', 'sweep-later', 'sweep-skip');
+    if (idx < lo || idx > hi) return;
+    const id = row.dataset.id;
+    const s = sessions.find(x => x.id === id);
+    if (!s) return;
+    const busy = s.status === 'working' || s.status === 'starting' || s.status === 'waiting' || (s.queue && s.queue.length);
+    if (sweep.mode !== 'later' && busy) { row.classList.add('sweep-skip'); return; }
+    row.classList.add('sweep-hit');
+    if (sweep.mode === 'later') row.classList.add('sweep-later');
+    pickedIds.push(id);
+  });
+  sweep.ids = pickedIds;
+  const b = sweepBadge();
+  const verb = sweep.mode === 'later' ? 'Plus tard' : 'Fermer';
+  b.textContent = verb + ' : ' + pickedIds.length + ' session' + (pickedIds.length > 1 ? 's' : '') + ' · Échap annule';
+  b.style.left = Math.min(innerWidth - 220, Math.max(12, clientX + 16)) + 'px';
+  b.style.top = Math.min(innerHeight - 40, Math.max(12, clientY - 14)) + 'px';
+}
+$('#open').addEventListener('pointerdown', ev => {
+  if (ev.button !== 0) return;
+  const btn = ev.target && ev.target.closest ? ev.target.closest('button.fclose, button.x, button.lt') : null;
+  if (!btn) return;
+  const row = btn.closest('.item[data-id]');
+  if (!row) return;
+  const rows = [...document.querySelectorAll('#open .item[data-id]')];
+  const idx = rows.indexOf(row);
+  if (idx < 0) return;
+  row.draggable = false;
+  sweep = {
+    mode: btn.classList.contains('lt') ? 'later' : btn.classList.contains('x') ? 'x' : 'fclose',
+    startIdx: idx, endIdx: idx, startY: ev.clientY, startEl: row, active: false, ids: [row.dataset.id],
+  };
+});
+window.addEventListener('pointermove', ev => {
+  if (!sweep) return;
+  if (!sweep.active) {
+    if (Math.abs(ev.clientY - sweep.startY) < 8) return;
+    sweep.active = true;
+    document.body.classList.add('sweeping-sess');
+  }
+  sweepUpdate(ev.clientX, ev.clientY);
+});
+window.addEventListener('pointerup', () => {
+  if (!sweep) return;
+  const st0 = sweep;
+  sweepClear();
+  if (!st0.active) return;
+  sweepSuppressUntil = Date.now() + 350;
+  if (!st0.ids.length) { toast('Aucune session inactive dans la sélection'); return; }
+  if (st0.mode === 'later') {
+    if (typeof setLaterBatch === 'function') setLaterBatch(st0.ids, true);
+  } else {
+    closeLater(st0.ids, st0.mode === 'x');
+  }
+});
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && sweep) { e.preventDefault(); e.stopPropagation(); sweepClear(); toast('Sélection annulée'); }
+}, true);
+$('#open').addEventListener('click', ev => {
+  if (Date.now() < sweepSuppressUntil) { ev.preventDefault(); ev.stopPropagation(); }
+}, true);
 $('#selclose').onclick = () => { const ids = [...picked]; picked.clear(); updateSelbar(); closeLater(ids, true); };
 $('#selnone').onclick = () => { picked.clear(); updateSelbar(); sigOpen = ''; renderLive(); };
 let actsOn = {}; // session dont les boutons sont montres par un clic droit (3 s)

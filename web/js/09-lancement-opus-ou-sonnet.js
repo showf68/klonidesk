@@ -47,7 +47,7 @@ function launchHtml(big) {
   }
   const fable = (meta.models || []).find(m => m.key === 'fable');
   const haiku = (meta.models || []).find(m => m.key === 'haiku');
-  const tip = ' \u2014 Clic : nouvelle session · Clic molette : nouvelle session + coller · Ctrl+clic : reprendre la session en cours ici (sans la fermer)';
+  const tip = ' \u2014 Clic : nouvelle session · Clic molette : nouvelle session + coller · Ctrl+clic : reprendre la session en cours ici (sans la fermer) · Shift+clic : comparer plusieurs modèles';
   // Tous les modeles lancables, a plat : { key, cls, label, attrs, title, group, desc } (sert aux pastilles ET au panneau « ... »)
   const items = [];
   const add = (key, cls, label, attrs, title, group, desc, tier) => items.push({ key, cls, label, attrs: attrs + ' data-key="' + esc(key) + '"', title, group, desc, tier });
@@ -210,13 +210,102 @@ function noteRecent(key) {
   try { localStorage.setItem('kloni.recentmodels', JSON.stringify([key].concat(recentModels().filter(k => k !== key)).slice(0, 6))); } catch (e) { /* rien */ }
   // 08/12 : on ne modifie PLUS la barre d'acces rapide automatiquement (elle reste fixe selon les choix de l'utilisateur)
 }
-// Gestes sur un bouton modele : clic gauche = normal ; Ctrl+clic = reprendre la session en cours dans une nouvelle session (SANS jamais fermer l'ancienne).
+// Gestes sur un bouton modele : clic gauche = normal ; Ctrl+clic = reprendre la session en cours dans une nouvelle session (SANS jamais fermer l'ancienne) ;
+// Shift+clic = selection multi-modeles (comparer le meme prompt sur plusieurs modeles en parallele).
 // ⛔ Ne JAMAIS capter clic milieu (reserve a 39-raccourcis-souris.js : nouvelle session + coller presse-papiers) ni clic droit (coupure involontaire).
-function bindModelGestures(btn, onNormal, onHandoff) {
+function bindModelGestures(btn, onNormal, onHandoff, onShift) {
   btn.onclick = e => {
     if ((e.ctrlKey || e.metaKey) && onHandoff) { e.preventDefault(); e.stopPropagation(); return onHandoff(e); }
+    if (e.shiftKey && onShift) { e.preventDefault(); e.stopPropagation(); return onShift(e); }
     return onNormal(e);
   };
+}
+// ---------- Multi-modeles Shift+clic (lancer le meme prompt sur plusieurs modeles en parallele) ----------
+let multiPick = [];
+function multiPayloadOf(key) {
+  const it = (launchItems || []).find(i => i.key === key);
+  if (!it) return null;
+  const tmp = document.createElement('div'); tmp.innerHTML = '<b ' + it.attrs + '></b>';
+  let d = Object.assign({}, tmp.firstChild.dataset);
+  const vg = viaGoogleItem(d.key);
+  if (vg) { tmp.innerHTML = '<b ' + vg.attrs + '></b>'; d = Object.assign({}, tmp.firstChild.dataset); }
+  const payload = d.engine
+    ? Object.assign({ engine: d.engine === 'opencode' ? 'opencode' : d.engine === 'agy' ? 'agy' : 'codex', cwd: startCwd() }, d.model ? { model: d.model } : {})
+    : Object.assign({ preset: d.p, count: 1, cwd: startCwd() }, d.model ? { model: d.model } : {});
+  return { key, label: it.label, payload };
+}
+function syncMultiButtons() {
+  document.querySelectorAll('.lbtn[data-key], .lpr[data-key]').forEach(b => {
+    const idx = multiPick.indexOf(b.dataset.key);
+    b.classList.toggle('mpick', idx >= 0);
+    if (idx >= 0) b.dataset.midx = String(idx + 1); else delete b.dataset.midx;
+  });
+}
+function clearMultiPick() {
+  multiPick = [];
+  syncMultiButtons();
+  const bar = $('#multibar'); if (bar) bar.remove();
+}
+async function runMultiLaunch(prompt) {
+  const targets = multiPick.map(multiPayloadOf).filter(Boolean);
+  if (!targets.length) return;
+  const pan = $('#lpanel'); if (pan) pan.remove();
+  clearMultiPick();
+  toast('Lancement de ' + targets.length + ' sessions (' + targets.map(t => t.label).join(', ') + ')…');
+  const results = await Promise.all(targets.map(t => apiNew(t.payload).then(r => ({ t, r })).catch(e => ({ t, r: { error: e.message } }))));
+  const created = results.filter(x => x.r && x.r.id);
+  if (!created.length) { toast('Échec du lancement multi-modèles'); return; }
+  openSession(created[0].r.id);
+  const txt = String(prompt || '').trim();
+  if (txt) {
+    const browser = typeof myMachine === 'function' ? myMachine() : undefined;
+    await Promise.all(created.map(x => api('/api/send', { id: x.r.id, text: txt, browser }).catch(() => null)));
+  }
+  const names = created.map(x => x.t.label).join(', ');
+  toast(created.length + ' session' + (created.length > 1 ? 's lancées' : ' lancée') + ' en parallèle (' + names + ')');
+}
+function renderMultiBar() {
+  syncMultiButtons();
+  let bar = $('#multibar');
+  if (!multiPick.length) { if (bar) bar.remove(); return; }
+  const prevVal = bar && bar.querySelector('textarea') ? bar.querySelector('textarea').value : '';
+  if (!bar) {
+    bar = el('div', ''); bar.id = 'multibar'; bar.setAttribute('role', 'dialog'); bar.setAttribute('aria-label', 'Comparer plusieurs modèles');
+    document.body.appendChild(bar);
+  }
+  const chips = multiPick.map(k => {
+    const it = (launchItems || []).find(i => i.key === k);
+    const lbl = it ? it.label : k;
+    return '<span class="mchip" data-noi18n>' + esc(lbl) + '<button type="button" data-mk="' + esc(k) + '" title="Retirer">\u2715</button></span>';
+  }).join('');
+  const n = multiPick.length;
+  bar.innerHTML = '<div class="mb-hd"><b>Comparer (' + n + ')</b><div class="mb-chips">' + chips + '</div><small>Shift+clic sur d’autres modèles pour ajouter</small></div>'
+    + '<div class="mb-row"><textarea id="multiinp" rows="2" dir="auto" placeholder="Même consigne envoyée en parallèle à ces ' + n + ' modèles… (Entrée = lancer, Échap = annuler)"></textarea>'
+    + '<div class="mb-acts"><button type="button" class="mb-go">' + (prevVal.trim() ? 'Lancer ' + n : 'Lancer ' + n) + '</button><button type="button" class="mb-x" title="Annuler (Échap)">Annuler</button></div></div>';
+  const ta = bar.querySelector('#multiinp');
+  ta.value = prevVal;
+  const goBtn = bar.querySelector('.mb-go');
+  const syncGo = () => { goBtn.textContent = (ta.value.trim() ? 'Envoyer à ' : 'Ouvrir ') + n; };
+  syncGo();
+  ta.oninput = syncGo;
+  ta.onkeydown = e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); clearMultiPick(); return; }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); runMultiLaunch(ta.value); }
+  };
+  goBtn.onclick = () => runMultiLaunch(ta.value);
+  bar.querySelector('.mb-x').onclick = clearMultiPick;
+  bar.querySelectorAll('.mchip button').forEach(b => { b.onclick = () => toggleMultiModel(b.dataset.mk); });
+  setTimeout(() => ta.focus(), 0);
+}
+function toggleMultiModel(key) {
+  if (!key || !(launchItems || []).some(i => i.key === key)) return;
+  const i = multiPick.indexOf(key);
+  if (i >= 0) multiPick.splice(i, 1);
+  else {
+    if (multiPick.length >= 6) { toast('Maximum 6 modèles en parallèle'); return; }
+    multiPick.push(key);
+  }
+  renderMultiBar();
 }
 // 05/12 : compte Claude = un compte Google (panneau Comptes) => Opus / Sonnet lancent le Claude de Google (agy)
 function viaGoogleItem(key) {
@@ -303,9 +392,14 @@ function openLaunchPanel(anchor) {
           const it = launchItems.find(i => i.key === key); close(); if (!it) return;
           if (cur && typeof engHandoff === 'function') return engHandoff(it.key);
           const tmp = document.createElement('div'); tmp.innerHTML = '<b ' + it.attrs + '></b>'; launchFrom(tmp.firstChild.dataset);
+        },
+        () => {
+          if (launchEdit) return;
+          toggleMultiModel(key);
         }
       );
     });
+    syncMultiButtons();
   }
   pan._sync = renderPanel;
   document.body.appendChild(pan);
@@ -359,6 +453,10 @@ function bindLaunch(root) {
         if (launchEdit && root.id === 'launch') return;
         if (cur && b.dataset.key && typeof engHandoff === 'function') return engHandoff(b.dataset.key);
         return launchFrom(b.dataset);
+      },
+      () => {
+        if (launchEdit && root.id === 'launch') return;
+        if (b.dataset.key) toggleMultiModel(b.dataset.key);
       }
     );
     b.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('text/kloni-action') || e.dataTransfer.types.includes('text/kloni-model')) { e.preventDefault(); b.classList.add('drop'); } });
@@ -381,6 +479,7 @@ function bindLaunch(root) {
     b.addEventListener('dragstart', e => { e.dataTransfer.setData('text/kloni-action', b.dataset.a); e.dataTransfer.effectAllowed = 'copy'; document.body.classList.add('dragging'); });
     b.addEventListener('dragend', () => document.body.classList.remove('dragging'));
   });
+  syncMultiButtons();
 }
 // 03/12 (l’auteur : « j'appuie plusieurs fois sur Sonnet et ca ne s'ouvre pas, je dois attendre ») : retour IMMEDIAT au clic (ecran « Ouverture de ... » avec chargement),
 // un seul lancement a la fois (sinon chaque clic de plus creait une session de plus), erreur affichee et retour a l'accueil.

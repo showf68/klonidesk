@@ -221,3 +221,69 @@ body.shift-held #open .item:hover { grid-template-columns: 9px minmax(0, 1fr) mi
 
 /* Palier de puissance (05/12) : meme couleur pour le meme palier dans toutes les familles, boutons du haut et accueil compris */
 .launch .lbtn.t1 { --c: var(--t1); } .launch .lbtn.t2 { --c: var(--t2); } .launch .lbtn.t3 { --c: var(--t3); }
+
+/* Multi-modeles Shift+clic (#4) */
+.lbtn.mpick, .lpr.mpick { position: relative; border-color: var(--accent) !important; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent) !important; }
+.lbtn.mpick::after, .lpr.mpick::after {
+  content: attr(data-midx); position: absolute; top: -5px; right: -5px;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
+  background: var(--accent); color: #fff; font: 700 10px/16px var(--sans); text-align: center;
+  box-shadow: 0 2px 6px rgba(0,0,0,.28); pointer-events: none;
+}
+#multibar {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 32;
+  width: min(640px, calc(100vw - 24px)); padding: 12px 14px; border-radius: 14px;
+  background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  box-shadow: 0 16px 42px rgba(0, 0, 0, .28); display: flex; flex-direction: column; gap: 9px;
+}
+#multibar .mb-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; }
+#multibar .mb-hd b { color: var(--text); font-weight: 700; }
+#multibar .mb-hd small { color: var(--muted); font-size: 11px; margin-inline-start: auto; }
+#multibar .mb-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+#multibar .mchip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg)); color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)); font: 600 11.5px var(--sans);
+}
+#multibar .mchip button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; font-size: 11px; line-height: 1; }
+#multibar .mchip button:hover { color: var(--err); }
+#multibar .mb-row { display: flex; gap: 8px; align-items: flex-end; }
+#multibar textarea {
+  flex: 1; min-width: 0; resize: vertical; max-height: 140px; padding: 8px 10px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  font: 13.5px/1.4 var(--sans); outline: none;
+}
+#multibar textarea:focus { border-color: var(--accent); }
+#multibar .mb-acts { display: flex; flex-direction: column; gap: 5px; flex: none; }
+#multibar .mb-go {
+  padding: 7px 13px; border-radius: 9px; border: 0; background: var(--accent); color: #fff;
+  font: 650 12.5px var(--sans); cursor: pointer; white-space: nowrap;
+}
+#multibar .mb-go:hover { filter: brightness(1.06); }
+#multibar .mb-x {
+  padding: 5px 10px; border-radius: 9px; border: 1px solid var(--line); background: transparent;
+  color: var(--muted); font: 550 12px var(--sans); cursor: pointer;
+}
+#multibar .mb-x:hover { color: var(--text); border-color: var(--muted); }
+
+/* Balayage glisser-pour-fermer / Plus tard (#7) */
+body.sweeping-sess { user-select: none; cursor: ns-resize; }
+#open .item.sweep-hit {
+  background: color-mix(in srgb, var(--err) 15%, var(--panel)) !important;
+  box-shadow: inset 3px 0 0 var(--err) !important;
+}
+#open .item.sweep-hit.sweep-later {
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel)) !important;
+  box-shadow: inset 3px 0 0 var(--accent) !important;
+}
+#open .item.sweep-skip { opacity: .48; }
+#sweepbadge {
+  position: fixed; z-index: 35; pointer-events: none;
+  padding: 6px 11px; border-radius: 999px; font: 650 12px var(--sans);
+  background: var(--text); color: var(--bg); box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+  white-space: nowrap;
+}
+#undo button kbd {
+  margin-inline-start: 6px; padding: 1px 5px; border-radius: 4px; font: 600 10px var(--mono);
+  background: rgba(255,255,255,.16); color: inherit; border: 0;
+}

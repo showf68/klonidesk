@@ -1,0 +1,86 @@
+/* Annotateur d'image collee (module lazy annotate) */
+#annmod {
+  position: fixed; inset: 0; z-index: 40;
+  background: rgba(10, 12, 18, .78);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 16px; gap: 12px; color: #f4f4f6;
+}
+#annmod .ann-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+  max-width: min(1080px, 96vw);
+  padding: 8px 12px; border-radius: 14px;
+  background: rgba(24, 26, 33, .94); border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .42);
+}
+#annmod .ann-grp {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding-inline-end: 8px; border-inline-end: 1px solid rgba(255, 255, 255, .12);
+}
+#annmod .ann-grp:last-child { padding-inline-end: 0; border-inline-end: 0; }
+#annmod .ann-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 30px; padding: 0 10px; border-radius: 8px;
+  border: 1px solid transparent; background: transparent; color: #d8dae3;
+  font: 550 12.5px var(--sans); cursor: pointer;
+}
+#annmod .ann-btn:hover { background: rgba(255, 255, 255, .09); color: #fff; }
+#annmod .ann-btn.on {
+  background: var(--accent, #c4623c); color: #fff;
+  border-color: rgba(255, 255, 255, .18);
+}
+#annmod .ann-btn.prim {
+  background: var(--accent, #c4623c); color: #fff; font-weight: 650; padding: 0 14px;
+}
+#annmod .ann-btn.prim:hover { filter: brightness(1.08); }
+#annmod .ann-btn.ghost { border-color: rgba(255, 255, 255, .16); }
+#annmod .ann-btn:disabled { opacity: .38; cursor: default; }
+#annmod .ann-btn kbd {
+  font: 600 10px var(--mono); opacity: .72;
+  padding: 1px 4px; border-radius: 4px; background: rgba(255, 255, 255, .1);
+}
+#annmod .ann-col {
+  width: 22px; height: 22px; border-radius: 50%; padding: 0; cursor: pointer;
+  border: 2px solid rgba(255, 255, 255, .28); background: var(--ac);
+  transition: transform .1s, border-color .1s;
+}
+#annmod .ann-col.on { border-color: #fff; transform: scale(1.16); box-shadow: 0 0 0 2px rgba(255, 255, 255, .28); }
+#annmod .ann-sz {
+  width: 26px; height: 26px; border-radius: 7px; padding: 0; cursor: pointer;
+  border: 1px solid transparent; background: transparent;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+#annmod .ann-sz:hover { background: rgba(255, 255, 255, .1); }
+#annmod .ann-sz.on { background: rgba(255, 255, 255, .18); border-color: rgba(255, 255, 255, .32); }
+#annmod .ann-sz i { display: block; border-radius: 50%; background: #f4f4f6; }
+#annmod .ann-stage {
+  position: relative; display: flex; align-items: center; justify-content: center;
+  max-width: min(1280px, 94vw); max-height: calc(100vh - 120px);
+  border-radius: 12px; overflow: hidden;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, .55);
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: #111318;
+}
+#annmod canvas {
+  display: block; max-width: min(1280px, 94vw); max-height: calc(100vh - 120px);
+  width: auto; height: auto; touch-action: none; cursor: crosshair;
+}
+#annmod.tool-erase canvas { cursor: cell; }
+#annmod.tool-text canvas { cursor: text; }
+#annmod .ann-tbox {
+  position: absolute; z-index: 3; min-width: 120px; max-width: 70%;
+  padding: 5px 9px; border-radius: 8px;
+  background: rgba(15, 17, 24, .92); color: #fff;
+  border: 2px solid var(--ac, #ef4444); outline: none;
+  font: 700 16px var(--sans); box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+}
+#annmod .ann-hint {
+  font-size: 12px; color: rgba(244, 244, 246, .68);
+  text-align: center;
+}
+@media (max-width: 720px) {
+  #annmod { padding: 8px; gap: 8px; }
+  #annmod .ann-bar { padding: 6px 8px; gap: 5px; }
+  #annmod .ann-btn { height: 28px; padding: 0 7px; font-size: 12px; }
+  #annmod .ann-btn kbd { display: none; }
+}

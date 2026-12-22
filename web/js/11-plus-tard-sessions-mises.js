@@ -9,6 +9,40 @@ async function setLater(id, on) {
   else { toast('Reactivee'); if (typeof setSideTab === 'function') setSideTab('open', false); openSession(id); }
   sigOpen = ''; renderLive();
 }
+async function setLaterBatch(ids, on) {
+  const list = [...new Set(ids || [])].filter(id => {
+    const s = sessions.find(x => x.id === id);
+    return s && !!s.later !== !!on;
+  });
+  if (!list.length) return;
+  const okIds = [];
+  for (const id of list) {
+    const r = await api('/api/later', { id, on }).catch(() => null);
+    if (r && !r.error) {
+      okIds.push(id);
+      const s = sessions.find(x => x.id === id); if (s) { s.later = on; if (on) s.laterAt = Date.now(); }
+    }
+  }
+  if (!okIds.length) return;
+  if (on && okIds.includes(cur)) {
+    const pos = openOrder.indexOf(cur);
+    const nextId = openOrder.slice(pos + 1).concat(openOrder.slice(0, pos).reverse()).find(id => !okIds.includes(id) && !closing.has(id));
+    if (nextId) openSession(nextId); else showWelcome();
+  }
+  sigOpen = ''; renderLive();
+  if (on && typeof showUndoToast === 'function') {
+    showUndoToast(
+      okIds.length > 1 ? okIds.length + ' sessions mises de côté' : 'Session mise de côté',
+      async () => {
+        for (const id of okIds) {
+          await api('/api/later', { id, on: false }).catch(() => null);
+          const s = sessions.find(x => x.id === id); if (s) s.later = false;
+        }
+        sigOpen = ''; renderLive(); toast('Mise de côté annulée');
+      }
+    );
+  }
+}
 function renderLater() {
   const box = $('#later'); if (!box) return;
   const lq = laterQuery(), list = sessions.filter(s => s.later && !closing.has(s.id) && (!lq || String(s.title || '').toLowerCase().includes(lq))).sort((a, b) => (b.laterAt || 0) - (a.laterAt || 0));
@@ -17,7 +51,8 @@ function renderLater() {
   for (const s of list) {
     const ago = s.laterAt ? Math.round((Date.now() - s.laterAt) / 3600e3) : 0;
     const mb = s.opencode ? '<span class="mb opencode">OpenCode</span>' : s.agy ? '<span class="mb google">Google</span>' : badge(modelOf(s) || (s.engine === 'codex' ? 'codex' : ''));
-    const it = itemEl({ title: s.title, metaHtml: mb + '<span>éteinte' + (s.laterAt ? ' · ' + (ago < 1 ? 'a l’instant' : ago < 24 ? 'il y a ' + ago + ' h' : 'il y a ' + Math.round(ago / 24) + ' j') : '') + '</span>', dot: 'later', sel: false,
+    const qTxt = s.quotaAt > Date.now() ? ' · reprend ' + new Date(s.quotaAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
+    const it = itemEl({ title: s.title, metaHtml: mb + '<span>éteinte' + (s.laterAt ? ' · ' + (ago < 1 ? 'a l’instant' : ago < 24 ? 'il y a ' + ago + ' h' : 'il y a ' + Math.round(ago / 24) + ' j') : '') + qTxt + '</span>', dot: 'later', sel: false,
       onclick: () => setLater(s.id, false), extra: '<button class="rea" title="Reactiver (relance Claude et ouvre la session)">Reactiver</button><button class="x" title="Fermer la session">✕</button>' });
     it.classList.add('st-later'); it.dataset.id = s.id; it.title = s.title + '\nClic : reactiver';
     it.querySelector('.x').onclick = ev => { ev.stopPropagation(); const x = ev.currentTarget; if (!x.classList.contains('armed')) { x.classList.add('armed'); x.textContent = 'Fermer ?'; setTimeout(() => { x.classList.remove('armed'); x.textContent = '✕'; }, 3000); return; } closeLater([s.id], true); };

@@ -40,8 +40,20 @@ function renderAtts() {
       const x = el('button', '', '\u2715'); x.title = 'Retirer'; x.onclick = e => { e.stopPropagation(); atts.splice(atts.indexOf(a), 1); renderAtts(); }; d.appendChild(x);
       box.appendChild(d); return;
     }
-    const d = el('div', 'att'); const im = document.createElement('img'); im.src = 'data:' + a.type + ';base64,' + a.data; d.appendChild(im);
-    const x = el('button', '', '\u2715'); x.title = 'Retirer'; x.onclick = () => { atts.splice(i, 1); renderAtts(); }; d.appendChild(x);
+    const d = el('div', 'att' + (a.annotated ? ' edited' : ''));
+    const im = document.createElement('img');
+    im.src = 'data:' + a.type + ';base64,' + a.data;
+    im.title = 'Cliquer pour annoter l\u2019image (flèche, cadre, dessin, texte)';
+    const openAnn = ev => {
+      if (ev) ev.stopPropagation();
+      const launch = () => { if (typeof window.openImageAnnotator === 'function') window.openImageAnnotator(a, renderAtts); };
+      if (typeof window.openImageAnnotator === 'function') launch();
+      else if (typeof kloniLazy === 'function') kloniLazy('annotate', true).then(launch).catch(() => toast('Annotateur indisponible'));
+    };
+    im.onclick = openAnn;
+    d.appendChild(im);
+    const ed = el('button', 'att-ed', '\u270E'); ed.type = 'button'; ed.title = 'Annoter l\u2019image'; ed.onclick = openAnn; d.appendChild(ed);
+    const x = el('button', 'att-x', '\u2715'); x.type = 'button'; x.title = 'Retirer'; x.onclick = e => { e.stopPropagation(); atts.splice(i, 1); renderAtts(); }; d.appendChild(x);
     box.appendChild(d);
   });
 }

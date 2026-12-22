@@ -496,6 +496,28 @@ function quotaParseTextTime(txt) {
   }
   return 0;
 }
+function quotaNextResetAt(s, hintText) {
+  let at = 0;
+  if (s.opencode && typeof ocState !== 'undefined' && ocState.quota && ocState.quota.resetsAt) {
+    at = ocState.quota.resetsAt * 1000;
+  } else if (s.agy && typeof ggRates !== 'undefined') {
+    const r = ggRates.get(s.account) || {}, fam = /claude|gpt/i.test(s.model || '') ? r.cl : r.gem;
+    const w = fam ? [fam.h5, fam.d7].filter(x => x && x.pct >= 95 && x.resetsAt) : [];
+    at = w.length ? Math.max(...w.map(x => x.resetsAt * 1000)) : 0;
+  } else if (s.engine === 'codex') {
+    const r = cxRates.get(s.account) || {};
+    const w = [r.h5, r.d7].filter(x => x && x.pct >= 99 && x.resetsAt);
+    at = w.length ? Math.max(...w.map(x => x.resetsAt * 1000)) : 0;
+  } else {
+    const r = rateOf(s.account), w = r && r.unifiedWindows;
+    const c = [w && w.five_hour, w && w.seven_day].filter(x => x && x.utilization >= 0.99 && x.resetsAt);
+    at = c.length ? Math.max(...c.map(x => x.resetsAt * 1000)) : 0;
+  }
+  const parsedAt = hintText ? quotaParseTextTime(hintText) : 0;
+  if (parsedAt > Date.now()) at = parsedAt;
+  if (!(at > Date.now())) at = Date.now() + 30 * 60000; // echeance inconnue : nouvel essai dans 30 min
+  return Math.min(at + 60000, Date.now() + 8 * 86400000);
+}
 function quotaArm(s, at) {
   clearTimeout(s.quotaTimer);
   s.quotaAt = at;
@@ -503,6 +525,7 @@ function quotaArm(s, at) {
     s.quotaTimer = null; s.quotaAt = 0;
     if (sessions.get(s.id) === s && s.status !== 'working' && s.status !== 'waiting') {
       log('quota', s.id, 'reprise automatique');
+      if (s.later) { s.later = false; s.laterAt = 0; saveOpen(); broadcastList(); }
       emit(s, { type: 'kloni', subtype: 'quota_state', at: 0, resumed: true });
       send(s, 'continue');
     }
@@ -519,16 +542,7 @@ function quotaGuard(s, o) {
   const isQuota = o.is_error ? QUOTA_RE.test(rawTxt) : (rawTxt.length > 0 && rawTxt.length < 400 && QUOTA_TEXT_ONLY_RE.test(rawTxt));
   if (!isQuota) return;
   if (s.taskId && typeof taskOnQuota === 'function' && taskOnQuota(s, o)) return;
-  let at = 0;
-  if (s.opencode && typeof ocState !== 'undefined' && ocState.quota && ocState.quota.resetsAt) {
-    at = ocState.quota.resetsAt * 1000;
-  } else if (s.agy && typeof ggRates !== 'undefined') { const r = ggRates.get(s.account) || {}, fam = /claude|gpt/i.test(s.model || '') ? r.cl : r.gem; const w = fam ? [fam.h5, fam.d7].filter(x => x && x.pct >= 95 && x.resetsAt) : []; at = w.length ? Math.max(...w.map(x => x.resetsAt * 1000)) : 0; }
-  else if (s.engine === 'codex') { const r = cxRates.get(s.account) || {}; const w = [r.h5, r.d7].filter(x => x && x.pct >= 99 && x.resetsAt); at = w.length ? Math.max(...w.map(x => x.resetsAt * 1000)) : 0; }
-  else { const r = rateOf(s.account), w = r && r.unifiedWindows; const c = [w && w.five_hour, w && w.seven_day].filter(x => x && x.utilization >= 0.99 && x.resetsAt); at = c.length ? Math.max(...c.map(x => x.resetsAt * 1000)) : 0; }
-  const parsedAt = quotaParseTextTime(o.result);
-  if (parsedAt > Date.now()) at = parsedAt;
-  if (!(at > Date.now())) at = Date.now() + 30 * 60000; // echeance inconnue : nouvel essai dans 30 min
-  at = Math.min(at + 60000, Date.now() + 8 * 86400000);
+  const at = quotaNextResetAt(s, o.result);
   quotaArm(s, at);
   const qEv = {
     type: 'kloni', subtype: 'quota', at,

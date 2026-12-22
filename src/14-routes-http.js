@@ -742,7 +742,24 @@ const server = http.createServer(async (req, res) => {
       }
       if (u.pathname === '/api/quota-action') {
         const act = String(b.action || '');
+        if (act === 'arm') {
+          const at = quotaNextResetAt(s);
+          quotaArm(s, at);
+          saveOpen(); broadcastList();
+          emit(s, { type: 'kloni', subtype: 'quota_state', at, armed: true });
+          return json(res, 200, { ok: true, at, armed: true });
+        }
+        if (act === 'snooze') {
+          const at = s.quotaAt > Date.now() ? s.quotaAt : quotaNextResetAt(s);
+          quotaArm(s, at);
+          s.later = true; s.laterAt = Date.now();
+          stopIdle(s);
+          saveOpen(); broadcastList();
+          emit(s, { type: 'kloni', subtype: 'quota_state', at, snoozed: true });
+          return json(res, 200, { ok: true, at, snoozed: true });
+        }
         clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0;
+        if (act === 'retry' && s.later) { s.later = false; s.laterAt = 0; }
         saveOpen(); broadcastList();
         if (act === 'retry') {
           emit(s, { type: 'kloni', subtype: 'quota_state', at: 0, resumed: true });

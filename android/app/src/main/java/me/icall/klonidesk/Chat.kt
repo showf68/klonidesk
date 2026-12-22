@@ -390,7 +390,13 @@ class Chat(val id: String, private val scope: CoroutineScope) {
                 val i = items.indexOfLast { it is Item.Quota }
                 if (i >= 0) {
                     val q = items[i] as Item.Quota
-                    val st0 = when { o.optBoolean("resumed") -> "resumed"; o.optBoolean("canceled") -> "canceled"; else -> q.state }
+                    val st0 = when {
+                        o.optBoolean("resumed") -> "resumed"
+                        o.optBoolean("canceled") -> "canceled"
+                        o.optBoolean("snoozed") -> "snoozed"
+                        o.optBoolean("armed") -> ""
+                        else -> q.state
+                    }
                     items[i] = Item.Quota(q.key, if (o.optBoolean("resumed") || o.optBoolean("canceled")) 0L else o.optLong("at", q.at), q.engine, q.account, q.model, q.msg, q.recovered, st0)
                 }
             }

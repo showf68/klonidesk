@@ -106,18 +106,37 @@ function updateQuotaCards(o) {
   const last = cards[cards.length - 1];
   if (last.dataset.state === 'resumed') return;
   const picker = last.querySelector('.qc-picker');
+  const bCancel = last.querySelector('.qc-cancel');
+  const bSnooze = last.querySelector('.qc-snooze');
+  const bArm = last.querySelector('.qc-arm');
   if (o?.resumed) last.querySelectorAll('.qc-retry,.qc-pick-btn').forEach(b => b.hidden = true);
   if (picker && (o?.resumed || o?.canceled)) picker.style.display = 'none';
-  if (o && o.canceled) {
+  if (o && o.armed && Number(o.at) > Date.now()) {
+    last.dataset.state = '';
+    last.dataset.at = String(o.at);
+    if (bCancel) bCancel.style.display = '';
+    if (bSnooze) bSnooze.style.display = '';
+    if (bArm) bArm.style.display = 'none';
+    if (!qcTickTimer) qcTickTimer = setInterval(qcTickAll, 1000);
+  } else if (o && o.snoozed && Number(o.at) > Date.now()) {
+    last.dataset.state = '';
+    last.dataset.at = String(o.at);
+    if (bSnooze) bSnooze.style.display = 'none';
+    if (bCancel) bCancel.style.display = '';
+    if (bArm) bArm.style.display = 'none';
+    if (!qcTickTimer) qcTickTimer = setInterval(qcTickAll, 1000);
+  } else if (o && o.canceled) {
     last.dataset.state = 'canceled';
     last.dataset.at = '0';
-    const bCancel = last.querySelector('.qc-cancel');
     if (bCancel) bCancel.style.display = 'none';
+    if (bSnooze) bSnooze.style.display = 'none';
+    if (bArm) bArm.style.display = '';
   } else if (o && o.resumed) {
     last.dataset.state = 'resumed';
     last.dataset.at = '0';
-    const bCancel = last.querySelector('.qc-cancel');
     if (bCancel) bCancel.style.display = 'none';
+    if (bSnooze) bSnooze.style.display = 'none';
+    if (bArm) bArm.style.display = 'none';
   }
   qcTickAll();
 }
@@ -248,10 +267,14 @@ function renderQuotaCard(o) {
   card.dataset.at = String(activeAt || 0);
   if (o.recovered && !activeAt) card.dataset.state = 'manual';
   else if (!(activeAt > Date.now())) card.dataset.state = s && s.quotaAt ? '' : 'resumed';
+  const armed = activeAt > Date.now();
+  const canArm = !startup && card.dataset.state !== 'resumed';
   card.innerHTML = ''
     + '<details><summary title="' + esc(o.msg || who) + '">' + (startup ? 'Échec du démarrage' : card.dataset.credit ? 'Crédits épuisés' : 'Quota atteint') + ' · ' + esc(who) + '</summary>'
     + '<div class="qc-waitbtns"><button type="button" class="qc-btn qc-retry">Réessayer</button>'
-    + (activeAt > Date.now() ? '<button type="button" class="qc-btn qc-cancel">Annuler l’attente</button>' : '')
+    + (canArm ? '<button type="button" class="qc-btn qc-snooze"' + (armed && !(s && s.later) ? '' : ' style="display:none"') + ' title="Mettre dans Plus tard (0 RAM) : se réveille et reprend toute seule au reset">En veille jusqu’au reset</button>' : '')
+    + (canArm ? '<button type="button" class="qc-btn qc-arm"' + (!armed ? '' : ' style="display:none"') + ' title="Programmer une reprise automatique dès que le quota se libère">Reprendre au reset</button>' : '')
+    + '<button type="button" class="qc-btn qc-cancel"' + (armed ? '' : ' style="display:none"') + '>Annuler l’attente</button>'
     + '<button type="button" class="qc-btn qc-pick-btn">Changer de modèle</button>'
     + '<button type="button" class="qc-btn qc-copy-btn">Copier ID + reprise</button></div></details>'
     + '<div class="qc-tline"></div>'
@@ -264,8 +287,19 @@ function renderQuotaCard(o) {
     const post = typeof apiHttp === 'function' ? apiHttp : api;
     const r = await post('/api/quota-action', { id: sid, action }).catch(e => ({ error: e.message }));
     if (r && r.error) return toast(r.error);
-    if (s) s.quotaAt = 0;
-    updateQuotaCards(action === 'retry' ? { resumed: true } : { canceled: true });
+    if (action === 'arm') {
+      if (s) s.quotaAt = r.at || 0;
+      updateQuotaCards({ armed: true, at: r.at });
+      toast('Reprise auto programmée au reset');
+    } else if (action === 'snooze') {
+      if (s) { s.quotaAt = r.at || 0; s.later = true; }
+      updateQuotaCards({ snoozed: true, at: r.at });
+      toast('En veille jusqu’au reset · reprendra automatiquement');
+      if (sid === cur && typeof showWelcome === 'function') showWelcome();
+    } else {
+      if (s) s.quotaAt = 0;
+      updateQuotaCards(action === 'retry' ? { resumed: true } : { canceled: true });
+    }
     if (typeof loadList === 'function') loadList();
   };
 
@@ -284,6 +318,10 @@ function renderQuotaCard(o) {
   } else if (bRetry) bRetry.onclick = () => act('retry');
   const bCancel = card.querySelector('.qc-cancel');
   if (bCancel) bCancel.onclick = () => act('cancel');
+  const bSnooze = card.querySelector('.qc-snooze');
+  if (bSnooze) bSnooze.onclick = () => act('snooze');
+  const bArm = card.querySelector('.qc-arm');
+  if (bArm) bArm.onclick = () => act('arm');
 
   const picker = card.querySelector('.qc-picker');
   const bPick = card.querySelector('.qc-pick-btn');

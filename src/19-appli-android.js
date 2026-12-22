@@ -240,7 +240,7 @@ function appItems(o, st) {
       case 'perm_done': out.push({ k: 'pdone', reqId: o.reqId, decision: o.decision, answers: o.answers || null }); break;
       case 'notice': case 'raw': { const ql = o.subtype === 'notice' ? appQuotaLimitText(o.text) : ''; if (ql) st.quotaLimit = ql; out.push({ k: 'note', text: String(o.text || '').slice(0, 2000) }); break; }
       case 'quota': st.quotaShown = true; st.quotaLimit = ''; out.push({ k: 'quota', at: Number(o.at || 0), engine: String(o.engine || ''), account: String(o.account || ''), model: String(o.model || ''), msg: String(o.msg || '').slice(0, 400), recovered: !!o.recovered }); break;
-      case 'quota_state': out.push({ k: 'quota_state', at: Number(o.at || 0), canceled: !!o.canceled, resumed: !!o.resumed }); break;
+      case 'quota_state': out.push({ k: 'quota_state', at: Number(o.at || 0), canceled: !!o.canceled, resumed: !!o.resumed, armed: !!o.armed, snoozed: !!o.snoozed }); break;
       case 'error_note': case 'error': out.push({ k: 'note', lvl: 'err', text: String(o.text || '').slice(0, 2000) }); break;
       case 'stderr': if (String(o.text || '').trim()) out.push({ k: 'note', lvl: 'warn', text: String(o.text).slice(0, 1000) }); break;
       case 'exit': out.push({ k: 'note', lvl: o.code ? 'warn' : '', text: 'Processus Claude termine (code ' + o.code + '). Le prochain message le relance.' }); out.push({ k: 'status', working: false }); break;

@@ -506,6 +506,84 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
         // 08/12 : modeles d'acces rapide personnalisables (partages avec Mails) + menu « ⋯ » (tous les autres modeles + « ✎ Modifier »)
         var moreOpen by remember { mutableStateOf(false) }
         var editQuick by remember { mutableStateOf(false) }
+        var multiOpen by remember { mutableStateOf(false) }
+        var multiInitial by remember { mutableStateOf<List<String>>(emptyList()) }
+        val pickedIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+        val pendingCloseIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+        var undoLabel by remember { mutableStateOf("") }
+        var undoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+        var undoAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+        fun showUndo(lbl: String, onUndo: () -> Unit, onCommit: suspend () -> Unit) {
+            undoJob?.cancel()
+            undoLabel = lbl
+            undoAction = {
+                undoJob?.cancel(); undoJob = null; undoLabel = ""; undoAction = null
+                onUndo()
+            }
+            undoJob = scope.launch {
+                kotlinx.coroutines.delay(5000L)
+                undoLabel = ""; undoAction = null; undoJob = null
+                onCommit()
+            }
+        }
+        fun batchClose(ids: List<String>) {
+            val todo = ids.filter { it !in pendingCloseIds }
+            if (todo.isEmpty()) return
+            pendingCloseIds.addAll(todo)
+            showUndo(
+                if (todo.size > 1) "${todo.size} sessions fermées" else "Session fermée",
+                onUndo = { pendingCloseIds.removeAll(todo.toSet()); Toast.makeText(ctx, "Fermeture annulée", Toast.LENGTH_SHORT).show() },
+                onCommit = {
+                    for (sid in todo) { try { Sessions.op("/api/close", sid, JSONObject().put("force", true)) } catch (_: Exception) { } }
+                    pendingCloseIds.removeAll(todo.toSet())
+                },
+            )
+        }
+        fun batchLater(ids: List<String>) {
+            val todo = ids.distinct()
+            if (todo.isEmpty()) return
+            scope.launch {
+                val ok = ArrayList<String>()
+                for (sid in todo) { try { Sessions.op("/api/later", sid, JSONObject().put("on", true)); ok.add(sid) } catch (_: Exception) { } }
+                if (ok.isNotEmpty()) {
+                    showUndo(
+                        if (ok.size > 1) "${ok.size} sessions mises en Plus tard" else "Mise en Plus tard",
+                        onUndo = {
+                            scope.launch {
+                                for (sid in ok) { try { Sessions.op("/api/later", sid, JSONObject().put("on", false)) } catch (_: Exception) { } }
+                                Toast.makeText(ctx, "Mise de côté annulée", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onCommit = {},
+                    )
+                }
+            }
+        }
+        suspend fun createModelSession(m: QuickModel): String {
+            val mm = meta ?: Net.getJson("/api/meta").also { meta = it }
+            return when (m.kind) {
+                "claude" -> {
+                    val a = mm.optJSONArray("presets") ?: org.json.JSONArray()
+                    val ps = List(a.length()) { a.getJSONObject(it) }
+                    val fam = if (m.arg == "fable") "opus" else m.arg
+                    val p = ps.firstOrNull { (it.optString("name") + " " + it.optString("model")).contains(fam, true) } ?: ps.firstOrNull()
+                    val ms = mm.optJSONArray("models")
+                    val model = if (m.arg == "fable" && ms != null) (0 until ms.length()).map { ms.getJSONObject(it) }.firstOrNull { it.optString("key") == "fable" }?.optString("id") else null
+                    Sessions.create(p?.optString("id"), model)
+                }
+                "codex" -> {
+                    val cm = mm.optJSONArray("codexModels")
+                    val slugs = if (cm == null) emptyList() else (0 until cm.length()).map { cm.getJSONObject(it).optString("slug") }.filter { Regex("-${m.arg}$", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+                    val slug = slugs.maxByOrNull { Regex("(\\d+(?:\\.\\d+)?)").find(it)?.value?.toDoubleOrNull() ?: 0.0 }
+                    val b = JSONObject().put("engine", "codex"); if (slug != null) b.put("model", slug)
+                    if (Store.newCwd.isNotBlank()) b.put("cwd", Store.newCwd)
+                    Net.post("/api/new", b).optString("id")
+                }
+                "google" -> Net.post("/api/new", JSONObject().put("engine", "agy").put("model", m.arg).apply { if (Store.newCwd.isNotBlank()) put("cwd", Store.newCwd) }).optString("id")
+                "opencode" -> Net.post("/api/new", JSONObject().put("engine", "opencode").put("model", m.arg).apply { if (Store.newCwd.isNotBlank()) put("cwd", Store.newCwd) }).optString("id")
+                else -> ""
+            }
+        }
         val quickKeys = Store.quickModelsState.value
         val catalog = remember { quickModelCatalog() }
         val avail = catalog.filter { m ->
@@ -543,13 +621,20 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                         Text("Choisis tes modèles d'accès rapide", fontSize = 12.sp, color = Kc.mute, modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable { editQuick = true }.padding(horizontal = 12.dp, vertical = 8.dp))
                     } else {
                         val compact = row.size >= 4 || !isFirst || narrow
-                        for (m in row) LaunchBtn(m.short, m.color, Modifier.weight(1f), compact = compact) { newOpen = false; launchItem(m) }
+                        for (m in row) LaunchBtn(
+                            m.short, m.color, Modifier.weight(1f), compact = compact,
+                            onLongClick = { multiInitial = listOf(m.key); multiOpen = true },
+                        ) { newOpen = false; launchItem(m) }
                     }
                     if (isFirst) Box {
                         Box(Modifier.size(if (narrow) 34.dp else 38.dp).clip(RoundedCornerShape(10.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(10.dp)).clickable { moreOpen = true }, contentAlignment = Alignment.Center) {
                             Text("⋯", color = Kc.mute, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         }
                         androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("⇄  Comparer plusieurs modèles", fontWeight = FontWeight.Bold, color = Kc.ink) },
+                                onClick = { moreOpen = false; multiInitial = pinned.take(2).map { it.key }; multiOpen = true }
+                            )
                             androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("✎  Modifier l'accès rapide", fontWeight = FontWeight.Bold, color = Kc.clay) },
                                 onClick = { moreOpen = false; editQuick = true }
@@ -574,6 +659,63 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
         }
         if (cwdPick) DirPicker(cwdNow, onPick = { d -> Store.newCwd = d; cwdNow = d; cwdPick = false }, onDismiss = { cwdPick = false })
         if (editQuick) QuickModelsSheet(avail, onDismiss = { editQuick = false })
+        if (multiOpen) MultiModelDialog(
+            avail = avail,
+            initialKeys = multiInitial,
+            onDismiss = { multiOpen = false },
+            onLaunch = { chosen, prompt ->
+                multiOpen = false; newOpen = false
+                scope.launch {
+                    try {
+                        Toast.makeText(ctx, "Lancement de ${chosen.size} sessions…", Toast.LENGTH_SHORT).show()
+                        val ids = kotlinx.coroutines.coroutineScope {
+                            chosen.map { m -> kotlinx.coroutines.async { try { createModelSession(m) } catch (_: Exception) { "" } } }
+                                .map { it.await() }.filter { it.isNotBlank() }
+                        }
+                        if (ids.isEmpty()) { Toast.makeText(ctx, "Échec du lancement", Toast.LENGTH_SHORT).show(); return@launch }
+                        open(ids.first())
+                        val txt = prompt.trim()
+                        if (txt.isNotEmpty()) {
+                            kotlinx.coroutines.coroutineScope {
+                                ids.map { sid -> kotlinx.coroutines.async { try { Net.post("/api/send", JSONObject().put("id", sid).put("text", txt)) } catch (_: Exception) { } } }
+                                    .forEach { it.await() }
+                            }
+                        }
+                        Toast.makeText(ctx, "${ids.size} sessions lancées (${chosen.joinToString(", ") { it.short }})", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                }
+            },
+        )
+        if (pickedIds.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)
+                    .clip(RoundedCornerShape(11.dp)).background(Kc.claySoft).border(1.dp, Kc.clay.copy(alpha = 0.45f), RoundedCornerShape(11.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("${pickedIds.size} sél.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.clay, modifier = Modifier.weight(1f))
+                Text("Plus tard", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(8.dp))
+                        .clickable { val ids = pickedIds.toList(); pickedIds.clear(); batchLater(ids) }.padding(horizontal = 8.dp, vertical = 4.dp))
+                Text("Fermer", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Kc.err)
+                        .clickable { val ids = pickedIds.toList(); pickedIds.clear(); batchClose(ids) }.padding(horizontal = 8.dp, vertical = 4.dp))
+                Text("✕", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.mute,
+                    modifier = Modifier.clip(CircleShape).clickable { pickedIds.clear() }.padding(horizontal = 5.dp, vertical = 3.dp))
+            }
+        }
+        if (undoLabel.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)
+                    .clip(RoundedCornerShape(11.dp)).background(Kc.ink).padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(undoLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.bg, modifier = Modifier.weight(1f))
+                Text("Annuler", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Kc.clay,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Kc.bg.copy(alpha = 0.14f))
+                        .clickable { undoAction?.invoke() }.padding(horizontal = 10.dp, vertical = 4.dp))
+            }
+        }
         // 21/12 : les 4 onglets alignes sur le site : En cours · CLOK · Plus tard · Fermees
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
@@ -749,14 +891,20 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 if (!online && list.isEmpty()) item(key = "connecting", contentType = "note") {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Spinner(14, Kc.mute); Spacer(Modifier.width(8.dp)); Text("Connexion au serveur…", color = Kc.mute, fontSize = 12.5.sp) }
                 }
-                items(active, key = { it.id }, contentType = { "sess" }) { s ->
+                items(active.filter { it.id !in pendingCloseIds }, key = { it.id }, contentType = { "sess" }) { s ->
+                    val isPicked = s.id in pickedIds
                     SessionRow(
                         s = s,
                         sel = s.id == selected,
-                        open = open,
+                        open = { sid ->
+                            if (pickedIds.isNotEmpty()) {
+                                if (sid in pickedIds) pickedIds.remove(sid) else pickedIds.add(sid)
+                            } else open(sid)
+                        },
                         pinned = pins.contains(keyOf(s)),
                         onActions = { actionSession = s },
                         compact = narrow,
+                        picked = isPicked,
                     )
                 }
             }
@@ -833,6 +981,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             onDismiss = { actionSession = null },
             onPin = { togglePin(s) },
             onMove = { delta -> moveSession(s, delta) },
+            onSelectBatch = if (!s.later) ({ if (s.id !in pickedIds) pickedIds.add(s.id) }) else null,
             onRename = { renameSession = s },
             open = { id -> catTab = 0; open(id) },
         )
@@ -856,14 +1005,83 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
     if (searchMode != 0) SearchDialog(autoFocus = searchMode == 2, onDone = { id -> searchMode = 0; if (id != null) open(id) })
 }
 
-/** Lancer une session : surface sobre neutre + point de couleur du modele (13/12 : fini les 7 blocs pastel qui volent la vedette aux sessions) */
+/** Lancer une session : surface sobre neutre + point de couleur du modele (appui long = comparer plusieurs modeles) */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LaunchBtn(label: String, c: Color, m: Modifier, compact: Boolean = false, onClick: () -> Unit) {
-    Row(m.height(if (compact) 32.dp else 36.dp).clip(RoundedCornerShape(10.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.8f), RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = if (compact) 4.dp else 7.dp),
+private fun LaunchBtn(label: String, c: Color, m: Modifier, compact: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    Row(m.height(if (compact) 32.dp else 36.dp).clip(RoundedCornerShape(10.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        .padding(horizontal = if (compact) 4.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         Box(Modifier.size(if (compact) 6.5.dp else 8.dp).background(c, CircleShape)); Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
         Text(label, color = Kc.ink, fontWeight = FontWeight.SemiBold, fontSize = if (compact) 11.5.sp else 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** Comparer plusieurs modeles en parallele (#4) : meme consigne envoyee a N modeles d'un coup. */
+@Composable
+private fun MultiModelDialog(
+    avail: List<QuickModel>,
+    initialKeys: List<String>,
+    onDismiss: () -> Unit,
+    onLaunch: (List<QuickModel>, String) -> Unit,
+) {
+    val picked = remember(initialKeys) { androidx.compose.runtime.mutableStateListOf<String>().apply { addAll(initialKeys.distinct().take(6)) } }
+    var prompt by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Comparer plusieurs modèles (${picked.size})", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Choisis 2 à 6 modèles : chacun démarre sa propre session en parallèle.", fontSize = 12.sp, color = Kc.mute)
+                for ((grp, listG) in avail.groupBy { it.group }) {
+                    Text(grp, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.mute)
+                    for (row in listG.chunked(3)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            for (m in row) {
+                                val on = m.key in picked
+                                Row(
+                                    Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
+                                        .background(if (on) m.color.copy(alpha = 0.18f) else Kc.card)
+                                        .border(if (on) 1.5.dp else 1.dp, if (on) m.color else Kc.line, RoundedCornerShape(9.dp))
+                                        .clickable {
+                                            if (on) picked.remove(m.key)
+                                            else if (picked.size < 6) picked.add(m.key)
+                                        }.padding(horizontal = 6.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Box(Modifier.size(7.dp).background(m.color, CircleShape))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(m.short, fontSize = 11.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { prompt = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2, maxLines = 4,
+                    placeholder = { Text("Consigne envoyée en parallèle (facultatif)…", fontSize = 12.5.sp) },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = picked.isNotEmpty(),
+                onClick = {
+                    val chosen = picked.mapNotNull { k -> avail.firstOrNull { it.key == k } }
+                    if (chosen.isNotEmpty()) onLaunch(chosen, prompt)
+                },
+            ) {
+                Text(if (prompt.isBlank()) "Ouvrir ${picked.size}" else "Envoyer à ${picked.size}", fontWeight = FontWeight.Bold, color = Kc.clay)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler", color = Kc.mute) } },
+    )
 }
 
 /** Catalogue partage des modeles d'acces rapide (Sessions + Mails, 08/12) */
@@ -957,16 +1175,16 @@ private fun Section(title: String, n: Int, onClick: (() -> Unit)? = null) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pinned: Boolean = false, onActions: () -> Unit, compact: Boolean = false) {
+private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pinned: Boolean = false, onActions: () -> Unit, compact: Boolean = false, picked: Boolean = false) {
     val waiting = s.status == "waiting"
     val stc = statusColor(s)
     val selC = if (stc == Kc.mute) Kc.clay else stc
-    val rowBg = when { waiting -> Kc.errBg; sel -> Kc.card; else -> Color.Transparent }
+    val rowBg = when { picked -> Kc.claySoft; waiting -> Kc.errBg; sel -> Kc.card; else -> Color.Transparent }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = if (compact) 5.dp else 8.dp, vertical = if (compact) 1.5.dp else 2.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(rowBg)
-            .then(if (sel || waiting) Modifier.border(1.dp, if (waiting) Kc.err.copy(alpha = 0.45f) else selC.copy(alpha = 0.42f), RoundedCornerShape(12.dp)) else Modifier)
+            .then(if (picked || sel || waiting) Modifier.border(1.dp, if (picked) Kc.clay else if (waiting) Kc.err.copy(alpha = 0.45f) else selC.copy(alpha = 0.42f), RoundedCornerShape(12.dp)) else Modifier)
             .combinedClickable(onClick = { open(s.id) }, onLongClick = onActions)
             .padding(start = if (sel) 0.dp else if (compact) 7.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -976,7 +1194,8 @@ private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pin
             Spacer(Modifier.width(if (compact) 5.dp else 7.dp))
         }
         Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-            if (s.busy) Spinner(12) else if (s.bgN > 0) BgRing(13) else if (s.later) Box(Modifier.size(9.dp).border(1.5.dp, Kc.mute, CircleShape)) else Box(Modifier.size(8.5.dp).background(stc, CircleShape))
+            if (picked) Text("✓", color = Kc.clay, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+            else if (s.busy) Spinner(12) else if (s.bgN > 0) BgRing(13) else if (s.later) Box(Modifier.size(9.dp).border(1.5.dp, Kc.mute, CircleShape)) else Box(Modifier.size(8.5.dp).background(stc, CircleShape))
         }
         Spacer(Modifier.width(if (compact) 7.dp else 9.dp))
         Column(Modifier.weight(1f).padding(vertical = if (compact) 5.dp else 8.dp)) {
@@ -1016,7 +1235,8 @@ private fun LaterSessionRow(s: SessionInfo, onResume: () -> Unit, onActions: () 
             Text(s.title, fontSize = if (compact) 13.5.sp else 14.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 ModelBadge(s.model, s.agy)
-                Text(listOf("éteinte", s.folder, ago(s.idleSince)).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 10.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val qTxt = if (s.quotaAt > System.currentTimeMillis()) "reprend " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRENCH).format(java.util.Date(s.quotaAt)) else ""
+                Text(listOf("éteinte", qTxt, s.folder, ago(s.idleSince)).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 10.5.sp, color = if (qTxt.isNotEmpty()) Kc.warn else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.width(6.dp))
@@ -1037,6 +1257,7 @@ private fun SessionActionsSheet(
     onDismiss: () -> Unit,
     onPin: () -> Unit,
     onMove: (Int) -> Unit,
+    onSelectBatch: (() -> Unit)? = null,
     onRename: () -> Unit,
     open: (String) -> Unit,
 ) {
@@ -1171,6 +1392,7 @@ private fun SessionActionsSheet(
                         Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 SmallChip(Icons.Default.Edit, "Renommer") { onDismiss(); onRename() }
+                if (onSelectBatch != null) SmallChip(Icons.Default.History, "Lot", Kc.clay) { onDismiss(); onSelectBatch() }
                 if (running) SmallChip(Icons.Default.Stop, "Interrompre", Kc.err) { act("/api/interrupt", msg = "Interruption demandée") }
                 if (canMoveUp) SmallChip(Icons.Default.ArrowUpward, "Monter") { onMove(-1); onDismiss() }
                 if (canMoveDown) SmallChip(Icons.Default.ArrowDownward, "Descendre") { onMove(1); onDismiss() }

@@ -201,10 +201,28 @@ input.addEventListener('keydown', e => {
   }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
+    const goNext = !!(e.ctrlKey || e.metaKey) && !e.altKey;
+    const fromId = cur;
+    const jumpNext = sid => {
+      if (!goNext || !Array.isArray(openOrder) || !openOrder.length) return;
+      const pos = openOrder.indexOf(sid);
+      const ring = pos >= 0 ? openOrder.slice(pos + 1).concat(openOrder.slice(0, pos)) : openOrder.slice();
+      const cand = ring.map(id => sessions.find(x => x.id === id)).filter(s => s && !s.later && !(typeof closing !== 'undefined' && closing.has(s.id)));
+      const next = cand.find(s => s.status === 'waiting' || s.askGo || s.unread || s.canClose)
+        || cand.find(s => s.status !== 'working' && s.status !== 'starting');
+      if (next) { openSession(next.id); toast('\u2192 ' + (next.title || 'Session suivante')); }
+      else toast('Envoyé · aucune autre session en attente');
+    };
     // saisie vide : Entree = comme le clic droit (23/11) -> GO ou Fermer en attente se declenche (jamais un GO Store : bouton seulement) ;
-    // sinon un message en attente part tout de suite (25-reponses-en-un-clic)
-    if (!input.value.trim() && !atts.length) { if (e.repeat) return; const m = sendMode(); if (m === 'go' || m === 'close' || m === 'pick') sendBtnPress(true); else sendQueuedNow(); return; } // touche maintenue = rien (audit 23/11)
-    sendMsg();
+    // sinon un message en attente part tout de suite (25-reponses-en-un-clic). Ctrl+Entree : envoie puis passe a la session suivante qui attend.
+    if (!input.value.trim() && !atts.length) {
+      if (e.repeat) return;
+      const m = sendMode();
+      if (m === 'go' || m === 'close' || m === 'pick') sendBtnPress(true); else sendQueuedNow();
+      if (goNext) jumpNext(fromId);
+      return;
+    } // touche maintenue = rien (audit 23/11)
+    sendMsg(goNext ? { onCaptured: jumpNext } : undefined);
   }
 });
 document.addEventListener('keydown', e => {

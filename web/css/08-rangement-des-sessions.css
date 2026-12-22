@@ -50,8 +50,13 @@
 #atts { display: none; gap: 8px; flex-wrap: wrap; padding: 0 0 8px; }
 #atts.on { display: flex; }
 #atts .att { position: relative; }
-#atts img { height: 64px; border-radius: 7px; border: 1px solid var(--line); display: block; }
-#atts button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: var(--text); color: var(--bg); font-size: 11px; line-height: 20px; padding: 0; }
+#atts img { height: 64px; border-radius: 7px; border: 1px solid var(--line); display: block; cursor: pointer; transition: border-color .15s, transform .12s; }
+#atts .att:hover img { border-color: var(--accent); }
+#atts .att.edited img { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#atts button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: var(--text); color: var(--bg); font-size: 11px; line-height: 20px; padding: 0; cursor: pointer; }
+#atts .att-ed { top: auto; right: auto; bottom: 4px; left: 4px; width: 22px; height: 22px; line-height: 22px; font-size: 12px; background: rgba(18, 20, 26, .82); color: #fff; opacity: 0; transition: opacity .14s; }
+#atts .att:hover .att-ed, #atts .att.edited .att-ed { opacity: 1; }
+#atts .att.edited .att-ed { background: var(--accent); }
 /* pieces jointes COTE A COTE dans la bulle (18/11) ; le texte passe dessous */
 .msg-user img { max-width: 220px; max-height: 170px; border-radius: 8px; display: inline-block; vertical-align: top; margin: 4px 6px 4px 0; cursor: zoom-in; object-fit: cover; }
 .msg-user img + :not(img) { margin-top: 2px; }
