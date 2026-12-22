@@ -85,7 +85,7 @@ jobs:
           emulator-options: -skin ${{ matrix.ecran.taille }} -no-window -gpu swiftshader_indirect -no-boot-anim -allow-host-audio
           script: bash android/play/essai.sh ${{ matrix.ecran.taille }} ${{ matrix.ecran.dpi }} ${{ matrix.partie.etapes }}
       - if: always()
-        run: mkdir -p shots && cp shots.txt mock.log shots/ 2>/dev/null; adb logcat -d > shots/logcat.txt 2>/dev/null || true
+        run: mkdir -p shots && cp shots.txt mock.log shots/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'essai-${{ matrix.ecran.nom }}-${{ matrix.partie.nom }}', path: shots/, retention-days: 5 }
