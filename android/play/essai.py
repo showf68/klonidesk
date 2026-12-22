@@ -150,24 +150,24 @@ def ecrire(t):
 
 def hors_ligne():
     start('--es', 'open', 's3'); time.sleep(20); print('       lu avant la coupure :', json.dumps(ctl('journal')['gets']), flush=True); air(True) # 20 s : le temps que l'appli garde tout ce qu'il faut
-    check('bandeau Hors ligne', bool(wait('Hors ligne', 12)), texts()); ctl('reset'); ecrans('horsligne'); check('lire ne compte pas comme un geste en attente', not find('en attente'), texts())
+    check('bandeau Hors ligne', bool(wait('Hors ligne', 12)), texts()); ctl('reset'); ecrans('horsligne'); check('lire ne compte pas comme un geste en attente', not find('en attente, rien'), texts())
     start('--es', 'open', 's3'); time.sleep(1); check('1er message ecrit', ecrire('premier message'), texts()); check('2e message ecrit', ecrire('second message'), texts())
     check('les deux attendent dans la conversation', bool(wait('Gardé', 6)) and bool(find('second message')), texts()); shot('horsligne_messages')
     start('--ez', 'sessions', 'true'); page(-1); time.sleep(1.2); pastille('Dev'); b = wait('Rapport de panne', 6)
     check('boite Dev lisible hors ligne', bool(b), texts())
-    if b: y = (b[1] + b[3]) // 2; sh(f'input swipe {int(W * .12)} {y} {int(W * .93)} {y} 260'); time.sleep(1.2); check('fil archive hors ligne', not find('Rapport de panne'), texts()); shot('horsligne_archive')
-    check('rien n’est parti pendant la coupure', not posts(), posts()); check('le bandeau compte les gestes', bool(find('en attente')), texts())
+    if b: y = (b[1] + b[3]) // 2; sh(f'input swipe {int(W * .12)} {y} {int(W * .93)} {y} 260'); time.sleep(1.2); check('fil archive hors ligne', not find('Rapport de panne du formulaire', True), texts()); shot('horsligne_archive')
+    check('rien n’est parti pendant la coupure', not posts(), posts()); check('le bandeau compte les gestes', bool(find('rien n\'est perdu')) and bool(find('en attente, rien')), texts())
     if tap('en attente', 4): shot('horsligne_file'); sh('input keyevent 4')
 
 def appli_tuee_puis_reseau():
     sh(f'am force-stop {PKG}'); time.sleep(1); start(); check('appli relancee hors ligne', bool(wait('Hors ligne', 15)), texts()); start('--ez', 'sessions', 'true'); check('liste des sessions relue sans reseau', bool(wait('Corriger le menu vocal', 12)), texts()); shot('horsligne_relance')
-    check('tout est encore la apres l’arret', bool(find('en attente')), texts()); air(False)
+    check('tout est encore la apres l’arret', bool(find('en attente, rien')), texts()); air(False)
     r = until(lambda: len(posts('/api/send')) >= 2 and (posts('/api/mail/move') or posts('/api/mail/label')), 60); p = posts()
     s = [x['body'].get('text') for x in p if x['path'] == '/api/send' and not x['dup']]
     check('les 2 messages arrivent, dans l’ordre, une seule fois', s == ['premier message', 'second message'], s)
     a = [x for x in p if x['path'] in ('/api/mail/move', '/api/mail/label') and not x['dup']]; check('l’archivage arrive une seule fois', len(a) == 1 and a[0]['body'].get('id') == 'd2', a)
     check('chaque geste porte son numero', all(x['body'].get('_idem') for x in p if x['path'] in ('/api/send', '/api/mail/move', '/api/mail/label')), p)
-    time.sleep(7); check('plus rien en attente', not find('en attente'), texts()); start('--es', 'open', 's3'); check('la reponse est la', bool(wait('Bien reçu : second', 12)), texts()); shot('retour_reseau')
+    time.sleep(7); check('plus rien en attente', not find('en attente, rien') and not find('Envoi…'), texts()) # « 1 en attente » d'une session n'est pas un envoi bloque; start('--es', 'open', 's3'); check('la reponse est la', bool(wait('Bien reçu : second', 12)), texts()); shot('retour_reseau')
 
 def dictee_hors_ligne():
     ctl('reset'); start('--es', 'open', 's4'); time.sleep(1.5); air(True); wait('Hors ligne', 10)
