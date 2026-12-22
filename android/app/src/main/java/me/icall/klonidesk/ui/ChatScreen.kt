@@ -628,7 +628,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                         color = if (netOn) Kc.err else Kc.ink, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().background(Kc.claySoft, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp))
                 }
                 if (chat.replaying && display.isEmpty() && !chat.failed && !chat.closed) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Kc.blue) } }
-                if (!chat.replaying && chat.items.isEmpty() && pend.isEmpty()) item { Text("Nouvelle conversation. Ecris ton premier message en bas.", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(16.dp)) }
+                if (!chat.replaying && chat.items.isEmpty() && pend.isEmpty() && (chat.online || !chat.failed)) item { Text("Nouvelle conversation. Ecris ton premier message en bas.", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(16.dp)) }
                 items(display, key = { it.key }, contentType = { r ->
                     when (r) {
                         is Row0.Tools -> "tools"

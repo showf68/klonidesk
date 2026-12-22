@@ -67,6 +67,7 @@ fun LoginScreen(activity: Activity, done: () -> Unit) {
             val r = Net.post("/api/app/login", JSONObject().put("idToken", idToken).put("device", GoogleAuth.deviceName()))
             Store.token = r.getString("token"); Store.email = r.optString("email")
             Store.addSavedServer(Store.serverName, Store.server)
+            me.icall.klonidesk.BgSync.soon() // tout de suite une copie sur le telephone : au demarrage il n'y avait pas encore de jeton
             done()
         } catch (e: Exception) { err = e.message ?: "erreur" }
         busy = false
@@ -102,6 +103,7 @@ fun LoginScreen(activity: Activity, done: () -> Unit) {
                 Store.token = r.getString("token")
                 Store.email = ""
                 Store.addSavedServer(srvName, u)
+                me.icall.klonidesk.BgSync.soon()
                 done()
             } catch (e: Exception) { err = e.message ?: "échec de l’appairage" }
             busy = false
