@@ -110,7 +110,9 @@ def reset_compte():
     ctl('reset'); start('--es', 'open', 's1'); page(1); page(1)
     check('bouton Utiliser du reset', tap('Utiliser', exact=True), texts()); time.sleep(.8); shot('reset_confirmation')
     b = field(); check('le mot reset est demande', bool(b), texts())
-    if b: tapb(b); typ('reset')
+    if b:
+        tapb(b); time.sleep(2) # la fenetre remonte avec le clavier
+        for c in 'reset': sh('input text ' + c); time.sleep(.25) # tape d'un bloc, l'emulateur melange les lettres
     tap('Utiliser le reset'); r = until(lambda: [x for x in posts('/api/account') if x['body'].get('op') == 'reset'], 8)
     check('reset parti une fois, bien confirme', len(r or []) == 1 and r[0]['body'].get('confirm') == 'reset' and r[0]['body'].get('grant') == 'g1', r)
     time.sleep(1.5); check('le reset utilise disparait', not find('reset disponible'), texts()); shot('reset_fait')
