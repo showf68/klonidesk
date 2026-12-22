@@ -44,7 +44,15 @@ const usageBusy = new Map(), usageBackoff = new Map(); // recul apres un 429 : R
 // quand la demande vient du CLI (sinon ineligible_reason "surface"). On reprend donc l'identite du Claude Code installe ici.
 let CLI_UA = 'claude-cli';
 const CLI_UA_READY = execFileP(CLAUDE, ['--version'], { timeout: 15000 }).then(out => { if (out) CLI_UA = 'claude-cli/' + out.trim().split(' ')[0] + ' (external, cli)'; }); // 05/12 : sans bloquer le demarrage (jusqu'a 15 s avant)
+// Gardees sur disque : apres un redemarrage, un 429 de l'API d'usage les faisait disparaitre de l'ecran (22/12).
+const GRANTS_FILE = path.join(DATA_DIR, 'grants.json');
 const grantsOf = new Map(), usageAt = new Map();
+try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(GRANTS_FILE, 'utf8')))) grantsOf.set(k, v); } catch (e) { /* aucune */ }
+const grantsVivantes = alias => (grantsOf.get(alias) || []).filter(g => !(Date.parse(g.endsAt) <= Date.now()));
+function saveGrants(alias, list) {
+  grantsOf.set(alias, list);
+  try { fs.writeFileSync(GRANTS_FILE, JSON.stringify(Object.fromEntries(grantsOf))); } catch (e) { log('resets non sauves', e.message); }
+}
 function accOrg(a) {
   const f = a.kind === 'main' ? path.join(HOME, '.claude.json') : path.join(accCfgDir(a), '.claude.json');
   try { return (JSON.parse(fs.readFileSync(f, 'utf8')).oauthAccount || {}).organizationUuid || ''; } catch (e) { return ''; }
@@ -61,7 +69,7 @@ async function refreshUsage(a, force) {
     if (r.ok) {
       const j = await r.json();
       const ce = j.cedar_ember;
-      if (ce) grantsOf.set(a.alias, (ce.grants || []).filter(g => g.resets_left > 0).map(g => ({ id: g.id, label: g.label, left: g.resets_left, endsAt: g.ends_at, usable: !!g.usable_now, clears: g.clears || [], why: g.unavailable_reason || '', fable: /fable/i.test(g.id + ' ' + g.label) })));
+      if (ce) saveGrants(a.alias, (ce.grants || []).filter(g => g.resets_left > 0).map(g => ({ id: g.id, label: g.label, left: g.resets_left, endsAt: g.ends_at, usable: !!g.usable_now, clears: g.clears || [], why: g.unavailable_reason || '', fable: /fable/i.test(g.id + ' ' + g.label) })));
       const w = x => x && typeof x.utilization === 'number' ? { utilization: x.utilization / 100, resetsAt: Math.round(Date.parse(x.resets_at) / 1000) } : undefined;
       saveRate({ unifiedWindows: { five_hour: w(j.five_hour), seven_day: w(j.seven_day) }, src: 'api' }, a.alias);
           if (a.usageErr) { log('quota api retablie', a.alias, '(avant : ' + a.usageErr + ')'); delete a.usageErr; qeLogged.delete(a.alias); }
@@ -87,7 +95,7 @@ async function accountsView() {
       // grants = remises a zero des limites en reserve : montrees seulement si allowLimitReset (version publique : non, 25/11)
       const r = rateOf(a.alias), uw = r && r.unifiedWindows;
       const win = x => x ? { pct: x.resetsAt && x.resetsAt * 1000 < Date.now() ? 0 : Math.round(x.utilization * 100), resetsAt: x.resetsAt } : null; // fenetre deja finie = repartie de zero (22/11)
-      return { alias: a.alias, kind: a.kind, askFirst: ASK_FIRST.has(a.alias) || undefined, credit: a.kind === 'routerlab' ? rlCredit(a) : undefined, email: accEmail(a), pending: !!a.pending, h5: uw ? win(uw.five_hour) : null, d7: uw ? win(uw.seven_day) : null, at: r ? r.at || null : null, grants: CONFIG.allowLimitReset === true ? grantsOf.get(a.alias) || [] : [], sub: typeof subInfo !== 'undefined' ? subInfo.get(a.alias) || null : null, sessions: [...sessions.values()].filter(s => s.proc && s.account === a.alias).length };
+      return { alias: a.alias, kind: a.kind, askFirst: ASK_FIRST.has(a.alias) || undefined, credit: a.kind === 'routerlab' ? rlCredit(a) : undefined, email: accEmail(a), pending: !!a.pending, h5: uw ? win(uw.five_hour) : null, d7: uw ? win(uw.seven_day) : null, at: r ? r.at || null : null, grants: CONFIG.allowLimitReset === true ? grantsVivantes(a.alias) : [], sub: typeof subInfo !== 'undefined' ? subInfo.get(a.alias) || null : null, sessions: [...sessions.values()].filter(s => s.proc && s.account === a.alias).length };
     }),
   };
 }

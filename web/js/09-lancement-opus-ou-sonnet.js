@@ -541,6 +541,15 @@ function switchHomeTab(name) {
   w.querySelectorAll('.wpane').forEach(p => p.classList.toggle('on', p.dataset.wpane === homeTab));
   if (homeTab === 'prefs' && typeof mountInlineSettings === 'function') mountInlineSettings();
 }
+// Resets en reserve sur la carte de l'accueil (22/12 : visibles seulement dans la fiche du panneau) ; clic = fiche du compte
+function waResets(a) {
+  const g = a.grants || [];
+  if (!g.length) return '';
+  const n = f => g.filter(f).reduce((s, x) => s + x.left, 0), full = n(x => !x.fable), fable = n(x => x.fable);
+  const first = Math.min(...g.map(x => Date.parse(x.endsAt)));
+  const txt = [full ? full + ' reset' + (full > 1 ? 's' : '') : '', fable ? fable + ' reset' + (fable > 1 ? 's' : '') + ' Fable' : ''].filter(Boolean).join(' + ');
+  return '<button type="button" class="waresets" data-wgrant="' + esc(a.alias) + '" title="Voir et utiliser">&#8635; ' + txt + ' · avant le ' + new Date(first).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + '</button>';
+}
 function welcomeAccountsHtml() {
   const d = typeof accData !== 'undefined' ? accData : null;
   const logos = typeof PROVIDER_LOGOS !== 'undefined' ? PROVIDER_LOGOS : { claude: 'A', codex: 'O', google: 'G', opencode: 'OC' };
@@ -568,7 +577,7 @@ function welcomeAccountsHtml() {
         + '<div class="wahd"><button type="button" class="wcchip-sel" title="' + esc(on ? 'Compte actif' : 'Activer ce compte') + '"><i></i><span data-noi18n>' + esc(a.alias) + '</span>' + (on ? '<em class="waact">actif</em>' : '') + '</button>'
         + '<button type="button" class="wcchip-ic wcchip-ren" title="Renommer">&#9998;</button>'
         + '<button type="button" class="wcchip-ic wcchip-del" title="Supprimer (2 clics)">&#10005;</button></div>'
-        + '<div class="wabars">' + bars + '</div></div>';
+        + '<div class="wabars">' + bars + '</div>' + (prov === 'claude' ? waResets(a) : '') + '</div>';
     }).join('') : '<div class="waempty">Aucun compte connecté.</div>';
     return '<section class="wlcard ' + cls + ' wacol">'
       + '<header class="wchd"><span class="wclogo">' + (logos[prov] || prov[0].toUpperCase()) + '</span>'
@@ -652,6 +661,7 @@ function bindWelcomeEngines(root) {
   root.querySelectorAll('[data-wtab]').forEach(b => { b.onclick = () => switchHomeTab(b.dataset.wtab); });
   root.querySelectorAll('[data-wtabgo]').forEach(b => { b.onclick = e => { e.stopPropagation(); switchHomeTab(b.dataset.wtabgo); }; });
   root.querySelectorAll('[data-wback]').forEach(b => { b.onclick = () => { const id = b.dataset.wback; if (id && sessions.some(s => s.id === id)) openSession(id); }; });
+  root.querySelectorAll('[data-wgrant]').forEach(b => { b.onclick = e => { e.stopPropagation(); accOpen = 'c:' + b.dataset.wgrant; accPanel.classList.add('on'); renderAcc(); }; });
   root.querySelectorAll('[data-wadd]').forEach(add => {
     add.onclick = e => {
       e.stopPropagation();
