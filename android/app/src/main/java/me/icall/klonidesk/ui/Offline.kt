@@ -190,7 +190,8 @@ private fun since(at: Long): String {
 @Composable
 fun NetBar(openSession: (String) -> Unit) {
     val online by NetState.online.collectAsState()
-    val ops by Outbox.ops.collectAsState()
+    val all by Outbox.ops.collectAsState()
+    val ops = all.filter { !it.silent }
     val bad = ops.count { it.failed }
     val wait = ops.count { !it.failed && !it.awaited && it.sentAt == 0L && it.next < System.currentTimeMillis() + 3_600_000 }
     var sheet by remember { mutableStateOf(false) }

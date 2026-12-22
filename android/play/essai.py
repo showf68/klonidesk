@@ -2,7 +2,7 @@
 """Essai de l'appli sur emulateur contre play/mock.js : ecrans, HORS LIGNE, file d'envoi, dictee, touches, archivage, panneau rapide, reset.
 Usage : essai.py <dossier des captures> <largeurxhauteur> <densite>   (emulateur demarre, mock.js lance, appli io.klonidesk.app installee)
 Chaque verification ecrit OK / ECHEC ; code retour 1 s'il y a un echec. Le faux serveur note tout ce qu'il recoit (/ctl/journal)."""
-import json, os, re, subprocess, sys, time, urllib.request, xml.etree.ElementTree as ET
+import json, os, re, struct, subprocess, sys, time, urllib.request, xml.etree.ElementTree as ET
 OUT, SIZE, DPI = sys.argv[1], sys.argv[2], int(sys.argv[3]); os.makedirs(OUT, exist_ok=True)
 PKG = 'io.klonidesk.app'; ACT = PKG + '/me.icall.klonidesk.MainActivity'; W, H = map(int, SIZE.split('x')); dp = lambda n: int(n * DPI / 160)
 bad = []; n_shot = 0
@@ -62,6 +62,11 @@ def typ(t): sh("input text '" + t.replace(' ', '%s') + "'"); time.sleep(.6)
 def page(d): # d=1 : ecran suivant a droite
     y = int(H * .30); a, b = (.88, .10) if d > 0 else (.10, .88)
     sh(f'input swipe {int(W * a)} {y} {int(W * b)} {y} 160'); time.sleep(1.1)
+def pastille(boite): # bouton de droite dans la barre de recherche : il porte le nom de la boite affichee et passe a l'autre
+    if find(boite, True): return True
+    b = wait('Dev' if boite == 'Perso' else 'Perso', 6, True)
+    if b: tapb(b)
+    return bool(wait(boite, 6, True))
 def start(*a): sh(f'am start -n {ACT} ' + ' '.join(a)); time.sleep(3)
 def air(on): sh('cmd connectivity airplane-mode ' + ('enable' if on else 'disable')); time.sleep(2 if on else 1)
 def crashed():
@@ -83,7 +88,7 @@ def connexion():
 
 def ecrans(tag):
     ok = tag == 'enligne'
-    start('--es', 'open', 's1'); check(f'conversation lisible ({tag})', bool(wait('Trouve', 10)), texts()); shot(tag + '_conversation')
+    start('--es', 'open', 's1'); check(f'conversation lisible ({tag})', bool(wait('Explorer les journaux', 10)), texts()); shot(tag + '_conversation')
     page(1); time.sleep(1.5); shot(tag + '_infos')
     page(1); check(f'accueil : resets affiches ({tag})', bool(wait('reset disponible' if ok else 'Accueil', 10)), texts()); shot(tag + '_accueil')
     page(1); check(f'serveurs : verdict ({tag})', bool(wait('ne répond pas', 10)), texts()); shot(tag + '_serveurs')
@@ -106,16 +111,14 @@ def reset_compte():
     time.sleep(1.5); check('le reset utilise disparait', not find('reset disponible'), texts()); shot('reset_fait')
 
 def archiver_dev():
-    ctl('reset'); start('--ez', 'sessions', 'true'); page(-1); time.sleep(1); ns = nodes()
-    b = find('Perso', ns=ns) or find('demo', ns=ns); check('selecteur de boite', bool(b), texts())
-    if b: tapb(b); time.sleep(1)
-    if not find('Devis pour le site'): tap('Dev', 4, exact=True)
+    ctl('reset'); start('--ez', 'sessions', 'true'); page(-1); time.sleep(1); check('selecteur de boite', pastille('Dev'), texts())
     b = wait('Devis pour le site', 10); check('boite Dev affichee', bool(b), texts()); shot('mails_dev')
     if not b: return
     y = (b[1] + b[3]) // 2; sh(f'input swipe {int(W * .12)} {y} {int(W * .93)} {y} 260'); time.sleep(1); shot('dev_archive')
     r = until(lambda: posts('/api/mail/move') + posts('/api/mail/label'), 12)
     check('glisser a droite dans Dev = archive (une fois)', len(r or []) == 1 and r[0]['body'].get('id') == 'd1' and 'INBOX' in json.dumps(r[0]['body']) and r[0]['body'].get('account') == 'dev@example.com', r)
     check('le fil archive a disparu', not find('Devis pour le site'), texts())
+    sh('input keyevent 4'); start('--ez', 'sessions', 'true'); page(-1); time.sleep(1); check('il ne revient pas', bool(wait('Rapport de panne', 8)) and not find('Devis pour le site'), texts()); pastille('Perso')
 
 def panneau_rapide():
     ctl('reset'); start('--es', 'open', 's3'); time.sleep(1.5); f = field()
@@ -123,7 +126,7 @@ def panneau_rapide():
     sh(f'input swipe {W // 2} {y} {W // 2} {max(10, y - dp(170))} 220'); time.sleep(1); ns = nodes(); shot('panneau_rapide')
     ok = all(find(t, True, ns) for t in ('Fermer', 'Tuer', 'Favori')); check('panneau : Fermer, Tuer, Favori', ok, texts())
     if not ok: return
-    tapb(find('Favori', True, ns)); r = until(lambda: ctl('journal')['pins'], 8); check('favori enregistre', r == ['s3'], r)
+    tapb(find('Favori', True, ns)); r = until(lambda: ctl('journal')['pins'], 8); check('favori enregistre', r == ['s3'], r); time.sleep(1.5)
     sh(f'input swipe {W // 2} {y} {W // 2} {max(10, y - dp(170))} 220'); check('panneau : Retirer (deja favori)', bool(wait('Retirer', 5)), texts()); shot('panneau_favori')
     tap('Tuer', 4, True); r = until(lambda: posts('/api/nap'), 8); check('Tuer arrete la session', len(r or []) == 1 and r[0]['body'].get('id') == 's3', r)
 
@@ -139,22 +142,18 @@ def ecrire(t):
     time.sleep(.9); return bool(s)
 
 def hors_ligne():
-    ctl('reset'); start('--es', 'open', 's3'); time.sleep(1.5); air(True)
-    check('bandeau Hors ligne', bool(wait('Hors ligne', 12)), texts()); ecrans('horsligne')
+    start('--es', 'open', 's3'); time.sleep(8); air(True) # 8 s : le temps que l'appli garde tout ce qu'il faut
+    check('bandeau Hors ligne', bool(wait('Hors ligne', 12)), texts()); ctl('reset'); ecrans('horsligne'); check('lire ne compte pas comme un geste en attente', not find('en attente'), texts())
     start('--es', 'open', 's3'); time.sleep(1); check('1er message ecrit', ecrire('premier message'), texts()); check('2e message ecrit', ecrire('second message'), texts())
     check('les deux attendent dans la conversation', bool(wait('Gardé', 6)) and bool(find('second message')), texts()); shot('horsligne_messages')
-    start('--ez', 'sessions', 'true'); page(-1); time.sleep(1.2); b = find('Rapport de panne')
-    if not b:
-        n = nodes(); s = find('Perso', ns=n) or find('demo', ns=n)
-        if s: tapb(s); time.sleep(1)
-        b = wait('Rapport de panne', 6)
+    start('--ez', 'sessions', 'true'); page(-1); time.sleep(1.2); pastille('Dev'); b = wait('Rapport de panne', 6)
     check('boite Dev lisible hors ligne', bool(b), texts())
     if b: y = (b[1] + b[3]) // 2; sh(f'input swipe {int(W * .12)} {y} {int(W * .93)} {y} 260'); time.sleep(1.2); check('fil archive hors ligne', not find('Rapport de panne'), texts()); shot('horsligne_archive')
     check('rien n’est parti pendant la coupure', not posts(), posts()); check('le bandeau compte les gestes', bool(find('en attente')), texts())
     if tap('en attente', 4): shot('horsligne_file'); sh('input keyevent 4')
 
 def appli_tuee_puis_reseau():
-    sh(f'am force-stop {PKG}'); time.sleep(1); start(); check('appli relancee hors ligne', bool(wait('Corriger le menu vocal', 12)), texts()); shot('horsligne_relance')
+    sh(f'am force-stop {PKG}'); time.sleep(1); start(); check('appli relancee hors ligne', bool(wait('Hors ligne', 15)), texts()); start('--ez', 'sessions', 'true'); check('liste des sessions relue sans reseau', bool(wait('Corriger le menu vocal', 12)), texts()); shot('horsligne_relance')
     check('tout est encore la apres l’arret', bool(find('en attente')), texts()); air(False)
     r = until(lambda: len(posts('/api/send')) >= 2 and (posts('/api/mail/move') or posts('/api/mail/label')), 60); p = posts()
     s = [x['body'].get('text') for x in p if x['path'] == '/api/send' and not x['dup']]
@@ -177,7 +176,7 @@ def dictee_interrompue():
     """un enregistrement laisse sur le telephone (appli tuee en pleine dictee) : retrouve, transcrit, remis dans la saisie"""
     if 'root' not in adb('root') : print('NOTE   pas d’acces root : etape sautee'); return
     time.sleep(3); adb('wait-for-device'); ctl('reset'); sh(f'am force-stop {PKG}'); d = f'/data/data/{PKG}/files/dictees'
-    import math, struct
+    import math
     open('/tmp/essai1.pcm', 'wb').write(b''.join(struct.pack('<h', int(9000 * math.sin(i * .09))) for i in range(16000 * 5)))
     json.dump({'key': 's4', 'title': 'Nettoyage'}, open('/tmp/essai1.json', 'w'))
     for e in ('pcm', 'json'): adb('push', f'/tmp/essai1.{e}', f'{d}/essai1.{e}')
@@ -202,7 +201,8 @@ def journal_erreurs():
     r = until(lambda: posts('/api/errlog'), 45); check('les erreurs arrivent au journal du serveur', bool(r), posts())
     if r: print('       exemple :', json.dumps(r[0]['body'], ensure_ascii=False)[:400])
 
-sh(f'wm size {SIZE}'); sh(f'wm density {DPI}')
+sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
+W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
 STEPS = [connexion, ecrans_en_ligne, serveur_detail, reset_compte, archiver_dev, panneau_rapide, touche_1er_appui, hors_ligne, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs]

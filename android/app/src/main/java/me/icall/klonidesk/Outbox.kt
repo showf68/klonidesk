@@ -45,6 +45,8 @@ class Op(
     @Volatile var running = false
     /** parti, reponse recue : garde un instant pour l'affichage */
     @Volatile var sentAt = 0L
+    /** marques « lu » : gardees et envoyees comme le reste, mais jamais comptees ni montrees (personne ne les a « ecrites ») */
+    val silent get() = path == "/api/read" || path == "/api/mail/read"
     fun json(): JSONObject = JSONObject().put("id", id).put("seq", seq).put("at", at).put("server", server).put("machine", machine).put("email", email).put("path", path)
         .put("direct", direct).put("body", body).put("lane", lane).put("label", label).put("clips", JSONArray(clips.map { it.json() })).put("field", field)
         .put("failed", failed).put("err", err).put("unsure", unsure).put("tries", tries).put("next", next)
@@ -339,6 +341,7 @@ object Outbox {
         op.tries++
         if (refus) {
             ErrLog.note("file d'attente · ${op.path}", e)
+            if (op.silent) { finish(op, JSONObject()); return } // une marque « lu » refusee ne vaut pas une alerte
             op.failed = true; op.unsure = (e as? HttpException)?.unsure == true
             if (op.path.startsWith("/api/mail/")) synchronized(recentMail) { recentMail.remove(mailKey(op)) }
             if (!Sessions.fg) Notif.show(app, "Une action n'a pas pu partir", op.label.take(80) + " : " + op.err)

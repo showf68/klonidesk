@@ -124,7 +124,7 @@ private fun parseFleet(j: JSONObject): FleetSnapshot {
             group = o.optString("group", "prod"),
             ok = o.optBoolean("ok"),
             level = o.optString("level", if (o.optBoolean("ok")) "ok" else "err"),
-            why = o.optString("why"),
+            why = o.optString("why").replace(" %", "\u00a0%"),
             cpuPct = o.intOrNull("cpuPct"),
             cores = o.optInt("cores"),
             ramPct = o.intOrNull("ramPct"),
