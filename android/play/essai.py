@@ -147,7 +147,7 @@ def ecrire(t):
     time.sleep(.9); return bool(s)
 
 def hors_ligne():
-    start('--es', 'open', 's3'); time.sleep(20); air(True) # 20 s : le temps que l'appli garde tout ce qu'il faut
+    start('--es', 'open', 's3'); time.sleep(20); print('       lu avant la coupure :', json.dumps(ctl('journal')['gets']), flush=True); air(True) # 20 s : le temps que l'appli garde tout ce qu'il faut
     check('bandeau Hors ligne', bool(wait('Hors ligne', 12)), texts()); ctl('reset'); ecrans('horsligne'); check('lire ne compte pas comme un geste en attente', not find('en attente'), texts())
     start('--es', 'open', 's3'); time.sleep(1); check('1er message ecrit', ecrire('premier message'), texts()); check('2e message ecrit', ecrire('second message'), texts())
     check('les deux attendent dans la conversation', bool(wait('Gardé', 6)) and bool(find('second message')), texts()); shot('horsligne_messages')
