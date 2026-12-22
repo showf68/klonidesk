@@ -161,12 +161,24 @@ function saveOpen(now) {
   const done = e => { saveBusy = false; if (e) log('saveOpen', e.message); if (savePending) { savePending = false; saveOpen(); } };
   fs.writeFile(tmp, data, { flush: true }, e => {
     if (e || gen !== saveGen) return done(e); // une ecriture synchrone, plus recente, est passee entre-temps
-    fs.rename(tmp, OPEN_FILE, e2 => { if (!e2 && list.length && Date.now() - bakAt > 60000) { bakAt = Date.now(); openBackup(data); } done(e2); });
+    fs.rename(tmp, OPEN_FILE, e2 => { if (!e2 && list.length && Date.now() - bakAt > 60000) { bakAt = Date.now(); openBackup(data); openHistory(data); } done(e2); });
   });
 }
 const OPEN_BAK = OPEN_FILE + '.bak';
 let bakAt = 0, saveGen = 0;
 function openBackup(data) { const t = OPEN_BAK + '.tmp'; fs.writeFile(t, data, { flush: true }, e => { if (e) return log('saveOpen copie', e.message); fs.rename(t, OPEN_BAK, e2 => { if (e2) log('saveOpen copie', e2.message); }); }); }
+// Une photo de la liste par heure, 72 gardees : la copie .bak suit la liste a la minute, donc une liste AMPUTEE (22/12/2026 : 8 sessions
+// oubliees a la reprise) l'ecrasait aussi. La 1re photo de l'heure n'est jamais reecrite.
+const OPEN_HIST = path.join(DATA_DIR, 'sessions-historique');
+function openHistory(data) {
+  try {
+    const f = path.join(OPEN_HIST, new Date().toISOString().slice(0, 13).replace('T', '_') + 'h.json');
+    if (fs.existsSync(f)) return;
+    fs.mkdirSync(OPEN_HIST, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(f + '.tmp', data, { flush: true, mode: 0o600 }); fs.renameSync(f + '.tmp', f);
+    for (const x of fs.readdirSync(OPEN_HIST).filter(n => n.endsWith('h.json')).sort().slice(0, -72)) fs.unlinkSync(path.join(OPEN_HIST, x));
+  } catch (e) { log('saveOpen historique', e.message); }
+}
 // Liste illisible (vide, tronquee, absente) = la copie ; une liste valide mais vide ([]) est un vrai etat : on la garde.
 function readOpen() {
   for (const f of [OPEN_FILE, OPEN_BAK]) {

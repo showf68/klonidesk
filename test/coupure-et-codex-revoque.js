@@ -24,6 +24,13 @@ const auth = uid => JSON.stringify({ tokens: { access_token: jwt(uid), refresh_t
   assert.equal(JSON.parse(fs.readFileSync(F, 'utf8')).length, 1);
   run('bakAt = 0'); fs.unlinkSync(BAK); run('saveOpen()'); await delay(400);
   assert.equal(JSON.parse(fs.readFileSync(BAK, 'utf8')).length, 1);
+  // photos horaires : la 1re de l'heure n'est pas reecrite par une liste amputee, 72 gardees au plus
+  const HD = path.join(tmp, 'sessions-historique'), shots = () => fs.readdirSync(HD).sort();
+  const cur0 = shots().pop(); assert.equal(JSON.parse(fs.readFileSync(path.join(HD, cur0), 'utf8')).length, 1);
+  run("openHistory('[]')"); assert.equal(JSON.parse(fs.readFileSync(path.join(HD, shots().pop()), 'utf8')).length, 1);
+  for (let i = 0; i < 80; i++) fs.writeFileSync(path.join(HD, '2020-01-' + String(1 + Math.floor(i / 24)).padStart(2, '0') + '_' + String(i % 24).padStart(2, '0') + 'h.json'), '[]');
+  fs.unlinkSync(path.join(HD, cur0)); run("openHistory('[1]')"); assert.equal(shots().length, 72); assert(shots().pop() >= cur0);
+  console.log('OK photos horaires : jamais ecrasees dans l\'heure, 72 gardees');
   // disque qui refuse d'ecrire : l'ancienne liste reste entiere
   const before = fs.readFileSync(F, 'utf8'), wf = fs.writeFile, wfs = fs.writeFileSync;
   fs.writeFile = (f, d, o, cb) => cb(new Error('EIO')); fs.writeFileSync = () => { throw new Error('EIO'); };
