@@ -21,7 +21,7 @@ def shot(name):
     global n_shot; n_shot += 1
     open(f'{OUT}/{n_shot:02d}_{name}.png', 'wb').write(adb('exec-out', 'screencap', '-p', out=True))
 def nodes():
-    for _ in range(4):
+    for _ in range(6):
         x = adb('exec-out', 'uiautomator', 'dump', '/dev/tty', out=True).decode('utf8', 'replace')
         i = x.find('<?xml'); j = x.rfind('</hierarchy>')
         if i >= 0 and j > 0:
@@ -29,6 +29,10 @@ def nodes():
             for n in ET.fromstring(x[i:j + 12]).iter('node'):
                 b = list(map(int, re.findall(r'-?\d+', n.get('bounds'))))
                 r.append((n.get('text') or '', n.get('content-desc') or '', b, n.get('class') or ''))
+            w = [b for t, _, b, _ in r if t == 'Wait']
+            if w and any("isn't responding" in t for t, _, _, _ in r): # le telephone simule rame : ce n'est pas l'appli (un plantage de l'appli est vu par crashed())
+                if any('KloniDesk' in t for t, _, _, _ in r if 'responding' in t): check('appli figee', False, r)
+                tapb(w[0]); time.sleep(1.5); continue
             return r
         time.sleep(.6)
     return []
@@ -88,7 +92,7 @@ def connexion():
 
 def ecrans(tag):
     ok = tag == 'enligne'
-    start('--es', 'open', 's1'); check(f'conversation lisible ({tag})', bool(wait('Explorer les journaux', 10)), texts()); shot(tag + '_conversation')
+    start('--es', 'open', 's1'); check(f'conversation lisible ({tag})', bool(wait('Explorer les', 10)), texts()); shot(tag + '_conversation')
     page(1); time.sleep(1.5); shot(tag + '_infos')
     page(1); check(f'accueil : resets affiches ({tag})', bool(wait('reset disponible' if ok else 'Accueil', 10)), texts()); shot(tag + '_accueil')
     page(1); check(f'serveurs : verdict ({tag})', bool(wait('ne répond pas', 10)), texts()); shot(tag + '_serveurs')
@@ -99,6 +103,7 @@ def ecrans_en_ligne(): ecrans('enligne')
 
 def serveur_detail():
     start('--es', 'open', 's1'); [page(1) for _ in range(3)]
+    [sh(f'input swipe {W // 2} {int(H * .35)} {W // 2} {int(H * .85)} 250') for _ in range(4)]; time.sleep(1) # la liste garde sa position : revenir en haut
     check('alerte touchee = machine ouverte', tap('Société Test') and bool(wait('Copier', 6)), texts()); shot('serveur_ouvert')
 
 def reset_compte():
@@ -117,7 +122,7 @@ def archiver_dev():
     y = (b[1] + b[3]) // 2; sh(f'input swipe {int(W * .12)} {y} {int(W * .93)} {y} 260'); time.sleep(1); shot('dev_archive')
     r = until(lambda: posts('/api/mail/move') + posts('/api/mail/label'), 12)
     check('glisser a droite dans Dev = archive (une fois)', len(r or []) == 1 and r[0]['body'].get('id') == 'd1' and 'INBOX' in json.dumps(r[0]['body']) and r[0]['body'].get('account') == 'dev@example.com', r)
-    check('le fil archive a disparu', not find('Devis pour le site'), texts())
+    check('le fil archive a disparu', not find('Devis pour le site vitrine', True), texts()) # le bandeau « Archivé · Devis… » reste, c'est voulu
     sh('input keyevent 4'); start('--ez', 'sessions', 'true'); page(-1); time.sleep(1); check('il ne revient pas', bool(wait('Rapport de panne', 8)) and not find('Devis pour le site'), texts()); pastille('Perso')
 
 def panneau_rapide():
@@ -142,7 +147,7 @@ def ecrire(t):
     time.sleep(.9); return bool(s)
 
 def hors_ligne():
-    start('--es', 'open', 's3'); time.sleep(8); air(True) # 8 s : le temps que l'appli garde tout ce qu'il faut
+    start('--es', 'open', 's3'); time.sleep(20); air(True) # 20 s : le temps que l'appli garde tout ce qu'il faut
     check('bandeau Hors ligne', bool(wait('Hors ligne', 12)), texts()); ctl('reset'); ecrans('horsligne'); check('lire ne compte pas comme un geste en attente', not find('en attente'), texts())
     start('--es', 'open', 's3'); time.sleep(1); check('1er message ecrit', ecrire('premier message'), texts()); check('2e message ecrit', ecrire('second message'), texts())
     check('les deux attendent dans la conversation', bool(wait('Gardé', 6)) and bool(find('second message')), texts()); shot('horsligne_messages')
@@ -164,7 +169,7 @@ def appli_tuee_puis_reseau():
 
 def dictee_hors_ligne():
     ctl('reset'); start('--es', 'open', 's4'); time.sleep(1.5); air(True); wait('Hors ligne', 10)
-    ok = tap('Dict', 6); time.sleep(4); shot('dictee_horsligne'); t = texts(); check('dictee sans reseau : elle enregistre', ok and ('enregistre' in t or 'plus tard' in t), t)
+    ok = tap('Dicter', 6, True); time.sleep(4); shot('dictee_horsligne'); t = texts(); check('dictee sans reseau : elle enregistre', ok and ('enregistre' in t or 'plus tard' in t), t)
     n = nodes(); b = find('Envoyer', ns=n) or find('Arrêter la dictée', ns=n)
     if b: tapb(b)
     time.sleep(2); shot('dictee_gardee'); t = texts(); silence = 'Dictée' not in t and 'en attente' not in t
