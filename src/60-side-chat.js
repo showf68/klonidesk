@@ -46,6 +46,60 @@ function sideClip(t, n) {
   return t.slice(0, Math.round(n * 0.55)) + '\n[...]\n' + t.slice(-Math.round(n * 0.4));
 }
 
+function sideTailJsonl(file, maxBytes) {
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile() || !st.size) return [];
+    const len = Math.min(st.size, maxBytes || 49152);
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(len);
+    try { fs.readSync(fd, buf, 0, len, st.size - len); } finally { fs.closeSync(fd); }
+    const lines = buf.toString('utf8').split('\n');
+    if (len < st.size) lines.shift(); // 1re ligne probablement tronquee
+    const out = [];
+    for (const l of lines) {
+      const t = l.trim();
+      if (!t || t[0] !== '{') continue;
+      try { out.push(JSON.parse(t)); } catch (e) { /* ligne incomplete */ }
+    }
+    return out;
+  } catch (e) { return []; }
+}
+
+function sideExtractEvs(evs, turns, tools) {
+  for (const ev of evs) {
+    if (!ev) continue;
+    if (ev.type === 'kloni' && ev.subtype === 'user' && ev.text) {
+      turns.push(USER_NAME + ' : ' + sideClip(ev.text, 900));
+    } else if (ev.type === 'user' && ev.message) {
+      if (typeof ev.message.content === 'string' && ev.message.content.trim()) {
+        turns.push(USER_NAME + ' : ' + sideClip(ev.message.content, 900));
+      } else if (Array.isArray(ev.message.content)) {
+        const uTxt = ev.message.content.filter(c => c.type === 'text' && c.text).map(c => c.text).join('\n').trim();
+        if (uTxt) turns.push(USER_NAME + ' : ' + sideClip(uTxt, 900));
+        for (const b of ev.message.content) {
+          if (b.type === 'tool_result' && b.is_error) {
+            const t = Array.isArray(b.content) ? b.content.map(x => x.text || '').join(' ') : String(b.content || '');
+            if (t.trim()) tools.push('  ERREUR : ' + sideClip(t.replace(/\n/g, ' | '), 220));
+          }
+        }
+      }
+    } else if (ev.type === 'assistant' && !ev.parent_tool_use_id && ev.message && Array.isArray(ev.message.content)) {
+      const txt = ev.message.content.filter(c => c.type === 'text' && c.text).map(c => c.text).join('\n').trim();
+      if (txt) turns.push('Assistant : ' + sideClip(txt, 1400));
+      for (const b of ev.message.content) {
+        if (b.type === 'tool_use') {
+          const inp = b.input || {};
+          const arg = inp.command || inp.file_path || inp.path || inp.pattern || inp.query || '';
+          tools.push('> ' + (b.name || 'outil') + (arg ? ' : ' + sideClip(String(arg).replace(/\n/g, ' '), 160) : ''));
+        }
+      }
+    } else if (ev.type === 'kloni' && (ev.subtype === 'error' || ev.subtype === 'stderr') && ev.text) {
+      tools.push('  ERREUR : ' + sideClip(ev.text, 220));
+    }
+  }
+}
+
 // Instantane lecture seule de la session principale (resume + derniers tours + dernieres actions/erreurs)
 function sideContext(s) {
   const parts = [];
@@ -58,32 +112,24 @@ function sideContext(s) {
 
   const turns = [];
   const tools = [];
-  const buf = Array.isArray(s.buffer) ? s.buffer : [];
-  for (let i = Math.max(0, buf.length - 160); i < buf.length; i++) {
-    const ev = buf[i];
-    if (!ev) continue;
-    if (ev.type === 'kloni' && ev.subtype === 'user' && ev.text) {
-      turns.push(USER_NAME + ' : ' + sideClip(ev.text, 900));
-    } else if (ev.type === 'assistant' && !ev.parent_tool_use_id && ev.message && Array.isArray(ev.message.content)) {
-      const txt = ev.message.content.filter(c => c.type === 'text' && c.text).map(c => c.text).join('\n').trim();
-      if (txt) turns.push('Assistant : ' + sideClip(txt, 1400));
-      for (const b of ev.message.content) {
-        if (b.type === 'tool_use') {
-          const inp = b.input || {};
-          const arg = inp.command || inp.file_path || inp.path || inp.pattern || inp.query || '';
-          tools.push('> ' + (b.name || 'outil') + (arg ? ' : ' + sideClip(String(arg).replace(/\n/g, ' '), 160) : ''));
-        }
+  const buf = Array.isArray(s.buffer) ? s.buffer.slice(-160) : [];
+  sideExtractEvs(buf, turns, tools);
+  // Session rouverte / apres relance serveur : s.buffer est court, on complete depuis le journal disque (lecture seule, 48 Ko max)
+  if (turns.length < 4) {
+    const preTurns = [], preTools = [];
+    const cxFile = typeof CX_LOG !== 'undefined' ? path.join(CX_LOG, path.basename(String(s.id || '')) + '.jsonl') : '';
+    if (cxFile && fs.existsSync(cxFile)) {
+      sideExtractEvs(sideTailJsonl(cxFile, 49152), preTurns, preTools);
+    } else if (typeof PROJECTS_DIR !== 'undefined' && typeof slugOf === 'function') {
+      const tid = (s.hist && s.hist.id) || s.claudeSession || '';
+      const tcwd = (s.hist && s.hist.cwd) || s.cwd || '';
+      if (tid && tcwd && /^[0-9a-f-]{8,64}$/i.test(tid)) {
+        const clFile = path.join(PROJECTS_DIR, slugOf(tcwd), tid + '.jsonl');
+        if (fs.existsSync(clFile)) sideExtractEvs(sideTailJsonl(clFile, 49152), preTurns, preTools);
       }
-    } else if (ev.type === 'user' && ev.message && Array.isArray(ev.message.content)) {
-      for (const b of ev.message.content) {
-        if (b.type === 'tool_result' && b.is_error) {
-          const t = Array.isArray(b.content) ? b.content.map(x => x.text || '').join(' ') : String(b.content || '');
-          if (t.trim()) tools.push('  ERREUR : ' + sideClip(t.replace(/\n/g, ' | '), 220));
-        }
-      }
-    } else if (ev.type === 'kloni' && (ev.subtype === 'error' || ev.subtype === 'stderr') && ev.text) {
-      tools.push('  ERREUR : ' + sideClip(ev.text, 220));
     }
+    if (preTurns.length) turns.unshift(...preTurns.slice(-12));
+    if (preTools.length) tools.unshift(...preTools.slice(-8));
   }
   const recentTurns = turns.slice(-14).join('\n\n');
   if (recentTurns) parts.push('\nDERNIERS ÉCHANGES DE LA SESSION :\n' + sideClip(recentTurns, 9000));
@@ -133,6 +179,7 @@ function sideClear(s) {
   sideNotify(st, { type: 'done', stopped: true, msg: null, msgs: [] });
   st.listeners.clear();
   try { fs.unlinkSync(sideFile(s)); } catch (e) { /* absent */ }
+  if (typeof broadcastList === 'function') broadcastList();
   return { ok: true };
 }
 
@@ -182,6 +229,7 @@ function sideAsk(s, opts, onEvent) {
   st.msgs.push(userMsg);
   if (st.msgs.length > 40) st.msgs.splice(0, st.msgs.length - 40);
   sideSave(s);
+  if (typeof broadcastList === 'function') broadcastList();
 
   const promptParts = [sideContext(s)];
   if (prevSide) promptParts.push('\nHISTORIQUE DE CE SIDE CHAT :\n' + sideClip(prevSide, 5000));
@@ -313,6 +361,7 @@ function sideAsk(s, opts, onEvent) {
     st.msgs.push(aiMsg);
     if (st.msgs.length > 40) st.msgs.splice(0, st.msgs.length - 40);
     sideSave(s);
+    if (typeof broadcastList === 'function') broadcastList();
     log('side', s.id, st.model, ms + 'ms', 'cout', cost.toFixed(5));
     sideNotify(st, { type: 'done', msg: aiMsg, msgs: st.msgs, stopped: aborted });
     st.listeners.clear();

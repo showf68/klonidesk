@@ -128,6 +128,19 @@
   background: var(--bg, #f7f4ee);
   color: var(--ink, #1c1917);
 }
+#sidechat .schint { display: block; margin-top: 6px; font-size: 11.5px; }
+#sidechat .scchips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 12px; }
+#sidechat .scchip {
+  border: 1px solid var(--line, #e5e0d8);
+  background: var(--bg, #f7f4ee);
+  color: var(--ink, #1c1917);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+#sidechat .scchip:hover { border-color: var(--clay, #c4622d); color: var(--clay, #c4622d); }
 
 #sidechat .scmsg {
   display: flex;

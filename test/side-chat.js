@@ -27,8 +27,9 @@ process.stdin.on('end', () => {
   const hasCtx = input.includes('SESSION PRINCIPALE :');
   const hasHist = input.includes('HISTORIQUE DE CE SIDE CHAT :');
   const hasQuote = input.includes('EXTRAIT CIT');
+  const hasDisk = input.includes('PORT_DISQUE_47999');
   const slow = input.includes('SLOW_SIDE_TEST');
-  const reply = 'Reponse[' + model + '] ctx=' + (hasCtx ? 1 : 0) + ' hist=' + (hasHist ? 1 : 0) + ' quote=' + (hasQuote ? 1 : 0);
+  const reply = 'Reponse[' + model + '] ctx=' + (hasCtx ? 1 : 0) + ' hist=' + (hasHist ? 1 : 0) + ' quote=' + (hasQuote ? 1 : 0) + (hasDisk ? ' disk=1' : '');
   const mid = Math.max(4, Math.floor(reply.length / 2));
   const part1 = reply.slice(0, mid);
   const part2 = reply.slice(mid);
@@ -115,9 +116,13 @@ async function browser(errors) {
     const empty = await api('/api/side?id=' + encodeURIComponent(sid));
     check(empty.status === 200 && empty.json.ok && empty.json.msgs.length === 0 && empty.json.model === 'haiku', 'GET /api/side initial propre');
 
-    // Tour 1 (JSON non-streaming) + quote
+    // Session reprise (s.buffer vide mais journal disque codex-transcripts/<sid>.jsonl present)
+    fs.mkdirSync(path.join(DATA, 'codex-transcripts'), { recursive: true });
+    fs.writeFileSync(path.join(DATA, 'codex-transcripts', sid + '.jsonl'), JSON.stringify({ type: 'kloni', subtype: 'user', text: 'On utilise PORT_DISQUE_47999 ici' }) + '\n');
+
+    // Tour 1 (JSON non-streaming) + quote + contexte disque
     const r1 = await api('/api/side/ask', { id: sid, text: 'Explique ce point', quote: 'const x = 42;', model: 'haiku' });
-    check(r1.status === 200 && r1.json.ok && r1.json.msg && r1.json.msg.text === 'Reponse[haiku] ctx=1 hist=0 quote=1', 'POST /api/side/ask JSON recoit contexte + extrait cite');
+    check(r1.status === 200 && r1.json.ok && r1.json.msg && r1.json.msg.text === 'Reponse[haiku] ctx=1 hist=0 quote=1 disk=1', 'POST /api/side/ask JSON recoit contexte disque + extrait cite');
 
     // Verifier 0 pollution dans /api/session-text
     const stxt = await api('/api/session-text?id=' + encodeURIComponent(sid));
@@ -133,7 +138,7 @@ async function browser(errors) {
     const events = sseRaw.split('\n\n').map(f => f.split('\n').find(l => l.startsWith('data: '))).filter(Boolean).map(l => JSON.parse(l.slice(6)));
     const deltas = events.filter(e => e.delta).map(e => e.delta).join('');
     const doneEv = events.find(e => e.done);
-    check(sseResp.status === 200 && deltas === 'Reponse[sonnet] ctx=1 hist=1 quote=0' && doneEv && doneEv.msgs.length === 4, 'POST /api/side/ask stream SSE recoit deltas + historique + Sonnet');
+    check(sseResp.status === 200 && deltas === 'Reponse[sonnet] ctx=1 hist=1 quote=0 disk=1' && doneEv && doneEv.msgs.length === 4, 'POST /api/side/ask stream SSE recoit deltas + historique + Sonnet');
 
     // Concurrence 409 + /api/side/stop
     const slowP = fetch('http://127.0.0.1:' + PORT + '/api/side/ask', {
@@ -174,9 +179,24 @@ async function browser(errors) {
     const bootLazy = await br.ev(`(async () => {
       openSession(${JSON.stringify(sid)});
       await new Promise(r => setTimeout(r, 300));
-      return { loaded: typeof window._openSideChat === 'function', hasBtn: !!document.getElementById('sidebtn') };
+      return { loaded: typeof window._openSideChat === 'function', hasBtn: !!document.getElementById('sidechatbtn'), uniq: document.querySelectorAll('#sidebtn').length === 1 && document.querySelectorAll('#sidechatbtn').length === 1 };
     })()`);
-    check(bootLazy.loaded === false && bootLazy.hasBtn === true, 'module lazy side-chat non charge au boot + bouton #sidebtn present');
+    check(bootLazy.loaded === false && bootLazy.hasBtn === true && bootLazy.uniq === true, 'module lazy side-chat non charge au boot + bouton #sidechatbtn unique');
+
+    // Ouvrir Side Chat vide via #sidechatbtn : 3 puces de demarrage presentes, puis /side <question>
+    const uiChips = await br.ev(`(async () => {
+      document.getElementById('sidechatbtn').click();
+      for (let i = 0; i < 30; i++) {
+        await new Promise(r => setTimeout(r, 80));
+        if (document.querySelectorAll('#sidechat .scchip').length === 3) break;
+      }
+      const nChips = document.querySelectorAll('#sidechat .scchip').length;
+      const dbg = { nChips, open: !!(document.getElementById('sidechat') && document.getElementById('sidechat').classList.contains('on')), html: (document.querySelector('#sidechat .sclist') || {}).innerHTML || 'NONE' };
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      return dbg;
+    })()`);
+    if (uiChips.nChips !== 3) console.error('  DEBUG uiChips:', JSON.stringify(uiChips));
+    check(uiChips.nChips === 3, 'etat vide Side Chat affiche 3 puces rapides 1-clic');
 
     // Taper /side <question> + Entree : ouvre Side Chat, streame, ne touche pas #conv
     const uiAsk = await br.ev(`(async () => {
@@ -192,14 +212,22 @@ async function browser(errors) {
       }
       const sc = document.getElementById('sidechat');
       const ai = sc && sc.querySelector('.scmsg.a:not(.live) .scbub');
+      // Fleche Haut sur saisie Side Chat vide rappelle la derniere question
+      const ta = sc.querySelector('textarea');
+      ta.value = '';
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+      const recalled = ta.value;
+      ta.value = '';
       return {
         open: !!(sc && sc.classList.contains('on')),
         mainInputEmpty: inp.value === '',
         mainConvUserCount: document.querySelectorAll('#conv .msg-user').length,
         aiText: ai ? ai.textContent.trim() : '',
+        badgeN: document.getElementById('sidechatbtn').dataset.n || '',
+        recalled,
       };
     })()`);
-    check(uiAsk.open && uiAsk.mainInputEmpty && uiAsk.mainConvUserCount === 0 && uiAsk.aiText.includes('Reponse[haiku] ctx=1'), '/side <question> ouvre le tiroir, streame la reponse, zero pollution #conv');
+    check(uiAsk.open && uiAsk.mainInputEmpty && uiAsk.mainConvUserCount === 0 && uiAsk.aiText.includes('Reponse[haiku] ctx=1') && uiAsk.badgeN === '2' && uiAsk.recalled === 'Pourquoi ce drapeau ?', '/side <question> ouvre, streame, pastille #sidechatbtn=2, Fleche Haut rappelle, 0 pollution #conv');
 
     // Clic sur « ↳ Saisie » colle la reponse dans #input sans envoyer + Echap ferme + Alt+Q rouvre
     const uiActs = await br.ev(`(async () => {

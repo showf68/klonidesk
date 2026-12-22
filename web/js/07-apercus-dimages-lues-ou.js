@@ -365,6 +365,7 @@ function modelTile(label, id, description) {
 function updateTop(info) {
   const hb = $('#homebtn'); if (hb) hb.classList.toggle('on', !cur && !liveSid);
   const s = info || sessions.find(x => x.id === cur) || {};
+  const sb = $('#sidechatbtn'); if (sb) { if (cur && s.sideN > 0) sb.dataset.n = String(s.sideN); else delete sb.dataset.n; }
   const live = !cur && liveSid;
   $('#ttl').textContent = s.title || APP_NAME;
   $('#ttl').dir = dirOf(s.title || '');

@@ -102,7 +102,9 @@ html.embed #top #mdlpop #seg { display: flex !important; }
 
 /* copier l'identifiant / le texte : deux icones dans la ligne de session (une paire par moitie) */
 #top .cpgrp { display: inline-flex; gap: 2px; flex: none; }
-#top .cpbtn { width: 30px; justify-content: center; padding: 0 !important; }
+#top .cpbtn { width: 30px; justify-content: center; padding: 0 !important; position: relative; }
+#top #sidechatbtn.on { color: var(--accent, #c4622d) !important; }
+#top #sidechatbtn[data-n]::after { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent, #c4622d); pointer-events: none; }
 #top #sessL .cpbtn { width: 28px; }
 #top .tmenu .phonly { display: none; }
 @media (max-width: 820px) { #top .cpgrp { display: none !important; } #top .tmenu .phonly { display: block; } html.embed #top .cpgrp { display: inline-flex !important; } }

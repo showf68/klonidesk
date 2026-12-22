@@ -4,6 +4,12 @@
   let box = null, listEl = null, subEl = null, mdlEl = null, qbar = null, qtxt = null, ta = null, sendBtn = null;
   let activeSid = '', model = 'haiku', busy = false, pendingQuote = '', msgs = [], liveText = '';
   let pollTimer = null, streamCtrl = null, rafId = 0;
+  const draftsBySid = Object.create(null);
+  const STARTERS = [
+    'Résume où on en est en 3 points',
+    'Explique la dernière erreur ou le dernier blocage',
+    'Quels risques avant de valider ?',
+  ];
 
   function ensureDom() {
     if (box) return box;
@@ -49,12 +55,16 @@
     const grow = () => {
       ta.style.height = 'auto';
       ta.style.height = Math.min(130, Math.max(36, ta.scrollHeight)) + 'px';
+      if (activeSid) draftsBySid[activeSid] = ta.value;
     };
     ta.addEventListener('input', grow);
     ta.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         if (!busy) askSide(ta.value);
+      } else if (e.key === 'ArrowUp' && !e.shiftKey && !e.altKey && !ta.value) {
+        const lastU = [...msgs].reverse().find(m => m.role === 'user' && m.text);
+        if (lastU) { e.preventDefault(); ta.value = lastU.text; grow(); ta.setSelectionRange(ta.value.length, ta.value.length); }
       } else if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -101,8 +111,17 @@
       const d = document.createElement('div');
       d.className = 'scempty';
       d.innerHTML = '<b>Question rapide, zéro pollution</b>'
-        + 'Le Side Chat lit le fil actuel en lecture seule et répond sans interrompre le tour en cours ni remplir le contexte.<br><br>'
-        + 'Raccourcis : <kbd>/side</kbd> · <kbd>Alt+Q</kbd> · sélectionner un passage puis <b>/side</b>.';
+        + 'Lit cette session en lecture seule sans interrompre le tour ni remplir son contexte.<br>'
+        + '<span class="schint"><kbd>/side</kbd> · <kbd>Alt+Q</kbd> · sélectionner puis <b>◫ /side</b></span>';
+      const chips = document.createElement('div');
+      chips.className = 'scchips';
+      for (const s of STARTERS) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'scchip'; b.textContent = s;
+        b.onclick = () => askSide(s);
+        chips.appendChild(b);
+      }
+      d.appendChild(chips);
       listEl.appendChild(d);
       return;
     }
@@ -191,9 +210,21 @@
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
   }
 
+  function syncBadge(n) {
+    const b = document.getElementById('sidechatbtn');
+    if (!b) return;
+    if (n > 0) b.dataset.n = String(n); else delete b.dataset.n;
+  }
+
   async function loadSide(sid) {
     stopPoll();
+    if (activeSid && ta && activeSid !== sid) draftsBySid[activeSid] = ta.value;
     activeSid = sid;
+    if (ta) {
+      ta.value = draftsBySid[sid] || '';
+      ta.style.height = 'auto';
+      ta.style.height = Math.min(130, Math.max(36, ta.scrollHeight)) + 'px';
+    }
     const sObj = (typeof sessions !== 'undefined' && sessions.find(x => x.id === sid)) || null;
     if (subEl) subEl.textContent = (sObj && sObj.title) ? sObj.title : 'Session';
     const r = await api('/api/side?id=' + encodeURIComponent(sid)).catch(e => ({ error: e.message }));
@@ -205,6 +236,7 @@
       return;
     }
     msgs = Array.isArray(r.msgs) ? r.msgs : [];
+    syncBadge(msgs.length);
     if (r.model) model = r.model;
     busy = !!r.busy;
     liveText = r.liveText || '';
@@ -221,7 +253,7 @@
     const text = String(rawText || '').trim();
     if (!sid || !text || busy) return;
     const quote = pendingQuote;
-    ta.value = ''; ta.style.height = '36px';
+    ta.value = ''; ta.style.height = '36px'; delete draftsBySid[sid];
     setQuote('');
     busy = true;
     liveText = '';
@@ -278,6 +310,7 @@
               if (Array.isArray(o.msgs)) msgs = o.msgs;
               else if (o.msg) msgs = msgs.concat([o.msg]);
               busy = false; liveText = '';
+              syncBadge(msgs.length);
               syncSendBtn();
               renderList();
             }
@@ -311,6 +344,7 @@
     if (streamCtrl) { try { streamCtrl.abort(); } catch (e) { /* ignore */ } streamCtrl = null; }
     await api('/api/side/clear', { id: activeSid }).catch(() => null);
     msgs = []; busy = false; liveText = '';
+    syncBadge(0);
     setQuote('');
     syncSendBtn();
     renderList();
@@ -320,7 +354,7 @@
   function closeSide() {
     stopPoll();
     if (box) box.classList.remove('on');
-    const b = document.getElementById('sidebtn');
+    const b = document.getElementById('sidechatbtn');
     if (b) b.classList.remove('on');
     if (typeof input !== 'undefined' && input && $('#composer') && $('#composer').style.display !== 'none') input.focus();
   }
@@ -345,7 +379,7 @@
       return;
     }
     box.classList.add('on');
-    const b = document.getElementById('sidebtn');
+    const b = document.getElementById('sidechatbtn');
     if (b) b.classList.add('on');
     if (opts.quote) setQuote(opts.quote);
     if (activeSid !== sid || !busy) await loadSide(sid);
