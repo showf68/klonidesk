@@ -189,6 +189,18 @@ body.dragging-sess #sidetabs .stab[data-k="later"], body.dragging-sess #sidetabs
 .cp-l i.ck { background: var(--c-ck); }
 .cp-side small { font-size: 11px; color: var(--muted); }
 .cprov-empty { font-size: 11.5px; color: var(--muted); padding: 4px 0 2px; }
+.croles-w { margin-top: 12px; padding-top: 10px; border-top: 1px dashed color-mix(in srgb, var(--line) 80%, transparent); }
+.croles-h { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 7px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.croles-h em { font-style: normal; font-variant-numeric: tabular-nums; font-weight: 650; }
+.croles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 7px; }
+.crole { padding: 7px 9px 6px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.crole-t { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.crole-t i { width: 7px; height: 7px; border-radius: 50%; background: var(--rcol, var(--c-ck)); flex: none; }
+.crole-t span { font-weight: 650; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crole-t b { margin-inline-start: auto; font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; }
+.crole-s { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.crole-bar { height: 3px; border-radius: 999px; background: color-mix(in srgb, var(--line) 80%, transparent); overflow: hidden; margin-top: 2px; }
+.crole-bar i { display: block; height: 100%; border-radius: 999px; background: var(--rcol, var(--c-ck)); }
 .clok-det { margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent); font-size: 12px; }
 .clok-det > summary { cursor: pointer; color: var(--muted); font-weight: 600; user-select: none; outline: none; list-style: none; display: flex; align-items: center; gap: 8px; padding: 5px 8px; margin: -5px -8px; border-radius: 8px; transition: background .12s, color .12s; }
 .clok-det > summary::-webkit-details-marker { display: none; }

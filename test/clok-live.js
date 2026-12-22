@@ -175,9 +175,19 @@ function makeSandbox(envLogsDir, extraCfg) {
   const okStop = await sbStop.clokStopRun({ id: 'tick:20261221T190500Z-act001', threadId: '1a299f679c8c09b3' });
   check('clokStopRun passe id et threadId proprement', okStop.ok === true && okStop.got[0] === 'tick:20261221T190500Z-act001' && okStop.got[1] === '1a299f679c8c09b3', okStop);
 
-  // 8. Calcul des couts CLOK (codex usage -> $ equivalent API)
+  // 8. Calcul des couts CLOK + ventilation par role (CLOK, CLOP, Rep. prep., CLON, CLOV)
+  const clopDir = path.join(tmp, 'clop_jobs');
+  fs.mkdirSync(clopDir, { recursive: true });
+  const mkClop = (id, title, wt) => fs.writeFileSync(path.join(clopDir, 'clop_' + id + '.out'),
+    "[CLOP] START job=" + id + " title='" + title + "' resolved_model=codex:gpt-6.3-astra wt=" + wt + "\n"
+    + JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 100000, cached_input_tokens: 80000, output_tokens: 1000 } }) + "\n");
+  mkClop(101, 'CLOV - reponse client 1a29', '/tmp/clop/wt-clov-1a29');
+  mkClop(102, 'Suivi dossier', '/tmp/clop/wt-clop_clon_2577');
+  mkClop(103, 'Reponse preparee msg 103900 (ticket 70100)', '/tmp/clop/wt-clop_20261221_1000');
+  mkClop(104, 'Tache de fond dev', '/tmp/clop/wt-tkt70108');
   const costs = await sb.clokCostsAsync(true);
-  check('clokCostsAsync calcule le cout du tick fini (Astra)', costs.ok && costs.enabled && costs.d30.runs === 1 && costs.d30.cost > 2 && costs.byModel[0].model === 'Astra', costs);
+  const roleNames = (costs.d7.byRole || []).map(x => x.role).sort().join(',');
+  check('clokCostsAsync calcule le cout et ventile les 5 roles', costs.ok && costs.enabled && costs.d30.runs === 5 && costs.d30.cost > 2 && roleNames === 'clok,clon,clop,clop_prep,clov', { runs: costs.d30.runs, cost: costs.d30.cost, roleNames });
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(ok ? 'TOUT OK' : 'ECHECS');

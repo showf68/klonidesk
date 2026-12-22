@@ -131,7 +131,7 @@ window._openCosts = async function (force) {
         + '</div>'
         + '<div class="csleg">'
         + '<div class="csl"><i class="kd"></i><span class="csl-k">KloniDesk</span><strong>' + (100 - p7) + ' %</strong><em>' + usd(kd7) + '</em></div>'
-        + '<div class="csl r"><em>' + usd(ck7) + '</em><strong>' + p7 + ' %</strong><span class="csl-k">CLOK</span><i class="ck"></i></div>'
+        + '<div class="csl r"><em>' + usd(ck7) + '</em><strong>' + p7 + ' %</strong><span class="csl-k">CLOK / CLOP</span><i class="ck"></i></div>'
         + '</div>';
     } else {
       sh += '<div class="cs-top"><span class="cs-ttl">Répartition par fournisseur · 7 jours</span></div>';
@@ -141,6 +141,28 @@ window._openCosts = async function (force) {
       + provCard('codex', 'Codex', 'var(--codex)')
       + provCard('google', 'Google', '#4285f4')
       + '</div>';
+
+    if (hasClok && Array.isArray(clokC.d7.byRole) && clokC.d7.byRole.length) {
+      const ROLE_META = {
+        clok:      { name: 'CLOK',         sub: 'ticks mails',    col: '#7c3aed' },
+        clop:      { name: 'CLOP',         sub: 'tâches de fond', col: '#0ea5e9' },
+        clop_prep: { name: 'Rép. prép.',   sub: 'brouillons',     col: '#14b8a6' },
+        clon:      { name: 'CLON',         sub: 'relances',       col: '#f59e0b' },
+        clov:      { name: 'CLOV',         sub: 'réponses client',col: '#ec4899' },
+      };
+      const totR = clokC.d7.cost || 1;
+      sh += '<div class="croles-w"><div class="croles-h"><span>Détail automatisation · 7 jours</span><em>' + usd(ck7) + '</em></div><div class="croles">'
+        + clokC.d7.byRole.map(x => {
+          const rm = ROLE_META[x.role] || { name: x.role.toUpperCase(), sub: '', col: '#7c3aed' };
+          const rp = Math.max(1, Math.round(100 * x.cost / totR));
+          return '<div class="crole" style="--rcol:' + rm.col + '" title="' + esc(rm.name + (rm.sub ? ' — ' + rm.sub : '') + ' : ' + x.runs + ' runs') + '">'
+            + '<div class="crole-t"><i></i><span>' + esc(rm.name) + '</span><b>' + usd(x.cost) + '</b></div>'
+            + '<div class="crole-s"><span>' + rp + ' %</span><span>' + Number(x.runs || 0).toLocaleString('fr-FR') + ' runs</span></div>'
+            + '<div class="crole-bar"><i style="width:' + Math.min(100, rp) + '%"></i></div>'
+            + '</div>';
+        }).join('')
+        + '</div></div>';
+    }
 
     if (hasClokApi && (clokC.byModel || []).length) {
       const mods = clokC.byModel.slice(0, 6);

@@ -904,6 +904,14 @@ function clokTickDatePrefix(name) {
   return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
 }
 
+function clokClassifyClopRole(firstLine) {
+  const s = String(firstLine || '');
+  if (/wt=[^\s]*wt-clov-|title=['"]CLOV\b/i.test(s)) return 'clov';
+  if (/wt=[^\s]*clop_clon_/i.test(s)) return 'clon';
+  if (/title=['"]Reponse preparee/i.test(s)) return 'clop_prep';
+  return 'clop';
+}
+
 async function clokCostsAsync(force) {
   const root = clokLogsRoot();
   if (!root) return { ok: true, enabled: false, at: Date.now() };
@@ -918,17 +926,21 @@ async function clokCostsAsync(force) {
     const todayMs = day0.getTime();
     const todayStr = clokYmdLocal(now);
 
-    const mkBucket = () => ({ cost: 0, runs: 0, ticks: 0, clops: 0, byProv: { claude: 0, codex: 0, google: 0 } });
+    const mkBucket = () => ({ cost: 0, runs: 0, ticks: 0, clops: 0, byProv: { claude: 0, codex: 0, google: 0 }, byRole: {} });
     const today = mkBucket(), d7 = mkBucket(), d30 = mkBucket();
     const byModel = {}, dailyMap = {}, ledgerEntries = [];
-    const addRun = (at, kind, prov, model, cost) => {
+    const addRun = (at, kind, prov, model, cost, role) => {
       if (!(cost > 0) || !(at >= cutoff30)) return;
       const p = (prov === 'claude' || prov === 'google') ? prov : 'codex';
+      const rKey = role || (kind === 'clop' ? 'clop' : 'clok');
       const ymd = clokYmdLocal(at);
       const addB = b => {
         b.cost += cost; b.runs++;
         if (kind === 'clop') b.clops++; else b.ticks++;
         b.byProv[p] = (b.byProv[p] || 0) + cost;
+        if (!b.byRole[rKey]) b.byRole[rKey] = { role: rKey, cost: 0, runs: 0 };
+        b.byRole[rKey].cost += cost;
+        b.byRole[rKey].runs++;
       };
       addB(d30);
       if (at >= cutoff7) addB(d7);
@@ -974,7 +986,7 @@ async function clokCostsAsync(force) {
         const u = clokExtractLastUsage(streamPath);
         if (u) cost = u.directCost > 0 ? u.directCost : clokUsageCost(prov, model, u.usage);
       }
-      addRun(at, 'tick', prov, model || prov, cost);
+      addRun(at, 'tick', prov, model || prov, cost, 'clok');
     }
 
     // 2. Jobs CLOP des 30 derniers jours (tri par job_id decroissant + arret anticipe apres 25 vieux fichiers)
@@ -1001,7 +1013,7 @@ async function clokCostsAsync(force) {
       const model = rawModel.includes(':') ? rawModel.split(':').slice(1).join(':') : rawModel;
       const u = clokExtractLastUsage(full);
       const cost = u ? (u.directCost > 0 ? u.directCost : clokUsageCost(prov, model, u.usage)) : 0;
-      addRun(st.mtimeMs, 'clop', prov, model || prov, cost);
+      addRun(st.mtimeMs, 'clop', prov, model || prov, cost, clokClassifyClopRole(first));
     }
 
     const roundB = b => ({
@@ -1010,6 +1022,7 @@ async function clokCostsAsync(force) {
       ticks: b.ticks,
       clops: b.clops,
       byProv: { claude: +b.byProv.claude.toFixed(2), codex: +b.byProv.codex.toFixed(2), google: +b.byProv.google.toFixed(2) },
+      byRole: Object.values(b.byRole).map(x => ({ role: x.role, cost: +x.cost.toFixed(2), runs: x.runs })).sort((a, b) => b.cost - a.cost),
     });
     const data = {
       ok: true,
