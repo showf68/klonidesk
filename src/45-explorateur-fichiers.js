@@ -36,7 +36,7 @@ function keptPath(full) {
   if (!m || fs.existsSync(full)) return full;
   for (const root of keptRoot()) {
     let months = []; try { months = fs.readdirSync(root); } catch (e) { /* absent */ }
-    for (const mo of months) { const x = path.join(root, mo, m[1], (m[2] || '').replace(/^\./, '')); if (fs.existsSync(x)) return x; }
+    for (const mo of months) { const x = path.join(root, mo, m[1], (m[2] || '').replace(/^\.user_uploaded/, 'user_uploaded')); if (fs.existsSync(x)) return x; }
   }
   return full;
 }
