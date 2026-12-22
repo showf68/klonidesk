@@ -117,6 +117,7 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
         // 12/12 : SEULEMENT les blocs d'un cote ; sur tablette (>= 900 dp) deux colonnes : services | serveur + reglages
         val twoCols = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 900
         @Composable fun Services() { if (a != null) {
+            ResetsCard(items(a), scope) { scope.launch { load() } }
             Title("Services connectés")
             val clAll = items(a)
             val clMain = clAll.filter { it.optString("kind") != "routerlab" }

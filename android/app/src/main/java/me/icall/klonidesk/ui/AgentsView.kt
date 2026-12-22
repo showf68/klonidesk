@@ -305,7 +305,7 @@ fun AgentViewSheet(agent: AgentInfo, sessionId: String = "", onDismiss: () -> Un
                     Toast.makeText(ctx, "Arrêt demandé au principal", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                Toast.makeText(ctx, "Envoi impossible : ${e.message}", Toast.LENGTH_LONG).show()
+                me.icall.klonidesk.toastErr(ctx, e, "Envoi impossible : ")
             } finally {
                 sending = false
             }

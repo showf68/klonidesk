@@ -27,12 +27,31 @@ object Files {
     fun name(path: String) = path.substringAfterLast('/').substringAfterLast('\\')
     fun api(path: String) = "/api/file?p=" + URLEncoder.encode(path, "UTF-8")
 
-    /** Copie locale (cache) du fichier du serveur */
+    /** ou la copie d'un fichier vit sur le telephone (22/12 : un dossier par chemin ; deux « rapport.pdf » ne s'ecrasent plus) */
+    private fun slot(ctx: Context, path: String): File {
+        val h = java.security.MessageDigest.getInstance("SHA-1").digest((Store.server + "|" + Store.machineId + "|" + path).toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+        return File(File(ctx.cacheDir, "fichiers/$h"), name(path))
+    }
+    /** copie deja la (hors ligne), ou null */
+    fun local(ctx: Context, path: String): File? = slot(ctx, path).takeIf { it.exists() && it.length() > 0 }
+
+    /** Copie locale du fichier du serveur ; sans reseau, la derniere telechargee */
     suspend fun fetch(ctx: Context, path: String): File = withContext(Dispatchers.IO) {
-        val out = File(File(ctx.cacheDir, "fichiers").apply { mkdirs() }, name(path))
-        val c = Net.openRaw(api(path))
-        try { c.inputStream.use { i -> out.outputStream().use { o -> i.copyTo(o) } } } finally { c.disconnect() }
-        out
+        val out = slot(ctx, path)
+        if (!NetState.hasNet) local(ctx, path)?.let { return@withContext it }
+        out.parentFile?.mkdirs()
+        val tmp = File(out.path + ".part")
+        try {
+            val c = Net.openRaw(api(path))
+            try { c.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } } } finally { c.disconnect() }
+            if (!tmp.renameTo(out)) { out.delete(); tmp.renameTo(out) } // coupe en route : l'ancienne copie reste entiere
+            prune(ctx)
+            out
+        } catch (e: java.io.IOException) { tmp.delete(); local(ctx, path) ?: throw OfflineException("Pas de réseau, et ce fichier n'a pas encore été ouvert sur ce téléphone") }
+    }
+    private fun prune(ctx: Context) {
+        var sum = 0L
+        for (f in File(ctx.cacheDir, "fichiers").walkTopDown().filter { it.isFile }.sortedByDescending { it.lastModified() }) { sum += f.length(); if (sum > 250_000_000L) f.delete() }
     }
 
     /** Telecharger = une copie dans « Telechargements » du telephone (Android 10+) */
@@ -62,6 +81,6 @@ object Files {
                 // aucune appli pour ce type : on propose le partage (WhatsApp, Gmail, Fichiers...)
                 ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
-        } catch (e: Exception) { withContext(Dispatchers.Main) { Toast.makeText(ctx, "Fichier : " + (e.message ?: "introuvable"), Toast.LENGTH_LONG).show() } }
+        } catch (e: Exception) { withContext(Dispatchers.Main) { me.icall.klonidesk.toastErr(ctx, e, "Fichier : ") } }
     }
 }

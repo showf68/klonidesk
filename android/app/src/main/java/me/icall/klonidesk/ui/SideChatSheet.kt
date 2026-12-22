@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -162,24 +163,14 @@ internal fun SideChatOverlay(
     var busy by remember(sessionId) { mutableStateOf(false) }
     var liveText by remember(sessionId) { mutableStateOf("") }
     var errorText by remember(sessionId) { mutableStateOf("") }
-    var draft by remember(sessionId) { mutableStateOf("") }
+    val field = rememberDictField("side:$sessionId")
+    val draft = field.text
+    val opsNow by me.icall.klonidesk.Outbox.ops.collectAsState()
+    val kept = opsNow.filter { it.path == "/api/side/ask" && !it.awaited && it.body.optString("id") == sessionId }
     var pendingQuote by remember(sessionId) { mutableStateOf("") }
     var streamJob by remember(sessionId) { mutableStateOf<Job?>(null) }
-    val dictating = VoiceHub.isDraftDictating
-
-    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) VoiceHub.startDraft(draft) { draft = it }
-        else Toast.makeText(ctx, "Micro refusé : autorise-le dans les réglages", Toast.LENGTH_LONG).show()
-    }
-    fun toggleMic() {
-        if (VoiceHub.isDraftDictating) {
-            VoiceHub.stopAndKeep()
-        } else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            VoiceHub.startDraft(draft) { draft = it }
-        } else {
-            micPerm.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
+    val dictating = field.on
+    val toggleMic = rememberMic(field)
 
     BackHandler {
         if (VoiceHub.isDraftDictating) VoiceHub.stopAndKeep()
@@ -208,17 +199,28 @@ internal fun SideChatOverlay(
             busy = j.optBoolean("busy", false)
             liveText = if (busy) j.optString("liveText", "") else ""
             errorText = ""
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: me.icall.klonidesk.OfflineException) {
+            errorText = if (msgs.isEmpty()) "Pas de réseau : tu peux quand même écrire ou dicter ta question, elle partira toute seule" else ""
         } catch (e: Exception) {
             errorText = e.message ?: "Impossible de charger le Side Chat"
         }
     }
 
+    // hors ligne, ou dictee pas encore transcrite : la question attend sur le telephone et part toute seule
+    fun keepQuestion(q: String, clips: List<me.icall.klonidesk.Clip>) {
+        val body = JSONObject().put("id", sessionId).put("text", q).put("model", model)
+        pendingQuote.trim().take(4000).let { if (it.isNotEmpty()) body.put("quote", it) }
+        pendingQuote = ""; field.edit("")
+        me.icall.klonidesk.Sessions.later { me.icall.klonidesk.Outbox.submit("/api/side/ask", body, clips = clips, waitMs = 0) }
+    }
     fun sendQuestion(raw: String) {
-        if (VoiceHub.isDraftDictating) VoiceHub.stopAndKeep()
         val q = raw.trim()
         if (q.isEmpty() || busy) return
+        if (!me.icall.klonidesk.NetState.online.value) { keepQuestion(q, emptyList()); return }
         val qt = pendingQuote.trim().take(4000)
-        draft = ""
+        field.edit("")
         pendingQuote = ""
         errorText = ""
         busy = true
@@ -268,10 +270,21 @@ internal fun SideChatOverlay(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errorText = e.message ?: "Erreur réseau"
+                errorText = if (e is me.icall.klonidesk.OfflineException) "Pas de réseau : ta question est remise dans la saisie" else e.message ?: "Erreur réseau"
+                if (field.text.isBlank()) field.edit(q)
+                msgs.removeAll { it.id == tmpId }
                 busy = false
                 liveText = ""
             }
+        }
+    }
+    /** bouton Envoyer : les derniers mots dictes d'abord, puis le texte et les dictees en attente ensemble */
+    fun sendDraft() {
+        scope.launch {
+            VoiceHub.settle()
+            val clips = me.icall.klonidesk.Outbox.takeClips(field.key)
+            val q = me.icall.klonidesk.Store.draft(field.key).trim()
+            if (clips.isNotEmpty()) keepQuestion(q, clips) else sendQuestion(q)
         }
     }
 
@@ -284,7 +297,7 @@ internal fun SideChatOverlay(
         if (initialAsk.isNotBlank()) {
             val q = initialAsk
             onConsumeInitialAsk()
-            if (!busy) sendQuestion(q) else draft = if (draft.isBlank()) q else draft.trimEnd() + "\n" + q
+            if (!busy) sendQuestion(q) else field.edit(if (field.text.isBlank()) q else field.text.trimEnd() + "\n" + q)
         }
         while (busy && streamJob?.isActive != true) {
             delay(900)
@@ -292,6 +305,8 @@ internal fun SideChatOverlay(
         }
     }
 
+    // une question gardee vient de partir : la reponse est chez le serveur
+    LaunchedEffect(kept.size) { if (kept.isEmpty() && msgs.isNotEmpty() && !busy) refreshFromServer() }
     LaunchedEffect(msgs.size, liveText.length / 80, busy) {
         val total = msgs.size + (if (busy) 1 else 0) + (if (errorText.isNotEmpty()) 1 else 0)
         if (total > 0) listState.scrollToItem(total - 1)
@@ -619,7 +634,7 @@ internal fun SideChatOverlay(
                     }
                     BasicTextField(
                         value = draft,
-                        onValueChange = { draft = it },
+                        onValueChange = { field.edit(it) },
                         textStyle = TextStyle(color = Kc.ink, fontSize = 14.sp, textDirection = dirOf(draft)),
                         cursorBrush = SolidColor(Kc.clay),
                         maxLines = 5,
@@ -640,13 +655,13 @@ internal fun SideChatOverlay(
                         Icon(Icons.Default.Stop, "Arrêter", tint = Color.White, modifier = Modifier.size(19.dp))
                     }
                 } else {
-                    val canSend = draft.isNotBlank()
+                    val canSend = draft.isNotBlank() || dictating || me.icall.klonidesk.Outbox.draftClips(opsNow, field.key).isNotEmpty()
                     Box(
                         Modifier
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(if (canSend) Kc.clay else Kc.line)
-                            .clickable(enabled = canSend) { sendQuestion(draft) },
+                            .clickable(enabled = canSend) { sendDraft() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, "Envoyer", tint = Color.White, modifier = Modifier.size(18.dp))

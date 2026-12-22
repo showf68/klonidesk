@@ -224,7 +224,9 @@ private fun VideoStream(path: String) {
     AndroidView(factory = { c ->
         VideoView(c).apply {
             val mc = MediaController(c); mc.setAnchorView(this); setMediaController(mc)
-            setVideoURI(Uri.parse(Net.url(Files.api(path))), Net.authHeaders())
+            // copie du telephone d'abord (hors ligne, ou deja ouverte) ; sinon lecture directe depuis le serveur
+            val f = Files.local(c, path)
+            if (f != null) setVideoPath(f.absolutePath) else setVideoURI(Uri.parse(Net.url(Files.api(path))), Net.authHeaders())
             setOnPreparedListener { start(); mc.show(3000) }
         }
     }, modifier = Modifier.fillMaxWidth(), onRelease = { it.stopPlayback() })
@@ -258,7 +260,8 @@ private fun AudioStream(path: String) {
     }
     DisposableEffect(mp) {
         try {
-            mp.setDataSource(ctx, Uri.parse(Net.url(Files.api(path))), Net.authHeaders())
+            val f = Files.local(ctx, path)
+            if (f != null) mp.setDataSource(f.absolutePath) else mp.setDataSource(ctx, Uri.parse(Net.url(Files.api(path))), Net.authHeaders())
             mp.setOnPreparedListener { dur = it.duration; ready = true; it.start(); playing = true }
             mp.setOnCompletionListener { playing = false }
             mp.setOnErrorListener { _, _, _ -> err = "Lecture impossible"; true }

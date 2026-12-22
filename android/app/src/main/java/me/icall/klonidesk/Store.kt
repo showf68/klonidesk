@@ -9,8 +9,10 @@ object Store {
     /** dossier des conversations gardees sur le telephone (ouverture instantanee d'une session deja vue, 23/11) */
     var chatDir: java.io.File? = null
     fun init(c: Context) {
-        p = c.getSharedPreferences("kloni", Context.MODE_PRIVATE); if (chatDir == null) chatDir = java.io.File(c.cacheDir, "chats").apply { mkdirs() }
+        p = c.getSharedPreferences("kloni", Context.MODE_PRIVATE); if (chatDir == null) chatDir = java.io.File(c.filesDir, "chats").apply { mkdirs() }
         textSizeState.intValue = p.getInt("textSize", 14)
+        // 1.57 : les versions 1.45 a 1.56 ne connaissaient pas les machines reliees ; on repart du serveur lui-meme, pas d'un vieux choix oublie
+        if (!p.getBoolean("machinesV157", false)) p.edit().remove("machineId").remove("machineName").putBoolean("machinesV157", true).apply()
         // 21/12 : theme clair par defaut (comme le site). Migration douce 1 fois si jamais choisi manuellement "dark".
         if (!p.getBoolean("themeLightDefaultV1", false)) {
             val prev = p.getString("theme", "light")
@@ -55,6 +57,8 @@ object Store {
     var theme: String
         get() = themeState.value
         set(v) { themeState.value = v; p.edit().putString("theme", v).apply() }
+    /** dernier libelle ouvert dans une boite mail (vide = celui de la boite) : la mise a jour en arriere-plan garde aussi celui-la */
+    fun mailLabel(email: String): String = p.getString(if (email.isBlank()) "mailLabel" else "mailLabel." + email.trim().lowercase(), "") ?: ""
     /** Verrou a l'ouverture (25/11) : l'appli pilote des serveurs, on peut exiger le code / l'empreinte du telephone pour l'ouvrir */
     var lock: Boolean
         get() = p.getBoolean("lock", false)
@@ -176,7 +180,7 @@ object Store {
         set(v) { p.edit().putString("newCwd." + server, v).apply() }
     /** Brouillon par session (comme la page) */
     fun draft(id: String): String = p.getString("draft.$id", "") ?: ""
-    fun setDraft(id: String, v: String) { p.edit().putString("draft.$id", v).apply() }
+    fun setDraft(id: String, v: String) { if (v.isEmpty()) p.edit().remove("draft.$id").apply() else p.edit().putString("draft.$id", v).apply() }
 
     /** Dernier message Firebase recu (0 = jamais : la veille reste le canal des notifications) */
     var fcmAt: Long
@@ -188,6 +192,8 @@ object Store {
     val fcmLive: Boolean
         get() { val t = fcmAt; return t > 0L && System.currentTimeMillis() - t < 8 * 3600_000L }
 
+    /** deconnexion voulue : ce qui a ete lu s'efface du telephone, ce qui attend de partir reste */
+    fun wipeCopies() { NetCache.clear(); chatDir?.listFiles()?.forEach { it.delete() } }
     fun logout() { token = null; p.edit().remove(k("email")).remove("fcmAt").apply() }
 }
 

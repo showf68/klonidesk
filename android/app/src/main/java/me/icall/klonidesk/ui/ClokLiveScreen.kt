@@ -441,6 +441,7 @@ suspend fun clokTakeOverRun(
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("CLOK", buildCtx(stopNote)))
                 } catch (_: Exception) { }
+                me.icall.klonidesk.ErrLog.note("CLOK · tick stoppé, suite impossible", e)
                 Toast.makeText(ctx, "⚠️ Tick stoppé, erreur réseau (${e.message}) · contexte copié", Toast.LENGTH_LONG).show()
             } else {
                 me.icall.klonidesk.toastErr(ctx, e)

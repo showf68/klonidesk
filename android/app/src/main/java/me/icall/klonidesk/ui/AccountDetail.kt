@@ -1,9 +1,6 @@
 package me.icall.klonidesk.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,25 +13,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
-import me.icall.klonidesk.Net
 import org.json.JSONObject
 
 /** Echeance d'une jauge : secondes (nombre) ou date ISO (texte) */
@@ -56,10 +45,8 @@ private fun measured(t: Long): String { if (t <= 0) return "jamais mesuré"; val
 @Composable
 fun AccountDetail(x: JSONObject, codex: Boolean, active: Boolean, color: Color, use: () -> Unit, reload: () -> Unit, close: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
     val alias = x.optString("alias")
     val h5 = x.optJSONObject("h5"); val d7 = x.optJSONObject("d7"); val sub = x.optJSONObject("sub")
-    var confirm by remember { mutableStateOf<JSONObject?>(null) }
     AlertDialog(onDismissRequest = close, containerColor = Kc.card,
         title = {
             Column {
@@ -99,24 +86,7 @@ fun AccountDetail(x: JSONObject, codex: Boolean, active: Boolean, color: Color, 
                 // Reinitialisations en reserve (Claude)
                 if (!codex) {
                     Sect("RÉINITIALISATIONS EN RÉSERVE")
-                    val g = x.optJSONArray("grants")
-                    if (g == null || g.length() == 0) Text("Aucune.", fontSize = 13.sp, color = Kc.mute)
-                    else for (i in 0 until g.length()) {
-                        val r = g.getJSONObject(i)
-                        val cl = r.optJSONArray("clears")?.toString().orEmpty()
-                        val what = if (r.optBoolean("fable")) "Reset Fable" else if (cl.contains("\"seven_day\"")) "Reset complet (5 h + semaine)" else "Reset 5 h"
-                        val ends = try { java.time.Instant.parse(r.optString("endsAt")).toEpochMilli() } catch (e: Exception) { 0L }
-                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(Kc.bg).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).padding(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("↻ $what" + if (r.optInt("left") > 1) " ×" + r.optInt("left") else "", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink, modifier = Modifier.weight(1f))
-                                if (r.optBoolean("usable")) Text("Utiliser", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White,
-                                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(color).clickable { confirm = r }.padding(horizontal = 12.dp, vertical = 5.dp))
-                            }
-                            if (ends > 0) Text("Expire le " + day(ends) + " · " + inDays(ends), fontSize = 11.5.sp, color = Kc.mute)
-                            if (!r.optBoolean("usable")) Text(if (r.optString("why") == "blocked_seven_day") "Bloquée tant que la semaine est pleine" else "Pas utilisable maintenant", fontSize = 11.5.sp, color = Kc.warn)
-                            Text(r.optString("label"), fontSize = 10.5.sp, color = Kc.mute)
-                        }
-                    }
+                    GrantList(x, color, scope, reload)
                 }
             }
         },
@@ -126,35 +96,6 @@ fun AccountDetail(x: JSONObject, codex: Boolean, active: Boolean, color: Color, 
                 TextButton(onClick = close) { Text("Fermer", color = Kc.mute) }
             }
         })
-
-    // Utiliser une reinitialisation = IRREVERSIBLE : confirmation, et le mot « reset » a taper s'il reste du quota (comme la page, garde serveur aussi)
-    confirm?.let { r ->
-        val pct7 = d7?.optInt("pct") ?: 0
-        var word by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { confirm = null }, containerColor = Kc.card,
-            title = { Text("Utiliser maintenant ?", fontWeight = FontWeight.Bold) },
-            text = {
-                Column {
-                    Text(r.optString("label"), fontSize = 13.sp, color = Kc.ink)
-                    Text("Irréversible : elle ne reviendra pas.", fontSize = 13.sp, color = Kc.err, modifier = Modifier.padding(top = 6.dp))
-                    if (pct7 < 90) {
-                        Text("Il reste du quota (semaine à $pct7 %). Tape reset pour confirmer :", fontSize = 12.5.sp, color = Kc.mute, modifier = Modifier.padding(top = 8.dp))
-                        OutlinedTextField(word, { word = it }, singleLine = true, placeholder = { Text("reset") })
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = pct7 >= 90 || word.trim().lowercase() == "reset", onClick = {
-                    val gid = r.optString("id"); confirm = null
-                    scope.launch {
-                        try { val res = Net.post("/api/account", JSONObject().put("op", "reset").put("alias", alias).put("grant", gid).put("confirm", if (pct7 >= 90) "ok" else "reset"))
-                            Toast.makeText(ctx, if (res.has("error")) "Échec : " + res.optString("error") else "Limites remises à zéro sur $alias", Toast.LENGTH_LONG).show(); reload()
-                        } catch (e: Exception) { Toast.makeText(ctx, "Échec : " + e.message, Toast.LENGTH_LONG).show() }
-                    }
-                }) { Text("Confirmer", color = Kc.err, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Annuler") } })
-    }
 }
 
 @Composable private fun Sect(t: String) = Text(t, fontSize = 10.5.sp, letterSpacing = 0.9.sp, color = Kc.mute, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))

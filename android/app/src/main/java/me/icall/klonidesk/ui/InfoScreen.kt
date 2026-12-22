@@ -233,7 +233,7 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
                             val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                             if (only) { if (sid.isEmpty()) Toast.makeText(ctx, "Session pas encore demarree : pas d'identifiant", Toast.LENGTH_SHORT).show() else { cm.setPrimaryClip(android.content.ClipData.newPlainText("KloniDesk", "Session " + s.aiName + " " + sid + "\nFichier : " + r.optString("file"))); Toast.makeText(ctx, "Identifiant copie", Toast.LENGTH_SHORT).show() } }
                             else { if (tx.isEmpty()) Toast.makeText(ctx, "Rien a copier", Toast.LENGTH_SHORT).show() else { cm.setPrimaryClip(android.content.ClipData.newPlainText("KloniDesk", "Conversation « " + s.title + " » (session " + s.aiName + " " + sid + ")\n\n" + tx)); Toast.makeText(ctx, "Texte copie (" + (tx.length / 1000) + " k caracteres)", Toast.LENGTH_SHORT).show() } }
-                        } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_SHORT).show() }
+                        } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                     }
                     Row(Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(10.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(10.dp)), verticalAlignment = Alignment.CenterVertically) {
                         @Composable fun SegBtn(icon: ImageVector, label: String, onClick: () -> Unit) =
@@ -258,7 +258,7 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
                                     }
                                     val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
                                     ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/html").putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), "Partager en lecture seule").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                                } catch (e: Exception) { Toast.makeText(ctx, "Partage : " + (e.message ?: "erreur"), Toast.LENGTH_LONG).show() }
+                                } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e, "Partage : ") }
                             }
                         }
                     }
@@ -775,7 +775,7 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
     var modeSet by remember(s.id, s.mode) { mutableStateOf(s.mode) }
     val meta by androidx.compose.runtime.produceState<JSONObject?>(null) { value = try { Net.getJson("/api/meta") } catch (e: Exception) { null } }
     val accAll by androidx.compose.runtime.produceState<JSONObject?>(null) { value = try { Net.getJson("/api/accounts") } catch (e: Exception) { null } }
-    fun ctl(o: JSONObject, ok: String) = scope.launch { try { Sessions.op("/api/control", s.id, o); Toast.makeText(ctx, ok, Toast.LENGTH_SHORT).show() } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_SHORT).show() } }
+    fun ctl(o: JSONObject, ok: String) = scope.launch { try { Sessions.op("/api/control", s.id, o); Toast.makeText(ctx, ok, Toast.LENGTH_SHORT).show() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
     fun handoff(engine: String, model: String, label: String, account: String? = null) = scope.launch {
         try {
             val txt = try { Net.getJson("/api/session-text?id=" + s.id).optString("text") } catch (e: Exception) { "" }
@@ -785,7 +785,7 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
             val nid = r.optString("id")
             if (nid.isNotBlank() && txt.isNotBlank()) Net.post("/api/send", JSONObject().put("id", nid).put("text", "Je reprends avec toi une discussion commencée avec un autre modèle (« " + s.title + " »). Voici la conversation jusqu'ici. Lis-la, résume en deux lignes où on en est et attends ma demande, sans rien modifier.\n\n" + txt.takeLast(60000)))
             Toast.makeText(ctx, "Nouvelle discussion sur $label (voir la liste des sessions)", Toast.LENGTH_LONG).show()
-        } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() }
+        } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         // ---- 1. Modele : grille symetrique 2 colonnes (ou 3 si exactement 3 choix), zero trou ----
@@ -904,7 +904,7 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                             .background(if (on) Kc.clay.copy(alpha = 0.11f) else Kc.card)
                             .border(if (on) 1.5.dp else 1.dp, if (on) Kc.clay else Kc.line.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
                             .clickable {
-                                scope.launch { try { val r = Net.post("/api/session-account", JSONObject().put("id", s.id).put("account", a.first)); Toast.makeText(ctx, if (r.optBoolean("later")) "Compte " + a.first + " : pris à la fin du tour en cours" else "Compte " + a.first + " : au prochain message", Toast.LENGTH_SHORT).show() } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() } }
+                                scope.launch { try { val r = Net.post("/api/session-account", JSONObject().put("id", s.id).put("account", a.first)); Toast.makeText(ctx, if (r.optBoolean("later")) "Compte " + a.first + " : pris à la fin du tour en cours" else "Compte " + a.first + " : au prochain message", Toast.LENGTH_SHORT).show() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
                             }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (on) Icon(Icons.Default.Check, null, tint = Kc.clay, modifier = Modifier.size(14.dp))
                             else Box(Modifier.size(7.dp).background(Kc.line, CircleShape))
@@ -958,7 +958,7 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
             val sol = if (cx != null) (0 until cx.length()).map { cx.getJSONObject(it).optString("slug") }.firstOrNull { it.endsWith("-sol") } else null
             val opts = buildList {
                 if (s.engine == "codex") add(HandoffOpt("Claude", "Opus", Kc.opus) {
-                    scope.launch { try { Sessions.op("/api/handoff", s.id, JSONObject().put("to", "opus")); Toast.makeText(ctx, "Nouvelle discussion sur Claude Opus (voir les sessions)", Toast.LENGTH_LONG).show() } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() } }
+                    scope.launch { try { Sessions.op("/api/handoff", s.id, JSONObject().put("to", "opus")); Toast.makeText(ctx, "Nouvelle discussion sur Claude Opus (voir les sessions)", Toast.LENGTH_LONG).show() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
                 })
                 if (m?.optBoolean("opencode") == true && !s.opencode) add(HandoffOpt("OpenCode", "Neon", Color(0xFF8A5CC2)) { handoff("opencode", "google-ai-plan/gemini-4-neon", "OpenCode Neon") })
                 if (m?.optBoolean("google") == true && !s.agy) add(HandoffOpt("Gemini", "Neon", Kc.gNeon) { handoff("agy", "gemini-4-neon-high", "Gemini Neon") })

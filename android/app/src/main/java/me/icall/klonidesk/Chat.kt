@@ -85,6 +85,28 @@ object Chats {
     }
     @Synchronized fun get(id: String): Chat = map.getOrPut(id) { Chat(id, scope).also { it.loadDisk() } }
     /** changement de serveur : les conversations en memoire appartiennent a l'ancien */
+    /** le reseau revient : reconnexion immediate de la conversation ouverte */
+    @Synchronized fun wake() { for (c in map.values) c.wake() }
+    @Synchronized private fun known(id: String) = map[id]
+    private var pre: Job? = null
+    /**
+     * Garder d'avance les conversations des sessions en cours (22/12) : dans l'avion, on relit aussi celles qu'on n'avait pas ouvertes.
+     * `peek` : le serveur ne les marque pas comme lues. Une par une, seulement celles qui ont bouge, jamais sur un reseau faible.
+     */
+    fun prefetch(list: List<SessionInfo>) {
+        if (pre?.isActive == true || !NetState.online.value || NetState.weak) return
+        pre = scope.launch(Dispatchers.IO) { delay(4000); prefetchNow(list) }
+    }
+    suspend fun prefetchNow(list: List<SessionInfo>) {
+        for (s in list.filter { !it.busy && !it.empty && !Outbox.isLocal(it.id) }.sortedByDescending { maxOf(it.idleSince, it.created) }.take(14)) {
+            val c = known(s.id); if (c != null && c.online) continue
+            val f = Chat.fileOf(s.id) ?: return
+            if (f.exists() && f.lastModified() > maxOf(s.idleSince, s.created)) continue
+            if (!NetState.online.value || NetState.weak) return
+            try { Chat(s.id, scope).peekToDisk() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { ErrLog.note("copie de conversation", e) }
+            delay(300)
+        }
+    }
     @Synchronized fun clear() { for (c in map.values) c.stop(); map.clear() }
 }
 
@@ -122,14 +144,39 @@ class Chat(val id: String, private val scope: CoroutineScope) {
     private var tgt: MutableList<Item> = items
     private var tgtAgents: MutableList<AgentInfo> = agents
 
-    fun start() { job?.cancel(); job = scope.launch { loop() } }
-    fun stop() { job?.cancel(); saveDisk() }
+    private val waker = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    fun wake() { if (!online) waker.trySend(Unit) }
+    private suspend fun pause(ms: Long) { kotlinx.coroutines.withTimeoutOrNull(ms) { waker.receive() } }
+    fun start() {
+        job?.cancel()
+        if (Outbox.isLocal(id)) { replaying = false; return } // creee hors ligne : le serveur ne la connait pas encore
+        job = scope.launch { loop() }
+    }
+    fun stop() { job?.cancel(); online = false; saveDisk() }
     fun loadAll() { full = true; start() }
 
     // ---- memoire sur le telephone (23/11, « ca met du temps a charger, surtout une session avec beaucoup d'echanges ») ----
     // A la fermeture de l'ecran, la conversation est ecrite dans le cache de l'appli ; a la reouverture (meme apres un redemarrage
     // du telephone) elle s'affiche AUSSITOT, deja en bas, pendant que le flux se reconnecte et la remplace.
-    private fun diskFile(): java.io.File? = Store.chatDir?.let { java.io.File(it, Integer.toHexString(Store.server.hashCode()) + "_" + id.replace(Regex("[^A-Za-z0-9_-]"), "") + ".json") }
+    private fun diskFile(): java.io.File? = fileOf(id)
+    companion object {
+        fun fileOf(id: String): java.io.File? = Store.chatDir?.let { java.io.File(it, Integer.toHexString(Store.server.hashCode()) + "_" + id.replace(Regex("[^A-Za-z0-9_-]"), "") + ".json") }
+        /** 80 conversations au plus sur le telephone, les plus anciennes s'effacent */
+        fun prune() { Store.chatDir?.listFiles()?.sortedByDescending { it.lastModified() }?.drop(80)?.forEach { it.delete() } }
+        private val writeLock = Any()
+        private fun write(f: java.io.File, s: String) = synchronized(writeLock) { val t = java.io.File(f.path + ".tmp"); t.writeText(s); if (!t.renameTo(f)) { f.delete(); t.renameTo(f) } }
+    }
+    /** relecture complete vers le disque, sans suivre le direct ni toucher a l'ecran */
+    suspend fun peekToDisk() {
+        val f = diskFile() ?: return; val batch = ArrayList<JSONObject>()
+        Net.sse("/api/app/events?peek=1&id=$id" + if (Store.machineId.isBlank()) "&gz=1" else "") { batch.add(JSONObject(it)) }
+        if (batch.none { it.optString("k") == "replay_end" }) return // coupe en route : on garde l'ancienne copie
+        val snap = withContext(Dispatchers.Main) { applyBatch(batch); items.toList() }
+        if (snap.isNotEmpty()) write(f, ItemsDisk.write(snap))
+    }
+    private var saveJob: Job? = null
+    /** 22/12 : ecrite aussi en cours de route (avant : seulement en quittant l'ecran -> perdue si Android tuait l'appli) */
+    private fun saveSoon() { if (saveJob?.isActive == true) return; saveJob = scope.launch { delay(2500); saveDisk() } }
     fun loadDisk() {
         val f = diskFile() ?: return
         scope.launch {
@@ -141,7 +188,7 @@ class Chat(val id: String, private val scope: CoroutineScope) {
         val f = diskFile() ?: return
         val snap = (if (replaying && cached.isNotEmpty()) cached else items.toList())
         if (snap.isEmpty()) return
-        scope.launch(Dispatchers.IO) { try { f.writeText(ItemsDisk.write(snap)) } catch (e: Exception) { } }
+        scope.launch(Dispatchers.IO) { try { write(f, ItemsDisk.write(snap)) } catch (e: Exception) { } }
     }
 
     private suspend fun loop() {
@@ -154,7 +201,7 @@ class Chat(val id: String, private val scope: CoroutineScope) {
         var inReplay = false
         while (true) {
             try {
-                Net.sse("/api/app/events?id=$id" + if (full) "&full=1" else "") { d ->
+                Net.sse("/api/app/events?id=$id" + (if (full) "&full=1" else "") + if (Store.machineId.isBlank()) "&gz=1" else "") { d ->
                     wait = 1000L; n404 = 0
                     val o = JSONObject(d)
                     val k = o.optString("k")
@@ -167,12 +214,12 @@ class Chat(val id: String, private val scope: CoroutineScope) {
             } catch (e: ReloginException) { Sessions.relogin.value = true; return } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: HttpException) {
                 if (e.code == 404) {
                     n404++
-                    if (n404 >= 4) { withContext(Dispatchers.Main) { status = "Session fermée"; closed = true }; delay(30000L); continue } // on revérifie quand meme toutes les 30 s
+                    if (n404 >= 4) { withContext(Dispatchers.Main) { status = "Session fermée"; closed = true }; pause(30000L); continue } // on revérifie quand meme toutes les 30 s
                     delay(n404 * 3000L); continue
                 }
             } catch (e: Exception) { /* coupure : on reconnecte */ }
             withContext(Dispatchers.Main) { online = false; failed = true }
-            delay(wait); wait = minOf(wait * 2, 15000L)
+            pause(wait); wait = minOf(wait * 2, 15000L)
         }
     }
 
@@ -212,6 +259,7 @@ class Chat(val id: String, private val scope: CoroutineScope) {
         items.clear(); items.addAll(tmp)
         agents.clear(); agents.addAll(tmpAg)
         batch.lastOrNull()?.let { apply(it) } // replay_end : fin de tour, etat, plus de copie
+        if (online) saveSoon()
     }
 
     // 25/11 (mesure sur le F21 : 25,7 % d'images saccadees) : pendant qu'une reponse s'ecrit, chaque petit bout de texte recu remplacait
@@ -419,6 +467,7 @@ class Chat(val id: String, private val scope: CoroutineScope) {
             }
             "status" -> { if (!replaying) { working = o.optBoolean("working"); status = if (working) o.optString("text", "$ai travaille…") else ""; if (working) lastActAt = System.currentTimeMillis() } }
             "result" -> {
+                if (!replaying) saveSoon()
                 canClose = o.optBoolean("canClose"); if (o.has("fin")) applyFin(o.optJSONObject("fin"))
                 for (i in items.indices) { val t = items[i]; if (t is Item.Tool && !t.done) items[i] = Item.Tool(t.key, t.id, t.name, t.sum, t.out, t.err, true, t.subs, t.imgs, t.files) }
                 // Un agent au premier plan ("run") finit avec le tour ; un agent de fond ("bg") continue de tourner
@@ -433,6 +482,7 @@ class Chat(val id: String, private val scope: CoroutineScope) {
     fun echoUser(text: String, nimg: Int): String {
         val key = "local-" + System.currentTimeMillis() + "-" + (seq++)
         if (!replaying) {
+            before = key to Triple(working, status, canClose)
             flushAi()
             items.add(Item.User(key, text, nimg, System.currentTimeMillis()))
             canClose = false; clearFin(); working = true; status = "Envoi à $ai…"; lastActAt = System.currentTimeMillis()
@@ -442,13 +492,17 @@ class Chat(val id: String, private val scope: CoroutineScope) {
     fun removeLocal(key: String) {
         val i = items.indexOfLast { it.key == key }
         if (i >= 0) items.removeAt(i)
+        // le message n'est pas parti : la session ne « travaille » pas (22/12 : le sablier restait affiche pour rien)
+        before?.let { (k, st) -> if (k == key && status.startsWith("Envoi à")) { working = st.first; status = st.second; canClose = st.third } }
+        before = null
     }
+    private var before: Pair<String, Triple<Boolean, String, Boolean>>? = null
 
     // ---- gestes ----
-    suspend fun send(text: String, queue: Boolean, images: List<String> = emptyList()): JSONObject {
+    suspend fun send(text: String, queue: Boolean, images: List<String> = emptyList(), clips: List<Clip> = emptyList()): JSONObject {
         val b = JSONObject().put("text", text).put("queue", queue)
         if (images.isNotEmpty()) b.put("images", JSONArray(images.map { JSONObject().put("type", "image/jpeg").put("data", it) }))
-        return Sessions.op("/api/send", id, b)
+        return if (clips.isEmpty()) Sessions.op("/api/send", id, b) else Outbox.submit("/api/send", b.put("id", id), clips = clips)
     }
     suspend fun answer(reqId: String, decision: String, message: String? = null, answers: Map<String, String>? = null) {
         val b = JSONObject().put("reqId", reqId).put("decision", decision)

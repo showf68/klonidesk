@@ -65,7 +65,7 @@ fun Approvals() {
         busy = true
         scope.launch {
             try { Net.post(path, body); if (ok.isNotEmpty()) Toast.makeText(ctx, ok, Toast.LENGTH_SHORT).show() }
-            catch (e: Exception) { Toast.makeText(ctx, "Échec : " + (e.message ?: ""), Toast.LENGTH_LONG).show() }
+            catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e, "Échec : ") }
             cmd = null; pin = null; busy = false
         }
     }

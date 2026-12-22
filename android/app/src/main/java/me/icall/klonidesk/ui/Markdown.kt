@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -593,15 +594,21 @@ fun Markdown(md: String, size: Int, modifier: Modifier = Modifier, baseDir: Stri
                     }
                     if (b.lang == "draft") {
                         var editDraft by remember(b.t) { mutableStateOf(false) }
-                        var draftText by remember(b.t) { mutableStateOf(b.t) }
-                        val draftDict = me.icall.klonidesk.VoiceHub.isDraftDictating
+                        val dk = remember(b.t) { "carte:" + Integer.toHexString(b.t.hashCode()) } // ta version, gardee tant qu'elle n'est pas envoyee (22/12)
+                        var draftText by remember(b.t) { mutableStateOf(me.icall.klonidesk.Store.draft(dk).ifBlank { b.t }) }
+                        val draftDict = me.icall.klonidesk.VoiceHub.isDraftDictating && me.icall.klonidesk.VoiceHub.draftKey == dk
+                        val voiceTick = me.icall.klonidesk.VoiceHub.deliverTick
+                        androidx.compose.runtime.LaunchedEffect(voiceTick) { if (voiceTick > 0) me.icall.klonidesk.Store.draft(dk).let { if (it.isNotBlank()) draftText = it } }
+                        val opsD by me.icall.klonidesk.Outbox.ops.collectAsState()
+                        // une dictee pas encore transcrite manquerait a la version envoyee : on attend son texte
+                        val clipWait = me.icall.klonidesk.Outbox.draftClips(opsD, dk).isNotEmpty()
                         fun toggleDraftMic() {
                             if (me.icall.klonidesk.VoiceHub.isDraftDictating) {
                                 me.icall.klonidesk.VoiceHub.stopAndKeep()
                             } else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                me.icall.klonidesk.VoiceHub.startDraft(draftText) { draftText = it }
+                                me.icall.klonidesk.VoiceHub.startDraft(dk, draftText) { draftText = it }
                             } else {
-                                pendingDraftDict = { me.icall.klonidesk.VoiceHub.startDraft(draftText) { draftText = it } }
+                                pendingDraftDict = { me.icall.klonidesk.VoiceHub.startDraft(dk, draftText) { draftText = it } }
                                 draftMicPerm.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         }
@@ -642,24 +649,29 @@ fun Markdown(md: String, size: Int, modifier: Modifier = Modifier, baseDir: Stri
                                         }
                                         androidx.compose.material3.OutlinedTextField(
                                             value = draftText,
-                                            onValueChange = { draftText = it },
+                                            onValueChange = { if (draftDict) me.icall.klonidesk.VoiceHub.syncManualEdit(me.icall.klonidesk.VoiceHub.DRAFT_SID, it); draftText = it; me.icall.klonidesk.Store.setDraft(dk, it) },
                                             textStyle = style.copy(textDirection = dirOf(draftText)),
                                             modifier = Modifier.fillMaxWidth().height(250.dp),
                                         )
+                                        PendingClips(dk)
                                     }
                                 },
                                 confirmButton = {
-                                    androidx.compose.material3.TextButton(onClick = {
-                                        if (me.icall.klonidesk.VoiceHub.isDraftDictating) me.icall.klonidesk.VoiceHub.stopAndKeep()
-                                        val finalTxt = draftText.trim()
-                                        editDraft = false
-                                        if (finalTxt.isNotEmpty()) onSendDraft(finalTxt)
-                                    }) { Text("Envoyer cette version", fontWeight = FontWeight.Bold, color = Kc.clay) }
+                                    // pendant la dictee : 1er appui = l'arreter (ses derniers mots arrivent), puis on relit et on envoie
+                                    val talking = draftDict || me.icall.klonidesk.VoiceHub.finishing
+                                    androidx.compose.material3.TextButton(enabled = !clipWait && !me.icall.klonidesk.VoiceHub.finishing, onClick = {
+                                        if (draftDict) me.icall.klonidesk.VoiceHub.stopAndKeep()
+                                        else {
+                                            val finalTxt = draftText.trim()
+                                            editDraft = false
+                                            if (finalTxt.isNotEmpty()) { onSendDraft(finalTxt); me.icall.klonidesk.Store.setDraft(dk, "") }
+                                        }
+                                    }) { Text(if (clipWait) "Dictée à transcrire…" else if (talking) "Terminer la dictée" else "Envoyer cette version", fontWeight = FontWeight.Bold, color = if (clipWait) Kc.mute else Kc.clay) }
                                 },
                                 dismissButton = {
                                     androidx.compose.material3.TextButton(onClick = {
                                         if (me.icall.klonidesk.VoiceHub.isDraftDictating) me.icall.klonidesk.VoiceHub.stopAndKeep()
-                                        editDraft = false
+                                        editDraft = false; me.icall.klonidesk.Store.setDraft(dk, "")
                                     }) { Text("Annuler", color = Kc.mute) }
                                 },
                             )
@@ -672,7 +684,7 @@ fun Markdown(md: String, size: Int, modifier: Modifier = Modifier, baseDir: Stri
                                     Text(
                                         "Modifier / Envoyer", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White,
                                         modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(6.dp)).background(Kc.clay)
-                                            .clickable { draftText = b.t; editDraft = true }.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            .clickable { draftText = me.icall.klonidesk.Store.draft(dk).ifBlank { b.t }; editDraft = true }.padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
                                 }
                                 CopyChip(b.t)

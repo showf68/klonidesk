@@ -122,6 +122,76 @@ object Sessions {
     fun workStart(id: String): Long = workSince[id] ?: 0L
     private var first = true
 
+    // ---- hors ligne (22/12) : liste gardee sur le telephone + gestes en attente deja visibles ----
+    private const val DISK = "/api/list"
+    @Volatile private var raw: List<SessionInfo> = emptyList()
+    @Volatile private var diskAt = 0L
+    private val waker = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    fun wake() { if (!_online.value) waker.trySend(Unit) }
+    fun loadDisk() {
+        try { val a = JSONArray(NetCache.get(DISK) ?: return); raw = List(a.length()) { SessionInfo.of(a.getJSONObject(it)) }; publish() } catch (e: Exception) { }
+    }
+    fun overlayChanged() { scope.launch { publish() } }
+    /** ce que l'utilisateur doit voir = la liste du serveur, plus ce qu'il a deja fait et qui n'est pas encore parti */
+    @Synchronized private fun publish() {
+        val ops = Outbox.ops.value.filter { !it.failed && it.server == Store.server && it.machine == Store.machineId }
+        val map = Outbox.remap.value
+        var l = raw
+        val known = raw.map { it.id }.toSet()
+        val fresh = Outbox.ops.value.filter { it.path == "/api/new" && it.server == Store.server && it.machine == Store.machineId }.mapNotNull { o ->
+            val off = o.body.optString("_off"); val id = map[off] ?: off
+            if (id in known) null else SessionInfo.of(JSONObject().put("id", id).put("title", Outbox.ops.value.firstOrNull { it.path == "/api/send" && it.sid == off }?.body?.optString("text")?.take(60)?.ifBlank { null } ?: "Nouvelle session")
+                .put("status", "stopped").put("model", o.body.optString("model").ifBlank { o.body.optString("preset") }).put("engine", o.body.optString("engine").let { if (it == "agy" || it == "opencode") "codex" else it.ifBlank { "claude" } })
+                .put("agy", o.body.optString("engine") == "agy").put("opencode", o.body.optString("engine") == "opencode").put("cwd", o.body.optString("cwd")).put("created", o.at).put("empty", true))
+        }
+        if (fresh.isNotEmpty()) l = fresh + l
+        val closing = ops.filter { it.path == "/api/close" }.map { map[it.sid] ?: it.sid }.toSet()
+        if (closing.isNotEmpty()) l = l.filter { it.id !in closing }
+        for (o in ops) { val id = map[o.sid] ?: o.sid; when (o.path) {
+            "/api/later" -> l = l.map { if (it.id == id) it.copy(later = o.body.optBoolean("on")) else it }
+            "/api/rename" -> l = l.map { if (it.id == id) it.copy(title = o.body.optString("title").ifBlank { it.title }) else it }
+            "/api/read" -> l = l.map { if (it.id == id && it.unread) it.copy(unread = false) else it }
+        } }
+        if (l != list.value) list.value = l
+    }
+
+    // ---- favoris et ordre (deux ecrans s'en servent : la liste, et le panneau rapide de la conversation) ----
+    val order = MutableStateFlow<List<String>>(emptyList())
+    val pins = MutableStateFlow<Set<String>>(emptySet())
+    fun keyOf(s: SessionInfo) = s.claudeSession.ifBlank { s.id }
+    private fun strList(a: JSONArray?) = if (a == null) emptyList() else List(a.length()) { a.optString(it) }
+    suspend fun refreshOrder() {
+        if (Outbox.ops.value.any { it.path == "/api/order" && !it.failed }) return // le notre n'est pas encore parti : ne pas le recouvrir par l'ancien
+        val o = Net.getJson("/api/order")
+        if (Outbox.ops.value.any { it.path == "/api/order" && !it.failed }) return
+        order.value = strList(o.optJSONArray("order")); pins.value = strList(o.optJSONArray("pins")).toSet()
+    }
+    suspend fun saveOrder(keys: List<String>, p: Set<String>) {
+        order.value = keys; pins.value = p
+        Net.post("/api/order", JSONObject().put("order", JSONArray(keys)).put("pins", JSONArray(p.toList())))
+    }
+    suspend fun togglePin(s: SessionInfo): Boolean {
+        try { refreshOrder() } catch (e: Exception) { /* la derniere connue */ }
+        val k = keyOf(s); val on = k !in pins.value
+        saveOrder(order.value, if (on) pins.value + k else pins.value - k)
+        return on
+    }
+
+    /** geste qui doit partir meme si l'ecran se ferme juste apres (22/12 : « lu » etait lance dans un ecran deja quitte, donc jamais envoye) */
+    fun later(block: suspend () -> Unit) { scope.launch { try { block() } catch (e: Exception) { ErrLog.note("geste en arrière-plan", e) } } }
+
+    /** une seule photo de la liste, sans garder de flux ouvert (mise a jour en arriere-plan) */
+    suspend fun snapshot() {
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                Net.sse("/api/list") { d ->
+                    val a = JSONArray(d); raw = List(a.length()) { SessionInfo.of(a.getJSONObject(it)) }; publish(); NetCache.put(DISK, d)
+                    throw kotlinx.coroutines.CancellationException("photo prise")
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { kotlinx.coroutines.currentCoroutineContext().let { if (it[Job]?.isActive == false) throw e } } catch (e: Exception) { /* au prochain passage */ }
+    }
+
     @Synchronized fun hold(c: Context) {
         app = c.applicationContext; holders++
         if (job?.isActive != true) job = scope.launch { loop() }
@@ -129,7 +199,8 @@ object Sessions {
     /** Changement de serveur : on oublie la liste de l'ancien et on rouvre le flux sur le nouveau */
     @Synchronized fun reset() {
         job?.cancel(); job = null; quotaJob?.cancel(); quotaJob = null
-        list.value = emptyList(); _online.value = false; first = true; workSince.clear()
+        raw = emptyList(); list.value = emptyList(); order.value = emptyList(); pins.value = emptySet(); _online.value = false; first = true; workSince.clear()
+        scope.launch { loadDisk() }
         if (holders > 0) job = scope.launch { loop() }
     }
     @Synchronized fun release() { holders = maxOf(0, holders - 1); if (holders == 0) { job?.cancel(); job = null; quotaJob?.cancel(); quotaJob = null; _online.value = false } }
@@ -172,15 +243,17 @@ object Sessions {
             try {
                 Net.sse("/api/list") { d ->
                     _online.value = true; wait = 1000L
-                    val a = JSONArray(d)
+                    val a = try { JSONArray(d) } catch (e: org.json.JSONException) { ErrLog.note("flux des sessions", "illisible : " + d.take(60)); return@sse } // une ligne inattendue ne coupe plus le flux
                     val next = List(a.length()) { SessionInfo.of(a.getJSONObject(it)) }
-                    notifyChanges(list.value, next)
-                    list.value = next
+                    notifyChanges(raw, next)
+                    raw = next; publish()
+                    val now = System.currentTimeMillis()
+                    if (now - diskAt > 5000) { diskAt = now; NetCache.put(DISK, d); if (fg) Chats.prefetch(next.filter { !it.later }) }
                     try { KloniWidget.render(app, next) } catch (e: Exception) { /* pas de widget pose */ }
                 }
-            } catch (e: ReloginException) { relogin.value = true; Store.logout() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* coupure reseau */ }
+            } catch (e: ReloginException) { relogin.value = true; Store.logout() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: OfflineException) { /* coupure reseau : l'appli le dit deja */ } catch (e: java.io.IOException) { /* flux coupe */ } catch (e: Exception) { ErrLog.note("flux des sessions", e) }
             _online.value = false
-            delay(wait); wait = minOf(wait * 2, 30000L)
+            kotlinx.coroutines.withTimeoutOrNull(wait) { waker.receive() }; wait = minOf(wait * 2, 30000L)
         }
     }
 
@@ -370,13 +443,16 @@ object Sessions {
         undoJob?.cancel()
         pendingCloseIds.value = pendingCloseIds.value + todo
         undoLabel.value = if (todo.size > 1) "${todo.size} sessions fermées" else "Session fermée"
+        // 22/12 : ecrit tout de suite, part dans 5 s : quitter l'appli pendant ces 5 s ne perd plus la fermeture
+        val opIds = java.util.Collections.synchronizedList(ArrayList<String>())
+        val put = scope.launch { for (sid in todo) try { Outbox.submit("/api/close", JSONObject().put("id", sid).put("force", true), delayMs = 5200).optString("op").let { if (it.isNotEmpty()) opIds.add(it) } } catch (_: Exception) { } }
         undoCb = {
-            pendingCloseIds.value = pendingCloseIds.value - todo.toSet()
+            scope.launch { put.join(); Outbox.dropIds(opIds.toList()); pendingCloseIds.value = pendingCloseIds.value - todo.toSet() }
         }
         undoJob = scope.launch {
             delay(5000L)
             undoLabel.value = ""; undoCb = null; undoJob = null
-            for (sid in todo) { try { op("/api/close", sid, JSONObject().put("force", true)) } catch (_: Exception) { } }
+            delay(3000L)
             pendingCloseIds.value = pendingCloseIds.value - todo.toSet()
         }
     }
@@ -386,7 +462,7 @@ object Sessions {
         if (todo.isEmpty()) return
         scope.launch {
             val ok = ArrayList<String>()
-            for (sid in todo) { try { op("/api/later", sid, JSONObject().put("on", true)); ok.add(sid) } catch (_: Exception) { } }
+            for (sid in todo) { try { Outbox.submit("/api/later", JSONObject().put("id", sid).put("on", true), waitMs = 0); ok.add(sid) } catch (_: Exception) { } }
             if (ok.isNotEmpty()) {
                 undoJob?.cancel()
                 undoLabel.value = if (ok.size > 1) "${ok.size} sessions mises en Plus tard" else "Mise en Plus tard"

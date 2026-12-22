@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,20 +84,40 @@ fun isImg(p: String) = IMG_EXT.containsMatchIn(p)
 /** Petit chargeur sans bibliotheque : telechargement avec les deux verrous, image reduite, memoire de 24 Mo */
 object Img {
     private val cache = object : LruCache<String, ImageBitmap>(24 * 1024 * 1024) { override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4 }
-    private val missing = HashSet<String>()
+    private val missing = java.util.Collections.synchronizedSet(HashSet<String>())
+    private var dir: java.io.File? = null
+    fun init(c: android.content.Context) { dir = java.io.File(c.cacheDir, "images").apply { mkdirs() } }
+    /** l'image du telephone si elle y est (hors ligne, et deja vue = immediate), sinon du serveur ; un chemin de disque peut changer de contenu : 10 min */
+    private fun bytes(p: String): ByteArray {
+        val h = java.security.MessageDigest.getInstance("SHA-1").digest((me.icall.klonidesk.Store.server + "|" + me.icall.klonidesk.Store.machineId + "|" + p).toByteArray()).joinToString("") { "%02x".format(it) }
+        val f = dir?.let { java.io.File(it, h) }
+        val have = f != null && f.exists() && f.length() > 0
+        if (have && (p.startsWith("/api/") || !me.icall.klonidesk.NetState.online.value || System.currentTimeMillis() - f!!.lastModified() < 600_000)) return f!!.readBytes()
+        return try {
+            val c = Net.openRaw(imgApi(p))
+            val b = try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
+            if (f != null && b.size < 8_000_000) try {
+                val t = java.io.File(f.path + ".tmp" + Thread.currentThread().id); t.writeBytes(b); t.renameTo(f)
+                if (++writes % 40 == 0) { var sum = 0L; for (x in dir!!.listFiles().orEmpty().sortedByDescending { it.lastModified() }) { sum += x.length(); if (sum > 120_000_000L) x.delete() } }
+            } catch (e: Exception) { /* plus de place */ }
+            b
+        } catch (e: java.io.IOException) { if (have) f!!.readBytes() else throw e }
+    }
+    @Volatile private var writes = 0
     suspend fun load(p: String, max: Int): ImageBitmap? {
         val key = "$max|$p"
         cache.get(key)?.let { return it }
         if (key in missing) return null
         return withContext(Dispatchers.IO) {
             try {
-                val c = Net.openRaw(imgApi(p))
-                val bytes = try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
+                val bytes = bytes(p)
                 val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
                 var s = 1; while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= max) s *= 2
                 val b = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s }) ?: return@withContext null.also { missing.add(key) }
                 b.asImageBitmap().also { cache.put(key, it) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: java.io.IOException) { null // reseau : on reessaiera (22/12 : avant, une coupure cachait l'image jusqu'au redemarrage de l'appli)
             } catch (e: Exception) { missing.add(key); null } // fichier efface, image servie avant une relance : pas de vignette cassee
         }
     }
@@ -105,7 +126,8 @@ object Img {
 /** Une vignette : se masque toute seule si l'image n'existe plus */
 @Composable
 fun Thumb(p: String, h: Int = 132, onClick: () -> Unit) {
-    val st by produceState<Pair<Boolean, ImageBitmap?>>(false to null, p) { value = true to Img.load(p, 640) }
+    val net by me.icall.klonidesk.NetState.online.collectAsState()
+    val st by produceState<Pair<Boolean, ImageBitmap?>>(false to null, p, net) { if (value.second == null) value = true to Img.load(p, 640) }
     val (done, bmp) = st
     if (done && bmp == null) return
     Box(Modifier.height(h.dp).widthIn(min = 60.dp, max = (h * 1.8f).dp).clip(RoundedCornerShape(12.dp)).background(Kc.code).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable(onClick = onClick),

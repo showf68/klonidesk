@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
                             settings = { screen = Screen.Settings }, superchrome = { screen = Screen.SuperChrome }, costs = { screen = Screen.Costs }, tasks = { screen = Screen.Tasks },
                             openClok = { run, canStop, best -> clokTarget = Triple(run, canStop, best); screen = Screen.ClokLive },
                             pendingAmpToken = pendingAmpToken, onAmpHandled = { pendingAmpToken = null })
-                        Screen.Settings -> SettingsScreen(back = { screen = Screen.Home }, logout = { Store.logout(); WatchService.sync(this@MainActivity); logged = false })
+                        Screen.Settings -> SettingsScreen(back = { screen = Screen.Home }, logout = { Store.logout(); Store.wipeCopies(); WatchService.sync(this@MainActivity); logged = false })
                         Screen.SuperChrome -> SuperChromeScreen(back = { screen = Screen.Home })
                         Screen.Tasks -> me.icall.klonidesk.ui.TasksScreen(back = { screen = Screen.Home }, open = { current = it; Store.last = it; page = 1; screen = Screen.Home })
                         Screen.Costs -> me.icall.klonidesk.ui.CostsScreen(back = { screen = Screen.Home }, open = { current = it; Store.last = it; page = 1; screen = Screen.Home })
@@ -131,7 +131,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStart() {
-        super.onStart(); Sessions.fg = true; Sessions.hold(this); Sessions.shown?.let { Sessions.clearNotif(it) }; WatchService.sync(this); Push.start(this)
+        super.onStart(); Sessions.fg = true; Sessions.hold(this); me.icall.klonidesk.BgSync.soon(); Sessions.shown?.let { Sessions.clearNotif(it) }; WatchService.sync(this); Push.start(this)
         if (!locked && !asking && Store.lock && Store.token != null && leftAt > 0 && System.currentTimeMillis() - leftAt > 60_000L) { locked = true; askUnlock() }
     }
     override fun onResume() { super.onResume(); try { getSystemService(android.app.NotificationManager::class.java).cancel(7011) } catch (e: Exception) { }; RemoteCtl.resumed(this) }
@@ -144,7 +144,28 @@ class MainActivity : ComponentActivity() {
             ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
     } catch (_: Exception) { false }
 
+    // ---- 1er appui des touches physiques (22/12, « j'ai besoin d'appuyer 2 fois ») ----
+    // Apres un contact avec l'ecran, Android est en « mode tactile » : il AVALE le premier appui d'une touche de direction (ViewRootImpl,
+    // checkForLeavingTouchModeAndConsume) et ne nous remet que le relachement. On rejoue alors l'appui manquant.
+    private var downSeen = 0L
+    private var downKey = 0
+    private var focusAt = 0L
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) focusAt = android.os.SystemClock.uptimeMillis() }
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) { downSeen = event.downTime; downKey = event.keyCode }
+            else if (event.action == android.view.KeyEvent.ACTION_UP) {
+                val lost = !(downSeen == event.downTime && downKey == event.keyCode)
+                downSeen = 0L; downKey = 0
+                // appui commence dans CETTE fenetre (pas le relachement d'une touche enfoncee dans une autre appli ou un dialogue)
+                if (lost && !event.isCanceled && event.downTime >= focusAt && !PromptNav.editingText) handleKey(android.view.KeyEvent.changeAction(event, android.view.KeyEvent.ACTION_DOWN))
+            }
+        }
+        return handleKey(event)
+    }
+
+    private fun handleKey(event: android.view.KeyEvent): Boolean {
         val kc = event.keyCode
         val act = event.action
         val typingCursor = PromptNav.editingText && (!PromptNav.isPhoneLayout || isImeVisible())

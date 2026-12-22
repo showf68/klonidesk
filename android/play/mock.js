@@ -32,18 +32,87 @@ const CHAT = [
 ];
 const sse = (res) => res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store' });
 const json = (res, o) => { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
-http.createServer((q, res) => {
+// ---- Partie VIVANTE (essai.py, 22/12) : les gestes de l'appli changent vraiment l'etat, tout est note, et le reseau se coupe a la demande ----
+//  GET /ctl/mode?m=ok|down|e500|slow   down = coupe net toutes les connexions ; slow = 6 s par reponse
+//  GET /ctl/journal                    { posts: [{ t, path, body, dup }], gets: { chemin: nombre } } ; /ctl/reset = journal vide
+const live = { mode: 'ok', posts: [], gets: {}, idem: new Map(), order: [], pins: [], moved: new Set(), grants: null, extra: {}, nNew: 0, voice: new Map() };
+const lists = new Set(), feeds = new Map(), socks = new Set();
+const push = (set, o) => { for (const r of set || []) try { r.write('data: ' + JSON.stringify(o) + '\n\n'); } catch (e) { /* parti */ } };
+const pushList = () => push(lists, LIST);
+const DEV = [
+  { id: 'd1', subject: 'Devis pour le site vitrine', from: 'Client Exemple', who: 'Client Exemple', date: now - 30 * 60e3, n: 1, unread: true, snippet: 'Bonjour, pouvez-vous me faire un devis ?' },
+  { id: 'd2', subject: 'Rapport de panne du formulaire', from: 'Agence Demo', who: 'Agence Demo', date: now - 2 * 3600e3, n: 2, snippet: 'Le formulaire de contact ne repond plus.' },
+  { id: 'd3', subject: 'Question sur la facture', from: 'Societe Test', who: 'Societe Test', date: now - 6 * 3600e3, n: 1, snippet: 'Je ne retrouve pas la facture de novembre.' }];
+const srv = (group, name, role, o = {}) => Object.assign({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), group, name, role, ok: true, level: 'ok', why: '', cpuPct: 12, cores: 4, ramPct: 41, ramTxt: '3,3 / 8 Go', diskPct: 58, diskTxt: '43 Go / 75 Go', tempC: null, calls: 0, callsIn: 0, callsOut: 0, uptime: '23 j 18 h', containers: 3, latencyMs: 40, note: '3 conteneurs' }, o);
+const FLEET = [
+  srv('prod', 'TEL1', 'Appels et fax', { calls: 62, callsIn: 40, callsOut: 22, cpuPct: 62 }), srv('prod', 'TEL2', 'Appels et fax', { calls: 115, callsIn: 80, callsOut: 35, cpuPct: 100, level: 'warn', why: 'Processeur à fond (100 %)' }),
+  srv('prod', 'Site et API', 'Sites, API et tâches automatiques'), srv('prod', 'Base de données', 'MySQL principale', { ramPct: 77, ramTxt: '12,0 / 16 Go', note: '387 connexions · répond en 70 ms', containers: 0 }),
+  srv('prod', 'Fichiers', 'Ancien serveur de fichiers', { cpuPct: null, ramPct: null, diskPct: null, note: 'Répond en 268 ms', uptime: '', containers: 0, cores: 0 }),
+  srv('home', 'Ordinateur principal', 'KloniDesk', { local: true, tempC: 71, ramPct: 68, ramTxt: '11 / 16 Go' }), srv('home', 'Atelier', 'Fabrication des applis'),
+  srv('home', 'Secours', 'Éteint volontairement', { ok: false, level: 'off', note: 'En veille', cpuPct: null, ramPct: null, diskPct: null, uptime: '', containers: 0 }),
+  srv('clients', 'Client Exemple · portail', 'Site et base'), srv('clients', 'Client Exemple · téléphone', 'Standard', { diskPct: 93, diskTxt: '35 Go / 37 Go', level: 'err', why: 'Disque presque plein (93 %)' }),
+  srv('clients', 'Société Test', 'Site web', { ok: false, level: 'err', note: 'Ne répond pas', cpuPct: null, ramPct: null, diskPct: null, uptime: '', containers: 0 })];
+function act(p, b) { // un geste recu = un effet
+  const s = LIST.find(x => x.id === b.id);
+  if (p === '/api/send') {
+    const it = [{ k: 'user', text: b.text, nimg: 0, ts: Date.now() }, { k: 'ai', key: 'r' + Date.now(), text: 'Bien reçu : ' + b.text }];
+    (live.extra[b.id] = live.extra[b.id] || []).push(...it); for (const i of it) push(feeds.get(b.id), i); return { ok: true };
+  }
+  if (p === '/api/mail/label' || p === '/api/mail/move') { live.moved.add((b.account || '') + '|' + (b.label || b.from) + '|' + b.id); if (b.done === false) live.moved.delete((b.account || '') + '|' + b.label + '|' + b.id); return { ok: true }; }
+  if (p === '/api/order') { live.order = b.order || []; live.pins = b.pins || []; return { ok: true }; }
+  if (p === '/api/close') { const i = LIST.indexOf(s); if (i >= 0) LIST.splice(i, 1); pushList(); return { ok: true }; }
+  if (p === '/api/nap' && s) { Object.assign(s, { status: 'stopped', napped: true }); pushList(); return { ok: true }; }
+  if (p === '/api/later' && s) { s.later = !!b.on; pushList(); return { ok: true }; }
+  if (p === '/api/rename' && s) { s.title = b.title; pushList(); return { ok: true }; }
+  if (p === '/api/new' || p === '/api/mail/ai') { const id = 'n' + (++live.nNew); LIST.unshift(S(id, p === '/api/new' ? 'Nouvelle session' : 'Mail confié à l’IA', 'idle')); pushList(); return { ok: true, id }; }
+  if (p === '/api/account' && b.op === 'reset') { live.grants = []; return { ok: true }; }
+  if (p === '/api/app/pair-claim') return { token: 'demo-token-demo-token-demo-token-demo-token-0', server: 'Essai' };
+  if (p === '/api/upload-chunk') return b.last ? { ok: true, path: '/tmp/essai/' + b.name } : { ok: true };
+  if (p === '/api/voice/file') return { ok: true, text: 'phrase dictée sans réseau' };
+  if (p === '/api/voice/start') { const vid = 'v' + Date.now(); live.voice.set(vid, new Set()); return { vid }; }
+  if (p === '/api/voice/stop') { push(live.voice.get(b.vid), { type: 'end', text: 'phrase dictée en direct' }); return { ok: true }; }
+  return { ok: true };
+}
+const jsonMails = (res, o) => json(res, Object.assign(o, { mails: o.mails.filter(m => !live.moved.has('|' + o.label + '|' + m.id) && !live.moved.has(o.account + '|' + o.label + '|' + m.id)) }));
+const srvHttp = http.createServer((q, res) => {
   const u = new URL(q.url, 'http://x');
-  if (u.pathname === '/api/list') { sse(res); res.write('data: ' + JSON.stringify(LIST) + '\n\n'); const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
-  if (u.pathname === '/api/app/events') { sse(res); for (const it of CHAT) res.write('data: ' + JSON.stringify(it) + '\n\n'); const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
+  if (u.pathname.startsWith('/ctl/')) {
+    if (u.pathname === '/ctl/mode') { live.mode = u.searchParams.get('m') || 'ok'; if (live.mode === 'down') for (const s of socks) if (s !== q.socket) s.destroy(); }
+    if (u.pathname === '/ctl/reset') { live.posts = []; live.gets = {}; }
+    return json(res, { mode: live.mode, posts: live.posts, gets: live.gets, pins: live.pins, sessions: LIST.map(s => s.id) });
+  }
+  if (live.mode === 'down') return q.socket.destroy();
+  if (live.mode === 'e500') { res.writeHead(502); return res.end('Bad gateway'); }
+  if (live.mode === 'slow' && !q.slowed) { q.slowed = true; return setTimeout(() => srvHttp.emit('request', q, res), 6000); }
+  if (q.method === 'POST') {
+    const ch = []; q.on('data', c => ch.push(c)); q.on('end', () => {
+      let b = {}; try { b = JSON.parse(Buffer.concat(ch).toString()); } catch (e) { /* vide */ }
+      const dup = !!(b._idem && live.idem.has(b._idem)), r = dup ? live.idem.get(b._idem) : act(u.pathname, b); if (b._idem) live.idem.set(b._idem, r);
+      if (b.data) b.data = b.data.length + ' car.';
+      live.posts.push({ t: Date.now(), path: u.pathname, body: b, dup }); json(res, r);
+    }); return;
+  }
+  live.gets[u.pathname] = (live.gets[u.pathname] || 0) + 1;
+  if (u.pathname === '/api/order') return json(res, { order: live.order, pins: live.pins });
+  if (u.pathname === '/api/fleet') return json(res, { ok: true, at: Date.now(), summary: {}, servers: FLEET });
+  if (u.pathname === '/api/app/me') return json(res, { email: 'demo@example.com', host: 'Essai', peers: [] });
+  if (u.pathname === '/api/voice/events') { sse(res); const set = live.voice.get(u.searchParams.get('vid')); if (set) { set.add(res); setTimeout(() => push([res], { type: 'text', text: 'phrase dictée' }), 700); } return; }
+  if (u.pathname === '/api/mail/boxes') return json(res, { boxes: [{ email: 'demo@example.com', label: 'traiting', name: 'Perso' }, { email: 'dev@example.com', label: 'INBOX', name: 'Dev' }] });
+  if (u.pathname === '/api/mails' && u.searchParams.get('account') === 'dev@example.com') {
+    const lab = u.searchParams.get('label') || 'INBOX';
+    return json(res, { label: lab, labelName: 'Boîte de réception', sys: true, labels: [{ id: 'INBOX', name: 'Boîte de réception', sys: true }, { id: 'devis', name: 'devis', sys: false }], more: false, account: 'dev@example.com', mails: DEV.filter(m => !live.moved.has('dev@example.com|' + lab + '|' + m.id)) });
+  }
+  if (u.pathname === '/api/list') { sse(res); lists.add(res); q.on('close', () => lists.delete(res)); res.write('data: ' + JSON.stringify(LIST) + '\n\n'); const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
+  if (u.pathname === '/api/app/events') { sse(res); const fid = u.searchParams.get('id'); if (!feeds.has(fid)) feeds.set(fid, new Set()); feeds.get(fid).add(res); q.on('close', () => feeds.get(fid).delete(res));
+    for (const it of [{ k: 'reset', info: LIST.find(x => x.id === fid) || LIST[0] }, ...(fid === 's1' ? CHAT.slice(1, -1) : []), ...(live.extra[fid] || []), CHAT[CHAT.length - 1]]) res.write('data: ' + JSON.stringify(it) + '\n\n'); const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
   if (u.pathname === '/api/settings') return json(res, { quick: [{ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }, { label: '/oucaenest', text: '/oucaenest' }, { label: '/goafond', text: '/goafond' }, { label: '/ameliore', text: '/ameliore' }] });
   if (u.pathname === '/api/accounts') return json(res, { codex: { available: true, active: 'codex', list: [{ alias: 'codex', kind: 'main', plan: 'prolite', h5: null, d7: { pct: 69, resetsAt: Math.floor(now / 1000) + 4 * 86400 } }] }, active: 'principal', list: [
-    { alias: 'principal', kind: 'main', email: 'demo@example.com', at: now - 60e3, sub: { plan: 'claude_max', status: 'active', renewAt: now + 14 * 86400e3 }, grants: [{ id: 'g1', label: 'One full limit reset (demo)', left: 1, endsAt: new Date(now + 18 * 86400e3).toISOString(), usable: true, clears: ['five_hour', 'seven_day'], why: '', fable: false }], h5: { pct: 42, resetsAt: new Date(now + 2.5 * 3600e3).toISOString() }, d7: { pct: 61, resetsAt: new Date(now + 3 * 86400e3).toISOString() } },
+    { alias: 'principal', kind: 'main', email: 'demo@example.com', at: now - 60e3, sub: { plan: 'claude_max', status: 'active', renewAt: now + 14 * 86400e3 }, grants: live.grants || [{ id: 'g1', label: 'One full limit reset (demo)', left: 1, endsAt: new Date(now + 18 * 86400e3).toISOString(), usable: true, clears: ['five_hour', 'seven_day'], why: '', fable: false }], h5: { pct: 42, resetsAt: new Date(now + 2.5 * 3600e3).toISOString() }, d7: { pct: 61, resetsAt: new Date(now + 3 * 86400e3).toISOString() } },
     { alias: 'second', kind: 'login', email: 'second@example.com', at: now - 5 * 60e3, sub: { plan: 'claude_pro', status: 'active', renewAt: now + 3 * 86400e3 }, grants: [], h5: { pct: 8, resetsAt: new Date(now + 4 * 3600e3).toISOString() }, d7: { pct: 93, resetsAt: new Date(now + 86400e3).toISOString() } }] });
   if (u.pathname === '/api/mails') {
     const labels = [{ id: 'traiting', name: 'traiting', sys: false }, { id: 'factures', name: 'factures', sys: false }, { id: 'INBOX', name: 'Boîte de réception', sys: true }];
     // 23/11 : ecran Mails v2 (non lus, repondu, participants, plusieurs jours)
-    return json(res, { label: 'traiting', labelName: 'traiting', sys: false, labels, more: true, account: 'demo@example.com', mails: [
+    return jsonMails(res, { label: 'traiting', labelName: 'traiting', sys: false, labels, more: true, account: 'demo@example.com', mails: [
       { id: 'm1', subject: 'Facture de novembre a verifier', from: 'Comptabilite Demo', who: 'Comptabilite, moi', date: now - 20 * 60e3, n: 3, unread: true, snippet: 'Bonjour, la facture du mois est jointe, pouvez-vous confirmer le montant avant vendredi ?' },
       { id: 'm2', subject: 'בקשה לעזרה עם התא הקולי', from: 'משה כהן', who: 'משה', date: now - 3 * 3600e3, n: 1, unread: true, snippet: 'שלום, אני לא מצליח לשמוע את ההודעות מהתא הקולי מאז אתמול, אפשר לבדוק?' },
       { id: 'm3', subject: 'Nouveau numero pour le client Exemple', from: 'Agent Support', who: 'Agent, moi', date: now - 5 * 3600e3, n: 5, replied: true, snippet: 'Le client demande un numero local de plus, tarif habituel.' },
@@ -73,4 +142,6 @@ http.createServer((q, res) => {
   }
   if (u.pathname === '/api/recap') return json(res, { ou: 'But : reparer la touche etoile du menu 4. Fait : cause trouvee (touche lue trop tard). Reste : deployer et verifier par un appel.', steps: [{ etape: 'Question sur le menu 4 : cause trouvee dans la lecture de la touche' }, { etape: 'Correction proposee, deploiement en attente de ton accord' }] });
   json(res, { ok: true });
-}).listen(8787, () => console.log('mock 8787'));
+});
+srvHttp.on('connection', s => { socks.add(s); s.on('close', () => socks.delete(s)); });
+srvHttp.listen(8787, () => console.log('mock 8787'));

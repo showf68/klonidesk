@@ -68,7 +68,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -117,6 +120,8 @@ import kotlinx.coroutines.withContext
 import me.icall.klonidesk.Chat
 import me.icall.klonidesk.Item
 import me.icall.klonidesk.Net
+import me.icall.klonidesk.Op
+import me.icall.klonidesk.Outbox
 import me.icall.klonidesk.PromptNav
 import me.icall.klonidesk.SessionInfo
 import me.icall.klonidesk.Sessions
@@ -297,18 +302,25 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
 
     DisposableEffect(id) {
         chat.start(); Sessions.shown = id; Sessions.clearNotif(id)
-        onDispose { chat.stop(); if (Sessions.shown == id) Sessions.shown = null; scope.launch { try { Sessions.op("/api/read", id) } catch (e: Exception) { } } }
+        onDispose { chat.stop(); if (Sessions.shown == id) Sessions.shown = null; if (!Outbox.isLocal(id) && Sessions.list.value.any { it.id == id }) Sessions.later { Sessions.op("/api/read", id) } }
     }
     LaunchedEffect(shared) { if (shared != null) { text = if (text.isBlank()) shared else text + "\n" + shared; onShared() } }
     LaunchedEffect(Unit) {
-        try {
-            val a = Net.getJson("/api/settings").optJSONArray("quick")
+        fun take(o: JSONObject?) {
+            val a = o?.optJSONArray("quick")
             if (a != null) { quick.clear(); for (i in 0 until a.length()) { val q = a.getJSONObject(i); if (q.optString("text").isNotBlank()) quick.add((q.optString("label").ifBlank { q.optString("text") }) to q.optString("text")) } }
-        } catch (e: Exception) { }
+        }
+        take(Net.peek("/api/settings"))
+        try { take(Net.getJson("/api/settings")) } catch (e: Exception) { /* la copie du telephone suffit */ }
     }
     // suit le bas tant qu'on y est (comme la page) ; sinon bouton « en bas »
     val atEnd by remember { derivedStateOf { !lazy.canScrollForward } }
-    val n = display.size + (if (chat.working && !chat.replaying) 1 else 0)
+    // 22/12 : messages de cette session pas encore arrives au serveur (hors ligne, reseau lent, dictee a transcrire)
+    val netOn by me.icall.klonidesk.NetState.online.collectAsState()
+    val opsNow by Outbox.ops.collectAsState()
+    val pend = remember(opsNow, id) { opsNow.filter { it.path == "/api/send" && !it.awaited && Outbox.real(it.sid) == id } }
+    val clipsHere = Outbox.draftClips(opsNow, id).isNotEmpty()
+    val n = display.size + pend.size + (if (chat.working && !chat.replaying) 1 else 0)
     // decalage enorme = tout en bas du dernier element (une longue carte de question reste visible en entier)
     // Ouverture : la conversation reste CACHEE pendant son chargement, puis apparait d'un coup deja en bas (aucun defilement
     // visible du debut a la fin). Une memoire (Chats) s'affiche aussitot, elle aussi deja en bas.
@@ -357,7 +369,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     val storedPrompts by Store.sentPromptsState
     val historyList = remember(storedPrompts, display.size) {
         val out = LinkedHashSet<String>()
-        for (it in display) if (it is Item.User && it.text.isNotBlank()) { val t = it.text.trim(); out.remove(t); out.add(t) }
+        for (r in display) { val u = (r as? Row0.One)?.it as? Item.User; if (u != null && u.text.isNotBlank()) { val t = u.text.trim(); out.remove(t); out.add(t) } }
         for (p in storedPrompts) if (p.isNotBlank()) { val t = p.trim(); out.remove(t); out.add(t) }
         out.toList().takeLast(120)
     }
@@ -407,11 +419,19 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     fun uploadUri(uri: Uri) = scope.launch {
         if (upPct >= 0) { Toast.makeText(ctx, "Un envoi est déjà en cours", Toast.LENGTH_SHORT).show(); return@launch }
         upName = me.icall.klonidesk.Upload.nameOf(ctx, uri).first; upPct = 0
+        // sans reseau : une copie du fichier reste sur le telephone et partira avec le message
+        suspend fun keep() {
+            val line = withContext(Dispatchers.IO) { Outbox.keepFile(uri) }
+            text = (if (text.isBlank()) "" else text.trimEnd() + "\n") + line; Store.setDraft(id, text)
+            Toast.makeText(ctx, "$upName gardé : il partira avec ton message", Toast.LENGTH_LONG).show()
+        }
         try {
+            if (!netOn) { keep(); upPct = -1; return@launch }
             val pth = me.icall.klonidesk.Upload.send(ctx, uri) { p -> upPct = p }
             text = (if (text.isBlank()) "" else text.trimEnd() + "\n") + "[Fichier joint : " + pth + "]"; Store.setDraft(id, text)
             Toast.makeText(ctx, "✓ $upName envoyé : écris ta demande puis envoie", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) { Toast.makeText(ctx, "⛔ Envoi impossible : " + e.message, Toast.LENGTH_LONG).show() }
+        } catch (e: me.icall.klonidesk.OfflineException) { try { keep() } catch (x: Exception) { me.icall.klonidesk.toastErr(ctx, x, "⛔ Fichier : ") }
+        } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e, "⛔ Envoi impossible : ") }
         upPct = -1
     }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) uploadUri(uri) }
@@ -429,7 +449,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     val kbd = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     fun send(t: String, queue: Boolean, fromInput: Boolean = false) {
         val v = t.trim(); val imgs = if (fromInput) attach.map { it.b64 } else emptyList()
-        if (v.isEmpty() && imgs.isEmpty()) return
+        if (v.isEmpty() && imgs.isEmpty() && !(fromInput && clipsHere)) return
         if (imgs.isEmpty() && Regex("^/side(?:\\s+[\\s\\S]*)?$", RegexOption.IGNORE_CASE).matches(v)) {
             val ask = v.replaceFirst(Regex("^/side\\s*", RegexOption.IGNORE_CASE), "").trim()
             if (fromInput) { focusMgr.clearFocus(); kbd?.hide(); histPos = -1; text = ""; Store.setDraft(id, "") }
@@ -445,17 +465,20 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         val prevAttach = if (fromInput) attach.toList() else emptyList()
         if (fromInput) { if (v.isNotEmpty()) Store.addSentPrompt(v); histPos = -1; text = ""; Store.setDraft(id, ""); attach.clear() }
         // 08/12 + 14/12 : echo instantane 0 ms quand le message part tout de suite (Claude, Google et Codex app-server turn/steer ; seul OpenCode passe par /api/queue now)
-        val localKey = if (!realQueue && !(chat.working && isOc)) chat.echoUser(v, imgs.size) else ""
+        val clips = if (fromInput) Outbox.takeClips(id) else emptyList() // dictees de cette session encore a transcrire : elles partent avec le message
+        val localKey = if (!realQueue && !(chat.working && isOc) && clips.isEmpty() && me.icall.klonidesk.NetState.hasNet && !Outbox.isLocal(id)) chat.echoUser(v, imgs.size) else ""
         if (localKey.isNotEmpty()) scope.launch { kotlinx.coroutines.delay(30); val last = lazy.layoutInfo.totalItemsCount - 1; if (last >= 0) lazy.scrollToItem(last, 1_000_000) }
+        // 22/12 : le message est deja ecrit sur le telephone ; on peut enchainer le suivant sans attendre la reponse du serveur (juste de quoi absorber un double appui)
         sending = true
+        scope.launch { kotlinx.coroutines.delay(500); sending = false }
         scope.launch {
-            try { chat.send(v, realQueue, imgs) }
+            try { if (chat.send(v, realQueue, imgs, clips).optBoolean("offline") && localKey.isNotEmpty()) chat.removeLocal(localKey) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
                 if (localKey.isNotEmpty()) chat.removeLocal(localKey)
-                if (fromInput) { text = prevText; Store.setDraft(id, prevText); attach.addAll(prevAttach) }
-                Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show()
+                if (fromInput) { text = if (text.isBlank()) prevText else prevText + "\n\n" + text; Store.setDraft(id, text); attach.addAll(prevAttach) }
+                me.icall.klonidesk.toastErr(ctx, e, "Message pas parti : ")
             }
-            sending = false
         }
     }
 
@@ -466,19 +489,20 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         // 14/12 : Codex app-server (turn/steer) et Claude injectent directement ; seul OpenCode interrompt proprement puis lance la file
         if (chat.working && isOc) {
             val v = text.trim(); val imgs = attach.map { it.b64 }
-            if (v.isEmpty() && imgs.isEmpty()) return
+            if (v.isEmpty() && imgs.isEmpty() && !clipsHere) return
             focusMgr.clearFocus(); kbd?.hide()
+            val clips = Outbox.takeClips(id)
             val prevText = text; val prevAttach = attach.toList()
             if (v.isNotEmpty()) Store.addSentPrompt(v)
             histPos = -1; text = ""; Store.setDraft(id, ""); attach.clear()
             sending = true
             scope.launch {
                 try {
-                    chat.send(v, true, imgs)
+                    chat.send(v, true, imgs, clips)
                     Sessions.op("/api/queue", id, JSONObject().put("op", "now"))
                 } catch (e: Exception) {
                     text = prevText; Store.setDraft(id, prevText); attach.addAll(prevAttach)
-                    Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show()
+                    me.icall.klonidesk.toastErr(ctx, e, "Message pas parti : ")
                 }
                 sending = false
             }
@@ -525,7 +549,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                             style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                     }
                 }
-                if (chat.working) Box(Modifier.size(32.dp).clip(CircleShape).clickable { scope.launch { try { chat.interrupt() } catch (e: Exception) { } } }, contentAlignment = Alignment.Center) {
+                if (chat.working) Box(Modifier.size(32.dp).clip(CircleShape).clickable { scope.launch { try { chat.interrupt() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Stop, "Interrompre", tint = Kc.err, modifier = Modifier.size(19.dp))
                 }
                 Box(Modifier.size(34.dp).clip(CircleShape).clickable { sideOpen = true }, contentAlignment = Alignment.Center) {
@@ -557,7 +581,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                     }
                     if (info0.busy && chat.online) Spinner(9) else Box(Modifier.size(7.dp).background(if (!chat.online) Kc.mute else statusColor(info0), CircleShape))
                 }
-                Text(when { chat.closed -> "session fermée"; !chat.online -> "connexion…"; chat.status.isNotEmpty() -> chat.status; info0 != null -> statusLabel(info0) + " · " + info0.folder; else -> "" },
+                Text(when { chat.closed -> "session fermée"; Outbox.isLocal(id) -> "nouvelle session · s'ouvrira au retour du réseau"; !netOn -> "hors ligne · dernière version gardée"; !chat.online -> "connexion…"; chat.status.isNotEmpty() -> chat.status; info0 != null -> statusLabel(info0) + " · " + info0.folder; else -> "" },
                     fontSize = 11.sp, color = if (info0?.status == "waiting") Kc.err else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).clickable(onClick = info))
                 if (quotaPill != null) {
@@ -598,13 +622,13 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             val onOpenUrl: (String) -> Unit = remember(ctx) { { u: String -> openWebUrl(ctx, u) } }
             val onReloadAcc: () -> Unit = remember(scope) { { scope.launch { Sessions.refreshAccounts(true) }; Unit } }
             LazyColumn(Modifier.fillMaxSize().alpha(if (ready) 1f else 0f), state = lazy, contentPadding = PaddingValues(horizontal = if (narrow) 6.dp else 12.dp, vertical = if (narrow) 8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (narrow) 5.dp else 7.dp)) {
-                if (!chat.online && chat.failed && !chat.closed) item(key = "offline") {
-                    // pas de reseau : on le dit, et on montre le dernier etat connu (s'il existe) plutot qu'un ecran fige
-                    Text(if (display.isEmpty()) "Aucune connexion au serveur : nouvel essai automatique…" else "Déconnecté : dernière version connue, mise à jour dès que le réseau revient",
-                        color = Kc.err, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().background(Kc.claySoft, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp))
+                if (!chat.online && chat.failed && !chat.closed && (netOn || display.isEmpty())) item(key = "offline") {
+                    // pas de reseau : le bandeau du haut le dit deja ; ici seulement si la conversation manque, ou si c'est le serveur qui ne repond pas
+                    Text(if (display.isEmpty() && !netOn) "Cette conversation n'est pas encore sur ce téléphone. Tu peux quand même écrire ou dicter : ça partira au retour du réseau." else if (display.isEmpty()) "Aucune connexion au serveur : nouvel essai automatique…" else "Dernière version connue, reconnexion au serveur…",
+                        color = if (netOn) Kc.err else Kc.ink, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().background(Kc.claySoft, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp))
                 }
                 if (chat.replaying && display.isEmpty() && !chat.failed && !chat.closed) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Kc.blue) } }
-                if (!chat.replaying && chat.items.isEmpty()) item { Text("Nouvelle conversation. Ecris ton premier message en bas.", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(16.dp)) }
+                if (!chat.replaying && chat.items.isEmpty() && pend.isEmpty()) item { Text("Nouvelle conversation. Ecris ton premier message en bas.", color = Kc.mute, fontSize = 13.sp, modifier = Modifier.padding(16.dp)) }
                 items(display, key = { it.key }, contentType = { r ->
                     when (r) {
                         is Row0.Tools -> "tools"
@@ -658,12 +682,13 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                             Text("Ça dure : peut-être bloqué ?", fontSize = 11.5.sp, color = Kc.warn, modifier = Modifier.padding(top = 2.dp))
                             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (chat.items.any { x -> x is Item.Tool && !x.done && x.name == "Bash" })
-                                    OutlinedButton(onClick = { scope.launch { try { me.icall.klonidesk.Sessions.op("/api/kill-tool", id) } catch (e: Exception) { } } }, modifier = Modifier.weight(1f).height(36.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Arrêter la commande", fontSize = 12.sp, maxLines = 1) }
-                                OutlinedButton(onClick = { scope.launch { try { chat.interrupt() } catch (e: Exception) { } } }, modifier = Modifier.weight(1f).height(36.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Interrompre", fontSize = 12.sp, maxLines = 1) }
+                                    OutlinedButton(onClick = { scope.launch { try { me.icall.klonidesk.Sessions.op("/api/kill-tool", id) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }, modifier = Modifier.weight(1f).height(36.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Arrêter la commande", fontSize = 12.sp, maxLines = 1) }
+                                OutlinedButton(onClick = { scope.launch { try { chat.interrupt() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }, modifier = Modifier.weight(1f).height(36.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Interrompre", fontSize = 12.sp, maxLines = 1) }
                             }
                         }
                     }
                 }
+                items(pend, key = { "op-" + it.id }) { o -> PendBubble(o, size, openSession) }
             }
             if (ready && !atEnd && n > 0) Box(
                 Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 8.dp).size(34.dp).clip(CircleShape)
@@ -682,12 +707,12 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 Text("${q.size} message${if (q.size > 1) "s" else ""} en attente de la fin du tour", fontSize = 11.sp, color = Kc.mute, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text("Envoyer maintenant", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.clay,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.claySoft).clickable {
-                        scope.launch { try { Sessions.op("/api/queue", id, JSONObject().put("op", "now")) } catch (e: Exception) { } }
+                        scope.launch { try { Sessions.op("/api/queue", id, JSONObject().put("op", "now")) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
                     }.padding(horizontal = 10.dp, vertical = 4.dp))
             }
             for ((i, m) in q.withIndex()) Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(m, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), color = Kc.ink)
-                IconButton(onClick = { scope.launch { try { Sessions.op("/api/queue", id, JSONObject().put("op", "remove").put("index", i)) } catch (e: Exception) { } } }, modifier = Modifier.size(26.dp)) { Icon(Icons.Default.Close, "Retirer", tint = Kc.mute, modifier = Modifier.size(15.dp)) }
+                IconButton(onClick = { scope.launch { try { Sessions.op("/api/queue", id, JSONObject().put("op", "remove").put("index", i)) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }, modifier = Modifier.size(26.dp)) { Icon(Icons.Default.Close, "Retirer", tint = Kc.mute, modifier = Modifier.size(15.dp)) }
             }
         }
         // session fermee ailleurs : a la place des boutons et de la saisie, un bandeau clair (18/11 : il etait en haut, hors de vue)
@@ -736,11 +761,11 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                                 .clickable { chat.clearFin(); send(num, false) }.padding(horizontal = if (narrow) 14.dp else 11.dp, vertical = 6.dp))
                     }
                 }
-                if (hasClose) Button(onClick = { scope.launch { try { Sessions.op("/api/close", id); back() } catch (e: Exception) { } } }, colors = ButtonDefaults.buttonColors(containerColor = Kc.ok), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), modifier = Modifier.height(30.dp)) { Text("Fermer la session", fontSize = 12.sp) }
+                if (hasClose) Button(onClick = { scope.launch { try { Sessions.op("/api/close", id); back() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }, colors = ButtonDefaults.buttonColors(containerColor = Kc.ok), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), modifier = Modifier.height(30.dp)) { Text("Fermer la session", fontSize = 12.sp) }
             }
         }
         // --- commandes rapides : sur tablette = 2 lignes permanentes ; sur telephone/petit ecran = poignee discrete a tirer vers le haut (tiroir ~1/3 de l'ecran) ---
-        if (display.isNotEmpty() && quick.isNotEmpty()) {
+        if (isPhone || display.isNotEmpty() && quick.isNotEmpty()) {
             if (isPhone) {
                 var drag by remember { mutableStateOf(0f) }
                 Box(Modifier.fillMaxWidth().height(18.dp)
@@ -893,7 +918,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         //     en cours de tour = 2 boutons File + Direct ; en dictee = bouton Stop integre, plus de bandeau au-dessus ni de ligne en dessous) ---
         val activeInput = inputFocused || text.isNotEmpty() || dictating
         val needDualSend = chat.working && !canInject
-        val hasContent = text.isNotBlank() || attach.isNotEmpty()
+        val hasContent = text.isNotBlank() || attach.isNotEmpty() || clipsHere
         // 17/12 + 21/12 : clavier physique :
         //  - MILIEU (DPAD_CENTER) = envoyer la dictee ou le texte ecrit
         //  - HAUT (DPAD_UP) = si dictee -> couper et envoyer ; si texte deja ecrit (meme au clavier virtuel) -> envoyer comme Entree ; sinon -> demarrer la dictee
@@ -915,6 +940,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 else false
             }
         }
+        PendingClips(id, Modifier.padding(horizontal = 10.dp))
         var singleLineFieldW by remember(id) { mutableIntStateOf(0) }
         var multiline by remember(id) { mutableStateOf(text.contains('\n')) }
         var visualLines by remember(id) { mutableIntStateOf(1) }
@@ -973,8 +999,8 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         var inputUpDrag by remember { mutableStateOf(0f) }
         Row(
             Modifier.fillMaxWidth()
-                .pointerInput(isPhone, multiline, display.isNotEmpty(), quick.size) {
-                    if (isPhone && !multiline && display.isNotEmpty() && quick.isNotEmpty()) {
+                .pointerInput(isPhone, multiline) {
+                    if (isPhone && !multiline) {
                         detectVerticalDragGestures(onDragStart = { inputUpDrag = 0f }, onDragEnd = { inputUpDrag = 0f }, onDragCancel = { inputUpDrag = 0f }) { _, dy ->
                             inputUpDrag += dy
                             if (inputUpDrag < -32f) { inputUpDrag = 0f; focusMgr.clearFocus(); kbd?.hide(); quickTrayOpen = true }
@@ -1125,7 +1151,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         }
     }
     // --- tiroir coulissant des commandes rapides (~1/3 du bas de l'ecran, telephone/petit ecran uniquement, 14/12) ---
-    val showQuickTray = isPhone && quickTrayOpen && !chat.closed && quick.isNotEmpty()
+    val showQuickTray = isPhone && quickTrayOpen && !chat.closed
     AnimatedVisibility(visible = showQuickTray, enter = fadeIn(tween(160)), exit = fadeOut(tween(140))) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { quickTrayOpen = false })
@@ -1158,7 +1184,8 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(Modifier.width(38.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Kc.line).clickable { quickTrayOpen = false })
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (info0 != null) SessionQuickRow(info0, Modifier.padding(top = 8.dp, bottom = 4.dp, end = 4.dp), done = { quickTrayOpen = false }, leave = back)
+                if (quick.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Commandes rapides", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.weight(1f))
                     Box(Modifier.size(26.dp).clip(CircleShape).clickable { quickTrayOpen = false }, contentAlignment = Alignment.Center) {
                         Icon(Icons.Default.Close, "Fermer", tint = Kc.mute, modifier = Modifier.size(16.dp))
@@ -1304,6 +1331,7 @@ private fun UserBubble(it: Item.User, size: Int, sid: String, onUrl: (String) ->
 /** « ↶ » sous un message : remettre les FICHIERS comme avant ce message (/api/rewind, essai a blanc d'abord, comme le menu de la page) */
 @Composable
 private fun RewindLink(uuid: String, sid: String) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var ask by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -1323,7 +1351,7 @@ private fun RewindLink(uuid: String, sid: String) {
     ask?.let { msg ->
         val ok = !msg.startsWith("⛔") && !msg.startsWith("Aucun")
         AlertDialog(onDismissRequest = { ask = null }, text = { Text(msg, fontSize = 14.sp) },
-            confirmButton = { if (ok) TextButton(onClick = { ask = null; scope.launch { try { Sessions.op("/api/rewind", sid, JSONObject().put("uuid", uuid)) } catch (e: Exception) { } } }) { Text("Remettre") } },
+            confirmButton = { if (ok) TextButton(onClick = { ask = null; scope.launch { try { Sessions.op("/api/rewind", sid, JSONObject().put("uuid", uuid)) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }) { Text("Remettre") } },
             dismissButton = { TextButton(onClick = { ask = null }) { Text(if (ok) "Annuler" else "OK") } })
     }
 }
@@ -1431,7 +1459,7 @@ private fun AllowRetry(t: Item.Tool, sid: String) {
             state = "busy"
             scope.launch {
                 state = try { val r = Sessions.op("/api/allow-retry", sid, JSONObject().put("toolUseId", t.id)); if (r.optBoolean("ok")) "ok" else { Toast.makeText(ctx, r.optString("error", "refusé"), Toast.LENGTH_LONG).show(); "" } }
-                catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show(); "" }
+                catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e); "" }
             }
         }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text(if (state == "busy") "…" else "Autoriser et refaire", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.clay) }
     }
@@ -1461,7 +1489,11 @@ private fun ToolGroup(list: List<Item.Tool>, sid: String) {
 private fun PermCard(p: Item.Perm, chat: Chat, size: Int) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    fun go(f: suspend () -> Unit) = scope.launch { try { f() } catch (e: Exception) { Toast.makeText(ctx, "Demande expiree", Toast.LENGTH_SHORT).show() } }
+    fun go(f: suspend () -> Unit) = scope.launch { try { f() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e, "Réponse pas partie : ") } }
+    val opsP by Outbox.ops.collectAsState()
+    if (p.done == null && opsP.any { it.path == "/api/perm" && !it.failed && !it.awaited && it.body.optString("reqId") == p.reqId }) {
+        Text("Ta réponse est gardée : elle partira au retour du réseau", fontSize = 12.sp, color = Kc.mute, modifier = Modifier.padding(horizontal = 6.dp)); return
+    }
     if (p.done != null) { Text("✓ " + p.done, fontSize = 11.sp, color = Kc.mute, modifier = Modifier.padding(horizontal = 6.dp)); return }
     Column(Modifier.fillMaxWidth().border(1.5.dp, Kc.err, RoundedCornerShape(12.dp)).background(Kc.errBg, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(if (p.questions.isNotEmpty()) "${chat.ai} te pose une question" else "${chat.ai} demande ton accord", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.err)
@@ -1820,6 +1852,93 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Message garde sur le telephone, pas encore arrive au serveur : meme place que les autres, avec son etat. Un refus ne l'efface jamais. */
+@Composable
+private fun PendBubble(o: Op, size: Int, openSession: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val txt = o.body.optString("text")
+    val c = if (o.failed) Kc.err else Kc.mute
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        Column(
+            Modifier.padding(start = 36.dp).clip(RoundedCornerShape(14.dp)).background(if (o.failed) Kc.errBg else Kc.user.copy(alpha = 0.6f))
+                .border(1.dp, c.copy(alpha = 0.35f), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (txt.isNotBlank()) Text(txt, fontSize = size.sp, color = Kc.userInk, style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(txt)))
+            for (k in o.clips) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.Mic, "Dictée", tint = Kc.clay, modifier = Modifier.size(16.dp))
+                val seen = k.text ?: k.preview
+                Text("Dictée " + k.label + (if (seen.isNotBlank()) " · $seen" else ""), fontSize = 13.sp, color = Kc.userInk, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+            val nImg = o.body.optJSONArray("images")?.length() ?: 0
+            if (nImg > 0) Text(if (nImg > 1) "$nImg images" else "1 image", fontSize = 12.sp, color = Kc.mute)
+        }
+        Text(
+            when {
+                o.sentAt > 0 -> "✓ Envoyé"
+                o.failed -> "Pas parti : " + o.err
+                o.running && o.clips.any { it.text == null } -> "Transcription…"
+                o.running -> "Envoi…"
+                else -> "Gardé · part tout seul au retour du réseau"
+            },
+            fontSize = 11.5.sp, color = if (o.sentAt > 0) Kc.ok else c, modifier = Modifier.padding(top = 3.dp, end = 4.dp),
+        )
+        if (o.unsure && o.failed) Text("Il est peut-être déjà arrivé : regarde plus haut avant de réessayer.", fontSize = 11.5.sp, color = Kc.warn, modifier = Modifier.padding(end = 4.dp))
+        if (o.sentAt == 0L) Row(horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            if (o.failed) Small("Réessayer", Kc.clay) { Outbox.retry(o) }
+            if (o.failed) Small("Nouvelle session", Kc.clay) { scope.launch { openSession(Outbox.toNewSession(o)) } }
+            if (txt.isNotBlank()) Small("Copier", Kc.ink) { copyText(ctx, txt) }
+            DropBtn(o)
+        }
+    }
+}
+
+/** Gestes rapides sur la session, tout en haut du panneau remonte du doigt (22/12) : Fermer · Tuer · Favori. Pleins et colores, pour ne pas les confondre avec les commandes. */
+@Composable
+private fun SessionQuickRow(s: SessionInfo, modifier: Modifier, done: () -> Unit, leave: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pins by Sessions.pins.collectAsState()
+    LaunchedEffect(Unit) { try { Sessions.refreshOrder() } catch (e: Exception) { /* la derniere connue */ } }
+    val fav = Sessions.keyOf(s) in pins
+    val running = s.status in listOf("working", "waiting", "starting")
+    val off = s.napped && s.status == "stopped" && s.quotaAt == 0L
+    var arm by remember(s.id) { mutableStateOf("") }
+    LaunchedEffect(arm) { if (arm.isNotEmpty()) { kotlinx.coroutines.delay(3500); arm = "" } }
+    @Composable fun Btn(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, c: Color, w: Modifier, enabled: Boolean = true, click: () -> Unit) = Row(
+        w.height(46.dp).clip(RoundedCornerShape(14.dp)).background(if (enabled) c else c.copy(alpha = 0.28f)).clickable(enabled = enabled, onClick = click).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(5.dp))
+        Text(label, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        // au travail ou en attente d'une reponse : deux appuis ; sinon un seul, annulable 5 s dans la liste
+        Btn(Icons.Default.Close, if (arm == "close") "Sûr ?" else "Fermer", Color(0xFFB23B3B), Modifier.weight(1f)) {
+            if (running && arm != "close") arm = "close"
+            else { done(); Sessions.scheduleBatchClose(listOf(s.id)); leave() }
+        }
+        Btn(Icons.Default.PowerSettingsNew, if (off) "Éteinte" else if (arm == "nap") "Sûr ?" else "Tuer", Color(0xFF3C6DB0), Modifier.weight(1f), enabled = !off) {
+            if (running && arm != "nap") arm = "nap"
+            else {
+                done()
+                scope.launch {
+                    try { Sessions.op("/api/nap", s.id, JSONObject().put("manual", true).put("interrupt", running)); Toast.makeText(ctx, "Processus arrêté : elle repart au prochain message", Toast.LENGTH_SHORT).show() }
+                    catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e, "Pas tuée : ") }
+                }
+            }
+        }
+        Btn(if (fav) Icons.Default.StarBorder else Icons.Default.Star, if (fav) "Retirer" else "Favori", Color(0xFFB7791F), Modifier.weight(1f)) {
+            done()
+            scope.launch {
+                try { val on = Sessions.togglePin(s); Toast.makeText(ctx, if (on) "En favori, en haut de la liste" else "Retirée des favoris", Toast.LENGTH_SHORT).show() }
+                catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e, "Favori : ") }
             }
         }
     }

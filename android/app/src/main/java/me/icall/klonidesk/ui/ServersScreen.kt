@@ -1,37 +1,30 @@
 package me.icall.klonidesk.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.widget.Toast
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -43,7 +36,6 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,11 +43,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -66,6 +65,12 @@ import me.icall.klonidesk.Sessions
 import org.json.JSONArray
 import org.json.JSONObject
 
+/**
+ * Ecran Serveurs (tout a droite), refait le 22/12/2026 (1.57) : TOUTES les machines, clients compris et jamais repliees ; une ligne par
+ * machine, trois anneaux alignes en colonnes (processeur, memoire, disque) pour comparer d'un coup d'oeil ; en haut, le verdict et la
+ * raison de chaque alerte en mots simples (`why` du serveur). ⛔ Aucun sigle : « DD », « RAM » et « CPU » n'etaient pas compris.
+ * Les seuils des anneaux sont ceux de fleetLevel (src/58) : la couleur d'un anneau ne contredit jamais l'etat de la machine.
+ */
 private data class FleetSrv(
     val id: String,
     val name: String,
@@ -73,252 +78,192 @@ private data class FleetSrv(
     val group: String,
     val ok: Boolean,
     val level: String,
+    val why: String,
     val cpuPct: Int?,
+    val cores: Int,
     val ramPct: Int?,
     val ramTxt: String,
     val diskPct: Int?,
+    val diskTxt: String,
     val tempC: Int?,
-    val threads: Int?,
     val calls: Int,
     val callsIn: Int,
     val callsOut: Int,
-    val load: String,
     val uptime: String,
     val containers: Int,
-    val latencyMs: Int?,
     val note: String,
-)
-
-private data class FleetSnapshot(
-    val at: Long,
-    val up: Int,
-    val total: Int,
-    val warn: Int,
-    val down: Int,
-    val calls: Int,
-    val ramAvg: Int?,
-    val servers: List<FleetSrv>,
-)
-
-private object FleetMem {
-    var last: FleetSnapshot? = null
+    val local: Boolean,
+) {
+    val standby get() = level == "off"
+    val down get() = !standby && !ok
+    val alert get() = !standby && (!ok || level == "err" || level == "warn")
+    val gauges get() = cpuPct != null || ramPct != null || diskPct != null
+    /** L'alerte en clair ; « A surveiller » seulement si le serveur n'a rien dit (ancienne version). */
+    val reason get() = if (down) note.ifBlank { "Ne répond pas" } else why.ifBlank { note.ifBlank { "À surveiller" } }
 }
 
+private class FleetSnapshot(val at: Long, val more: Boolean, val servers: List<FleetSrv>) {
+    val seen = servers.filter { !it.standby }
+    val up = seen.count { it.ok }
+    val alerts = seen.filter { it.alert }.sortedBy { if (it.down) 0 else if (it.level == "err") 1 else 2 }
+    val calls = servers.sumOf { it.calls }
+}
+
+private object FleetMem { var last: FleetSnapshot? = null }
+
+private fun JSONObject.intOrNull(k: String): Int? = if (isNull(k)) null else optInt(k)
+
 private fun parseFleet(j: JSONObject): FleetSnapshot {
-    val sum = j.optJSONObject("summary") ?: JSONObject()
     val arr = j.optJSONArray("servers") ?: JSONArray()
-    val list = List(arr.length()) { i ->
+    return FleetSnapshot(j.optLong("at", System.currentTimeMillis()), j.optBoolean("refreshing"), List(arr.length()) { i ->
         val o = arr.getJSONObject(i)
         FleetSrv(
-            id = o.optString("id"),
+            id = o.optString("id").ifBlank { "s$i" },
             name = o.optString("name").ifBlank { o.optString("id") },
             role = o.optString("role"),
             group = o.optString("group", "prod"),
             ok = o.optBoolean("ok"),
             level = o.optString("level", if (o.optBoolean("ok")) "ok" else "err"),
-            cpuPct = if (o.isNull("cpuPct")) null else o.optInt("cpuPct"),
-            ramPct = if (o.isNull("ramPct")) null else o.optInt("ramPct"),
+            why = o.optString("why"),
+            cpuPct = o.intOrNull("cpuPct"),
+            cores = o.optInt("cores"),
+            ramPct = o.intOrNull("ramPct"),
             ramTxt = o.optString("ramTxt"),
-            diskPct = if (o.isNull("diskPct")) null else o.optInt("diskPct"),
-            tempC = if (o.isNull("tempC")) null else o.optInt("tempC"),
-            threads = if (o.isNull("threads")) null else o.optInt("threads"),
+            diskPct = o.intOrNull("diskPct"),
+            diskTxt = o.optString("diskTxt"),
+            tempC = o.intOrNull("tempC"),
             calls = o.optInt("calls"),
             callsIn = o.optInt("callsIn"),
             callsOut = o.optInt("callsOut"),
-            load = o.optString("load"),
-            uptime = o.optString("uptime"),
+            uptime = o.optString("uptime").trim(),
             containers = o.optInt("containers"),
-            latencyMs = if (o.isNull("latencyMs")) null else o.optInt("latencyMs"),
             note = o.optString("note"),
+            local = o.optBoolean("local"),
         )
-    }
-    return FleetSnapshot(
-        at = j.optLong("at", System.currentTimeMillis()),
-        up = sum.optInt("up"),
-        total = sum.optInt("total"),
-        warn = sum.optInt("warn"),
-        down = sum.optInt("down"),
-        calls = sum.optInt("calls"),
-        ramAvg = if (sum.isNull("ramAvg")) null else sum.optInt("ramAvg"),
-        servers = list,
-    )
+    })
 }
 
-private fun sortAlertFirst(items: List<FleetSrv>): List<FleetSrv> =
-    items.sortedBy { s ->
-        when {
-            !s.ok -> 0
-            s.level == "err" -> 1
-            s.level == "warn" -> 2
-            else -> 3
-        }
-    }
+private fun sur(t: String) = t.replace(" / ", " sur ")
+private fun measuredAgo(at: Long): String {
+    val m = maxOf(0L, System.currentTimeMillis() - at) / 60_000L
+    return when { m < 1 -> "à l'instant"; m < 60 -> "il y a $m min"; m < 48 * 60 -> "il y a ${m / 60} h"; else -> "il y a ${m / 1440} jours" }
+}
 
-private fun srvSummaryLine(s: FleetSrv): String = buildString {
-    append(s.name)
-    if (!s.ok) {
-        append(" : HORS LIGNE")
-        if (s.note.isNotBlank()) append(" (").append(s.note).append(")")
-        return@buildString
-    }
-    val parts = buildList {
-        s.cpuPct?.let { add("CPU $it%") }
-        s.ramPct?.let { add("RAM $it%" + if (s.ramTxt.isNotBlank()) " (${s.ramTxt})" else "") }
-        s.diskPct?.let { add("DD $it%") }
-        s.tempC?.let { add("${it}°C") }
-        if (s.calls > 0) add("${s.calls} appels")
-        s.threads?.let { add("$it conn.") }
-        if (s.containers > 0) add("${s.containers} Docker")
-        if (s.uptime.isNotBlank()) add("actif ${s.uptime}")
-    }
-    if (parts.isNotEmpty()) append(" · ").append(parts.joinToString(" · "))
+/** Les faits d'une machine, libelle puis valeur : carte ouverte et resume copie disent la meme chose. */
+private fun facts(s: FleetSrv): List<Pair<String, String>> = buildList {
+    s.cpuPct?.let { add("Processeur" to "$it %" + if (s.cores > 0) " de ${s.cores} cœurs" else "") }
+    if (s.ramPct != null) add("Mémoire" to if (s.ramTxt.isNotBlank()) sur(s.ramTxt) + " (${s.ramPct} %)" else "${s.ramPct} %")
+    if (s.diskPct != null) add("Disque" to if (s.diskTxt.isNotBlank()) sur(s.diskTxt) + " (${s.diskPct} %)" else "${s.diskPct} %")
+    s.tempC?.let { add("Température" to "$it °C") }
+    if (s.calls > 0) add("Appels en cours" to "${s.calls}" + if (s.callsIn + s.callsOut > 0) " (${s.callsIn} reçus, ${s.callsOut} émis)" else "")
+    if (s.containers > 0) add("Programmes" to "${s.containers} en marche")
+    if (s.uptime.isNotBlank()) add("Allumé depuis" to s.uptime)
+    if (s.note.isNotBlank() && !s.note.contains("conteneur") && s.note != s.reason) add("État" to s.note.replaceFirstChar { it.uppercase() })
 }
 
 private val FleetTnum = TextStyle(fontFeatureSettings = "tnum")
+private const val F_BODY = 13
+private const val F_SMALL = 12
 
-/** Panneau tout a droite (21/12/2026) : surveillance compacte, rapide et actionnable de toute la flotte (Prod ICALL · Maison/Pi · Clients). */
+private fun usageColor(p: Int, warnAt: Int, errAt: Int): Color = if (p >= errAt) Kc.err else if (p >= warnAt) Kc.warn else Kc.ok
+private fun stateColor(s: FleetSrv): Color = if (s.standby) Kc.mute else if (!s.ok || s.level == "err") Kc.err else if (s.level == "warn") Kc.warn else Kc.ok
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServersPane(active: Boolean, toSessions: () -> Unit = {}, wide: Boolean = false) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var snap by remember { mutableStateOf(FleetMem.last) }
-    var loading by remember { mutableStateOf(snap == null) }
+    var loading by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
-    var tick by remember { mutableIntStateOf(0) }
-    var clientsOpen by remember { mutableStateOf(false) }
-    var expandedId by remember { mutableStateOf("") }
+    var openId by remember { mutableStateOf("") }
     var actionBusy by remember { mutableStateOf(false) }
     var reloadArm by remember { mutableStateOf(false) }
     val pull = rememberPullToRefreshState()
+    val list = rememberLazyListState()
 
     LaunchedEffect(reloadArm) { if (reloadArm) { delay(4000); reloadArm = false } }
 
     suspend fun load(fresh: Boolean) {
-        if (snap == null) loading = true
+        loading = true
         try {
-            val j = Net.getJson("/api/fleet" + if (fresh) "?fresh=1" else "", 20000)
-            val parsed = parseFleet(j)
-            FleetMem.last = parsed
-            snap = parsed
-            if (parsed.servers.any { it.group == "clients" && (!it.ok || it.level == "err") }) clientsOpen = true
-            err = ""
+            val parsed = parseFleet(Net.getJson("/api/fleet" + if (fresh) "?fresh=1" else "", 20000))
+            FleetMem.last = parsed; snap = parsed; err = ""
         } catch (e: ReloginException) {
             Sessions.relogin.value = true
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             err = e.message ?: "erreur"
-        }
-        loading = false
+        } finally { loading = false }
     }
 
-    LaunchedEffect(active, tick) {
-        if (!active) return@LaunchedEffect
-        while (true) {
-            load(tick > 0)
+    LaunchedEffect(active) {
+        while (active) {
+            load(false)
+            // le serveur a rendu sa derniere mesure et en prepare une neuve : on la prend des qu'elle est prete
+            if (snap?.more == true && err.isEmpty()) { delay(5000); load(false) }
             delay(60_000)
         }
     }
-    if (refreshing) LaunchedEffect(true) {
-        try { load(true) } finally { refreshing = false }
-    }
+    if (refreshing) LaunchedEffect(true) { try { load(true) } finally { refreshing = false } }
 
-    fun copySummary(s: FleetSrv) {
-        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("Serveur", srvSummaryLine(s)))
-        Toast.makeText(ctx, "Résumé copié : ${s.name}", Toast.LENGTH_SHORT).show()
-    }
-
-    fun freePi6Ram() {
+    fun freeMemory() {
         if (actionBusy) return
         actionBusy = true
         scope.launch {
             val idle = Sessions.list.value.filter { !it.later && it.status != "working" && it.status != "waiting" && (it.engine != "codex" || it.agy || it.opencode) && it.ramMB > 0 }
-            if (idle.isEmpty()) {
-                Toast.makeText(ctx, "Aucune session inactive à mettre en pause", Toast.LENGTH_SHORT).show()
-            } else {
-                var n = 0
-                for (x in idle) try { Sessions.op("/api/nap", x.id); n++ } catch (_: Exception) { }
-                Toast.makeText(ctx, "$n session(s) mises en pause", Toast.LENGTH_SHORT).show()
+            if (idle.isEmpty()) Toast.makeText(ctx, "Aucune session inactive à mettre en pause", Toast.LENGTH_SHORT).show()
+            else {
+                var n = 0; var last: Exception? = null
+                for (x in idle) try { Sessions.op("/api/nap", x.id); n++ } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { last = e }
+                if (n > 0) Toast.makeText(ctx, if (n > 1) "$n sessions mises en pause" else "1 session mise en pause", Toast.LENGTH_SHORT).show()
+                last?.let { me.icall.klonidesk.toastErr(ctx, it, "Pause impossible : ") }
                 refreshing = true
             }
             actionBusy = false
         }
     }
-
-    fun reloadPi6() {
+    fun reloadServer() {
         if (actionBusy) return
         if (!reloadArm) { reloadArm = true; return }
-        reloadArm = false
-        actionBusy = true
+        reloadArm = false; actionBusy = true
         scope.launch {
             try {
-                val r = Net.post("/api/reload-server", JSONObject().put("force", false))
-                val b = r.optInt("busy")
-                Toast.makeText(ctx, if (b == 0) "Relance du serveur en cours…" else "Relance programmée après $b session(s)", Toast.LENGTH_LONG).show()
+                val b = Net.post("/api/reload-server", JSONObject().put("force", false)).optInt("busy")
+                Toast.makeText(ctx, if (b == 0) "Relance en cours…" else "Relance prévue dès que $b session(s) auront fini", Toast.LENGTH_LONG).show()
             } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
             actionBusy = false
         }
     }
 
-    val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
+    val width = LocalConfiguration.current.screenWidthDp
+    val narrow = width < 380
     val data = snap
-    val prod = remember(data) { sortAlertFirst(data?.servers?.filter { it.group == "prod" }.orEmpty()) }
-    val home = remember(data) { sortAlertFirst(data?.servers?.filter { it.group == "home" }.orEmpty()) }
-    val clients = remember(data) { sortAlertFirst(data?.servers?.filter { it.group == "clients" }.orEmpty()) }
+    val groups = remember(data) {
+        listOf("prod" to "Production", "home" to "Maison", "clients" to "Clients").map { (k, t) -> t to data?.servers.orEmpty().filter { it.group == k } }
+            .plus("Autres" to data?.servers.orEmpty().filter { it.group !in setOf("prod", "home", "clients") }).filter { it.second.isNotEmpty() }
+    }
+    // position de chaque machine dans la liste, pour y aller depuis une alerte du haut
+    val rowsOf: (List<FleetSrv>) -> List<List<FleetSrv>> = { if (wide) it.chunked(2) else it.map { s -> listOf(s) } }
+    fun goTo(id: String) {
+        var i = 1
+        for ((_, l) in groups) { i++; for (r in rowsOf(l)) { if (r.any { it.id == id }) { openId = id; scope.launch { list.animateScrollToItem(maxOf(0, i - 1)) }; return }; i++ } }
+    }
 
     Column(Modifier.fillMaxSize().background(Kc.bg)) {
-        // --- En-tete compact ---
-        Row(
-            Modifier.fillMaxWidth().background(Kc.card)
-                .padding(horizontal = if (narrow) 10.dp else 14.dp, vertical = if (narrow) 8.dp else 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(Modifier.size(32.dp).clip(CircleShape).background(Kc.claySoft), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Dns, null, tint = Kc.clay, modifier = Modifier.size(18.dp))
-            }
+        Row(Modifier.fillMaxWidth().padding(start = if (narrow) 12.dp else 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Serveurs", fontSize = if (narrow) 15.sp else 16.5.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink)
-                val sub = when {
-                    data == null && loading -> "Sonde en cours…"
-                    data == null -> "Aucune donnée"
-                    else -> {
-                        val ageS = maxOf(0L, (System.currentTimeMillis() - data.at) / 1000L)
-                        val ageTxt = if (ageS < 60) "à l'instant" else "il y a ${ageS / 60} min"
-                        val warnTxt = when {
-                            data.down > 0 -> " · ${data.down} alerte"
-                            data.warn > 0 -> " · ${data.warn} charge"
-                            else -> " · tout au vert"
-                        }
-                        "Mis à jour $ageTxt$warnTxt"
-                    }
-                }
-                Text(sub, fontSize = 11.sp, color = if (data != null && data.down > 0) Kc.err else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, style = FleetTnum)
+                Text("Serveurs", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink)
+                Text(if (data == null) (if (loading) "Mesure en cours…" else "Aucune mesure") else "Mesuré " + measuredAgo(data.at), fontSize = F_SMALL.sp, color = Kc.mute, maxLines = 1)
             }
-            Box(
-                Modifier.size(34.dp).clip(CircleShape).background(Kc.bg).border(1.dp, Kc.line, CircleShape)
-                    .clickable(enabled = !refreshing) { refreshing = true },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (refreshing || loading) Spinner(14, Kc.clay)
-                else Icon(Icons.Default.Refresh, "Actualiser", tint = Kc.ink, modifier = Modifier.size(18.dp))
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(enabled = !refreshing) { refreshing = true }, contentAlignment = Alignment.Center) {
+                if (refreshing || (loading && data == null)) Spinner(16, Kc.clay) else Icon(Icons.Default.Refresh, "Mesurer maintenant", tint = Kc.ink, modifier = Modifier.size(22.dp))
             }
-            Box(
-                Modifier.size(34.dp).clip(CircleShape).background(Kc.bg).border(1.dp, Kc.line, CircleShape)
-                    .clickable(onClick = toSessions),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("☰", fontSize = 14.sp, color = Kc.ink)
-            }
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = toSessions), contentAlignment = Alignment.Center) { Text("☰", fontSize = 17.sp, color = Kc.ink) }
         }
-        HorizontalDivider(color = Kc.line)
-
-        if (err.isNotEmpty()) {
-            Text("⚠ $err", color = Kc.err, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
-        }
+        if (err.isNotEmpty()) Text(err, color = Kc.err, fontSize = F_BODY.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
         PullToRefreshBox(
             isRefreshing = refreshing,
@@ -327,105 +272,28 @@ fun ServersPane(active: Boolean, toSessions: () -> Unit = {}, wide: Boolean = fa
             state = pull,
             indicator = { PullToRefreshDefaults.Indicator(state = pull, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter), containerColor = Kc.card, color = Kc.clay) },
         ) {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = if (narrow) 8.dp else 12.dp, vertical = 9.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (data != null && data.total > 0) {
-                    item(key = "kpis") {
-                        val upColor = if (data.down > 0) Kc.err else if (data.warn > 0) Kc.warn else Kc.ok
-                        val ramColor = when {
-                            data.ramAvg == null -> Kc.mute
-                            data.ramAvg >= 85 -> Kc.err
-                            data.ramAvg >= 72 -> Kc.warn
-                            else -> Kc.ok
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FleetKpiTile(
-                                value = "${data.up}/${data.total}",
-                                label = if (data.down > 0) "${data.down} hors ligne" else if (data.warn > 0) "${data.warn} alerte" else "En ligne",
-                                accent = upColor,
-                                modifier = Modifier.weight(1f),
-                            )
-                            FleetKpiTile(
-                                value = data.calls.toString(),
-                                label = "Appels actifs",
-                                accent = if (data.calls > 0) Kc.ok else Kc.mute,
-                                modifier = Modifier.weight(1f),
-                            )
-                            FleetKpiTile(
-                                value = if (data.ramAvg != null) "${data.ramAvg}%" else "—",
-                                label = "RAM moy.",
-                                accent = ramColor,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = if (narrow) 8.dp else 12.dp, end = if (narrow) 8.dp else 12.dp, top = 4.dp, bottom = 28.dp)) {
+                item(key = "verdict") {
+                    if (data == null) Text(if (loading) "Je demande des nouvelles à chaque machine…" else "Rien à afficher pour l'instant. Tire vers le bas pour mesurer.", fontSize = F_BODY.sp, color = Kc.mute, modifier = Modifier.padding(16.dp))
+                    else if (data.servers.isEmpty()) Text("Aucun serveur n'est enregistré dans les réglages de l'ordinateur.", fontSize = F_BODY.sp, color = Kc.mute, modifier = Modifier.padding(16.dp))
+                    else Verdict(data) { goTo(it) }
                 }
-                if (data == null && loading) {
-                    item(key = "load") {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 36.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            Spinner(18, Kc.clay); Spacer(Modifier.width(10.dp))
-                            Text("Sonde des serveurs en cours…", fontSize = 13.sp, color = Kc.mute)
-                        }
-                    }
-                }
-                if (data != null && data.servers.isEmpty()) {
-                    item(key = "empty") {
-                        Text("Aucun serveur configuré dans personal.json (clé fleet).", fontSize = 13.sp, color = Kc.mute, modifier = Modifier.padding(16.dp))
-                    }
-                }
-                if (prod.isNotEmpty()) {
-                    item(key = "h_prod") { FleetSecHeader("Prod ICALL", "${prod.count { it.ok }}/${prod.size}") }
-                    item(key = "g_prod") {
-                        FleetGrid(prod, wide, expandedId, actionBusy, reloadArm,
-                            onToggle = { expandedId = if (expandedId == it) "" else it },
-                            onRefresh = { refreshing = true },
-                            onCopy = ::copySummary,
-                            onFreeRam = ::freePi6Ram,
-                            onReload = ::reloadPi6,
-                        )
-                    }
-                }
-                if (home.isNotEmpty()) {
-                    item(key = "h_home") { FleetSecHeader("Maison · Pi", "${home.count { it.ok }}/${home.size}") }
-                    item(key = "g_home") {
-                        FleetGrid(home, wide, expandedId, actionBusy, reloadArm,
-                            onToggle = { expandedId = if (expandedId == it) "" else it },
-                            onRefresh = { refreshing = true },
-                            onCopy = ::copySummary,
-                            onFreeRam = ::freePi6Ram,
-                            onReload = ::reloadPi6,
-                        )
-                    }
-                }
-                if (clients.isNotEmpty()) {
-                    item(key = "h_cli") {
-                        val cDown = clients.count { !it.ok }
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                .clickable { clientsOpen = !clientsOpen }
-                                .padding(horizontal = 4.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.width(3.dp).height(11.dp).clip(RoundedCornerShape(2.dp)).background(if (cDown > 0) Kc.err else Kc.mute))
-                            Spacer(Modifier.width(7.dp))
-                            Text("SERVEURS CLIENTS (${clients.size})", fontSize = 10.5.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.weight(1f))
-                            Text("${clients.count { it.ok }}/${clients.size}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = if (cDown > 0) Kc.err else Kc.ok, style = FleetTnum)
-                            Spacer(Modifier.width(4.dp))
-                            Icon(if (clientsOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = Kc.mute, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    if (clientsOpen) {
-                        item(key = "g_cli") {
-                            FleetGrid(clients, wide, expandedId, actionBusy, reloadArm,
-                                onToggle = { expandedId = if (expandedId == it) "" else it },
-                                onRefresh = { refreshing = true },
-                                onCopy = ::copySummary,
-                                onFreeRam = ::freePi6Ram,
-                                onReload = ::reloadPi6,
-                            )
+                for ((title, l) in groups) {
+                    item(key = "h_$title") { GroupHead(title, l, width, wide) }
+                    val rows = rowsOf(l)
+                    for ((i, r) in rows.withIndex()) item(key = r.first().id) {
+                        val top = if (i == 0) 16.dp else 0.dp; val bot = if (i == rows.lastIndex) 16.dp else 0.dp
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bot, bot)).background(Kc.card)) {
+                            if (i > 0) HorizontalDivider(color = Kc.line.copy(alpha = 0.7f), modifier = Modifier.padding(horizontal = 12.dp))
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                for (s in r) Column(Modifier.weight(1f)) {
+                                    SrvRow(s, width, wide, openId == s.id) { openId = if (openId == s.id) "" else s.id }
+                                    if (openId == s.id) SrvDetails(s, actionBusy, reloadArm, ::freeMemory, ::reloadServer) {
+                                        copyText(ctx, s.name + "\n" + (if (s.alert) s.reason + "\n" else "") + facts(s).joinToString("\n") { (k, v) -> "$k : $v" })
+                                    }
+                                }
+                                if (wide && r.size == 1) Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
@@ -434,207 +302,127 @@ fun ServersPane(active: Boolean, toSessions: () -> Unit = {}, wide: Boolean = fa
     }
 }
 
+/** Le verdict d'abord : combien repondent, puis chaque alerte avec sa raison ; toucher une alerte ouvre la machine plus bas. */
 @Composable
-private fun FleetKpiTile(value: String, label: String, accent: Color, modifier: Modifier) {
-    Column(
-        modifier.clip(RoundedCornerShape(13.dp)).background(Kc.card)
-            .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(13.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Box(Modifier.size(7.dp).background(accent, CircleShape))
-            Text(value, fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, style = FleetTnum, maxLines = 1)
+private fun Verdict(d: FleetSnapshot, go: (String) -> Unit) {
+    val down = d.alerts.count { it.down }
+    val c = if (down > 0 || d.alerts.any { it.level == "err" }) Kc.err else if (d.alerts.isNotEmpty()) Kc.warn else Kc.ok
+    val total = d.seen.size
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Kc.card).padding(horizontal = 14.dp, vertical = 13.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Ring(if (total > 0) d.up * 100 / total else 0, if (down > 0) Kc.err else Kc.ok, 68.dp, "${d.up}/$total", 16)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(when {
+                    down > 1 -> "$down machines ne répondent pas"
+                    down == 1 -> "1 machine ne répond pas"
+                    d.alerts.size > 1 -> "${d.alerts.size} machines à surveiller"
+                    d.alerts.size == 1 -> "1 machine à surveiller"
+                    else -> "Tout va bien"
+                }, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, color = if (d.alerts.isEmpty()) Kc.ink else c)
+                Text(if (d.up == total) "Les $total machines répondent" else "${d.up} machines sur $total répondent", fontSize = F_BODY.sp, color = Kc.mute, style = FleetTnum)
+                if (d.calls > 0) Text(if (d.calls > 1) "${d.calls} appels en cours" else "1 appel en cours", fontSize = F_BODY.sp, color = Kc.mute, style = FleetTnum)
+            }
         }
-        Text(label, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (d.alerts.isNotEmpty()) Spacer(Modifier.height(6.dp))
+        for (s in d.alerts) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { go(s.id) }.heightIn(min = 44.dp).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(stateColor(s)))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(s.name, fontSize = F_BODY.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(s.reason, fontSize = F_BODY.sp, lineHeight = 16.sp, color = stateColor(s))
+            }
+            Text("›", fontSize = 18.sp, color = Kc.mute, modifier = Modifier.padding(horizontal = 6.dp))
+        }
+    }
+}
+
+private fun colW(width: Int): Dp = if (width < 380) 52.dp else 62.dp
+/** Tres petit ecran : les anneaux passent sous le nom, chacun avec son libelle. */
+private fun stacked(width: Int) = width < 340
+
+@Composable
+private fun GroupHead(title: String, l: List<FleetSrv>, width: Int, wide: Boolean) {
+    val on = l.count { it.ok && !it.standby }; val n = l.count { !it.standby }
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+        Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1)
+        Text("  $on/$n", fontSize = F_BODY.sp, color = if (on < n) Kc.err else Kc.mute, style = FleetTnum, maxLines = 1, modifier = Modifier.weight(1f))
+        if (!stacked(width) && !wide) for (t in listOf(if (width < 380) "Proc." else "Processeur", "Mémoire", "Disque"))
+            Text(t, fontSize = if (width < 380) F_SMALL.sp else 11.5.sp, color = Kc.mute, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, modifier = Modifier.width(colW(width)))
     }
 }
 
 @Composable
-private fun FleetSecHeader(title: String, right: String) {
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(3.dp).height(11.dp).clip(RoundedCornerShape(2.dp)).background(Kc.clay))
-        Spacer(Modifier.width(7.dp))
-        Text(title.uppercase(), fontSize = 10.5.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.weight(1f))
-        Text(right, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Kc.mute, style = FleetTnum)
+private fun SrvRow(s: FleetSrv, width: Int, wide: Boolean, open: Boolean, onClick: () -> Unit) {
+    val under = stacked(width) || wide
+    val sub = when {
+        s.standby -> "En veille"
+        s.alert -> s.reason
+        s.calls > 0 -> if (s.calls > 1) "${s.calls} appels en cours" else "1 appel en cours"
+        !s.gauges && s.note.isNotBlank() -> s.note
+        else -> s.role
     }
-}
-
-@Composable
-private fun FleetGrid(
-    items: List<FleetSrv>,
-    wide: Boolean,
-    expandedId: String,
-    actionBusy: Boolean,
-    reloadArm: Boolean,
-    onToggle: (String) -> Unit,
-    onRefresh: () -> Unit,
-    onCopy: (FleetSrv) -> Unit,
-    onFreeRam: () -> Unit,
-    onReload: () -> Unit,
-) {
-    if (!wide) {
-        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            for (s in items) FleetCard(s, expandedId == s.id, actionBusy, reloadArm, Modifier.fillMaxWidth(), { onToggle(s.id) }, onRefresh, { onCopy(s) }, onFreeRam, onReload)
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (row in items.chunked(2)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (s in row) FleetCard(s, expandedId == s.id, actionBusy, reloadArm, Modifier.weight(1f), { onToggle(s.id) }, onRefresh, { onCopy(s) }, onFreeRam, onReload)
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
-                }
+    val subColor = when { s.alert -> stateColor(s); s.calls > 0 && !s.standby -> Kc.ok; else -> Kc.mute }
+    @Composable fun Rings(labels: Boolean) {
+        if (s.gauges) for ((v, t, lim) in listOf(Triple(s.cpuPct, "Processeur", 90 to 101), Triple(s.ramPct, "Mémoire", 80 to 90), Triple(s.diskPct, "Disque", 85 to 92))) {
+            Column(Modifier.width(if (labels) 72.dp else colW(width)), horizontalAlignment = Alignment.CenterHorizontally) {
+                Ring(v, if (v == null) Kc.mute else usageColor(v, lim.first, lim.second), 44.dp, if (v == null) "·" else "$v%", F_SMALL)
+                if (labels) Text(t, fontSize = 11.5.sp, color = Kc.mute, maxLines = 1, softWrap = false)
             }
         }
     }
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 12.dp, end = 10.dp, top = 9.dp, bottom = 9.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(stateColor(s)))
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f).padding(end = 4.dp)) {
+                Text(s.name, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold, color = if (s.standby) Kc.mute else Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (sub.isNotBlank()) Text(sub, fontSize = F_BODY.sp, lineHeight = 16.sp, color = subColor, maxLines = if (open) 4 else 2, overflow = TextOverflow.Ellipsis, style = FleetTnum)
+            }
+            if (!under) Rings(false)
+        }
+        if (under && s.gauges) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start)) { Rings(true) }
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FleetCard(
-    s: FleetSrv,
-    expanded: Boolean,
-    actionBusy: Boolean,
-    reloadArm: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit,
-    onRefresh: () -> Unit,
-    onCopy: () -> Unit,
-    onFreeRam: () -> Unit,
-    onReload: () -> Unit,
-) {
-    val accent = when {
-        !s.ok || s.level == "err" -> Kc.err
-        s.level == "warn" -> Kc.warn
-        else -> Kc.ok
-    }
-    Row(
-        modifier.clip(RoundedCornerShape(14.dp)).background(Kc.card)
-            .border(1.dp, if (!s.ok) Kc.err.copy(alpha = 0.55f) else if (s.level == "warn") Kc.warn.copy(alpha = 0.45f) else Kc.line, RoundedCornerShape(14.dp))
-            .height(IntrinsicSize.Min)
-            .animateContentSize(tween(180))
-            .clickable(onClick = onClick),
-    ) {
-        // Rail vertical 3.5 dp qui donne la sante d'un seul coup d'oeil
-        Box(Modifier.width(3.5.dp).fillMaxHeight().background(accent))
-        Column(
-            Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(s.name, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (s.role.isNotBlank()) Text(s.role, fontSize = 10.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (s.ok && s.tempC != null) {
-                    val tc = if (s.tempC >= 85) Kc.err else if (s.tempC >= 75) Kc.warn else Kc.mute
-                    Text("${s.tempC}°C", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = tc, style = FleetTnum,
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(if (s.tempC >= 75) tc.copy(alpha = 0.14f) else Kc.bg).padding(horizontal = 5.dp, vertical = 2.dp))
-                }
-                when {
-                    !s.ok -> Text("HORS LIGNE", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Kc.err,
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Kc.errBg).padding(horizontal = 6.dp, vertical = 2.dp))
-                    s.calls > 0 -> Text("📞 ${s.calls}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.ok, style = FleetTnum,
-                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.ok.copy(alpha = 0.12f)).padding(horizontal = 7.dp, vertical = 2.dp))
-                    s.containers > 0 -> Text("${s.containers} Docker", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.mute, style = FleetTnum,
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Kc.bg).padding(horizontal = 6.dp, vertical = 2.dp))
-                    s.latencyMs != null && s.threads == null -> Text("${s.latencyMs} ms", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ok, style = FleetTnum,
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Kc.bg).padding(horizontal = 6.dp, vertical = 2.dp))
-                }
+private fun SrvDetails(s: FleetSrv, busy: Boolean, reloadArm: Boolean, free: () -> Unit, reload: () -> Unit, copy: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(start = 30.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (s.role.isNotBlank()) Text(s.role, fontSize = F_BODY.sp, color = Kc.mute)
+        for ((k, v) in facts(s)) Row(Modifier.fillMaxWidth()) {
+            Text(k, fontSize = F_BODY.sp, color = Kc.mute, modifier = Modifier.width(116.dp))
+            Text(v, fontSize = F_BODY.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, style = FleetTnum, modifier = Modifier.weight(1f))
+        }
+        FlowRow(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (s.local) {
+                SrvBtn("Libérer de la mémoire", Kc.clay, true, !busy, free)
+                SrvBtn(if (reloadArm) "Confirmer la relance" else "Relancer KloniDesk", Kc.err, reloadArm, !busy, reload)
             }
-            if (s.ok && (s.cpuPct != null || s.ramPct != null || s.diskPct != null)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    s.cpuPct?.let { FleetMiniBar("CPU", it, 85, 95, Modifier.weight(1f)) }
-                    s.ramPct?.let { FleetMiniBar("RAM", it, 80, 90, Modifier.weight(1f)) }
-                    s.diskPct?.let { FleetMiniBar("DD", it, 85, 92, Modifier.weight(1f)) }
-                }
-            } else if (s.ok && s.threads != null) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FleetChip("${s.threads} conn.", Kc.ink)
-                    s.latencyMs?.let { FleetChip("$it ms", if (it > 300) Kc.warn else Kc.ok) }
-                    if (s.uptime.isNotBlank()) FleetChip("Actif ${s.uptime}", Kc.mute)
-                }
-            } else if (s.note.isNotBlank()) {
-                Text(s.note, fontSize = 11.sp, color = if (!s.ok) Kc.err else Kc.mute, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            if (expanded) {
-                HorizontalDivider(color = Kc.line.copy(alpha = 0.6f))
-                val parts = buildList {
-                    if (s.ramTxt.isNotBlank()) add("RAM ${s.ramTxt}")
-                    if (s.calls > 0) add("Entrants ${s.callsIn} · Sortants ${s.callsOut}")
-                    if (s.load.isNotBlank()) add("Charge ${s.load}")
-                    s.tempC?.let { add("Temp ${it}°C") }
-                    if (s.uptime.isNotBlank()) add("Actif ${s.uptime}")
-                    if (s.latencyMs != null && s.latencyMs > 0) add("Ping ${s.latencyMs} ms")
-                    if (s.note.isNotBlank()) add(s.note)
-                }
-                if (parts.isNotEmpty()) {
-                    Text(parts.joinToString("  ·  "), fontSize = 11.sp, lineHeight = 16.sp, color = Kc.mute, style = FleetTnum)
-                }
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (s.id == me.icall.klonidesk.Store.serverName) {
-                        FleetActionBtn("Libérer RAM", Kc.clay, Color.White, enabled = !actionBusy, onClick = onFreeRam)
-                        FleetActionBtn(
-                            if (reloadArm) "Confirmer ?" else "Relancer",
-                            if (reloadArm) Kc.err else Kc.bg,
-                            if (reloadArm) Color.White else Kc.err,
-                            border = Kc.err.copy(alpha = 0.5f),
-                            enabled = !actionBusy,
-                            onClick = onReload,
-                        )
-                    }
-                    FleetActionBtn("↻ Sonde", Kc.bg, Kc.ink, border = Kc.line, onClick = onRefresh)
-                    FleetActionBtn("⧉ Copier", Kc.bg, Kc.ink, border = Kc.line, onClick = onCopy)
-                }
-            }
+            SrvBtn("Copier", Kc.ink, false, true, copy)
         }
     }
 }
 
 @Composable
-private fun FleetChip(text: String, color: Color) {
-    Text(
-        text,
-        fontSize = 10.5.sp,
-        fontWeight = FontWeight.Bold,
-        color = color,
-        style = FleetTnum,
-        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 3.dp),
-    )
+private fun SrvBtn(label: String, c: Color, full: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Text(label, fontSize = F_BODY.sp, fontWeight = FontWeight.SemiBold, color = if (full) Color.White else c, maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (full) c else Color.Transparent).border(1.dp, if (full) c else c.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp))
 }
 
+/** Anneau sans animation : une soixantaine a l'ecran, l'appli doit rester fluide sur un petit telephone. */
 @Composable
-private fun FleetActionBtn(label: String, bg: Color, fg: Color, border: Color = bg, enabled: Boolean = true, onClick: () -> Unit) {
-    Text(
-        label,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Bold,
-        color = fg,
-        maxLines = 1,
-        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(bg).border(1.dp, border, RoundedCornerShape(999.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-    )
-}
-
-@Composable
-private fun FleetMiniBar(label: String, pct: Int, warnAt: Int, errAt: Int, modifier: Modifier) {
-    val p = pct.coerceIn(0, 100)
-    val c = when {
-        p >= errAt -> Kc.err
-        p >= warnAt -> Kc.warn
-        else -> Kc.ok
-    }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(label, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Kc.mute)
-            Text("$p%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (p >= warnAt) c else Kc.ink, style = FleetTnum)
+private fun Ring(pct: Int?, color: Color, size: Dp, text: String, font: Int) {
+    val track = Kc.line.copy(alpha = 0.75f)
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size)) {
+            val w = this.size.minDimension * 0.105f
+            val r = (this.size.minDimension - w) / 2f
+            drawCircle(track, r, style = Stroke(w))
+            val p = (pct ?: 0).coerceIn(0, 100)
+            if (p > 0) drawArc(color, -90f, 360f * p / 100f, false, Offset(center.x - r, center.y - r), Size(r * 2, r * 2), style = Stroke(w, cap = StrokeCap.Round))
         }
-        Box(Modifier.fillMaxWidth().height(4.5.dp).clip(RoundedCornerShape(999.dp)).background(Kc.line.copy(alpha = 0.7f))) {
-            Box(Modifier.fillMaxWidth(p / 100f).fillMaxHeight().clip(RoundedCornerShape(999.dp)).background(c))
-        }
+        Text(text, fontSize = font.sp, fontWeight = FontWeight.Bold, color = if (pct == null) Kc.mute else if (color == Kc.ok) Kc.ink else color, style = FleetTnum, maxLines = 1, softWrap = false)
     }
 }

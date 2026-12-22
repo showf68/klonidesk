@@ -209,12 +209,11 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
     var renameSession by remember { mutableStateOf<SessionInfo?>(null) }
     val pickedIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     // 22/11 : MEME ORDRE QUE LA PAGE : epinglees d'abord, puis nouvelles en haut, puis ordre manuel (/api/order)
-    var order by remember { mutableStateOf(listOf<String>()) }
-    var pins by remember { mutableStateOf(setOf<String>()) }
-    LaunchedEffect(Unit) { while (true) { try { val o = Net.getJson("/api/order"); val a = o.optJSONArray("order"); val p = o.optJSONArray("pins")
-        order = if (a == null) emptyList() else List(a.length()) { a.optString(it) }; pins = if (p == null) emptySet() else List(p.length()) { p.optString(it) }.toSet() } catch (e: Exception) { }
-        kotlinx.coroutines.delay(25_000) } }
-    fun keyOf(s: SessionInfo) = s.claudeSession.ifBlank { s.id }
+    // 22/12 : partage avec le panneau rapide de la conversation (Sessions.order / pins), et garde hors ligne
+    val order by Sessions.order.collectAsState()
+    val pins by Sessions.pins.collectAsState()
+    LaunchedEffect(Unit) { while (true) { try { Sessions.refreshOrder() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* le dernier connu */ }; kotlinx.coroutines.delay(25_000) } }
+    fun keyOf(s: SessionInfo) = Sessions.keyOf(s)
     val idx = remember(order) { order.withIndex().associate { it.value to it.index } }
     val active = remember(list, pins, idx) {
         list.filter { !it.later }.distinctBy { it.id }.sortedWith(compareByDescending<SessionInfo> { pins.contains(keyOf(it)) }.thenBy { idx[keyOf(it)] ?: -1 }.thenByDescending { it.created })
@@ -224,8 +223,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     fun saveOrder(keys: List<String>, p: Set<String>) {
-        order = keys; pins = p
-        scope.launch { try { Net.post("/api/order", JSONObject().put("order", org.json.JSONArray(keys)).put("pins", org.json.JSONArray(p.toList()))) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+        scope.launch { try { Sessions.saveOrder(keys, p) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e, "Ordre : ") } }
     }
     val lazy = androidx.compose.foundation.lazy.rememberLazyListState()
     fun togglePin(s: SessionInfo) { val p = pins.toMutableSet(); val k = keyOf(s); if (!p.remove(k)) p.add(k); saveOrder(active.map { keyOf(it) }.distinct(), p) }
@@ -458,7 +456,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                     try { Toast.makeText(ctx, SelfUpdate.run(ctx, u.optJSONObject("latest")?.optInt("code") ?: 0), Toast.LENGTH_LONG).show() }
                     catch (e0: Exception) {
                         try { Net.post("/api/app/update", JSONObject().put("why", e0.message ?: e0.toString())); Toast.makeText(ctx, "Mise à jour lancée par le serveur : l'appli va se fermer puis se rouvrir", Toast.LENGTH_LONG).show() }
-                        catch (e: Exception) { Toast.makeText(ctx, e.message ?: e0.message ?: "erreur", Toast.LENGTH_LONG).show() }
+                        catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                     }
                     updTick++ } }
                 .padding(horizontal = 14.dp, vertical = if (running) 10.dp else 7.dp), verticalAlignment = Alignment.CenterVertically) {

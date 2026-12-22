@@ -73,6 +73,7 @@ object Authz {
                     val m = SelfUpdate.run(app, r.code)
                     Handler(Looper.getMainLooper()).post { Toast.makeText(app, m, Toast.LENGTH_LONG).show() }
                 } catch (e: Exception) {
+                    ErrLog.note("mise à jour demandée par le serveur", e)
                     // repli : le serveur le fait par adb si le canal existe
                     try { Net.post("/api/app/update", JSONObject().put("why", e.message ?: e.toString())) } catch (e2: Exception) { Handler(Looper.getMainLooper()).post { Toast.makeText(app, "Mise à jour impossible : " + (e.message ?: "?"), Toast.LENGTH_LONG).show() } }
                 }

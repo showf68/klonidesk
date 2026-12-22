@@ -1,0 +1,77 @@
+name: Essai Android
+
+# L'edition publique (sans aucun secret), compilee comme la diffusion (R8), essayee sur emulateur contre un faux serveur :
+# ecrans, hors ligne, file d'envoi, dictee, touches. Captures en artefact. Voir android/play/essai.py.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['essai-android*']
+
+concurrency:
+  group: essai-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17', cache: gradle, cache-dependency-path: 'android/**/*.gradle*' }
+      - name: Compiler l'edition publique
+        working-directory: android
+        run: bash ./gradlew :app:assembleOssRelease -PserverUrl=http://10.0.2.2:8787 --no-daemon
+      - name: Signer avec une cle d'essai
+        run: |
+          keytool -genkeypair -keystore /tmp/e.jks -storepass essai123 -keypass essai123 -alias e -dname CN=essai -keyalg RSA -validity 100
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
+          $BT/zipalign -f 4 android/app/build/outputs/apk/oss/release/*.apk /tmp/a.apk
+          $BT/apksigner sign --ks /tmp/e.jks --ks-pass pass:essai123 --out essai.apk /tmp/a.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: essai-apk, path: essai.apk, retention-days: 3 }
+
+  essai:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nom: petit, api: 30, taille: 480x640, dpi: 240 }
+          - { nom: grand, api: 33, taille: 1080x2340, dpi: 440 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: essai-apk }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: Activer KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Micro simule (un son continu)
+        run: |
+          sudo apt-get install -y -q pulseaudio >/dev/null 2>&1 || true
+          pulseaudio --start --exit-idle-time=-1 || true
+          pactl load-module module-null-sink sink_name=essai && pactl set-default-sink essai && pactl set-default-source essai.monitor || true
+          python3 -c "import wave,math,struct;w=wave.open('/tmp/son.wav','wb');w.setparams((1,2,16000,0,'NONE',''));w.writeframes(b''.join(struct.pack('<h',int(12000*math.sin(i*.12)*(1 if i//4000%2 else .5))) for i in range(160000)))"
+          (while true; do paplay -d essai /tmp/son.wav || sleep 2; done) >/dev/null 2>&1 &
+      - name: Faux serveur
+        run: nohup node android/play/mock.js > mock.log 2>&1 &
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -allow-host-audio
+          script: bash android/play/essai.sh ${{ matrix.taille }} ${{ matrix.dpi }}
+      - if: always()
+        run: mkdir -p shots && cp shots.txt mock.log shots/ 2>/dev/null; adb logcat -d > shots/logcat.txt 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'essai-${{ matrix.nom }}', path: shots/, retention-days: 5 }

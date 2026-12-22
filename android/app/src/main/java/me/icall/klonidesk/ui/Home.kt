@@ -248,7 +248,13 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     val ioCrit = ioDAlert >= 2 && ioPctAlert >= 25
     val showServerAlert = (ramCrit || ioCrit) && System.currentTimeMillis() > memSnoozeUntil
 
+    // 22/12 : session creee hors ligne, enfin nee sur le serveur : on continue dedans sans rien faire
+    val remap by me.icall.klonidesk.Outbox.remap.collectAsState()
+    LaunchedEffect(remap, current) { remap[current]?.let { setCurrent(it) } }
+    androidx.compose.runtime.SideEffect { me.icall.klonidesk.ErrLog.screen = when (logicalNow) { -1 -> "Mails"; 0 -> "Sessions"; 1 -> "Conversation"; 2 -> "Infos"; 3 -> "Accueil"; else -> "Serveurs" } }
+
     Column(Modifier.fillMaxSize()) {
+        NetBar(openSession = { setCurrent(it); go(1) })
         if (showServerAlert) {
             val alertColor = if (ramCrit) Kc.err else Kc.warn
             val alertText = buildString {
@@ -309,7 +315,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         // commande a autoriser / phrase d'un coffre demandees par le serveur (26/11, Approvals.kt)
         Approvals()
         // Retour de dictee globale (erreurs / envoi depuis un autre ecran, 13/12)
-        LaunchedEffect(VoiceHub.errorEvent) { VoiceHub.errorEvent?.let { android.widget.Toast.makeText(ctx, "Dictée : " + it.second, android.widget.Toast.LENGTH_LONG).show() } }
+        LaunchedEffect(VoiceHub.errorEvent) { VoiceHub.errorEvent?.let { me.icall.klonidesk.ErrLog.note("dictée", it.second); android.widget.Toast.makeText(ctx, "Dictée : " + it.second, android.widget.Toast.LENGTH_LONG).show() } }
         LaunchedEffect(VoiceHub.sentEvent) { VoiceHub.sentEvent?.let { android.widget.Toast.makeText(ctx, it.second, android.widget.Toast.LENGTH_SHORT).show() } }
         // Bandeau flottant de dictee persistante (13/12, comme #dictfab sur le site) : visible quand on dicte hors de la session d'origine
         val dSid = VoiceHub.activeSid

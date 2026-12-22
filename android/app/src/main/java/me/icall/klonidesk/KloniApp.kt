@@ -10,6 +10,13 @@ class KloniApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Store.init(this)
+        ErrLog.init(this)
+        NetCache.init(this); NetState.init(this)
+        Sessions.loadDisk() // l'appli s'ouvre sur la derniere liste connue, avec ou sans reseau
+        Outbox.init(this)
+        me.icall.klonidesk.ui.Img.init(this)
+        BgSync.schedule(this)
+        Thread { Chat.prune() }.start()
         Push.init(this)
         SelfUpdate.abandonStale(this) // installations restees en attente (anciennes demandes) : on les abandonne au demarrage
         // 03/12 (l’utilisateur : « a chaque fois il me redemande analyse d'appli, ca me soule ») : la fenetre Play Protect « Analyser l'appli ? » revenait a CHAQUE mise a jour.

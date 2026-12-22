@@ -24,29 +24,24 @@ class ActionReceiver : BroadcastReceiver() {
             val msg = try {
                 when (kind) {
                     "allow", "always", "deny" -> {
-                        Sessions.op("/api/perm", id, JSONObject().put("reqId", intent.getStringExtra("reqId")).put("decision", kind))
-                        if (kind == "deny") "Refusé" else "Autorisé"
+                        said(Sessions.op("/api/perm", id, JSONObject().put("reqId", intent.getStringExtra("reqId")).put("decision", kind)), if (kind == "deny") "Refusé" else "Autorisé")
                     }
                     "answer" -> {
                         val q = intent.getStringExtra("question") ?: ""
                         val l = intent.getStringExtra("label") ?: ""
-                        Sessions.op("/api/perm", id, JSONObject().put("reqId", intent.getStringExtra("reqId")).put("decision", "allow").put("answers", JSONObject().put(q, l)))
-                        "Répondu : $l"
+                        said(Sessions.op("/api/perm", id, JSONObject().put("reqId", intent.getStringExtra("reqId")).put("decision", "allow").put("answers", JSONObject().put(q, l))), "Répondu : $l")
                     }
                     "reply" -> {
                         if (replyTxt.isNotEmpty()) {
-                            Sessions.op("/api/send", id, JSONObject().put("text", replyTxt).put("queue", true))
                             Store.addSentPrompt(replyTxt)
-                            "Envoyé"
+                            said(Sessions.op("/api/send", id, JSONObject().put("text", replyTxt).put("queue", true)), "Envoyé")
                         } else null
                     }
                     "close" -> {
-                        Sessions.op("/api/close", id)
-                        "Session fermée"
+                        said(Sessions.op("/api/close", id), "Session fermée")
                     }
                     "send" -> {
-                        Sessions.op("/api/send", id, JSONObject().put("text", intent.getStringExtra("text") ?: "continue").put("queue", true))
-                        "Envoyé"
+                        said(Sessions.op("/api/send", id, JSONObject().put("text", intent.getStringExtra("text") ?: "continue").put("queue", true)), "Envoyé")
                     }
                     "amp_close" -> {
                         val tok = intent.getStringExtra("token").orEmpty()
@@ -58,7 +53,13 @@ class ActionReceiver : BroadcastReceiver() {
                     }
                     else -> null
                 }
-            } catch (e: Exception) { if (kind == "amp_close") clearNotif = false; "Échec : " + (e.message ?: "réseau") }
+            } catch (e: Exception) {
+                ErrLog.note("notification · $kind", e)
+                if (kind == "amp_close") clearNotif = false
+                // refuse par le serveur : le texte n'est pas perdu, il attend dans la saisie de la session
+                if (kind == "reply" && replyTxt.isNotEmpty()) Store.setDraft(id, VoiceHub.joinText(Store.draft(id), replyTxt))
+                "Échec : " + (e.message ?: "réseau")
+            }
             withContext(Dispatchers.Main) {
                 if (clearNotif) Sessions.clearNotif(id, context)
                 if (msg != null) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -66,6 +67,7 @@ class ActionReceiver : BroadcastReceiver() {
             pending.finish()
         }
     }
+    private fun said(r: JSONObject, done: String) = if (r.optBoolean("offline")) "Gardé : ça partira au retour du réseau" else done
     companion object {
         const val KEY_REPLY = "kloni_reply_text"
     }

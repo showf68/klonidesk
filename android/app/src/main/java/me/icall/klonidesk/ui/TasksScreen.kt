@@ -110,7 +110,7 @@ fun TasksScreen(back: () -> Unit, open: (String) -> Unit) {
         }
     }
     fun op(o: JSONObject, ok: String) = scope.launch {
-        try { Net.post("/api/taches", o); if (ok.isNotEmpty()) Toast.makeText(ctx, ok, Toast.LENGTH_SHORT).show() } catch (e: Exception) { Toast.makeText(ctx, e.message ?: "erreur", Toast.LENGTH_LONG).show() }
+        try { Net.post("/api/taches", o); if (ok.isNotEmpty()) Toast.makeText(ctx, ok, Toast.LENGTH_SHORT).show() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
         tick++
     }
     // 04/12 : un appui par megarde ne lance ni n'annule ni ne supprime plus une tache : confirmation d'abord

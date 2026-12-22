@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Dictee : le son part au serveur KloniDesk (meme STT que la page), aucun service de dictee requis sur le telephone -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -89,6 +90,10 @@
         </provider>
 
         <!-- Widget d'ecran d'accueil : sessions qui t'attendent + quota -->
+        <!-- file d'attente hors ligne : Android nous reveille au retour du reseau (Outbox.kt) -->
+        <service android:name=".SyncJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- mise a jour en arriere-plan toutes les ~15 min : mails, sessions, conversations deja la quand on ouvre sans reseau (BgSync.kt) -->
+        <service android:name=".BgJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver
             android:name=".KloniWidget"
             android:exported="false"

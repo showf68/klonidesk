@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Essai de l'appli sur emulateur contre play/mock.js : ecrans, HORS LIGNE, file d'envoi, dictee, touches, archivage, panneau rapide, reset.
+Usage : essai.py <dossier des captures> <largeurxhauteur> <densite>   (emulateur demarre, mock.js lance, appli io.klonidesk.app installee)
+Chaque verification ecrit OK / ECHEC ; code retour 1 s'il y a un echec. Le faux serveur note tout ce qu'il recoit (/ctl/journal)."""
+import json, os, re, subprocess, sys, time, urllib.request, xml.etree.ElementTree as ET
+OUT, SIZE, DPI = sys.argv[1], sys.argv[2], int(sys.argv[3]); os.makedirs(OUT, exist_ok=True)
+PKG = 'io.klonidesk.app'; ACT = PKG + '/me.icall.klonidesk.MainActivity'; W, H = map(int, SIZE.split('x')); dp = lambda n: int(n * DPI / 160)
+bad = []; n_shot = 0
+
+def adb(*a, out=False, timeout=60):
+    r = subprocess.run(['adb', *a], capture_output=True, timeout=timeout)
+    return r.stdout if out else r.stdout.decode('utf8', 'replace')
+sh = lambda c, **k: adb('shell', c, **k)
+def ctl(p): return json.load(urllib.request.urlopen('http://127.0.0.1:8787/ctl/' + p, timeout=10))
+def posts(path=None): return [x for x in ctl('journal')['posts'] if path is None or x['path'] == path]
+def check(name, ok, detail=''):
+    print(('OK     ' if ok else 'ECHEC  ') + name + (' · ' + str(detail)[:300] if detail != '' and not ok else ''), flush=True)
+    if not ok: bad.append(name); shot('echec')
+    return ok
+def shot(name):
+    global n_shot; n_shot += 1
+    open(f'{OUT}/{n_shot:02d}_{name}.png', 'wb').write(adb('exec-out', 'screencap', '-p', out=True))
+def nodes():
+    for _ in range(4):
+        x = adb('exec-out', 'uiautomator', 'dump', '/dev/tty', out=True).decode('utf8', 'replace')
+        i = x.find('<?xml'); j = x.rfind('</hierarchy>')
+        if i >= 0 and j > 0:
+            r = []
+            for n in ET.fromstring(x[i:j + 12]).iter('node'):
+                b = list(map(int, re.findall(r'-?\d+', n.get('bounds'))))
+                r.append((n.get('text') or '', n.get('content-desc') or '', b, n.get('class') or ''))
+            return r
+        time.sleep(.6)
+    return []
+def texts(): return ' | '.join(t or d for t, d, _, _ in nodes() if t or d)
+def find(t, exact=False, ns=None):
+    for tx, de, b, _ in (ns if ns is not None else nodes()):
+        for v in (tx, de):
+            if v and (v == t if exact else t.lower() in v.lower()) and b[2] > b[0] and b[3] > b[1]: return b
+def tapb(b): sh(f'input tap {(b[0] + b[2]) // 2} {(b[1] + b[3]) // 2}')
+def wait(t, s=12, exact=False):
+    end = time.time() + s
+    while time.time() < end:
+        b = find(t, exact)
+        if b: return b
+        time.sleep(.5)
+def tap(t, s=10, exact=False):
+    b = wait(t, s, exact)
+    if b: tapb(b); time.sleep(.7)
+    return bool(b)
+def until(f, s=20):
+    end = time.time() + s
+    while time.time() < end:
+        v = f()
+        if v: return v
+        time.sleep(.5)
+    return f()
+def field(i=0):
+    f = [b for _, _, b, c in nodes() if c.endswith('EditText')]
+    return f[i] if len(f) > i else None
+def typ(t): sh("input text '" + t.replace(' ', '%s') + "'"); time.sleep(.6)
+def page(d): # d=1 : ecran suivant a droite
+    y = int(H * .30); a, b = (.88, .10) if d > 0 else (.10, .88)
+    sh(f'input swipe {int(W * a)} {y} {int(W * b)} {y} 160'); time.sleep(1.1)
+def start(*a): sh(f'am start -n {ACT} ' + ' '.join(a)); time.sleep(3)
+def air(on): sh('cmd connectivity airplane-mode ' + ('enable' if on else 'disable')); time.sleep(2 if on else 1)
+def crashed():
+    l = sh("logcat -d -b crash | grep -A25 'FATAL EXCEPTION' | head -60"); return l if PKG in l else ''
+def alive(where): c = crashed(); check('pas de plantage : ' + where, not c, c); sh('logcat -b crash -c')
+def step(f):
+    print('--- ' + f.__name__, flush=True); t = time.time()
+    try: f()
+    except Exception as e: check(f.__name__ + ' est alle au bout', False, repr(e))
+    alive(f.__name__); print(f'    {time.time() - t:.0f} s', flush=True)
+
+def connexion():
+    sh(f'pm clear {PKG}')
+    for p in ('POST_NOTIFICATIONS', 'RECORD_AUDIO'): sh(f'pm grant {PKG} android.permission.{p}')
+    start(); shot('connexion')
+    f = [b for _, _, b, c in nodes() if c.endswith('EditText')]; check('ecran de connexion', len(f) >= 2, texts())
+    tapb(f[1]); typ('123456'); sh('input keyevent 4'); time.sleep(.6)
+    check('appairage par code', tap('Appairer cet appareil') and bool(wait('Corriger le menu vocal', 15)), texts()); shot('sessions')
+
+def ecrans(tag):
+    ok = tag == 'enligne'
+    start('--es', 'open', 's1'); check(f'conversation lisible ({tag})', bool(wait('Trouve', 10)), texts()); shot(tag + '_conversation')
+    page(1); time.sleep(1.5); shot(tag + '_infos')
+    page(1); check(f'accueil : resets affiches ({tag})', bool(wait('reset disponible' if ok else 'Accueil', 10)), texts()); shot(tag + '_accueil')
+    page(1); check(f'serveurs : verdict ({tag})', bool(wait('ne répond pas', 10)), texts()); shot(tag + '_serveurs')
+    sh(f'input swipe {W // 2} {int(H * .8)} {W // 2} {int(H * .25)} 300'); time.sleep(.8); shot(tag + '_serveurs_bas')
+    start('--ez', 'sessions', 'true'); page(-1); check(f'mails : liste ({tag})', bool(wait('Facture de novembre', 10)), texts()); shot(tag + '_mails')
+    tap('Facture de novembre'); check(f'mail ouvert, texte visible ({tag})', bool(wait('confirmer le montant', 10)), texts()); shot(tag + '_mail'); sh('input keyevent 4')
+def ecrans_en_ligne(): ecrans('enligne')
+
+def serveur_detail():
+    start('--es', 'open', 's1'); [page(1) for _ in range(3)]
+    check('alerte touchee = machine ouverte', tap('Société Test') and bool(wait('Copier', 6)), texts()); shot('serveur_ouvert')
+
+def reset_compte():
+    ctl('reset'); start('--es', 'open', 's1'); page(1); page(1)
+    check('bouton Utiliser du reset', tap('Utiliser', exact=True), texts()); time.sleep(.8); shot('reset_confirmation')
+    b = field(); check('le mot reset est demande', bool(b), texts())
+    if b: tapb(b); typ('reset')
+    tap('Utiliser le reset'); r = until(lambda: [x for x in posts('/api/account') if x['body'].get('op') == 'reset'], 8)
+    check('reset parti une fois, bien confirme', len(r or []) == 1 and r[0]['body'].get('confirm') == 'reset' and r[0]['body'].get('grant') == 'g1', r)
+    time.sleep(1.5); check('le reset utilise disparait', not find('reset disponible'), texts()); shot('reset_fait')
+
+def archiver_dev():
+    ctl('reset'); start('--ez', 'sessions', 'true'); page(-1); time.sleep(1); ns = nodes()
+    b = find('Perso', ns=ns) or find('demo', ns=ns); check('selecteur de boite', bool(b), texts())
+    if b: tapb(b); time.sleep(1)
+    if not find('Devis pour le site'): tap('Dev', 4, exact=True)
+    b = wait('Devis pour le site', 10); check('boite Dev affichee', bool(b), texts()); shot('mails_dev')
+    if not b: return
+    y = (b[1] + b[3]) // 2; sh(f'input swipe {int(W * .12)} {y} {int(W * .93)} {y} 260'); time.sleep(1); shot('dev_archive')
+    r = until(lambda: posts('/api/mail/move') + posts('/api/mail/label'), 12)
+    check('glisser a droite dans Dev = archive (une fois)', len(r or []) == 1 and r[0]['body'].get('id') == 'd1' and 'INBOX' in json.dumps(r[0]['body']) and r[0]['body'].get('account') == 'dev@example.com', r)
+    check('le fil archive a disparu', not find('Devis pour le site'), texts())
+
+def panneau_rapide():
+    ctl('reset'); start('--es', 'open', 's3'); time.sleep(1.5); f = field()
+    y = f[1] - dp(14) if f else int(H * .85)
+    sh(f'input swipe {W // 2} {y} {W // 2} {max(10, y - dp(170))} 220'); time.sleep(1); ns = nodes(); shot('panneau_rapide')
+    ok = all(find(t, True, ns) for t in ('Fermer', 'Tuer', 'Favori')); check('panneau : Fermer, Tuer, Favori', ok, texts())
+    if not ok: return
+    tapb(find('Favori', True, ns)); r = until(lambda: ctl('journal')['pins'], 8); check('favori enregistre', r == ['s3'], r)
+    sh(f'input swipe {W // 2} {y} {W // 2} {max(10, y - dp(170))} 220'); check('panneau : Retirer (deja favori)', bool(wait('Retirer', 5)), texts()); shot('panneau_favori')
+    tap('Tuer', 4, True); r = until(lambda: posts('/api/nap'), 8); check('Tuer arrete la session', len(r or []) == 1 and r[0]['body'].get('id') == 's3', r)
+
+def touche_1er_appui():
+    ctl('reset'); start('--es', 'open', 's4'); time.sleep(2)
+    sh(f'input tap {W // 2} {int(H * .35)}'); time.sleep(.6) # contact ecran : Android passe en mode tactile
+    sh('input keyevent 19'); time.sleep(2.2); shot('touche_haut'); r = posts('/api/voice/start'); t = texts()
+    check('dictee des le PREMIER appui', len(r) >= 1 or 'coute' in t or 'enregistre' in t, t); sh('input keyevent 23'); time.sleep(2.5); shot('touche_centre')
+
+def ecrire(t):
+    b = field(); tapb(b); time.sleep(.6); typ(t); ns = nodes(); s = find('Envoyer', ns=ns)
+    if s: tapb(s)
+    time.sleep(.9); return bool(s)
+
+def hors_ligne():
+    ctl('reset'); start('--es', 'open', 's3'); time.sleep(1.5); air(True)
+    check('bandeau Hors ligne', bool(wait('Hors ligne', 12)), texts()); ecrans('horsligne')
+    start('--es', 'open', 's3'); time.sleep(1); check('1er message ecrit', ecrire('premier message'), texts()); check('2e message ecrit', ecrire('second message'), texts())
+    check('les deux attendent dans la conversation', bool(wait('Gardé', 6)) and bool(find('second message')), texts()); shot('horsligne_messages')
+    start('--ez', 'sessions', 'true'); page(-1); time.sleep(1.2); b = find('Rapport de panne')
+    if not b:
+        n = nodes(); s = find('Perso', ns=n) or find('demo', ns=n)
+        if s: tapb(s); time.sleep(1)
+        b = wait('Rapport de panne', 6)
+    check('boite Dev lisible hors ligne', bool(b), texts())
+    if b: y = (b[1] + b[3]) // 2; sh(f'input swipe {int(W * .12)} {y} {int(W * .93)} {y} 260'); time.sleep(1.2); check('fil archive hors ligne', not find('Rapport de panne'), texts()); shot('horsligne_archive')
+    check('rien n’est parti pendant la coupure', not posts(), posts()); check('le bandeau compte les gestes', bool(find('en attente')), texts())
+    if tap('en attente', 4): shot('horsligne_file'); sh('input keyevent 4')
+
+def appli_tuee_puis_reseau():
+    sh(f'am force-stop {PKG}'); time.sleep(1); start(); check('appli relancee hors ligne', bool(wait('Corriger le menu vocal', 12)), texts()); shot('horsligne_relance')
+    check('tout est encore la apres l’arret', bool(find('en attente')), texts()); air(False)
+    r = until(lambda: len(posts('/api/send')) >= 2 and (posts('/api/mail/move') or posts('/api/mail/label')), 60); p = posts()
+    s = [x['body'].get('text') for x in p if x['path'] == '/api/send' and not x['dup']]
+    check('les 2 messages arrivent, dans l’ordre, une seule fois', s == ['premier message', 'second message'], s)
+    a = [x for x in p if x['path'] in ('/api/mail/move', '/api/mail/label') and not x['dup']]; check('l’archivage arrive une seule fois', len(a) == 1 and a[0]['body'].get('id') == 'd2', a)
+    check('chaque geste porte son numero', all(x['body'].get('_idem') for x in p if x['path'] in ('/api/send', '/api/mail/move', '/api/mail/label')), p)
+    time.sleep(7); check('plus rien en attente', not find('en attente'), texts()); start('--es', 'open', 's3'); check('la reponse est la', bool(wait('Bien reçu : second', 12)), texts()); shot('retour_reseau')
+
+def dictee_hors_ligne():
+    ctl('reset'); start('--es', 'open', 's4'); time.sleep(1.5); air(True); wait('Hors ligne', 10)
+    ok = tap('Dict', 6); time.sleep(4); shot('dictee_horsligne'); t = texts(); check('dictee sans reseau : elle enregistre', ok and ('enregistre' in t or 'plus tard' in t), t)
+    n = nodes(); b = find('Envoyer', ns=n) or find('Arrêter la dictée', ns=n)
+    if b: tapb(b)
+    time.sleep(2); shot('dictee_gardee'); t = texts(); silence = 'Dictée' not in t and 'en attente' not in t
+    if silence: print('NOTE   micro muet dans cet emulateur : enregistrement vide, rien a garder (normal). Suite testee par dictee_interrompue'); air(False); return
+    air(False); r = until(lambda: posts('/api/voice/file'), 45); check('transcrite au retour du reseau', bool(r), posts())
+    s = until(lambda: posts('/api/send'), 20); check('puis envoyee dans la conversation', bool(s) and 'dictée sans réseau' in s[0]['body'].get('text', ''), s); shot('dictee_envoyee')
+
+def dictee_interrompue():
+    """un enregistrement laisse sur le telephone (appli tuee en pleine dictee) : retrouve, transcrit, remis dans la saisie"""
+    if 'root' not in adb('root') : print('NOTE   pas d’acces root : etape sautee'); return
+    time.sleep(3); adb('wait-for-device'); ctl('reset'); sh(f'am force-stop {PKG}'); d = f'/data/data/{PKG}/files/dictees'
+    import math, struct
+    open('/tmp/essai1.pcm', 'wb').write(b''.join(struct.pack('<h', int(9000 * math.sin(i * .09))) for i in range(16000 * 5)))
+    json.dump({'key': 's4', 'title': 'Nettoyage'}, open('/tmp/essai1.json', 'w'))
+    for e in ('pcm', 'json'): adb('push', f'/tmp/essai1.{e}', f'{d}/essai1.{e}')
+    u = sh(f'stat -c %u:%g /data/data/{PKG}/files').strip(); sh(f'chown {u} {d}/essai1.*; restorecon -R {d}')
+    air(True); start('--es', 'open', 's4'); check('dictee retrouvee apres un arret brutal', bool(wait('0:05', 10) or wait('dictée', 3)), texts()); shot('dictee_retrouvee'); air(False)
+    r = until(lambda: posts('/api/voice/file'), 45); check('l’audio est monte puis transcrit', bool(r) and bool(posts('/api/upload-chunk')), posts()); check('le texte revient dans la saisie', bool(wait('phrase dictée sans réseau', 12)), texts()); shot('dictee_rendue')
+
+def serveur_injoignable():
+    ctl('mode?m=down'); time.sleep(1); start('--es', 'open', 's5'); time.sleep(6); check('serveur eteint : bandeau', bool(wait('Hors ligne', 25)), texts()); ctl('reset')
+    check('message ecrit', ecrire('serveur eteint'), texts()); ctl('mode?m=ok'); r = until(lambda: posts('/api/send'), 70)
+    check('part tout seul quand le serveur revient', [x['body'].get('text') for x in (r or [])] == ['serveur eteint'], r)
+    ctl('mode?m=slow'); ctl('reset'); check('message sur reseau lent', ecrire('reseau lent'), texts()); r = until(lambda: posts('/api/send'), 40); time.sleep(8); r = posts('/api/send'); ctl('mode?m=ok')
+    check('reseau lent : une seule execution', len([x for x in r if not x['dup']]) == 1, r); shot('reseau_lent')
+
+def arriere_plan():
+    sh('input keyevent 3'); time.sleep(2); ctl('reset'); g = sh(f'cmd jobscheduler run -f {PKG} 7302')
+    r = until(lambda: ctl('journal')['gets'].get('/api/mails', 0) >= 2, 45); j = ctl('journal')['gets']
+    check('mise a jour en arriere-plan : mails des 2 boites, comptes, serveurs', bool(r) and bool(until(lambda: ctl('journal')['gets'].get('/api/fleet'), 40)), (g, j)); print('       lu en arriere-plan :', json.dumps(ctl('journal')['gets']))
+
+def journal_erreurs():
+    ctl('reset'); start('--es', 'open', 's1'); ctl('mode?m=e500'); [page(1) for _ in range(3)]; time.sleep(3); ctl('mode?m=ok'); start('--ez', 'sessions', 'true')
+    r = until(lambda: posts('/api/errlog'), 45); check('les erreurs arrivent au journal du serveur', bool(r), posts())
+    if r: print('       exemple :', json.dumps(r[0]['body'], ensure_ascii=False)[:400])
+
+sh(f'wm size {SIZE}'); sh(f'wm density {DPI}')
+for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
+sh('logcat -b crash -c')
+STEPS = [connexion, ecrans_en_ligne, serveur_detail, reset_compte, archiver_dev, panneau_rapide, touche_1er_appui, hors_ligne, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs]
+only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
+for s in STEPS:
+    if only is None or s.__name__ in only or s is connexion: step(s)
+air(False)
+print(('ESSAI OK' if not bad else f'ESSAI : {len(bad)} ECHEC(S) : ' + ' ; '.join(bad)), flush=True); sys.exit(1 if bad else 0)
