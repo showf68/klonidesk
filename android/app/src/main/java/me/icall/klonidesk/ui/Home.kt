@@ -259,8 +259,8 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
             val alertColor = if (ramCrit) Kc.err else Kc.warn
             val alertText = buildString {
                 append("⚠ ").append(me.icall.klonidesk.Store.serverName)
-                if (ramCrit) append(" · RAM ").append(ramPctAlert).append(" %")
-                if (ioCrit) append(" · I/O ").append(ioPctAlert).append(" % (").append(ioDAlert).append("D)")
+                if (ramCrit) append(" · mémoire ").append(ramPctAlert).append(" %")
+                if (ioCrit) append(" · disque lent (").append(ioPctAlert).append(" %)")
             }
             Row(
                 Modifier.fillMaxWidth().background(alertColor.copy(alpha = if (Kc.dark) 0.22f else 0.14f))
@@ -270,7 +270,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(alertText, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = alertColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text("Libérer RAM", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                Text("Libérer", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.clay).clickable(enabled = !memBusy) {
                         memBusy = true
                         scope.launch {

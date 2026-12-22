@@ -1538,6 +1538,7 @@ private fun MailDetail(
             // --- Barre d'actions en bas style Gmail (Repondre · Dicter 1 appui · Traite · IA) ---
             HorizontalDivider(color = Kc.line.copy(alpha = 0.65f))
             val barH = if (narrow) 40.dp else 44.dp
+            val tight = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 440 // telephone courant (393 dp) : « Répondre » et « Lancer l'IA » etaient coupes
             Row(
                 Modifier.fillMaxWidth().background(Kc.card).navigationBarsPadding()
                     .padding(horizontal = if (narrow) 8.dp else 14.dp, vertical = if (narrow) 7.dp else 9.dp),
@@ -1546,7 +1547,7 @@ private fun MailDetail(
             ) {
                 // Repondre (pilule contour Gmail)
                 Row(
-                    Modifier.weight(if (doneLabel.isNotEmpty()) 1f else 1.1f).height(barH)
+                    Modifier.weight(if (tight && !narrow) 1.5f else if (doneLabel.isNotEmpty()) 1f else 1.1f).height(barH)
                         .clip(RoundedCornerShape(999.dp))
                         .background(Kc.card)
                         .border(1.dp, Kc.line, RoundedCornerShape(999.dp))
@@ -1599,7 +1600,7 @@ private fun MailDetail(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (sending) { Spinner(13, Color.White); Spacer(Modifier.width(6.dp)) }
-                    Text(if (narrow) "✦ IA" else "✦  Lancer l'IA", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (narrow) 13.5.sp else 14.5.sp, maxLines = 1)
+                    Text(if (tight) "✦ IA" else "✦  Lancer l'IA", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (narrow) 13.5.sp else 14.5.sp, maxLines = 1)
                 }
             }
         }

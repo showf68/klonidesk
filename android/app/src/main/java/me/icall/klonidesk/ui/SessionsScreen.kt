@@ -902,7 +902,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                         Icon(Icons.Default.Schedule, null, tint = Kc.mute, modifier = Modifier.size(30.dp))
                         Spacer(Modifier.height(8.dp))
                         Text("Aucune session en « Plus tard »", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
-                        Text("Appuie longuement sur une session → « Plus tard » pour la mettre de côté (éteinte, 0 RAM).", fontSize = 12.sp, color = Kc.mute, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+                        Text("Appuie longuement sur une session → « Plus tard » pour la mettre de côté (éteinte, 0 mémoire).", fontSize = 12.sp, color = Kc.mute, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
                 items(later, key = { it.id }, contentType = { "later" }) { s ->
@@ -1275,7 +1275,7 @@ private fun SessionActionsSheet(
                 Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ModelBadge(s.model, s.agy)
                     Text(
-                        listOf(statusLabel(s), if (s.ramMB > 0) "${s.ramMB} Mo RAM" else "0 Mo (éteinte)", s.folder).filter { it.isNotBlank() }.joinToString(" · "),
+                        listOf(statusLabel(s), if (s.ramMB > 0) "${s.ramMB} Mo de mémoire" else "0 Mo (éteinte)", s.folder).filter { it.isNotBlank() }.joinToString(" · "),
                         fontSize = 12.sp,
                         color = Kc.mute,
                         maxLines = 1,
@@ -1295,20 +1295,20 @@ private fun SessionActionsSheet(
             if (!s.later) {
                 BigAction(
                     Icons.Default.PowerSettingsNew,
-                    if (paused) "Processus déjà éteint" else "Tuer le processus (libérer la RAM)",
+                    if (paused) "Processus déjà éteint" else "Tuer le processus (libérer la mémoire)",
                     if (paused) "Elle repartira au prochain message"
                     else if (s.ramMB > 0) "Libère ~${s.ramMB} Mo · reste dans « En cours »"
                     else "Coupe le processus sans fermer la session",
                     Kc.sonnet,
                     enabled = !paused,
                 ) {
-                    act("/api/nap", JSONObject().put("manual", true).put("interrupt", running), "Processus arrêté · RAM libérée")
+                    act("/api/nap", JSONObject().put("manual", true).put("interrupt", running), "Processus arrêté · mémoire libérée")
                 }
             }
             BigAction(
                 Icons.Default.Schedule,
                 if (s.later) "Réactiver maintenant" else "Mettre en « Plus tard »",
-                if (s.later) "Remet dans « En cours » et ouvre la discussion" else "Met de côté et éteint le processus (0 RAM)",
+                if (s.later) "Remet dans « En cours » et ouvre la discussion" else "Met de côté et éteint le processus (0 mémoire)",
                 Kc.clay,
             ) {
                 if (s.later) {

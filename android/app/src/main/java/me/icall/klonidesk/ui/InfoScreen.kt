@@ -284,8 +284,8 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
             val ioPct = if (hasIo) m!!.optInt("ioPct") else null
             val ioD = m?.optInt("ioD", 0) ?: 0
             val load1 = m?.optDouble("load1", 0.0) ?: 0.0
-            val ioSub = if (hasIo) "$ioD D · charge " + String.format(java.util.Locale.FRENCH, "%.1f", load1) else "mesure…"
-            val ioSaturated = hasIo && ioD >= 2 && (ioPct ?: 0) >= 25
+            val ioSub = if (hasIo) if (ioSaturated0(ioD, ioPct)) "$ioD en attente" else if ((ioPct ?: 0) >= 15) "un peu lent" else "rapide" else "mesure…"
+            val ioSaturated = hasIo && ioSaturated0(ioD, ioPct)
             val ramHigh = ramPct != null && ramPct >= ramWarn
 
             @Composable fun SubLabel(title: String, badge: String = "", dotColor: Color = Kc.clay) {
@@ -301,10 +301,10 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
 
             Sec {
                 // 1) SERVEUR : RAM + I/O disque
-                SubLabel("Serveur · " + me.icall.klonidesk.Store.serverName, if (ioSaturated) "disque chargé" else if (ramHigh) "RAM haute" else "OK", if (ioSaturated || ramHigh) Kc.warn else Kc.ok)
+                SubLabel("Serveur · " + me.icall.klonidesk.Store.serverName, if (ioSaturated) "disque chargé" else if (ramHigh) "mémoire haute" else "OK", if (ioSaturated || ramHigh) Kc.warn else Kc.ok)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniTile(Modifier.weight(1f)) { RingGauge(ramPct, "RAM", ramSub, 56.dp, warnAt = ramWarn, errAt = ramHold) }
-                    MiniTile(Modifier.weight(1f)) { RingGauge(ioPct, "I/O", ioSub, 56.dp, warnAt = 15, errAt = 40) }
+                    MiniTile(Modifier.weight(1f)) { RingGauge(ramPct, "MÉMOIRE", ramSub, 56.dp, warnAt = ramWarn, errAt = ramHold) }
+                    MiniTile(Modifier.weight(1f)) { RingGauge(ioPct, "DISQUE", ioSub, 56.dp, warnAt = 15, errAt = 40) }
                 }
                 if (ioSaturated) {
                     Spacer(Modifier.height(7.dp))
@@ -320,7 +320,7 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
                             else { var n = 0; for (x in idle) try { Sessions.op("/api/nap", x.id); n++ } catch (e: Exception) { }; Toast.makeText(ctx, "$n session(s) mises en pause", Toast.LENGTH_SHORT).show(); load() }
                         }
                     }.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-                        Text("Libérer la RAM (sessions inactives en pause)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.clay, textAlign = TextAlign.Center)
+                        Text("Libérer la mémoire (sessions inactives en pause)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.clay, textAlign = TextAlign.Center)
                     }
                 }
 
@@ -417,7 +417,7 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
                         else add("Nouvelle discussion · contexte complet disponible")
                         if (s.ramMB > 0) add("proc. ${s.ramMB} Mo")
                     }.joinToString(" · ")
-                    SubLabel("Discussion", if (s.ramMB > 0) "${s.ramMB} Mo RAM" else "en veille", Kc.sonnet)
+                    SubLabel("Discussion", if (s.ramMB > 0) "${s.ramMB} Mo de mémoire" else "en veille", Kc.sonnet)
                     MiniTile(Modifier.fillMaxWidth()) {
                         LinearMeter(ctxRemPct, "Contexte restant", "$ctxRemPct % libre", ctxDetail, remaining = true)
                     }
@@ -1095,3 +1095,6 @@ fun SessionTuneSheet(s: me.icall.klonidesk.SessionInfo, onDismiss: () -> Unit, o
         }
     }
 }
+
+/** des travaux attendent vraiment le disque (meme seuil que l'alerte) */
+private fun ioSaturated0(waiting: Int, pct: Int?) = waiting >= 2 && (pct ?: 0) >= 25
