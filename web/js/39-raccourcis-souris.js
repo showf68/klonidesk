@@ -22,7 +22,7 @@ document.addEventListener('auxclick', async e => {
 //    les champs autres que la saisie ; et un GO Store (bouton seulement, 25-reponses-en-un-clic).
 document.addEventListener('contextmenu', e => {
   const t = e.target;
-  if (t.closest('#open .item, #launch, #lpanel, #mdlpop, a, img, video, audio, #scview, iframe, #settings') || (t.closest('input, textarea, select') && t !== input)) return;
+  if (t.closest('#open .item, #launch, #lpanel, #mdlpop, #sidechat, a, img, video, audio, #scview, iframe, #settings') || (t.closest('input, textarea, select') && t !== input)) return;
   if (String(window.getSelection && window.getSelection()).trim()) return;
   if (!cur) return;
   e.preventDefault();

@@ -278,6 +278,7 @@ async function openUpdatesPanel(id) { await kloniLazy('updates', true); return w
 setTimeout(() => { kloniLazy('updates', true).then(() => window._updPrefetch && window._updPrefetch()).catch(() => {}); }, 4000);
 function fpActive() { return document.body.classList.contains('fp-on'); }
 async function openFilePane(raw, kind) { await kloniLazy('files'); return window._openFilePane(raw, kind); }
+async function openSideChat(opts) { await kloniLazy('side-chat', true); return window._openSideChat(opts); }
 function scClose() { if (window._scClose) return window._scClose(); }
 {
   const scb = $('#scbtn'); if (scb) scb.onclick = async () => { await kloniLazy('superchrome'); if (window._scToggle) return window._scToggle(); };

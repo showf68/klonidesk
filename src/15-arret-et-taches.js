@@ -5,6 +5,7 @@
 const INTERRUPTED_FILE = path.join(DATA_DIR, 'interrupted.json');
 function shutdown(keep) {
   if (typeof ccKillChild === 'function') ccKillChild();
+  if (typeof sideShutdownAll === 'function') sideShutdownAll();
   // Relance (bouton rouge, mise a jour) : les relais gardent Claude vivant ; on note l'etat et on s'en va sans rien couper
   if (keep && relayOn()) {
     relayKeep = true; saveOpen(true); log('relance : ' + [...sessions.values()].filter(s => s.proc && s.proc.sock).length + ' session(s) gardee(s) par leur relais');

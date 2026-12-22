@@ -139,4 +139,27 @@ object Net {
             } finally { guard.cancel(); c.disconnect() }
         }
     }
+
+    /** POST avec reponse SSE en flux (Side Chat /api/side/ask). */
+    suspend fun postSse(path: String, body: JSONObject, onData: suspend (String) -> Unit) = withContext(Dispatchers.IO) {
+        val c = open(path, "POST", 95000)
+        c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        c.setRequestProperty("Accept", "text/event-stream")
+        coroutineScope {
+            val guard = launch { try { awaitCancellation() } finally { try { c.disconnect() } catch (e: Exception) { } } }
+            try {
+                c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val code = c.responseCode
+                if (code != 200) { read(c); return@coroutineScope }
+                val r = BufferedReader(InputStreamReader(c.inputStream, Charsets.UTF_8))
+                val buf = StringBuilder()
+                while (isActive) {
+                    val line = r.readLine() ?: break
+                    if (line.startsWith("data: ")) buf.append(line, 6, line.length)
+                    else if (line.isEmpty() && buf.isNotEmpty()) { val d = buf.toString(); buf.setLength(0); onData(d) }
+                }
+            } finally { guard.cancel(); c.disconnect() }
+        }
+    }
 }

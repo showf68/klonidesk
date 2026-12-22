@@ -79,18 +79,21 @@ async function copySessionText(id) {
 {
   const ICO_ID = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 4L7 20M17 4l-2 16M4 9h16M3 15h16"/></svg>';
   const ICO_TXT = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2"/><path d="M11 12h6M11 16h4"/></svg>';
+  const ICO_SIDE = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M9 9h6M9 13h4"/></svg>';
   const grp = el('div', 'cpgrp'); grp.id = 'cpgrp';
+  const bs = el('button', 'tbtn cpbtn', ICO_SIDE); bs.id = 'sidebtn'; bs.type = 'button'; bs.title = 'Side Chat (/side · Alt+Q) : question rapide sans toucher à la session';
   const bi = el('button', 'tbtn cpbtn', ICO_ID); bi.id = 'cpidbtn'; bi.type = 'button'; bi.title = 'Copier l’identifiant de cette session (pour la donner à une autre session)';
   const bt = el('button', 'tbtn cpbtn', ICO_TXT); bt.id = 'cptxtbtn'; bt.type = 'button'; bt.title = 'Copier tout le texte de cette session (tes messages et les réponses, sans les actions)';
-  bi.onclick = () => copySessionId(cur); bt.onclick = () => copySessionText(cur);
-  grp.append(bi, bt);
+  bs.onclick = () => openSideChat({ toggle: true }); bi.onclick = () => copySessionId(cur); bt.onclick = () => copySessionText(cur);
+  grp.append(bs, bi, bt);
   $('#gView').insertBefore(grp, $('#fsctl'));
-  // telephone : la ligne n'a pas la place -> les deux choix restent dans le menu ⋯ (caches ailleurs par le CSS)
+  // telephone : la ligne n'a pas la place -> les choix restent dans le menu ⋯ (caches ailleurs par le CSS)
   if (!EMBED) {
     const menu = $('#morepop .tmenu'), before = $('#gearbtn');
+    const m0 = el('button', 'tbtn phonly', 'Side Chat (/side)'); m0.id = 'msidebtn'; m0.onclick = () => openSideChat({ toggle: true });
     const m1 = el('button', 'tbtn phonly', 'Copier l’identifiant'); m1.id = 'mcpid'; m1.onclick = () => copySessionId(cur);
     const m2 = el('button', 'tbtn phonly', 'Copier le texte'); m2.id = 'mcptxt'; m2.onclick = () => copySessionText(cur);
-    menu.insertBefore(m1, before); menu.insertBefore(m2, before);
+    menu.insertBefore(m0, before); menu.insertBefore(m1, before); menu.insertBefore(m2, before);
   }
 }
 

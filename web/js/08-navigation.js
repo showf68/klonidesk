@@ -103,5 +103,6 @@ function openSession(id, full) {
   if (!EMBED) try { localStorage.setItem('kloni.cur', id); } catch (e) { /* sans stockage */ } // la 2e moitie (cote a cote) ne change pas la session de reprise
   if (swapTo) splitOpen(swapTo);
   if (EMBED && parent !== window) try { parent.splitSync(id); } catch (e) { /* page parente absente */ }
+  if (window._sideOnSessionChange) window._sideOnSessionChange(id);
   showLostDraftBanner();
 }

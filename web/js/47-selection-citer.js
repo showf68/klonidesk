@@ -8,8 +8,9 @@
 if (!EMBED) {
   const bub = el('div', ''); bub.id = 'quotebtn';
   const qBtn = el('button', 'qb-quote', '❝ Citer'); qBtn.type = 'button'; qBtn.title = 'Citer ce passage dans le message';
+  const sBtn = el('button', 'qb-side', '◫ /side'); sBtn.type = 'button'; sBtn.title = 'Poser une question sur ce passage dans le Side Chat (sans toucher à la session)';
   const cBtn = el('button', 'qb-copy', '⧉ Copier'); cBtn.type = 'button'; cBtn.title = 'Copier le texte sélectionné';
-  bub.append(qBtn, cBtn);
+  bub.append(qBtn, sBtn, cBtn);
   document.body.appendChild(bub);
   const hide = () => bub.classList.remove('on');
   const selInConv = () => {
@@ -28,7 +29,7 @@ if (!EMBED) {
   scrollEl.addEventListener('mouseup', () => setTimeout(() => {
     const x = selInConv(); if (!x || $('#composer').style.display === 'none') { if (!held) hide(); return; }
     const b = x.r.getBoundingClientRect();
-    bub.style.left = Math.max(8, Math.min(innerWidth - 170, b.left + b.width / 2 - 78)) + 'px';
+    bub.style.left = Math.max(8, Math.min(innerWidth - 240, b.left + b.width / 2 - 110)) + 'px';
     bub.style.top = Math.max(8, b.top - 40) + 'px';
     bub.classList.add('on');
     if (!HL) return; // navigateur sans surlignage durable : on garde l'ancien comportement (la frappe part dans la saisie)
@@ -49,6 +50,11 @@ if (!EMBED) {
     getSelection().removeAllRanges();
     autosize(); input.focus(); input.setSelectionRange(input.value.length, input.value.length);
     if (typeof draftDirty !== 'undefined') { draftDirty = true; saveDraft(); }
+  };
+  sBtn.onclick = () => {
+    const x = held || selInConv(); drop(); if (!x) return;
+    getSelection().removeAllRanges();
+    openSideChat({ quote: x.t });
   };
   cBtn.onclick = () => {
     const x = held || selInConv(); drop(); if (!x) return;

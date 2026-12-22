@@ -176,6 +176,15 @@ async function sendMsg(opts) {
   for (const tag of [...pastes.keys()]) if (raw.includes(tag)) pastes.delete(tag); // les brouillons des autres sessions gardent les leurs
   storePastes(true);
   if ((!text && !atts.length) || !cur) return;
+  // /side [question] : ouvre le Side Chat sans rien envoyer ni mettre en file dans la session principale
+  if (!atts.length && /^\/side(?:\s+[\s\S]*)?$/i.test(text)) {
+    const ask = text.replace(/^\/side\s*/i, '').trim();
+    if (rec) voiceOff();
+    histPos = -1; drafts[cur] = '';
+    input.value = ''; draftDirty = true; saveDraft(); autosize(); hideSlash(); updateSendBtn();
+    openSideChat({ ask });
+    return;
+  }
   const sentAtts = atts.slice(), images = atts.filter(a => !a.kind).map(a => ({ type: a.type, data: a.data, thumb: a.thumb || '' }));
   if (text) { sent = sent.filter(x => x !== text); sent.push(text); if (sent.length > 100) sent.shift(); try { localStorage.setItem('kloni.sent', JSON.stringify(sent)); } catch (e) { /* rien */ } }
   if (rec) voiceOff(); // un envoi arrete la dictee (sinon sa transcription finale reremplissait la saisie)

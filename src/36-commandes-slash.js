@@ -14,6 +14,7 @@ const SLASH_BUILTIN = {
   // 06/12 (veille Claude Code 2.1.326 a 2.1.337) : commandes integrees recentes
   effort: 'Niveau de réflexion', autocompact: 'Taille où le contexte se résume tout seul', tasks: 'Tâches de fond, boucles et minuteries', loop: 'Répéter une demande à intervalle',
   diff: 'Voir les changements de fichiers', 'code-review': 'Chercher les bugs des changements', simplify: 'Simplifier le code changé', plugin: 'Plugins', branch: 'Copie de la conversation', recap: 'Résumé de la conversation',
+  side: 'Question rapide à côté (Side Chat), sans toucher à la session',
 };
 function slashFileDesc(file) {
   let t = '';
@@ -80,7 +81,7 @@ function slashView(s) {
   const cwd = (s && (s.cwd || (s.init && s.init.cwd))) || '';
   const desc = slashDescs(cwd);
   const init = s && s.init;
-  const names = init && (init.slash || []).length ? init.slash : [...desc.keys(), ...Object.keys(SLASH_BUILTIN)];
+  const names = init && (init.slash || []).length ? [...init.slash, 'side'] : [...desc.keys(), ...Object.keys(SLASH_BUILTIN)];
   const term = new Set((init && init.terminal) || []);
   const seen = new Set(), out = [];
   for (const n of names) {

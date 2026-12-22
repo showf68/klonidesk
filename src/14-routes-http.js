@@ -429,6 +429,11 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (u.pathname === '/api/slash') { const s = sessions.get(u.searchParams.get('id')); return json(res, 200, slashView(s || { cwd: u.searchParams.get('cwd') || '' })); } // 36-commandes-slash.js
+    if (u.pathname === '/api/side') {
+      const s = sessions.get(u.searchParams.get('id'));
+      if (!s) return json(res, 404, { error: 'session inconnue' });
+      return json(res, 200, sideView(s));
+    }
     if (u.pathname === '/api/files') {
       const s = sessions.get(u.searchParams.get('id'));
       const q = (u.searchParams.get('q') || '').toLowerCase();
@@ -864,6 +869,9 @@ const server = http.createServer(async (req, res) => {
         // dans le dossier de projets du nouveau dossier, on change le cwd, on arrete le processus ; le prochain message repart en --resume.
         { const mi = /^\/ici(?:\s+([\w.-]+))?$/i.exec(text);
           if (mi) { const r = moveSessionCwd(s, mi[1] || CONFIG.defaultProject || ''); return json(res, r.ok ? 200 : 409, r); } }
+        if (/^\/side(?:\s+[\s\S]*)?$/i.test(text)) {
+          return json(res, 400, { error: 'La commande /side passe par le panneau Side Chat (sans pièce jointe).' });
+        }
         // Chrome du PC ou se trouve l’auteur (choisi dans la page) : fixe au demarrage, annonce si on change en cours
         const br = typeof b.browser === 'string' && /^[A-Za-z0-9 ._-]{1,30}$/.test(b.browser) ? b.browser : '';
         let note = '';
@@ -1025,6 +1033,40 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true });
       }
       if (u.pathname === '/api/read') { s.unread = false; broadcastList(); return json(res, 200, { ok: true }); }
+      if (u.pathname === '/api/side/stop') return json(res, 200, sideStop(s));
+      if (u.pathname === '/api/side/clear') return json(res, 200, sideClear(s));
+      if (u.pathname === '/api/side/ask') {
+        if (loginState().need) return json(res, 403, { error: 'connexion requise : ajoutez un compte Claude', needLogin: true });
+        if (b.stream) {
+          let ping = null;
+          const clean = () => { if (ping) { clearInterval(ping); ping = null; } };
+          const sendSse = o => {
+            if (res.writableEnded || res.destroyed) return;
+            try { res.write('data: ' + JSON.stringify(o) + '\n\n'); } catch (e) { /* parti */ }
+          };
+          const handle = sideAsk(s, b, ev => {
+            if (ev.type === 'delta') sendSse({ delta: ev.delta });
+            else if (ev.type === 'error') { clean(); sendSse({ error: ev.error }); if (!res.writableEnded) res.end(); }
+            else if (ev.type === 'done') { clean(); sendSse({ done: true, msg: ev.msg, msgs: ev.msgs, stopped: !!ev.stopped }); if (!res.writableEnded) res.end(); }
+          });
+          if (handle.error) return json(res, handle.code || 400, { error: handle.error });
+          res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
+          sendSse({ user: handle.user, model: handle.model });
+          ping = setInterval(() => { if (!res.writableEnded && !res.destroyed) { try { res.write(': ping\n\n'); } catch (e) { clean(); } } else clean(); }, 15000);
+          res.on('close', () => { clean(); if (handle.detach) handle.detach(); });
+          return;
+        }
+        return await new Promise(resolve => {
+          let settled = false;
+          const done = (code, payload) => { if (settled) return; settled = true; json(res, code, payload); resolve(); };
+          const handle = sideAsk(s, b, ev => {
+            if (ev.type === 'error') done(500, { error: ev.error });
+            else if (ev.type === 'done') done(200, { ok: true, user: handle.user, msg: ev.msg, msgs: ev.msgs, stopped: !!ev.stopped });
+          });
+          if (handle.error) return done(handle.code || 400, { error: handle.error });
+          res.on('close', () => { if (!settled && handle.detach) { handle.detach(); settled = true; resolve(); } });
+        });
+      }
     }
     res.writeHead(404); res.end();
   } catch (e) {

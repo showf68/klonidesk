@@ -27,8 +27,8 @@ android {
         applicationId 'me.icall.klonidesk'
         minSdk 26
         targetSdk 36
-        versionCode 130
-        versionName '1.54.0'
+        versionCode 131
+        versionName '1.55.0'
         // -PserverUrl=http://10.0.2.2:8787 : build de CAPTURES (play/mock.js), jamais pour la diffusion
         buildConfigField 'String', 'SERVER_URL', '"' + (project.findProperty('serverUrl') ?: 'https://desk.i-call.me') + '"'
         // Client OAuth WEB du projet Google icall (celui de Cloudflare Access) : audience des jetons d'identite,

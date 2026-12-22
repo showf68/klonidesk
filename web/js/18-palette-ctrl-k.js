@@ -19,6 +19,7 @@ function palCommands() {
   if (cur) {
     for (const m of (meta.models || [])) L.push({ k: 'Modele', t: m.name, run: async () => { await api('/api/control', { id: cur, model: m.id }); const so = sessions.find(x => x.id === cur); if (so) so.model = m.id; updateTop(); toast('Modele : ' + m.name); } });
     for (const md2 of MODES) L.push({ k: 'Mode', t: modeLabel(md2), run: () => setMode(md2) });
+    L.push({ k: 'Session', t: 'Side Chat (/side · Alt+Q)', run: () => openSideChat({ toggle: true }) });
     L.push({ k: 'Session', t: 'Remote Control (activer / couper)', run: () => $('#rcbtn').click() });
     L.push({ k: 'Session', t: 'Modifications de la session', run: openChanges });
     L.push({ k: 'Session', t: 'Renommer la session', run: () => $('#ttl').dispatchEvent(new MouseEvent('dblclick')) });

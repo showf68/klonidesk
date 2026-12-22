@@ -53,6 +53,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -260,6 +261,9 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     var sending by remember { mutableStateOf(false) }
     val size = Store.textSizeState.intValue
     var tune by remember { mutableStateOf(false) } // feuille « modele, reflexion, taille du texte » (pastille du modele, en haut)
+    var sideOpen by remember(id) { mutableStateOf(false) }
+    var sidePendingAsk by remember(id) { mutableStateOf("") }
+    var sidePendingSeq by remember(id) { mutableStateOf(0L) }
     var viewFile by remember { mutableStateOf<String?>(null) }
     if (tune) list.firstOrNull { it.id == id }?.let { SessionTuneSheet(it, { tune = false }, { info() }) }
     viewFile?.let { f -> FileViewer(f) { viewFile = null } }
@@ -425,6 +429,14 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     fun send(t: String, queue: Boolean, fromInput: Boolean = false) {
         val v = t.trim(); val imgs = if (fromInput) attach.map { it.b64 } else emptyList()
         if (v.isEmpty() && imgs.isEmpty()) return
+        if (imgs.isEmpty() && Regex("^/side(?:\\s+[\\s\\S]*)?$", RegexOption.IGNORE_CASE).matches(v)) {
+            val ask = v.replaceFirst(Regex("^/side\\s*", RegexOption.IGNORE_CASE), "").trim()
+            if (fromInput) { focusMgr.clearFocus(); kbd?.hide(); histPos = -1; text = ""; Store.setDraft(id, "") }
+            sidePendingAsk = ask
+            sidePendingSeq += 1L
+            sideOpen = true
+            return
+        }
         val realQueue = queue && !canInject
         // 05/12 : « j'appuie sur envoyer, le clavier se ferme tout de suite » (un appui sur la saisie le rouvre)
         if (fromInput) { focusMgr.clearFocus(); kbd?.hide() }
@@ -447,6 +459,9 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     }
 
     fun sendDirectFromInput() {
+        if (attach.isEmpty() && Regex("^/side(?:\\s+[\\s\\S]*)?$", RegexOption.IGNORE_CASE).matches(text.trim())) {
+            send(text, false, true); return
+        }
         // 14/12 : Codex app-server (turn/steer) et Claude injectent directement ; seul OpenCode interrompt proprement puis lance la file
         if (chat.working && isOc) {
             val v = text.trim(); val imgs = attach.map { it.b64 }
@@ -511,6 +526,9 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 }
                 if (chat.working) Box(Modifier.size(32.dp).clip(CircleShape).clickable { scope.launch { try { chat.interrupt() } catch (e: Exception) { } } }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Stop, "Interrompre", tint = Kc.err, modifier = Modifier.size(19.dp))
+                }
+                Box(Modifier.size(34.dp).clip(CircleShape).clickable { sideOpen = true }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Forum, "Side Chat (/side)", tint = if (sideOpen) Kc.clay else Kc.mute, modifier = Modifier.size(18.dp))
                 }
                 Box(Modifier.size(34.dp).clip(CircleShape).clickable(onClick = info), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Info, "Infos", tint = Kc.mute, modifier = Modifier.size(19.dp))
@@ -874,14 +892,16 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         //  - chatOwner evite qu'un ancien ChatScreen nettoie les handlers du nouveau (fix double appui)
         androidx.compose.runtime.SideEffect {
             PromptNav.chatOwner = id
-            PromptNav.editingText = inputFocused && text.isNotEmpty()
+            PromptNav.editingText = !sideOpen && inputFocused && text.isNotEmpty()
             PromptNav.onCenter = {
-                if (dictating) { VoiceHub.stopAndSend(false); true }
+                if (sideOpen) false
+                else if (dictating) { VoiceHub.stopAndSend(false); true }
                 else if (!sending && !finishing && hasContent) { if (needDualSend) sendDirectFromInput() else send(text, false, true); true }
                 else false
             }
             PromptNav.onUp = {
-                if (dictating) { VoiceHub.stopAndSend(false); true }
+                if (sideOpen) false
+                else if (dictating) { VoiceHub.stopAndSend(false); true }
                 else if (!sending && !finishing && hasContent) { if (needDualSend) sendDirectFromInput() else send(text, false, true); true }
                 else if (!sending && !finishing) { startDict(); true }
                 else false
@@ -1159,6 +1179,23 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 }
             }
         }
+    }
+    if (sideOpen) {
+        SideChatOverlay(
+            sessionId = id,
+            sessionTitle = info0?.title ?: "Session",
+            textSize = size,
+            initialAskSeq = sidePendingSeq,
+            initialAsk = sidePendingAsk,
+            onConsumeInitialAsk = { sidePendingAsk = "" },
+            onInsert = { add ->
+                text = if (text.isBlank()) add else text.trimEnd() + "\n\n" + add
+                Store.setDraft(id, text)
+                sideOpen = false
+                Toast.makeText(ctx, "Inséré dans la saisie", Toast.LENGTH_SHORT).show()
+            },
+            onClose = { sideOpen = false },
+        )
     }
     }
     openAgentId?.let { aid -> chat.agents.firstOrNull { it.id == aid }?.let { AgentViewSheet(it, sessionId = id) { openAgentId = null } } }

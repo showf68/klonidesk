@@ -227,6 +227,7 @@ input.addEventListener('keydown', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.ctrlKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openPalette(); return; }
+  if (e.key === 'Escape' && document.getElementById('sidechat') && document.getElementById('sidechat').classList.contains('on')) { e.preventDefault(); if (window._closeSideChat) window._closeSideChat(); return; }
   if (e.key === 'Escape' && ($('#costs').classList.contains('on') || $('#drawer').classList.contains('on'))) { $('#costs').classList.remove('on'); $('#drawer').classList.remove('on'); return; }
   // Echap (18/11) : un message en ATTENTE de la fin du tour => il revient dans la saisie (le tour continue, rien n'est coupe) ;
   // file vide => Echap interrompt Claude, comme avant.
@@ -247,6 +248,7 @@ document.addEventListener('keydown', e => {
   if (e.altKey && !e.ctrlKey && !e.shiftKey) {
     const k = e.key.toLowerCase();
     if (k === 'n') { e.preventDefault(); showWelcome(); return; }
+    if (k === 'q' && cur) { e.preventDefault(); openSideChat({ toggle: true }); return; }
     if (k === 'o' || k === 's') { const p = (meta.presets || []).find(x => presetCls(x) === (k === 'o' ? 'opus' : 'sonnet')); if (p) { e.preventDefault(); newSessions(p.id, 1); } return; }
     if (/^[1-9]$/.test(e.key) || /^Digit[1-9]$/.test(e.code)) {
       const n = Number(e.code.startsWith('Digit') ? e.code.slice(5) : e.key) - 1;

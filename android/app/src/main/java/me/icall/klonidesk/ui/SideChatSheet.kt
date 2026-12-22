@@ -1,0 +1,510 @@
+package me.icall.klonidesk.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.icall.klonidesk.Net
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+
+private data class SideMsg(
+    val id: String,
+    val role: String,
+    val text: String,
+    val quote: String = "",
+    val model: String = "",
+    val ms: Long = 0L,
+    val stopped: Boolean = false,
+)
+
+private fun parseSideMsgs(arr: JSONArray?): List<SideMsg> {
+    if (arr == null) return emptyList()
+    val out = ArrayList<SideMsg>(arr.length())
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        out.add(
+            SideMsg(
+                id = o.optString("id", "m_$i"),
+                role = o.optString("role", "assistant"),
+                text = o.optString("text", ""),
+                quote = o.optString("quote", ""),
+                model = o.optString("model", ""),
+                ms = o.optLong("ms", 0L),
+                stopped = o.optBoolean("stopped", false),
+            )
+        )
+    }
+    return out
+}
+
+private fun sideCopyText(ctx: Context, txt: String) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText("Side Chat", txt))
+    Toast.makeText(ctx, "Réponse copiée", Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+internal fun SideChatOverlay(
+    sessionId: String,
+    sessionTitle: String,
+    textSize: Int,
+    initialAskSeq: Long,
+    initialAsk: String,
+    onConsumeInitialAsk: () -> Unit,
+    onInsert: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val msgs = remember(sessionId) { mutableStateListOf<SideMsg>() }
+    var model by remember(sessionId) { mutableStateOf("haiku") }
+    var busy by remember(sessionId) { mutableStateOf(false) }
+    var liveText by remember(sessionId) { mutableStateOf("") }
+    var errorText by remember(sessionId) { mutableStateOf("") }
+    var draft by remember(sessionId) { mutableStateOf("") }
+    var streamJob by remember(sessionId) { mutableStateOf<Job?>(null) }
+
+    BackHandler { onClose() }
+
+    suspend fun refreshFromServer() {
+        try {
+            val enc = URLEncoder.encode(sessionId, "UTF-8")
+            val j = Net.getJson("/api/side?id=$enc")
+            msgs.clear()
+            msgs.addAll(parseSideMsgs(j.optJSONArray("msgs")))
+            val m = j.optString("model", "")
+            if (m == "haiku" || m == "sonnet") model = m
+            busy = j.optBoolean("busy", false)
+            liveText = if (busy) j.optString("liveText", "") else ""
+            errorText = ""
+        } catch (e: Exception) {
+            errorText = e.message ?: "Impossible de charger le Side Chat"
+        }
+    }
+
+    fun sendQuestion(raw: String) {
+        val q = raw.trim()
+        if (q.isEmpty() || busy) return
+        draft = ""
+        errorText = ""
+        busy = true
+        liveText = ""
+        val tmpId = "tmp_" + System.currentTimeMillis()
+        msgs.add(SideMsg(id = tmpId, role = "user", text = q))
+        streamJob?.cancel()
+        streamJob = scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("id", sessionId)
+                    .put("text", q)
+                    .put("model", model)
+                    .put("stream", true)
+                Net.postSse("/api/side/ask", body) { data ->
+                    val o = try { JSONObject(data) } catch (e: Exception) { return@postSse }
+                    withContext(Dispatchers.Main) {
+                        when {
+                            o.has("delta") -> {
+                                liveText += o.optString("delta", "")
+                            }
+                            o.has("error") -> {
+                                errorText = o.optString("error", "Erreur Side Chat")
+                                busy = false
+                                liveText = ""
+                            }
+                            o.optBoolean("done", false) -> {
+                                val arr = o.optJSONArray("msgs")
+                                if (arr != null) {
+                                    msgs.clear()
+                                    msgs.addAll(parseSideMsgs(arr))
+                                } else {
+                                    val mObj = o.optJSONObject("msg")
+                                    if (mObj != null) msgs.addAll(parseSideMsgs(JSONArray().put(mObj)))
+                                }
+                                busy = false
+                                liveText = ""
+                            }
+                        }
+                    }
+                }
+                if (busy) {
+                    busy = false
+                    refreshFromServer()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorText = e.message ?: "Erreur réseau"
+                busy = false
+                liveText = ""
+            }
+        }
+    }
+
+    DisposableEffect(sessionId) {
+        onDispose { streamJob?.cancel(); streamJob = null }
+    }
+
+    LaunchedEffect(sessionId, initialAskSeq) {
+        refreshFromServer()
+        if (initialAsk.isNotBlank()) {
+            val q = initialAsk
+            onConsumeInitialAsk()
+            if (!busy) sendQuestion(q) else draft = if (draft.isBlank()) q else draft.trimEnd() + "\n" + q
+        }
+        while (busy && streamJob?.isActive != true) {
+            delay(900)
+            refreshFromServer()
+        }
+    }
+
+    LaunchedEffect(msgs.size, liveText.length / 80, busy) {
+        val total = msgs.size + (if (busy) 1 else 0) + (if (errorText.isNotEmpty()) 1 else 0)
+        if (total > 0) listState.scrollToItem(total - 1)
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .zIndex(30f)
+            .background(Kc.bg)
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            // En-tete Side Chat
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Kc.card)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Side Chat", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+                        Text(
+                            "/side",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Kc.clay,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Kc.claySoft)
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                    Text(sessionTitle, fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                // Selecteur Haiku / Sonnet
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Kc.bg)
+                        .border(1.dp, Kc.line, RoundedCornerShape(999.dp))
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    for ((mid, lbl) in listOf("haiku" to "Haiku", "sonnet" to "Sonnet")) {
+                        val on = model == mid
+                        Text(
+                            lbl,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (on) Color.White else Kc.mute,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (on) Kc.clay else Color.Transparent)
+                                .clickable(enabled = !busy) { model = mid }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            streamJob?.cancel()
+                            scope.launch {
+                                runCatching { Net.post("/api/side/clear", JSONObject().put("id", sessionId)) }
+                                msgs.clear(); busy = false; liveText = ""; errorText = ""
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.DeleteOutline, "Effacer", tint = Kc.mute, modifier = Modifier.size(18.dp))
+                }
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Close, "Fermer", tint = Kc.ink, modifier = Modifier.size(19.dp))
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Kc.line))
+
+            // Fil des echanges Side Chat
+            if (msgs.isEmpty() && !busy && errorText.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Kc.card)
+                            .border(1.dp, Kc.line, RoundedCornerShape(14.dp))
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Question rapide, zéro pollution", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+                        Text(
+                            "Le Side Chat lit le fil actuel en lecture seule et répond sans interrompre le tour en cours ni remplir le contexte.",
+                            fontSize = 12.5.sp,
+                            color = Kc.mute,
+                            lineHeight = 18.sp
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(msgs, key = { it.id }) { m ->
+                        if (m.role == "user") {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Column(
+                                    Modifier
+                                        .clip(RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp))
+                                        .background(Kc.claySoft)
+                                        .border(1.dp, Kc.clay.copy(alpha = 0.25f), RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp))
+                                        .padding(horizontal = 11.dp, vertical = 8.dp)
+                                ) {
+                                    if (m.quote.isNotBlank()) {
+                                        Text(
+                                            m.quote.take(180),
+                                            fontSize = 11.sp,
+                                            color = Kc.mute,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(bottom = 4.dp)
+                                        )
+                                    }
+                                    Text(
+                                        m.text,
+                                        fontSize = textSize.sp,
+                                        color = Kc.ink,
+                                        style = TextStyle(textDirection = dirOf(m.text))
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp, 14.dp, 14.dp, 4.dp))
+                                        .background(Kc.card)
+                                        .border(1.dp, Kc.line, RoundedCornerShape(14.dp, 14.dp, 14.dp, 4.dp))
+                                        .padding(horizontal = 11.dp, vertical = 9.dp)
+                                ) {
+                                    Markdown(m.text, textSize)
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    val sec = if (m.ms > 0) String.format("%.1f s", m.ms / 1000.0).replace('.', ',') else ""
+                                    val ml = if (m.model == "sonnet") "Sonnet" else "Haiku"
+                                    val meta = listOfNotNull(ml, sec.ifEmpty { null }, if (m.stopped) "interrompu" else null).joinToString(" · ")
+                                    Text(meta, fontSize = 11.sp, color = Kc.mute, modifier = Modifier.weight(1f))
+                                    Text(
+                                        "Copier",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Kc.ink,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Kc.card)
+                                            .border(1.dp, Kc.line, RoundedCornerShape(8.dp))
+                                            .clickable { sideCopyText(ctx, m.text) }
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                    Text(
+                                        "↳ Saisie",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Kc.clay,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Kc.claySoft)
+                                            .clickable { onInsert(m.text.trim()) }
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (busy) {
+                        item(key = "side_live") {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp, 14.dp, 14.dp, 4.dp))
+                                    .background(Kc.card)
+                                    .border(1.dp, Kc.clay.copy(alpha = 0.4f), RoundedCornerShape(14.dp, 14.dp, 14.dp, 4.dp))
+                                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Spinner(10)
+                                    Text(
+                                        if (liveText.isEmpty()) "Réflexion…" else "Réponse en cours…",
+                                        fontSize = 11.sp,
+                                        color = Kc.mute
+                                    )
+                                }
+                                if (liveText.isNotEmpty()) Markdown(liveText, textSize)
+                            }
+                        }
+                    }
+                    if (errorText.isNotEmpty()) {
+                        item(key = "side_err") {
+                            Text(
+                                errorText,
+                                fontSize = 12.sp,
+                                color = Kc.err,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Kc.errBg)
+                                    .padding(10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Zone de saisie Side Chat
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Kc.line))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Kc.card)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Kc.bg)
+                        .border(1.dp, Kc.line, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    if (draft.isEmpty()) {
+                        Text("Question rapide…", fontSize = 14.sp, color = Kc.mute)
+                    }
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        textStyle = TextStyle(color = Kc.ink, fontSize = 14.sp, textDirection = dirOf(draft)),
+                        cursorBrush = SolidColor(Kc.clay),
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (busy) {
+                    Box(
+                        Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Kc.err)
+                            .clickable {
+                                scope.launch { runCatching { Net.post("/api/side/stop", JSONObject().put("id", sessionId)) } }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Stop, "Arrêter", tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
+                } else {
+                    val canSend = draft.isNotBlank()
+                    Box(
+                        Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (canSend) Kc.clay else Kc.line)
+                            .clickable(enabled = canSend) { sendQuestion(draft) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, "Envoyer", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+}

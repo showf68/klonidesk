@@ -70,9 +70,9 @@ function decode(r) {
     assert(cssText === cssRaw.buf.toString('utf8'), 'all.css br decode != raw');
     assert(!cssText.includes('/*'), 'commentaires CSS non compactes');
 
-    // 3. Tous les 13 modules lazy JS + 4 CSS
-    const lazyJsMods = ['rewind', 'changes', 'costs', 'palette', 'settings', 'superchrome', 'kanban', 'more-tools', 'files', 'updates', 'tasks', 'login-gate', 'annotate'];
-    const lazyCssMods = ['tasks', 'login-gate', 'updates', 'annotate'];
+    // 3. Tous les 14 modules lazy JS + 5 CSS
+    const lazyJsMods = ['rewind', 'changes', 'costs', 'palette', 'settings', 'superchrome', 'kanban', 'more-tools', 'files', 'updates', 'tasks', 'login-gate', 'annotate', 'side-chat'];
+    const lazyCssMods = ['tasks', 'login-gate', 'updates', 'annotate', 'side-chat'];
     let lazyRawTot = 0, lazyBrTot = 0;
     for (const m of lazyJsMods) {
       const r = await getRaw('/web/mod/' + m + '.js?v=' + ver, { 'Accept-Encoding': 'br, gzip' });
