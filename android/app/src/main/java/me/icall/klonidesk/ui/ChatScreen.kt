@@ -216,8 +216,8 @@ private fun copy(ctx: Context, t: String) {
     Toast.makeText(ctx, "Copie", Toast.LENGTH_SHORT).show()
 }
 
-/** Image jointe : apercu + contenu JPEG en base64 + bitmap plein format pour annotation (reduite a 1600 px). */
-class Attach(val thumb: Bitmap, val b64: String, val full: Bitmap? = null, val annotated: Boolean = false)
+/** Image jointe : apercu + contenu JPEG en base64 + bitmap plein format et traits vectoriels pour annotation (reduite a 1600 px). */
+internal class Attach(val thumb: Bitmap, val b64: String, val full: Bitmap? = null, val annotated: Boolean = false, val marks: List<AnnMark> = emptyList())
 private suspend fun loadImage(ctx: Context, uri: Uri): Attach? = withContext(Dispatchers.IO) {
     try {
         val src = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return@withContext null
@@ -788,8 +788,10 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             if (srcBmp != null) {
                 ImageAnnotatorDialog(
                     source = srcBmp,
+                    initialMarks = target.marks,
                     onDismiss = { annotateIdx = -1 },
-                    onApply = { edited, hasMarks ->
+                    onApply = { edited, savedMarks ->
+                        val hasMarks = savedMarks.isNotEmpty()
                         val idx0 = annotateIdx
                         annotateIdx = -1
                         if (idx0 in attach.indices) {
@@ -800,7 +802,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                                 val t = 160f / maxOf(edited.width, edited.height)
                                 val th = Bitmap.createScaledBitmap(edited, maxOf(1, (edited.width * t).toInt()), maxOf(1, (edited.height * t).toInt()), true)
                                 withContext(Dispatchers.Main) {
-                                    if (idx0 in attach.indices) attach[idx0] = Attach(th, b64, full = srcBmp, annotated = hasMarks)
+                                    if (idx0 in attach.indices) attach[idx0] = Attach(th, b64, full = srcBmp, annotated = hasMarks, marks = savedMarks)
                                     Toast.makeText(ctx, if (hasMarks) "Image annotée prête" else "Annotations retirées", Toast.LENGTH_SHORT).show()
                                 }
                             }
@@ -1592,7 +1594,7 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                     busy = true
                     scope.launch {
                         try {
-                            Net.post("/api/quota-action", JSONObject().put("id", sessionId).put("action", "snooze"))
+                            Net.post("/api/quota-action", JSONObject().put("id", sessionId).put("action", "snooze").put("recovered", true))
                             Toast.makeText(ctx, "En veille jusqu'au reset · reprendra seule", Toast.LENGTH_SHORT).show()
                             onSnoozed()
                         } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
@@ -1604,7 +1606,7 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
                     busy = true
                     scope.launch {
                         try {
-                            Net.post("/api/quota-action", JSONObject().put("id", sessionId).put("action", "arm"))
+                            Net.post("/api/quota-action", JSONObject().put("id", sessionId).put("action", "arm").put("recovered", true))
                             Toast.makeText(ctx, "Reprise auto programmée au reset", Toast.LENGTH_SHORT).show()
                         } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                         busy = false

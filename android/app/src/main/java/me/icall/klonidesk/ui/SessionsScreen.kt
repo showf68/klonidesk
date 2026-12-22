@@ -1,6 +1,7 @@
 package me.icall.klonidesk.ui
 
 import android.widget.Toast
+import kotlinx.coroutines.async
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -206,6 +207,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
     LaunchedEffect(ampArmClose) { if (ampArmClose.isNotEmpty()) { kotlinx.coroutines.delay(3000); ampArmClose = "" } }
     var actionSession by remember { mutableStateOf<SessionInfo?>(null) }
     var renameSession by remember { mutableStateOf<SessionInfo?>(null) }
+    val pickedIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     // 22/11 : MEME ORDRE QUE LA PAGE : epinglees d'abord, puis nouvelles en haut, puis ordre manuel (/api/order)
     var order by remember { mutableStateOf(listOf<String>()) }
     var pins by remember { mutableStateOf(setOf<String>()) }
@@ -508,57 +510,8 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
         var editQuick by remember { mutableStateOf(false) }
         var multiOpen by remember { mutableStateOf(false) }
         var multiInitial by remember { mutableStateOf<List<String>>(emptyList()) }
-        val pickedIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
-        val pendingCloseIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
-        var undoLabel by remember { mutableStateOf("") }
-        var undoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-        var undoAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-        fun showUndo(lbl: String, onUndo: () -> Unit, onCommit: suspend () -> Unit) {
-            undoJob?.cancel()
-            undoLabel = lbl
-            undoAction = {
-                undoJob?.cancel(); undoJob = null; undoLabel = ""; undoAction = null
-                onUndo()
-            }
-            undoJob = scope.launch {
-                kotlinx.coroutines.delay(5000L)
-                undoLabel = ""; undoAction = null; undoJob = null
-                onCommit()
-            }
-        }
-        fun batchClose(ids: List<String>) {
-            val todo = ids.filter { it !in pendingCloseIds }
-            if (todo.isEmpty()) return
-            pendingCloseIds.addAll(todo)
-            showUndo(
-                if (todo.size > 1) "${todo.size} sessions fermées" else "Session fermée",
-                onUndo = { pendingCloseIds.removeAll(todo.toSet()); Toast.makeText(ctx, "Fermeture annulée", Toast.LENGTH_SHORT).show() },
-                onCommit = {
-                    for (sid in todo) { try { Sessions.op("/api/close", sid, JSONObject().put("force", true)) } catch (_: Exception) { } }
-                    pendingCloseIds.removeAll(todo.toSet())
-                },
-            )
-        }
-        fun batchLater(ids: List<String>) {
-            val todo = ids.distinct()
-            if (todo.isEmpty()) return
-            scope.launch {
-                val ok = ArrayList<String>()
-                for (sid in todo) { try { Sessions.op("/api/later", sid, JSONObject().put("on", true)); ok.add(sid) } catch (_: Exception) { } }
-                if (ok.isNotEmpty()) {
-                    showUndo(
-                        if (ok.size > 1) "${ok.size} sessions mises en Plus tard" else "Mise en Plus tard",
-                        onUndo = {
-                            scope.launch {
-                                for (sid in ok) { try { Sessions.op("/api/later", sid, JSONObject().put("on", false)) } catch (_: Exception) { } }
-                                Toast.makeText(ctx, "Mise de côté annulée", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onCommit = {},
-                    )
-                }
-            }
-        }
+        val pendingCloseIds by Sessions.pendingCloseIds.collectAsState()
+        val undoLabel by Sessions.undoLabel.collectAsState()
         suspend fun createModelSession(m: QuickModel): String {
             val mm = meta ?: Net.getJson("/api/meta").also { meta = it }
             return when (m.kind) {
@@ -668,19 +621,22 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 scope.launch {
                     try {
                         Toast.makeText(ctx, "Lancement de ${chosen.size} sessions…", Toast.LENGTH_SHORT).show()
-                        val ids = kotlinx.coroutines.coroutineScope {
-                            chosen.map { m -> kotlinx.coroutines.async { try { createModelSession(m) } catch (_: Exception) { "" } } }
-                                .map { it.await() }.filter { it.isNotBlank() }
+                        val ids = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                            val created = kotlinx.coroutines.coroutineScope {
+                                chosen.map { m -> async { try { createModelSession(m) } catch (_: Exception) { "" } } }
+                                    .map { it.await() }.filter { it.isNotBlank() }
+                            }
+                            val txt = prompt.trim()
+                            if (created.isNotEmpty() && txt.isNotEmpty()) {
+                                kotlinx.coroutines.coroutineScope {
+                                    created.map { sid -> async { try { Net.post("/api/send", JSONObject().put("id", sid).put("text", txt)) } catch (_: Exception) { } } }
+                                        .forEach { it.await() }
+                                }
+                            }
+                            created
                         }
                         if (ids.isEmpty()) { Toast.makeText(ctx, "Échec du lancement", Toast.LENGTH_SHORT).show(); return@launch }
                         open(ids.first())
-                        val txt = prompt.trim()
-                        if (txt.isNotEmpty()) {
-                            kotlinx.coroutines.coroutineScope {
-                                ids.map { sid -> kotlinx.coroutines.async { try { Net.post("/api/send", JSONObject().put("id", sid).put("text", txt)) } catch (_: Exception) { } } }
-                                    .forEach { it.await() }
-                            }
-                        }
                         Toast.makeText(ctx, "${ids.size} sessions lancées (${chosen.joinToString(", ") { it.short }})", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                 }
@@ -696,10 +652,10 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 Text("${pickedIds.size} sél.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.clay, modifier = Modifier.weight(1f))
                 Text("Plus tard", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(8.dp))
-                        .clickable { val ids = pickedIds.toList(); pickedIds.clear(); batchLater(ids) }.padding(horizontal = 8.dp, vertical = 4.dp))
+                        .clickable { val ids = pickedIds.toList(); pickedIds.clear(); Sessions.scheduleBatchLater(ids) }.padding(horizontal = 8.dp, vertical = 4.dp))
                 Text("Fermer", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Kc.err)
-                        .clickable { val ids = pickedIds.toList(); pickedIds.clear(); batchClose(ids) }.padding(horizontal = 8.dp, vertical = 4.dp))
+                        .clickable { val ids = pickedIds.toList(); pickedIds.clear(); Sessions.scheduleBatchClose(ids) }.padding(horizontal = 8.dp, vertical = 4.dp))
                 Text("✕", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.mute,
                     modifier = Modifier.clip(CircleShape).clickable { pickedIds.clear() }.padding(horizontal = 5.dp, vertical = 3.dp))
             }
@@ -713,7 +669,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 Text(undoLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.bg, modifier = Modifier.weight(1f))
                 Text("Annuler", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Kc.clay,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Kc.bg.copy(alpha = 0.14f))
-                        .clickable { undoAction?.invoke() }.padding(horizontal = 10.dp, vertical = 4.dp))
+                        .clickable { if (Sessions.undoPending()) Toast.makeText(ctx, "Action annulée", Toast.LENGTH_SHORT).show() }.padding(horizontal = 10.dp, vertical = 4.dp))
             }
         }
         // 21/12 : les 4 onglets alignes sur le site : En cours · CLOK · Plus tard · Fermees

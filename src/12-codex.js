@@ -523,8 +523,9 @@ function quotaArm(s, at) {
   s.quotaAt = at;
   s.quotaTimer = setTimeout(() => {
     s.quotaTimer = null; s.quotaAt = 0;
-    if (sessions.get(s.id) === s && s.status !== 'working' && s.status !== 'waiting') {
+    if (sessions.get(s.id) === s && s.status !== 'working' && s.status !== 'waiting' && s.status !== 'starting') {
       log('quota', s.id, 'reprise automatique');
+      s.quotaHit = false;
       if (s.later) { s.later = false; s.laterAt = 0; saveOpen(); broadcastList(); }
       emit(s, { type: 'kloni', subtype: 'quota_state', at: 0, resumed: true });
       send(s, 'continue');
@@ -541,6 +542,7 @@ function quotaGuard(s, o) {
   const rawTxt = String(o.result || '').trim();
   const isQuota = o.is_error ? QUOTA_RE.test(rawTxt) : (rawTxt.length > 0 && rawTxt.length < 400 && QUOTA_TEXT_ONLY_RE.test(rawTxt));
   if (!isQuota) return;
+  s.quotaHit = true;
   if (s.taskId && typeof taskOnQuota === 'function' && taskOnQuota(s, o)) return;
   const at = quotaNextResetAt(s, o.result);
   quotaArm(s, at);

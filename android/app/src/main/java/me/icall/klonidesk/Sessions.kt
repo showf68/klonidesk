@@ -354,4 +354,57 @@ object Sessions {
         return Net.post("/api/new", b).optString("id")
     }
     suspend fun op(path: String, id: String, extra: JSONObject = JSONObject()) = Net.post(path, extra.put("id", id))
+
+    // ---- Actions par lot avec annulation 5 s dans le singleton (survit aux rotations / navigation) ----
+    val pendingCloseIds = MutableStateFlow<Set<String>>(emptySet())
+    val undoLabel = MutableStateFlow("")
+    private var undoJob: Job? = null
+    private var undoCb: (() -> Unit)? = null
+
+    fun scheduleBatchClose(ids: List<String>) {
+        val todo = ids.distinct().filter { it !in pendingCloseIds.value }
+        if (todo.isEmpty()) return
+        undoJob?.cancel()
+        pendingCloseIds.value = pendingCloseIds.value + todo
+        undoLabel.value = if (todo.size > 1) "${todo.size} sessions fermées" else "Session fermée"
+        undoCb = {
+            pendingCloseIds.value = pendingCloseIds.value - todo.toSet()
+        }
+        undoJob = scope.launch {
+            delay(5000L)
+            undoLabel.value = ""; undoCb = null; undoJob = null
+            for (sid in todo) { try { op("/api/close", sid, JSONObject().put("force", true)) } catch (_: Exception) { } }
+            pendingCloseIds.value = pendingCloseIds.value - todo.toSet()
+        }
+    }
+
+    fun scheduleBatchLater(ids: List<String>) {
+        val todo = ids.distinct()
+        if (todo.isEmpty()) return
+        scope.launch {
+            val ok = ArrayList<String>()
+            for (sid in todo) { try { op("/api/later", sid, JSONObject().put("on", true)); ok.add(sid) } catch (_: Exception) { } }
+            if (ok.isNotEmpty()) {
+                undoJob?.cancel()
+                undoLabel.value = if (ok.size > 1) "${ok.size} sessions mises en Plus tard" else "Mise en Plus tard"
+                undoCb = {
+                    scope.launch {
+                        for (sid in ok) { try { op("/api/later", sid, JSONObject().put("on", false)) } catch (_: Exception) { } }
+                    }
+                }
+                undoJob = scope.launch {
+                    delay(5000L)
+                    undoLabel.value = ""; undoCb = null; undoJob = null
+                }
+            }
+        }
+    }
+
+    fun undoPending(): Boolean {
+        val cb = undoCb ?: return false
+        undoJob?.cancel(); undoJob = null
+        undoLabel.value = ""; undoCb = null
+        cb()
+        return true
+    }
 }

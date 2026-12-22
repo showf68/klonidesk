@@ -285,7 +285,9 @@ function renderQuotaCard(o) {
   const act = async action => {
     const sid = cur; if (!sid) return;
     const post = typeof apiHttp === 'function' ? apiHttp : api;
-    const r = await post('/api/quota-action', { id: sid, action }).catch(e => ({ error: e.message }));
+    const payload = { id: sid, action };
+    if (action === 'arm' || action === 'snooze') payload.recovered = true;
+    const r = await post('/api/quota-action', payload).catch(e => ({ error: e.message }));
     if (r && r.error) return toast(r.error);
     if (action === 'arm') {
       if (s) s.quotaAt = r.at || 0;

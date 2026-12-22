@@ -71,7 +71,7 @@ private enum class AnnTool(val label: String) {
     ERASE("Gomme"),
 }
 
-private sealed class AnnMark(val color: Color, val strokeFrac: Float) {
+internal sealed class AnnMark(val color: Color, val strokeFrac: Float) {
     class Arrow(val x1: Float, val y1: Float, val x2: Float, val y2: Float, color: Color, w: Float) : AnnMark(color, w)
     class Rect(val x1: Float, val y1: Float, val x2: Float, val y2: Float, color: Color, w: Float) : AnnMark(color, w)
     class Free(val pts: List<Pair<Float, Float>>, color: Color, w: Float) : AnnMark(color, w)
@@ -159,9 +159,8 @@ private fun flattenAnnotatedBitmap(src: Bitmap, marks: List<AnnMark>): Bitmap {
             }
             is AnnMark.Label -> {
                 val fs = maxOf(26f, ref * 0.036f)
-                val x = m.x * w; val y = m.y * h
                 val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = if (m.color == Color.White) android.graphics.Color.argb(220, 10, 12, 18) else android.graphics.Color.argb(225, 10, 12, 18)
+                    color = android.graphics.Color.argb(225, 10, 12, 18)
                     textSize = fs
                     isFakeBoldText = true
                     style = Paint.Style.STROKE
@@ -174,8 +173,11 @@ private fun flattenAnnotatedBitmap(src: Bitmap, marks: List<AnnMark>): Bitmap {
                     isFakeBoldText = true
                     style = Paint.Style.FILL
                 }
-                c.drawText(m.text, x, y, outline)
-                c.drawText(m.text, x, y, fill)
+                val tw = fill.measureText(m.text)
+                val x = (m.x * w).coerceIn(8f, maxOf(8f, w - tw - 8f))
+                val baselineY = (m.y * h - fill.fontMetrics.ascent).coerceIn(fs, maxOf(fs, h - 8f))
+                c.drawText(m.text, x, baselineY, outline)
+                c.drawText(m.text, x, baselineY, fill)
             }
         }
     }
@@ -183,14 +185,15 @@ private fun flattenAnnotatedBitmap(src: Bitmap, marks: List<AnnMark>): Bitmap {
 }
 
 @Composable
-fun ImageAnnotatorDialog(
+internal fun ImageAnnotatorDialog(
     source: Bitmap,
+    initialMarks: List<AnnMark> = emptyList(),
     onDismiss: () -> Unit,
-    onApply: (Bitmap, Boolean) -> Unit,
+    onApply: (Bitmap, List<AnnMark>) -> Unit,
 ) {
     var tool by remember { mutableStateOf(AnnTool.ARROW) }
     var color by remember { mutableStateOf(ANN_COLORS[0]) }
-    val marks = remember { mutableStateListOf<AnnMark>() }
+    val marks = remember(source) { mutableStateListOf<AnnMark>().apply { addAll(initialMarks) } }
     val undoStack = remember { mutableStateListOf<List<AnnMark>>() }
     var draft by remember { mutableStateOf<AnnMark?>(null) }
     var pendingTextAt by remember { mutableStateOf<Pair<Float, Float>?>(null) }
@@ -235,8 +238,9 @@ fun ImageAnnotatorDialog(
                     "Appliquer", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Kc.clay)
                         .clickable {
-                            val res = if (marks.isEmpty()) source else flattenAnnotatedBitmap(source, marks.toList())
-                            onApply(res, marks.isNotEmpty())
+                            val listNow = marks.toList()
+                            val res = if (listNow.isEmpty()) source else flattenAnnotatedBitmap(source, listNow)
+                            onApply(res, listNow)
                         }.padding(horizontal = 14.dp, vertical = 7.dp),
                 )
             }

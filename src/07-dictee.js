@@ -89,7 +89,9 @@ function imgPreview(im) { if (im.data.length < 600000) return 'data:' + im.type 
 const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 function send(s, text, images) {
   effortOnceBegin(s, text); // reflexion relevee pour ce tour (skills EFFORT_ONCE, 10-superchrome.js)
-  if (s.quotaTimer) { clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0; } // on a ecrit : la reprise automatique est annulee
+  if (s.quotaTimer || s.quotaAt) { clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0; } // on a ecrit : la reprise automatique est annulee
+  s.quotaHit = false;
+  if (s.later) { s.later = false; s.laterAt = 0; saveOpen(); broadcastList(); }
   // Google (agy acp) en plein tour : injection directe sans interrompre (comme Claude Code).
   // 13/12 : OpenCode (opencode acp) refuse un 2e session/prompt concurrent (perte silencieuse prouvee dans opencode.db) -> passe par la file s.queue et part des la fin du tour (ou tout de suite sur « Envoyer maintenant » via session/cancel).
   if (s.engine === 'codex' && s.agy && !s.opencode && s.acpBusy && s.acpReady && s.acpProc && s.codexThread) {

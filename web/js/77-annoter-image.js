@@ -42,13 +42,20 @@
       ctx.stroke();
     } else if (m.kind === 'text' && m.text) {
       const fs = Math.max(18, Math.round((16 + (m.w || 6) * 2.2) * scale));
+      const rtl = /[\u0590-\u05FF\u0600-\u06FF]/.test(m.text);
       ctx.font = '700 ' + fs + 'px system-ui, -apple-system, sans-serif';
       ctx.textBaseline = 'top';
+      ctx.direction = rtl ? 'rtl' : 'ltr';
+      ctx.textAlign = rtl ? 'right' : 'left';
+      const tw = ctx.measureText(m.text).width;
+      const cw = ctx.canvas.width, ch = ctx.canvas.height;
+      const tx = rtl ? Math.max(tw + 6, Math.min(cw - 6, m.x)) : Math.max(6, Math.min(cw - tw - 6, m.x));
+      const ty = Math.max(4, Math.min(ch - fs - 4, m.y));
       ctx.lineWidth = Math.max(3, fs * 0.16);
       ctx.strokeStyle = m.color === '#ffffff' ? 'rgba(0,0,0,.85)' : 'rgba(10,12,18,.88)';
-      ctx.strokeText(m.text, m.x, m.y);
+      ctx.strokeText(m.text, tx, ty);
       ctx.fillStyle = m.color;
-      ctx.fillText(m.text, m.x, m.y);
+      ctx.fillText(m.text, tx, ty);
     }
     ctx.restore();
   }

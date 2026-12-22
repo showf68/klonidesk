@@ -249,11 +249,12 @@ function clearMultiPick() {
 async function runMultiLaunch(prompt) {
   const targets = multiPick.map(multiPayloadOf).filter(Boolean);
   if (!targets.length) return;
-  const pan = $('#lpanel'); if (pan) pan.remove();
+  const pan = $('#lpanel'); if (pan) { if (typeof pan._close === 'function') pan._close(); else pan.remove(); }
   clearMultiPick();
   toast('Lancement de ' + targets.length + ' sessions (' + targets.map(t => t.label).join(', ') + ')…');
   const results = await Promise.all(targets.map(t => apiNew(t.payload).then(r => ({ t, r })).catch(e => ({ t, r: { error: e.message } }))));
   const created = results.filter(x => x.r && x.r.id);
+  const failed = results.filter(x => !x.r || !x.r.id);
   if (!created.length) { toast('Échec du lancement multi-modèles'); return; }
   openSession(created[0].r.id);
   const txt = String(prompt || '').trim();
@@ -262,13 +263,16 @@ async function runMultiLaunch(prompt) {
     await Promise.all(created.map(x => api('/api/send', { id: x.r.id, text: txt, browser }).catch(() => null)));
   }
   const names = created.map(x => x.t.label).join(', ');
-  toast(created.length + ' session' + (created.length > 1 ? 's lancées' : ' lancée') + ' en parallèle (' + names + ')');
+  const failMsg = failed.length ? ' · échec : ' + failed.map(x => x.t.label).join(', ') : '';
+  toast(created.length + ' session' + (created.length > 1 ? 's lancées' : ' lancée') + ' en parallèle (' + names + ')' + failMsg);
 }
 function renderMultiBar() {
   syncMultiButtons();
   let bar = $('#multibar');
   if (!multiPick.length) { if (bar) bar.remove(); return; }
-  const prevVal = bar && bar.querySelector('textarea') ? bar.querySelector('textarea').value : '';
+  const prevVal = bar && bar.querySelector('textarea')
+    ? bar.querySelector('textarea').value
+    : (typeof input !== 'undefined' && input && input.value ? input.value : '');
   if (!bar) {
     bar = el('div', ''); bar.id = 'multibar'; bar.setAttribute('role', 'dialog'); bar.setAttribute('aria-label', 'Comparer plusieurs modèles');
     document.body.appendChild(bar);
@@ -402,6 +406,7 @@ function openLaunchPanel(anchor) {
     syncMultiButtons();
   }
   pan._sync = renderPanel;
+  pan._close = close;
   document.body.appendChild(pan);
   renderPanel();
   const r = anchor.getBoundingClientRect();

@@ -204,8 +204,10 @@ async function browser(errors) {
       const sid = ${JSON.stringify(setup[2])};
       openSession(sid);
       await new Promise(r => setTimeout(r, 250));
-      // 1. Armer la reprise auto
-      const rArm = await api('/api/quota-action', { id: sid, action: 'arm' });
+      // 0. Temoin negatif P0 : sans quota atteint, arm/snooze doit etre refuse (409)
+      const rReject = await api('/api/quota-action', { id: sid, action: 'snooze' });
+      // 1. Armer la reprise auto (carte quota recuperee)
+      const rArm = await api('/api/quota-action', { id: sid, action: 'arm', recovered: true });
       // 2. Mettre en veille jusqu'au reset (passe en Plus tard en gardant quotaAt)
       const rSnooze = await api('/api/quota-action', { id: sid, action: 'snooze' });
       for (let i = 0; i < 20; i++) {
@@ -224,6 +226,7 @@ async function browser(errors) {
       // Nettoyage : annuler le timer serveur
       await api('/api/quota-action', { id: sid, action: 'cancel' });
       return {
+        rejectOk: !!(rReject && rReject.error),
         armOk: !!(rArm && rArm.ok && rArm.at > Date.now()),
         snoozeOk: !!(rSnooze && rSnooze.ok && rSnooze.snoozed && rSnooze.at > Date.now()),
         inLaterWithQuota: !!(sObj && sObj.later && sObj.quotaAt > Date.now()),
@@ -231,7 +234,7 @@ async function browser(errors) {
         snoozeBtnVisible,
       };
     })()`);
-    check(t7b.armOk && t7b.snoozeOk && t7b.inLaterWithQuota && t7b.armBtnVisible && t7b.snoozeBtnVisible, '#7B quota-action arm & snooze : session passe en Plus tard avec quotaAt actif + boutons UI Reprendre/Veille');
+    check(t7b.rejectOk && t7b.armOk && t7b.snoozeOk && t7b.inLaterWithQuota && t7b.armBtnVisible && t7b.snoozeBtnVisible, '#7B quota-action : garde 409 sans quota + arm/snooze -> Plus tard avec quotaAt + boutons UI Reprendre/Veille');
 
     check(errors.length === 0, '0 exception JS pendant tout le test' + (errors.length ? ' (' + errors[0] + ')' : ''));
     console.log('\nTotal : ' + ok + ' OK, ' + ko + ' ECHEC');

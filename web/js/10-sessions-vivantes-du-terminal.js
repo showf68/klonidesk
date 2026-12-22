@@ -193,11 +193,13 @@ function sweepBadge() {
   return b;
 }
 function sweepClear() {
+  const wasActive = !!(sweep && sweep.active);
   if (sweep && sweep.startEl) sweep.startEl.draggable = true;
   sweep = null;
   document.body.classList.remove('sweeping-sess');
   document.querySelectorAll('#open .item.sweep-hit, #open .item.sweep-skip').forEach(x => x.classList.remove('sweep-hit', 'sweep-later', 'sweep-skip'));
   const b = $('#sweepbadge'); if (b) b.remove();
+  if (wasActive) { sigOpen = ''; setTimeout(() => { if (!sweep) renderLive(); }, 0); }
 }
 function sweepUpdate(clientX, clientY) {
   if (!sweep) return;
@@ -267,6 +269,8 @@ window.addEventListener('pointerup', () => {
     closeLater(st0.ids, st0.mode === 'x');
   }
 });
+window.addEventListener('pointercancel', () => { if (sweep) sweepClear(); });
+window.addEventListener('blur', () => { if (sweep) sweepClear(); });
 window.addEventListener('keydown', e => {
   if (e.key === 'Escape' && sweep) { e.preventDefault(); e.stopPropagation(); sweepClear(); toast('Sélection annulée'); }
 }, true);
@@ -277,6 +281,7 @@ $('#selclose').onclick = () => { const ids = [...picked]; picked.clear(); update
 $('#selnone').onclick = () => { picked.clear(); updateSelbar(); sigOpen = ''; renderLive(); };
 let actsOn = {}; // session dont les boutons sont montres par un clic droit (3 s)
 function renderLive() {
+  if (sweep && sweep.active) return;
   const q = query();
   const sig = JSON.stringify([sessions, liveList.map(l => [l.sessionId, l.status, l.title, l.model, l.rc, l.started]), cur, liveSid, q, [...pins], [...picked], [...closing], sessOrder]);
   if (sig === sigOpen) { renderHist(); return; }
