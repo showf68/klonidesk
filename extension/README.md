@@ -6,13 +6,13 @@ Chrome de l'utilisateur. Memes outils que Claude in Chrome (memes noms, memes pa
 
 ## Installer (une fois par Chrome)
 1. `chrome://extensions` -> activer **Mode developpeur** (en haut a droite).
-2. **Charger l'extension non empaquetee** -> choisir le dossier `C:\dev\EXTENSIONS\klonidesk-chrome` (depot EXTENSIONS : `git pull` d'abord).
+2. **Charger l'extension non empaquetee** -> choisir le dossier `extension` de ce depot (ex. `C:\dev\KLONIDESK\extension`) - ou le glisser sur la page chrome://extensions. C'est l'UNIQUE exemplaire (22/12 : l'ancien `EXTENSIONS\klonidesk-chrome` est retire).
 3. Ouvrir KloniDesk (desk.example.com ou KloniDesk du PC) dans ce Chrome : la liaison se fait toute seule (aucune saisie).
 
 Identifiant fixe de l'extension : `dfllllblmaaialjfpidgemjfajjmihdo` (cle publique dans `manifest.json`).
 Mise a jour : quand le serveur KloniDesk a une version plus recente sur son disque, l'extension se recharge d'elle-meme
 (une fois le dossier de ce PC a jour par `git pull` du depot EXTENSIONS).
-Cote serveur : `SOFTWARES/KloniDesk/src/47-extension-chrome.js` (il lit la version dans `<dev>/EXTENSIONS/klonidesk-chrome`).
+Cote serveur : `src/47-extension-chrome.js` (il lit la version dans `extension/` de ce depot).
 
 Remplace, pour KloniDesk, l'essai `../pilote/` (relais Native Messaging Windows : local au PC seulement, outils `pilote_*`).
 
@@ -27,5 +27,5 @@ Remplace, pour KloniDesk, l'essai `../pilote/` (relais Native Messaging Windows 
   derniere action. Cliquer « Annuler » coupe seulement l'onglet en cours (il se rebranche a la prochaine action).
 
 ## Tester
-- (depuis `SOFTWARES/KloniDesk`) `node test/extension-chrome.js` : gratuit, 51 controles (chaque outil + effet verifie dans la page + temoins d'echec).
+- (depuis le depot KLONIDESK) `node test/extension-chrome.js` : gratuit, 51 controles (chaque outil + effet verifie dans la page + temoins d'echec).
 - `node test/extension-moteurs.js` : petit cout (~0,01 $), Claude + Codex + Google lances par KloniDesk lisent une page.

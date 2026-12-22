@@ -75,8 +75,8 @@ function extPrompt(s) {
 
 // Dossier de l'extension : <dev>/EXTENSIONS/klonidesk-chrome (rangee avec les autres extensions de l'auteur, 06/12) ; CONFIG.extDir passe devant.
 function extDir() {
-  // le dossier que Chrome charge (CONFIG.extDir, ou <dev>/EXTENSIONS/klonidesk-chrome) passe devant la copie du depot (extension/)
-  for (const d of [CONFIG.extDir, typeof DEV_ROOT === 'string' ? path.join(DEV_ROOT, 'EXTENSIONS', 'klonidesk-chrome') : '', path.join(__dirname, '..', 'EXTENSIONS', 'klonidesk-chrome'), path.join(__dirname, 'extension')]) if (d && fs.existsSync(path.join(d, 'manifest.json'))) return d;
+  // 22/12 : UN SEUL exemplaire = extension/ de ce depot (Chrome le charge) ; CONFIG.extDir passe devant ; l'ancien EXTENSIONS/klonidesk-chrome en dernier recours
+  for (const d of [CONFIG.extDir, path.join(__dirname, 'extension'), typeof DEV_ROOT === 'string' ? path.join(DEV_ROOT, 'EXTENSIONS', 'klonidesk-chrome') : '']) if (d && fs.existsSync(path.join(d, 'manifest.json'))) return d;
   return '';
 }
 // Version de l'extension sur le disque de CE serveur : l'extension chargee « non empaquetee » se recharge d'elle-meme quand une version
