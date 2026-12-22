@@ -60,7 +60,7 @@
   ],
   "externally_connectable": {
     "matches": [
-      "https://desk.i-call.me/*",
+      "https://desk.example.com/*",
       "http://127.0.0.1/*",
       "http://localhost/*"
     ]
