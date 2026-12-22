@@ -325,8 +325,14 @@ function appItems(o, st) {
   return out;
 }
 // SSE de l'appli : meme source que /api/events (historique + tampon + direct), elements allegés
-function appEvents(req, res, s, full) {
-  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
+// gz (22/12, reseau faible) : flux compresse par NOUS et decode par l'appli (pas de Content-Encoding : un intermediaire le retirerait ou le
+// mettrait en tampon). peek : la conversation pour la garder sur le telephone, sans suivre le direct ni marquer la session comme lue.
+function appEvents(req, res, s, full, gz, peek) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive', ...(gz ? { 'X-Kloni-Gz': '1' } : {}) });
+  const z = gz ? zlib.createGzip({ level: 6 }) : null;
+  if (z) { z.on('data', c => { try { res.write(c); } catch (e) { /* parti */ } }); z.on('end', () => { try { res.end(); } catch (e) { /* parti */ } }); z.on('error', () => { /* ferme */ }); }
+  const out = t => { if (z) { z.write(t); z.flush(zlib.constants.Z_SYNC_FLUSH); } else res.write(t); };
+  const fin = () => { if (z) z.end(); else res.end(); };
   const st = { streamed: new Set(), cur: null, ai: s.opencode ? 'OpenCode' : s.agy ? 'Google' : s.engine === 'codex' ? 'Codex' : 'Claude' };
   const put = o => { let c = ''; for (const it of appItems(o, st)) c += 'data: ' + JSON.stringify(it) + '\n\n'; return c; };
   const head = put({ type: 'kloni', subtype: 'reset', info: sessionInfo(s), slash: slashView(s) });
@@ -347,13 +353,14 @@ function appEvents(req, res, s, full) {
   }
   st.slash = (s.init && s.init.slash) || [];
   const recQuota = (!st.quotaShown && st.quotaLimit) ? put({ type: 'kloni', subtype: 'quota', at: s.quotaAt || 0, engine: s.agy ? 'agy' : s.opencode ? 'opencode' : (s.engine || 'claude'), account: s.account || '', model: s.modelId || s.model || '', msg: st.quotaLimit, recovered: true }) : '';
-  res.write(head + body + recQuota + put({ type: 'kloni', subtype: 'replay_end', status: s.status, fin: finView(s) }));
+  out(head + body + recQuota + put({ type: 'kloni', subtype: 'replay_end', status: s.status, fin: finView(s) }));
+  if (peek) { fin(); return; }
   // le direct passe par le meme ensemble de clients que la page : on enveloppe write() pour traduire
-  const w = { write: line => { try { const m = /^data: (.*)\n\n$/s.exec(line); if (!m) return; const c = put(JSON.parse(m[1])); if (c) res.write(c); } catch (e) { /* ligne non JSON */ } }, appClient: true, end: () => { try { res.end(); } catch (e) { /* parti */ } } };
+  const w = { write: line => { try { const m = /^data: (.*)\n\n$/s.exec(line); if (!m) return; const c = put(JSON.parse(m[1])); if (c) out(c); } catch (e) { /* ligne non JSON */ } }, appClient: true, end: () => { try { fin(); } catch (e) { /* parti */ } } };
   s.clients.add(w);
   s.unread = false; broadcastList();
-  const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch (e) { /* parti */ } }, 20000);
-  req.on('close', () => { clearInterval(ping); s.clients.delete(w); });
+  const ping = setInterval(() => { try { out(': ping\n\n'); } catch (e) { /* parti */ } }, 20000);
+  req.on('close', () => { clearInterval(ping); s.clients.delete(w); if (z) z.close(); });
 }
 
 // ---------- Etat du serveur pour la surveillance (projet-web, toutes les 10 min) ----------

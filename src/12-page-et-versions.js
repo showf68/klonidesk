@@ -68,6 +68,7 @@ function sendRawComp(req, res, code, headers, buf, minBytes) {
   res.end(body);
 }
 function json(res, code, o) {
+  if (res._idem) idemEnd(res, code, o); // 61-hors-ligne.js : reponse retenue pour un renvoi de l'appli
   sendRawComp(res.req, res, code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, Buffer.from(JSON.stringify(o)), 2048);
 }
 

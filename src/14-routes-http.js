@@ -172,7 +172,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (u.pathname === '/api/app/me') return json(res, 200, appDev ? { email: appDev.email, name: appDev.name, server: SERVER_VER, host: SERVER_NAME, peers: PEERS } : { error: 'pas une appli' });
     if (u.pathname === '/api/app/uimg') { const im = appUImgGet(u.searchParams.get('h')); if (!im) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'Content-Type': im.type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' }); res.end(im.buf); return; } // 19-appli-android.js
-    if (u.pathname === '/api/app/events') { const s = sessions.get(u.searchParams.get('id')); if (!s) return json(res, 404, { error: 'session inconnue' }); appEvents(req, res, s, u.searchParams.get('full') === '1'); return; }
+    if (u.pathname === '/api/app/events') { const s = sessions.get(u.searchParams.get('id')); if (!s) return json(res, 404, { error: 'session inconnue' }); appEvents(req, res, s, u.searchParams.get('full') === '1', u.searchParams.get('gz') === '1', u.searchParams.get('peek') === '1'); return; }
     if (u.pathname === '/api/app/update' && req.method === 'GET') return json(res, 200, await appUpdateView(u.searchParams.get('code'), appDev));
     if (u.pathname === '/api/app/apk' && req.method === 'GET') { // l'appli telecharge SA mise a jour (SelfUpdate.kt)
       let a; try { a = await appApk(); } catch (e) { return json(res, 503, { error: String(e.message || e).slice(0, 160) }); }
@@ -488,6 +488,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST') {
       const b = await readBody(req);
+      if (b && b._idem !== undefined && idemBegin(res, u.pathname, b)) return; // 61-hors-ligne.js : geste deja recu = meme reponse, rien n'est refait
       if (u.pathname === '/api/clok/amp/decide') { const r = await clokAmpDecide(b); return json(res, r.ok ? 200 : (r.code || 400), r); }
       if (u.pathname === '/api/clok/amp/revert') { const r = await clokAmpRevert(b); return json(res, r.ok ? 200 : (r.code || 400), r); }
       if (u.pathname === '/api/clok/stop') { const r = await clokStopRun(b); return json(res, r.ok ? 200 : (r.code || 400), r); }
@@ -591,6 +592,7 @@ const server = http.createServer(async (req, res) => {
         const s = createSession({ cwd: l.cwd, resume: sid, title: l.title, fork: false, mode, autoTitle: false });
         return json(res, 200, { id: s.id });
       }
+      if (u.pathname === '/api/voice/file') { try { return json(res, 200, await voiceFile(b)); } catch (e) { return json(res, e.code >= 400 ? e.code : 500, { error: e.message }); } } // 61-hors-ligne.js
       if (u.pathname === '/api/voice/start') { try { const v = voiceStart(b.lang); return json(res, 200, { vid: v.id }); } catch (e) { return json(res, 500, { error: e.message }); } }
       if (u.pathname === '/api/voice/chunk') {
         const v = voices.get(b.vid);
@@ -740,7 +742,8 @@ const server = http.createServer(async (req, res) => {
       if (u.pathname === '/api/mem/tmp') return json(res, 200, await tmpFree());
       if (u.pathname === '/api/mem-test' && process.env.KLONIDESK_MEM_TEST) { if (b.resume) SETTINGS.memResume = b.resume; if (b.hold) SETTINGS.memHold = b.hold; return json(res, 200, { ok: true }); } // test/memoire.js seulement
       if (u.pathname === '/api/quit') { json(res, 200, { ok: true }); shutdown(!!(b && b.keep)); return; }
-      if (!s) return json(res, 404, { error: 'session inconnue' });
+      // 22/12 : un depot de fichier n'appartient a aucune session ; l'appli Android n'envoyait pas d'id et recevait toujours « session inconnue »
+      if (!s && u.pathname !== '/api/upload-chunk' && u.pathname !== '/api/upload') return json(res, 404, { error: 'session inconnue' });
       if (u.pathname === '/api/continue-here') {
         const r = await kdContinue(s, { ...b, retry: !!b.at || b.retry === true });
         return json(res, r.ok ? 200 : 409, r);

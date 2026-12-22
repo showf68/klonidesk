@@ -28,7 +28,7 @@ c = load({ claudeToken: true });
 check('claudeToken:true (proprietaire) : jeton lu comme avant', (c.accCreds(main) || {}).accessToken === 'JETON-SECRET' && (c.accCreds(acc1) || {}).accessToken === 'JETON-2', c.accCreds(main));
 
 // Aucun autre chemin de lecture du jeton que accCreds / la dictee gardee (grep du code)
-const all = fs.readdirSync(path.join(__dirname, '..', 'src')).map(f => [f, SRC(f)]);
+const all = fs.readdirSync(path.join(__dirname, '..', 'src')).filter(f => f.endsWith('.js')).map(f => [f, SRC(f)]);
 const raw = all.filter(([f, s]) => /claudeAiOauth/.test(s)).map(([f]) => f).sort();
 check('lecture brute de claudeAiOauth seulement dans 03 (garde) et 07 (dictee gardee)', raw.join(',') === '03-comptes.js,07-dictee.js', raw);
 check('dictee : garde claudeToken avant la lecture', /claudeToken !== true\) return null;[^\n]*\r?\n[^\n]*claudeAiOauth/.test(SRC('07-dictee.js')));
