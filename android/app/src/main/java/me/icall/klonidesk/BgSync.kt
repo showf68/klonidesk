@@ -28,6 +28,9 @@ object BgSync {
     private var run: Job? = null
     @Volatile var lastAt = 0L
         private set
+    /** ordinateur dont la copie date de `lastAt` : en changer relance tout de suite la copie */
+    @Volatile private var lastFor = ""
+    private fun target() = Store.server + "|" + Store.machineId
 
     fun schedule(c: Context) {
         try {
@@ -40,7 +43,7 @@ object BgSync {
 
     /** appli ouverte ou reseau revenu : tout de suite, mais pas plus d'une fois toutes les 5 min */
     fun soon(delayMs: Long = 3000) {
-        if (run?.isActive == true || System.currentTimeMillis() - lastAt < 5 * 60_000) return
+        if (run?.isActive == true || lastFor == target() && System.currentTimeMillis() - lastAt < 5 * 60_000) return
         run = scope.launch { delay(delayMs); sync() }
     }
 
@@ -61,7 +64,7 @@ object BgSync {
 
     suspend fun sync() {
         if (Store.token == null || !NetState.hasNet) return
-        lastAt = System.currentTimeMillis()
+        lastAt = System.currentTimeMillis(); lastFor = target()
         Outbox.kick(); ErrLog.flush()
         suspend fun warm(path: String) { try { Net.get(path, 25000) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* deja au journal */ } }
         // 1. mails de chaque boite : son libelle habituel, et le dernier choisi dans l'appli

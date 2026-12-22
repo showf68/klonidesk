@@ -521,7 +521,7 @@ private fun ServerTools() {
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(h.optString("session").ifBlank { h.optString("args").substringAfterLast('/').take(60) }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(h.optInt("mb").toString() + " Mo · " + h.optDouble("cpu").let { String.format(java.util.Locale.FRENCH, "%.0f", it) } + " % CPU · " + h.optString("args").take(50), fontSize = 10.5.sp, color = if (h.optBoolean("cpuHog")) Kc.warn else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace)
+                        Text(h.optInt("mb").toString() + " Mo · " + h.optDouble("cpu").let { String.format(java.util.Locale.FRENCH, "%.0f", it) } + " % processeur · " + h.optString("args").take(50), fontSize = 10.5.sp, color = if (h.optBoolean("cpuHog")) Kc.warn else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace)
                     }
                     if (!h.optBoolean("protect")) Btn(if (arm == key) "Confirmer" else "Tuer", Kc.err, fill = arm == key) {
                         if (arm != key) arm = key else { arm = ""; scope.launch { try { val r = Net.post("/api/mem/kill", JSONObject().put("pid", h.optLong("pid")).put("start", h.optLong("start"))); Toast.makeText(ctx, if (r.optBoolean("ok")) "Processus arrêté" else r.optString("error"), Toast.LENGTH_SHORT).show(); delay(800); loadOpen("hogs") } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }
