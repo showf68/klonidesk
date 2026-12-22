@@ -68,15 +68,21 @@ object ErrLog {
         if (sender?.isActive == true) return
         sender = scope.launch {
             delay(waitMs)
-            if (Store.token == null || !NetState.hasNet) return@launch
-            val batch = synchronized(list) { list.entries.map { it.key to it.value.optInt("n", 1) } }
-            if (batch.isEmpty()) return@launch
-            val items = synchronized(list) { JSONArray(batch.mapNotNull { list[it.first]?.let { o -> JSONObject(o.toString()) } }) }
-            try {
-                Net.postWire("/api/errlog", JSONObject().put("ver", BuildConfig.VERSION_NAME).put("dev", android.os.Build.MODEL).put("items", items), direct = true, timeoutMs = 15000)
-                synchronized(list) { for ((k, n) in batch) { val o = list[k] ?: continue; val left = o.optInt("n", 1) - n; if (left <= 0) list.remove(k) else o.put("n", left) } }
-                saveNow()
-            } catch (e: Exception) { /* au prochain retour du reseau */ }
+            // le serveur qui repond mal est justement le moment ou l'on a des erreurs : quelques nouveaux essais, de plus en plus espaces
+            for (essai in 1..4) { if (send()) return@launch; delay(20_000L * essai) }
         }
+    }
+    /** faux = a retenter ; vrai = parti, ou rien a faire */
+    private suspend fun send(): Boolean {
+        if (Store.token == null || !NetState.hasNet) return true // au retour du reseau : NetState.wake
+        val batch = synchronized(list) { list.entries.map { it.key to it.value.optInt("n", 1) } }
+        if (batch.isEmpty()) return true
+        val items = synchronized(list) { JSONArray(batch.mapNotNull { list[it.first]?.let { o -> JSONObject(o.toString()) } }) }
+        return try {
+            Net.postWire("/api/errlog", JSONObject().put("ver", BuildConfig.VERSION_NAME).put("dev", android.os.Build.MODEL).put("items", items), direct = true, timeoutMs = 15000)
+            synchronized(list) { for ((k, n) in batch) { val o = list[k] ?: continue; val left = o.optInt("n", 1) - n; if (left <= 0) list.remove(k) else o.put("n", left) } }
+            saveNow()
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { false }
     }
 }
