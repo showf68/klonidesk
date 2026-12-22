@@ -211,6 +211,17 @@ function costReport(force) {
   if (costCache) return Promise.resolve(Object.assign({}, costCache.v, { stale: true }));
   return Promise.race([costJob, new Promise(r => setTimeout(() => r({ ok: false, pending: true, daily: [], sessions: [] }), 8000))]).then(v => v || { ok: false, pending: true, daily: [], sessions: [] });
 }
+// 22/12/2026 : les conversations de plus de 7 jours sont purgees (ICALL mem_purge_conversations.py), ccusage ne les voit donc plus.
+// Le cout de chaque jour est garde ici : pour un jour, on montre le plus grand des deux (la purge ne fait que baisser le calcul).
+const COST_DAYS_FILE = path.join(DATA_DIR, 'couts-jours.json');
+function costKeepDays(daily, since) {
+  let kept = {}; try { kept = JSON.parse(fs.readFileSync(COST_DAYS_FILE, 'utf8')) || {}; } catch (e) { /* premier calcul */ }
+  let changed = false;
+  for (const d of daily) if (d.date && !(kept[d.date] && kept[d.date].cost >= d.cost)) { kept[d.date] = d; changed = true; }
+  const days = Object.keys(kept).sort(); for (const k of days.slice(0, -400)) { delete kept[k]; changed = true; }
+  if (changed) try { writeSafe(COST_DAYS_FILE, JSON.stringify(kept)); } catch (e) { log('couts par jour', e.message); }
+  return Object.keys(kept).sort().filter(k => k.replace(/-/g, '') >= since).map(k => kept[k]);
+}
 async function costCompute() {
   const ymd = d => d.toISOString().slice(0, 10).replace(/-/g, '');
   const since30 = ymd(new Date(Date.now() - 29 * 86400000)), since7 = ymd(new Date(Date.now() - 6 * 86400000));
@@ -220,7 +231,7 @@ async function costCompute() {
     return { title: id.slice(0, 8), repo: '' };
   };
   const v = {
-    daily: ((daily && daily.daily) || []).map(d => ({ date: d.date || d.period, cost: d.totalCost || 0, models: (d.modelBreakdowns || []).map(m => ({ model: m.modelName, cost: m.cost })) })),
+    daily: costKeepDays(((daily && daily.daily) || []).map(d => ({ date: d.date || d.period, cost: d.totalCost || 0, models: (d.modelBreakdowns || []).map(m => ({ model: m.modelName, cost: m.cost })) })), since30),
     sessions: ((sess && sess.session) || []).filter(x => UUID_RE.test(x.period || '')).sort((a, b) => b.totalCost - a.totalCost).slice(0, 25)
       .map(x => Object.assign({ id: x.period, cost: x.totalCost, last: (x.metadata || {}).lastActivity, models: x.modelsUsed || [] }, titleOf(x.period))),
     ok: !!(daily && sess), at: Date.now(),
