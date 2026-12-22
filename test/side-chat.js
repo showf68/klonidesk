@@ -13,6 +13,37 @@ const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-side-'));
 const FAKE_CLAUDE = path.join(DATA, 'fake-claude.js');
+const FAKE_AGY = path.join(DATA, 'fake-agy.js');
+const FAKE_CODEX = path.join(DATA, 'fake-codex.js');
+
+fs.writeFileSync(FAKE_AGY, `#!/usr/bin/env node
+'use strict';
+const args = process.argv.slice(2);
+const pIdx = args.indexOf('-p');
+const prompt = pIdx >= 0 ? args[pIdx + 1] : '';
+const hasCtx = prompt.includes('SESSION PRINCIPALE :');
+const text = 'Reponse[gemini] ctx=' + (hasCtx ? 1 : 0);
+process.stdout.write(JSON.stringify({ type: 'message', role: 'assistant', delta: true, content: text.slice(0, 10) }) + '\\n');
+setTimeout(() => {
+  process.stdout.write(JSON.stringify({ type: 'message', role: 'assistant', delta: true, content: text.slice(10) }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'result', result: text }) + '\\n');
+  process.exit(0);
+}, 40);
+`, { mode: 0o755 });
+
+fs.writeFileSync(FAKE_CODEX, `#!/usr/bin/env node
+'use strict';
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', c => { input += c; });
+process.stdin.on('end', () => {
+  const hasCtx = input.includes('SESSION PRINCIPALE :');
+  const text = 'Reponse[codex] ctx=' + (hasCtx ? 1 : 0);
+  process.stdout.write(JSON.stringify({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'turn.completed' }) + '\\n');
+  process.exit(0);
+});
+`, { mode: 0o755 });
 
 fs.writeFileSync(FAKE_CLAUDE, `#!/usr/bin/env node
 'use strict';
@@ -28,7 +59,13 @@ process.stdin.on('end', () => {
   const hasHist = input.includes('HISTORIQUE DE CE SIDE CHAT :');
   const hasQuote = input.includes('EXTRAIT CIT');
   const hasDisk = input.includes('PORT_DISQUE_47999');
-  const slow = input.includes('SLOW_SIDE_TEST');
+  const qTail = input.split('QUESTION ACTUELLE').pop() || input;
+  const slow = qTail.includes('SLOW_SIDE_TEST');
+  if (qTail.includes('SIM_QUOTA_ERR')) {
+    send({ type: 'result', is_error: true, result: 'rate_limit reached (429)' });
+    process.exit(1);
+    return;
+  }
   const reply = 'Reponse[' + model + '] ctx=' + (hasCtx ? 1 : 0) + ' hist=' + (hasHist ? 1 : 0) + ' quote=' + (hasQuote ? 1 : 0) + (hasDisk ? ' disk=1' : '');
   const mid = Math.max(4, Math.floor(reply.length / 2));
   const part1 = reply.slice(0, mid);
@@ -50,7 +87,7 @@ process.stdin.on('end', () => {
 });
 `, { mode: 0o755 });
 
-fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ relay: false, claude: FAKE_CLAUDE }));
+fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ relay: false, claude: FAKE_CLAUDE, agy: FAKE_AGY, codex: FAKE_CODEX }));
 fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ lockBypass: false }));
 const PORT = 45900 + Math.floor(Math.random() * 500);
 const CDP = 9860 + Math.floor(Math.random() * 120);
@@ -114,7 +151,8 @@ async function browser(errors) {
     check(Array.isArray(slash.json) && slash.json.some(x => x.n === 'side'), '/api/slash inclut la commande /side');
 
     const empty = await api('/api/side?id=' + encodeURIComponent(sid));
-    check(empty.status === 200 && empty.json.ok && empty.json.msgs.length === 0 && empty.json.model === 'haiku', 'GET /api/side initial propre');
+    const mIds = (empty.json && empty.json.models || []).map(x => x.id).join(',');
+    check(empty.status === 200 && empty.json.ok && empty.json.msgs.length === 0 && empty.json.model === 'haiku' && mIds === 'haiku,sonnet,gemini,codex', 'GET /api/side expose les 4 modeles (haiku,sonnet,gemini,codex)');
 
     // Session reprise (s.buffer vide mais journal disque codex-transcripts/<sid>.jsonl present)
     fs.mkdirSync(path.join(DATA, 'codex-transcripts'), { recursive: true });
@@ -139,6 +177,16 @@ async function browser(errors) {
     const deltas = events.filter(e => e.delta).map(e => e.delta).join('');
     const doneEv = events.find(e => e.done);
     check(sseResp.status === 200 && deltas === 'Reponse[sonnet] ctx=1 hist=1 quote=0 disk=1' && doneEv && doneEv.msgs.length === 4, 'POST /api/side/ask stream SSE recoit deltas + historique + Sonnet');
+
+    // Multi-fournisseur : Gemini (agy) + Codex (codex exec) + indice de secours si quota Claude
+    const rGem = await api('/api/side/ask', { id: sid, text: 'Question Gemini', model: 'gemini' });
+    check(rGem.status === 200 && rGem.json.ok && rGem.json.msg && rGem.json.msg.model === 'gemini' && rGem.json.msg.text === 'Reponse[gemini] ctx=1', 'Side Chat Gemini (agy) repond avec contexte');
+
+    const rCdx = await api('/api/side/ask', { id: sid, text: 'Question Codex', model: 'codex' });
+    check(rCdx.status === 200 && rCdx.json.ok && rCdx.json.msg && rCdx.json.msg.model === 'codex' && rCdx.json.msg.text === 'Reponse[codex] ctx=1', 'Side Chat Codex (exec read-only) repond avec contexte');
+
+    const rQuota = await api('/api/side/ask', { id: sid, text: 'SIM_QUOTA_ERR', model: 'haiku' });
+    check(rQuota.status === 500 && rQuota.json && /Gemini ou Codex/.test(rQuota.json.error || ''), 'quota Claude indique la bascule vers Gemini ou Codex');
 
     // Concurrence 409 + /api/side/stop
     const slowP = fetch('http://127.0.0.1:' + PORT + '/api/side/ask', {
@@ -191,12 +239,13 @@ async function browser(errors) {
         if (document.querySelectorAll('#sidechat .scchip').length === 3) break;
       }
       const nChips = document.querySelectorAll('#sidechat .scchip').length;
-      const dbg = { nChips, open: !!(document.getElementById('sidechat') && document.getElementById('sidechat').classList.contains('on')), html: (document.querySelector('#sidechat .sclist') || {}).innerHTML || 'NONE' };
+      const nModels = document.querySelectorAll('#sidechat .scmdl button').length;
+      const dbg = { nChips, nModels, open: !!(document.getElementById('sidechat') && document.getElementById('sidechat').classList.contains('on')), html: (document.querySelector('#sidechat .sclist') || {}).innerHTML || 'NONE' };
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       return dbg;
     })()`);
-    if (uiChips.nChips !== 3) console.error('  DEBUG uiChips:', JSON.stringify(uiChips));
-    check(uiChips.nChips === 3, 'etat vide Side Chat affiche 3 puces rapides 1-clic');
+    if (uiChips.nChips !== 3 || uiChips.nModels !== 4) console.error('  DEBUG uiChips:', JSON.stringify(uiChips));
+    check(uiChips.nChips === 3 && uiChips.nModels === 4, 'etat vide Side Chat affiche 3 puces rapides + 4 boutons modeles');
 
     // Taper /side <question> + Entree : ouvre Side Chat, streame, ne touche pas #conv
     const uiAsk = await br.ev(`(async () => {

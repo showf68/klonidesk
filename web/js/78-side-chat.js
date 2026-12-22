@@ -2,9 +2,10 @@
 // ---------- Side Chat (/side) : panneau rapide a cote de la session courante, charge a la demande ----------
 (function () {
   let box = null, listEl = null, subEl = null, mdlEl = null, qbar = null, qtxt = null, ta = null, sendBtn = null;
-  let activeSid = '', model = 'haiku', busy = false, pendingQuote = '', msgs = [], liveText = '';
+  let activeSid = '', model = 'haiku', models = [{ id: 'haiku', name: 'Haiku', desc: 'Rapide' }, { id: 'sonnet', name: 'Sonnet', desc: 'Précis' }], busy = false, pendingQuote = '', msgs = [], liveText = '';
   let pollTimer = null, streamCtrl = null, rafId = 0;
   const draftsBySid = Object.create(null);
+  const MODEL_NAMES = { haiku: 'Haiku', sonnet: 'Sonnet', gemini: 'Gemini', codex: 'Codex' };
   const STARTERS = [
     'Résume où on en est en 3 points',
     'Explique la dernière erreur ou le dernier blocage',
@@ -75,8 +76,23 @@
     return box;
   }
 
+  function renderModelBtns() {
+    if (!mdlEl) return;
+    mdlEl.innerHTML = '';
+    for (const m of models) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.m = m.id;
+      b.className = m.id === model ? 'on' : '';
+      b.textContent = m.name || MODEL_NAMES[m.id] || m.id;
+      b.title = (m.name || m.id) + (m.desc ? ' · ' + m.desc : '');
+      mdlEl.appendChild(b);
+    }
+  }
+
   function syncModelBtns() {
     if (!mdlEl) return;
+    if (!mdlEl.children.length || mdlEl.children.length !== models.length) renderModelBtns();
     mdlEl.querySelectorAll('button[data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === model));
   }
 
@@ -147,7 +163,7 @@
         metaRow.className = 'scmeta';
         const info = document.createElement('span');
         const sec = m.ms ? ((m.ms / 1000).toFixed(1).replace('.', ',') + ' s') : '';
-        const mdlLbl = m.model === 'sonnet' ? 'Sonnet' : 'Haiku';
+        const mdlLbl = MODEL_NAMES[m.model] || m.model || 'Haiku';
         info.textContent = [mdlLbl, sec, m.stopped ? 'interrompu' : ''].filter(Boolean).join(' · ');
         const sp = document.createElement('span'); sp.className = 'sp';
         const bCopy = document.createElement('button'); bCopy.type = 'button'; bCopy.className = 'scact';
@@ -236,6 +252,10 @@
       return;
     }
     msgs = Array.isArray(r.msgs) ? r.msgs : [];
+    if (Array.isArray(r.models) && r.models.length) {
+      models = r.models;
+      renderModelBtns();
+    }
     syncBadge(msgs.length);
     if (r.model) model = r.model;
     busy = !!r.busy;

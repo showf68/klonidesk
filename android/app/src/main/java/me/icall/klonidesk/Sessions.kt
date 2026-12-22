@@ -48,6 +48,8 @@ data class SessionInfo(
     val opencode: Boolean = false,
     val mode: String = "",
     val effort: String = "",
+    /** nombre de messages dans le Side Chat de cette session */
+    val sideN: Int = 0,
 ) {
     val busy get() = status == "working" || status == "starting"
     val folder get() = cwd.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
@@ -65,6 +67,7 @@ data class SessionInfo(
                 ctxUsed = cx?.optLong("used") ?: 0L, ctxWin = cx?.optLong("win") ?: 0L, ramMB = o.optInt("ramMB"),
                 account = o.optString("account"), empty = o.optBoolean("empty"), rc = o.optJSONObject("rc") != null, claudeSession = if (o.isNull("claudeSession")) "" else o.optString("claudeSession") /* 26/11 : JSON null -> optString rendait "null" : 3 sessions avec la meme cle => crash a l appui long */, napped = o.optBoolean("napped"),
                 agy = o.optBoolean("agy"), opencode = o.optBoolean("opencode"), mode = o.optString("mode"), effort = o.optString("effort"),
+                sideN = o.optInt("sideN"),
             )
         }
     }

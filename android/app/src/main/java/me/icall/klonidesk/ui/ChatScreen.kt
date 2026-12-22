@@ -263,6 +263,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     var tune by remember { mutableStateOf(false) } // feuille « modele, reflexion, taille du texte » (pastille du modele, en haut)
     var sideOpen by remember(id) { mutableStateOf(false) }
     var sidePendingAsk by remember(id) { mutableStateOf("") }
+    var sidePendingQuote by remember(id) { mutableStateOf("") }
     var sidePendingSeq by remember(id) { mutableStateOf(0L) }
     var viewFile by remember { mutableStateOf<String?>(null) }
     if (tune) list.firstOrNull { it.id == id }?.let { SessionTuneSheet(it, { tune = false }, { info() }) }
@@ -528,7 +529,10 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                     Icon(Icons.Default.Stop, "Interrompre", tint = Kc.err, modifier = Modifier.size(19.dp))
                 }
                 Box(Modifier.size(34.dp).clip(CircleShape).clickable { sideOpen = true }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Forum, "Side Chat (/side)", tint = if (sideOpen) Kc.clay else Kc.mute, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Forum, "Side Chat (/side)", tint = if (sideOpen || (info0?.sideN ?: 0) > 0) Kc.clay else Kc.mute, modifier = Modifier.size(18.dp))
+                    if ((info0?.sideN ?: 0) > 0) {
+                        Box(Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 5.dp).size(6.dp).background(Kc.clay, CircleShape))
+                    }
                 }
                 Box(Modifier.size(34.dp).clip(CircleShape).clickable(onClick = info), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Info, "Infos", tint = Kc.mute, modifier = Modifier.size(19.dp))
@@ -613,7 +617,11 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                         is Row0.Media -> MediaBlock(r.imgs, r.files)
                         is Row0.One -> when (val it = r.it) {
                             is Item.User -> UserBubble(it, size, id, onOpenUrl)
-                            is Item.Ai -> AiBlock(it, size, id, info0?.cwd.orEmpty(), onOpenFile)
+                            is Item.Ai -> AiBlock(it, size, id, info0?.cwd.orEmpty(), onOpenFile) { q ->
+                                sidePendingQuote = q.take(4000)
+                                sidePendingSeq += 1L
+                                sideOpen = true
+                            }
                             is Item.Tool -> ToolLine(it, id)
                             is Item.Note -> if (it.lvl == "agmsg") {
                                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 7.dp)) {
@@ -1187,7 +1195,9 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             textSize = size,
             initialAskSeq = sidePendingSeq,
             initialAsk = sidePendingAsk,
+            initialQuote = sidePendingQuote,
             onConsumeInitialAsk = { sidePendingAsk = "" },
+            onConsumeInitialQuote = { sidePendingQuote = "" },
             onInsert = { add ->
                 text = if (text.isBlank()) add else text.trimEnd() + "\n\n" + add
                 Store.setDraft(id, text)
@@ -1348,7 +1358,7 @@ private fun PeerCard(p: Item.Peer, size: Int, onUrl: (String) -> Unit) {
 }
 
 @Composable
-private fun AiBlock(it: Item.Ai, size: Int, sid: String, baseDir: String = "", onFile: ((String) -> Unit)? = null) {
+private fun AiBlock(it: Item.Ai, size: Int, sid: String, baseDir: String = "", onFile: ((String) -> Unit)? = null, onSideQuote: ((String) -> Unit)? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
@@ -1374,6 +1384,9 @@ private fun AiBlock(it: Item.Ai, size: Int, sid: String, baseDir: String = "", o
         val files = remember(it.text) { me.icall.klonidesk.Files.find(it.text) }
         if (files.isNotEmpty()) MediaBlock(files.filter { f -> isImg(f) }, files.filter { f -> !isImg(f) })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            if (onSideQuote != null) {
+                IconButton(onClick = { onSideQuote(it.text) }, modifier = Modifier.size(26.dp)) { Icon(Icons.Default.Forum, "Questionner dans Side Chat", tint = Kc.mute.copy(alpha = 0.7f), modifier = Modifier.size(14.dp)) }
+            }
             IconButton(onClick = {
                 val q = it.text.lines().filter { l -> l.trimStart().startsWith(">") }.joinToString("\n") { l -> l.trimStart().removePrefix(">").trim() }
                 draft = q.ifBlank { it.text }; editing = true }, modifier = Modifier.size(26.dp)) { Icon(Icons.Default.Edit, "Modifier", tint = Kc.mute.copy(alpha = 0.7f), modifier = Modifier.size(14.dp)) }

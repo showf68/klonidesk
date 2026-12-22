@@ -20,15 +20,16 @@
 
 #sidechat .schd {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 9px 11px;
   border-bottom: 1px solid var(--line, #e5e0d8);
   background: var(--bg, #f7f4ee);
   flex-shrink: 0;
 }
 #sidechat .sctitle {
-  min-width: 0;
+  min-width: 110px;
   flex: 1;
   display: flex;
   flex-direction: column;

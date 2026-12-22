@@ -1,17 +1,60 @@
 'use strict';
 // ---------- Side Chat (/side) : question rapide a cote d'une session, sans jamais polluer son fil ni son contexte ----------
-// Lance un processus claude -p isole (dossier vide, 0 outil, 0 MCP, quota de l'abonnement) avec un instantane lecture seule
-// de la session principale (resume + derniers echanges + dernieres actions) et l'historique propre au Side Chat.
+// Lance un processus isole (dossier vide RECAP_CWD, 0 outil / lecture seule, 0 MCP, quota abonnement) sur le fournisseur choisi :
+// Claude (haiku / sonnet), Google (agy / Gemini Helium) ou Codex (codex exec -s read-only).
 // Ne touche jamais a s.proc, s.buffer, s.status, s.queue, s.later ni s.claudeSession.
 const SIDE_DIR = path.join(DATA_DIR, 'side');
-const SIDE_MODELS = [
-  { id: 'haiku', name: 'Haiku', desc: 'Rapide' },
-  { id: 'sonnet', name: 'Sonnet', desc: 'Précis' },
+const SIDE_ALL_MODELS = [
+  { id: 'haiku', name: 'Haiku', desc: 'Rapide', provider: 'claude' },
+  { id: 'sonnet', name: 'Sonnet', desc: 'Précis', provider: 'claude' },
+  { id: 'gemini', name: 'Gemini', desc: 'Google', provider: 'google' },
+  { id: 'codex', name: 'Codex', desc: 'OpenAI', provider: 'codex' },
 ];
 const SIDE_SYS = 'Tu es le Side Chat de KloniDesk : un assistant rapide à côté d’une session de travail en cours avec ' + USER_NAME + '. '
   + 'On te fournit un instantané en LECTURE SEULE de la session principale (résumé, derniers échanges et dernières actions), plus l’historique de ce Side Chat. '
   + 'Tu ne peux modifier aucun fichier ni lancer d’outil : réponds directement, clairement et de façon concise dans la langue de la question (français par défaut). '
   + 'Si un extrait cité est fourni, concentre-toi dessus. Ne prétends jamais avoir exécuté une commande ou édité un fichier.';
+
+function sideHasClaude() {
+  if (typeof CLAUDE === 'undefined' || !CLAUDE) return false;
+  if (typeof accActive !== 'function') return true;
+  const a = accActive();
+  if (!a) return !!CONFIG.claude;
+  return !a.pending;
+}
+
+function sideHasGoogle() {
+  if (typeof AGY === 'undefined' || !AGY) return false;
+  if (typeof ggActive === 'function' && ggActive()) return true;
+  return !!CONFIG.agy;
+}
+
+function sideHasCodex() {
+  if (typeof CODEX === 'undefined' || !CODEX || !CODEX.length) return false;
+  if (typeof cxActive === 'function') {
+    const a = cxActive();
+    if (a) return !a.pending;
+  }
+  return !!CONFIG.codex;
+}
+
+function sideAvailableModels() {
+  const out = [];
+  if (sideHasClaude()) out.push(SIDE_ALL_MODELS[0], SIDE_ALL_MODELS[1]);
+  if (sideHasGoogle()) out.push(SIDE_ALL_MODELS[2]);
+  if (sideHasCodex()) out.push(SIDE_ALL_MODELS[3]);
+  // Repli si aucun compte encore detecte (mode test / dev local avec claude par defaut)
+  if (!out.length) out.push(SIDE_ALL_MODELS[0], SIDE_ALL_MODELS[1]);
+  return out;
+}
+
+function sidePickGeminiSlug(a) {
+  const prefs = ['gemini-helium-medium', 'gemini-4-hydrogen-medium', 'gemini-4-neon-medium', 'gemini-4-carbon-medium'];
+  if (typeof ggCan === 'function' && a) {
+    for (const slug of prefs) if (ggCan(a, slug)) return slug;
+  }
+  return prefs[0];
+}
 
 function sideFile(s) {
   return path.join(SIDE_DIR, path.basename(String(s.id || 'x')) + '.json');
@@ -19,11 +62,12 @@ function sideFile(s) {
 
 function sideState(s) {
   if (s.sideChat) return s.sideChat;
-  let msgs = [], model = 'haiku';
+  const avail = sideAvailableModels();
+  let msgs = [], model = avail[0].id;
   try {
     const raw = JSON.parse(fs.readFileSync(sideFile(s), 'utf8'));
     if (Array.isArray(raw.msgs)) msgs = raw.msgs.slice(-40);
-    if (SIDE_MODELS.some(m => m.id === raw.model)) model = raw.model;
+    if (avail.some(m => m.id === raw.model)) model = raw.model;
   } catch (e) { /* aucun historique side */ }
   s.sideChat = { msgs, model, busy: false, proc: null, liveText: '', aborted: false, gen: 0, listeners: new Set() };
   return s.sideChat;
@@ -55,7 +99,7 @@ function sideTailJsonl(file, maxBytes) {
     const buf = Buffer.alloc(len);
     try { fs.readSync(fd, buf, 0, len, st.size - len); } finally { fs.closeSync(fd); }
     const lines = buf.toString('utf8').split('\n');
-    if (len < st.size) lines.shift(); // 1re ligne probablement tronquee
+    if (len < st.size) lines.shift();
     const out = [];
     for (const l of lines) {
       const t = l.trim();
@@ -140,12 +184,14 @@ function sideContext(s) {
 
 function sideView(s) {
   const st = sideState(s);
+  const avail = sideAvailableModels();
+  if (!avail.some(m => m.id === st.model)) st.model = avail[0].id;
   return {
     ok: true,
     id: s.id,
     title: s.title || 'Session',
     model: st.model,
-    models: SIDE_MODELS,
+    models: avail,
     busy: st.busy,
     liveText: st.busy ? st.liveText : '',
     msgs: st.msgs,
@@ -207,18 +253,73 @@ function sideShutdownAll() {
   }
 }
 
+function sideBuildSpawn(modelObj, input) {
+  try { fs.mkdirSync(RECAP_CWD, { recursive: true }); } catch (e) { /* existe */ }
+  if (modelObj.provider === 'google') {
+    const a = typeof ggActive === 'function' ? ggActive() : null;
+    if (!AGY || (!a && !CONFIG.agy)) return { error: 'Aucun compte Google connecté pour Gemini Side Chat.', code: 409 };
+    const home = a ? ggHome(a) : HOME, csrf = 'kloni-side-' + crypto.randomBytes(8).toString('hex');
+    const env = Object.assign({}, process.env, {
+      HOME: home,
+      USERPROFILE: home,
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1',
+      AGY_CLI_DISABLE_AUTO_UPDATE: '1',
+      ANTIGRAVITY_CSRF_TOKEN: csrf,
+      ANTIGRAVITY_SERVER_CSRF_TOKEN: csrf,
+    });
+    const fullPrompt = sideClip(SIDE_SYS + '\n\n' + input, 18000);
+    const args = ['-p', fullPrompt, '--sandbox', '--disable-slash-commands', '--model', sidePickGeminiSlug(a), '--print-timeout', '2m', '--output-format', 'stream-json'];
+    return { cmd: AGY, args, env, stdinText: null, stdio: ['ignore', 'pipe', 'pipe'] };
+  }
+  if (modelObj.provider === 'codex') {
+    const a = typeof cxActive === 'function' ? cxActive() : null;
+    if (!CODEX || !CODEX.length || (a && a.pending) || (!a && !CONFIG.codex)) {
+      return { error: 'Aucun compte Codex connecté pour Side Chat.', code: 409 };
+    }
+    const env = Object.assign({}, process.env, { NO_COLOR: '1' });
+    if (a && typeof cxHome === 'function') env.CODEX_HOME = cxHome(a);
+    const args = CODEX.slice(1).concat(['exec', '--skip-git-repo-check', '--ignore-user-config', '-s', 'read-only', '-C', RECAP_CWD, '-c', 'model_reasoning_effort=low', '--json', '-']);
+    return { cmd: CODEX[0], args, env, stdinText: SIDE_SYS + '\n\n' + input, stdio: ['pipe', 'pipe', 'pipe'] };
+  }
+  // Claude (haiku / sonnet)
+  const env = Object.assign({}, process.env, typeof accEnv === 'function' ? accEnv(accActive()) : {});
+  for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
+  const args = [
+    '-p',
+    '--model', modelObj.id,
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--strict-mcp-config',
+    '--mcp-config', '{"mcpServers":{}}',
+    '--setting-sources', '',
+    '--tools', '',
+    '--system-prompt', SIDE_SYS,
+  ];
+  return { cmd: CLAUDE, args, env, stdinText: input, stdio: ['pipe', 'pipe', 'pipe'] };
+}
+
 function sideAsk(s, opts, onEvent) {
   const st = sideState(s);
   if (st.busy) return { error: 'Une réponse Side Chat est déjà en cours.', code: 409 };
   const text = String(opts.text || '').trim().slice(0, 8000);
   const quote = String(opts.quote || '').trim().slice(0, 4000);
   if (!text) return { error: 'Question vide.', code: 400 };
-  const reqModel = String(opts.model || st.model || 'haiku').toLowerCase();
-  const modelObj = SIDE_MODELS.find(m => m.id === reqModel) || SIDE_MODELS[0];
+  const avail = sideAvailableModels();
+  const reqModel = String(opts.model || st.model || avail[0].id).toLowerCase();
+  const modelObj = avail.find(m => m.id === reqModel) || avail[0];
   st.model = modelObj.id;
 
-  // Historique precedent du Side Chat (avant d'y ajouter cette question)
   const prevSide = st.msgs.slice(-10).map(m => (m.role === 'user' ? USER_NAME : 'Side Chat') + ' : ' + sideClip(m.text, 1200)).join('\n\n');
+  const promptParts = [sideContext(s)];
+  if (prevSide) promptParts.push('\nHISTORIQUE DE CE SIDE CHAT :\n' + sideClip(prevSide, 5000));
+  if (quote) promptParts.push('\nEXTRAIT CITÉ PAR ' + USER_NAME.toUpperCase() + ' :\n' + quote);
+  promptParts.push('\nQUESTION ACTUELLE DE ' + USER_NAME.toUpperCase() + ' :\n' + text);
+  const input = promptParts.join('\n');
+
+  const spec = sideBuildSpawn(modelObj, input);
+  if (spec.error) return { error: spec.error, code: spec.code || 409 };
+
   const userMsg = {
     id: 'su_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
     role: 'user',
@@ -231,29 +332,6 @@ function sideAsk(s, opts, onEvent) {
   sideSave(s);
   if (typeof broadcastList === 'function') broadcastList();
 
-  const promptParts = [sideContext(s)];
-  if (prevSide) promptParts.push('\nHISTORIQUE DE CE SIDE CHAT :\n' + sideClip(prevSide, 5000));
-  if (quote) promptParts.push('\nEXTRAIT CITÉ PAR ' + USER_NAME.toUpperCase() + ' :\n' + quote);
-  promptParts.push('\nQUESTION ACTUELLE DE ' + USER_NAME.toUpperCase() + ' :\n' + text);
-  const input = promptParts.join('\n');
-
-  try { fs.mkdirSync(RECAP_CWD, { recursive: true }); } catch (e) { /* existe */ }
-  const env = Object.assign({}, process.env, accEnv(accActive()));
-  for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
-
-  const args = [
-    '-p',
-    '--model', st.model,
-    '--output-format', 'stream-json',
-    '--verbose',
-    '--include-partial-messages',
-    '--strict-mcp-config',
-    '--mcp-config', '{"mcpServers":{}}',
-    '--setting-sources', '',
-    '--tools', '',
-    '--system-prompt', SIDE_SYS,
-  ];
-
   st.busy = true;
   st.aborted = false;
   st.liveText = '';
@@ -263,7 +341,7 @@ function sideAsk(s, opts, onEvent) {
 
   let p;
   try {
-    p = spawn(CLAUDE, args, { cwd: RECAP_CWD, windowsHide: true, env });
+    p = spawn(spec.cmd, spec.args, { cwd: RECAP_CWD, windowsHide: true, env: spec.env, stdio: spec.stdio, detached: !IS_WIN });
   } catch (e) {
     st.busy = false;
     if (onEvent) st.listeners.delete(onEvent);
@@ -279,18 +357,25 @@ function sideAsk(s, opts, onEvent) {
     try { killTree(p); } catch (e) { try { p.kill(); } catch (e2) { /* fini */ } }
   }, 90000);
 
+  const emitDelta = d => {
+    if (!d) return;
+    st.liveText += d;
+    sideNotify(st, { type: 'delta', delta: d });
+  };
+
   const handleLine = line => {
     if (st.gen !== gen) return;
     const l = line.trim();
     if (!l || l[0] !== '{') return;
     let o;
     try { o = JSON.parse(l); } catch (e) { return; }
+    // Claude / agy stream_event
     if (o.type === 'stream_event' && o.event && o.event.type === 'content_block_delta' && o.event.delta && o.event.delta.type === 'text_delta' && typeof o.event.delta.text === 'string') {
-      const d = o.event.delta.text;
-      if (d) {
-        st.liveText += d;
-        sideNotify(st, { type: 'delta', delta: d });
-      }
+      emitDelta(o.event.delta.text);
+    } else if (o.type === 'content_block_delta' && o.delta && typeof o.delta.text === 'string') {
+      emitDelta(o.delta.text);
+    } else if (o.type === 'message' && o.role === 'assistant' && typeof o.content === 'string') {
+      if (o.delta) emitDelta(o.content); else assistantText = o.content;
     } else if (o.type === 'assistant' && o.message && Array.isArray(o.message.content)) {
       const t = o.message.content.filter(c => c.type === 'text' && c.text).map(c => c.text).join('');
       if (t) assistantText = t;
@@ -298,6 +383,16 @@ function sideAsk(s, opts, onEvent) {
       if (typeof o.result === 'string' && o.result) resultText = o.result;
       if (o.total_cost_usd) cost = Number(o.total_cost_usd) || 0;
       if (o.is_error) isError = true;
+    } else if ((o.type === 'item.completed' || o.type === 'item.updated') && o.item && o.item.type === 'agent_message' && typeof o.item.text === 'string') {
+      // Codex exec --json
+      if (o.type === 'item.completed') assistantText = o.item.text;
+      else if (o.item.text.startsWith(st.liveText)) emitDelta(o.item.text.slice(st.liveText.length));
+    } else if ((o.type === 'turn.failed' || o.type === 'error') && (o.error || o.message)) {
+      isError = true;
+      const m = String((o.error && (o.error.message || o.error)) || o.message || '').trim();
+      if (m) resultText = m;
+    } else if (typeof o.response === 'string' && o.response) {
+      resultText = o.response;
     }
   };
 
@@ -322,7 +417,7 @@ function sideAsk(s, opts, onEvent) {
     if (buf.trim()) handleLine(buf);
     const aborted = st.aborted;
     const ms = Date.now() - startedAt;
-    let finalText = (st.liveText || resultText || assistantText || '').trim();
+    let finalText = (st.liveText || (isError ? '' : resultText) || assistantText || '').trim();
     if (!st.liveText && finalText && !isError) sideNotify(st, { type: 'delta', delta: finalText });
     st.proc = null;
     st.busy = false;
@@ -330,15 +425,19 @@ function sideAsk(s, opts, onEvent) {
     st.liveText = '';
 
     if (spawnErr) {
-      const msg = 'Impossible de lancer Claude pour Side Chat : ' + spawnErr.message;
+      const msg = 'Impossible de lancer ' + modelObj.name + ' pour Side Chat : ' + spawnErr.message;
       log('side', s.id, msg);
       sideNotify(st, { type: 'error', error: msg });
       st.listeners.clear();
       return;
     }
-    if (!finalText && (isError || (code && !aborted))) {
-      const errMsg = (resultText || errBuf || ('erreur code ' + code)).trim().slice(0, 400);
-      log('side', s.id, 'err', errMsg);
+    if ((isError && !st.liveText && !assistantText) || (!finalText && code && !aborted)) {
+      let errMsg = (resultText || errBuf || ('erreur code ' + code)).trim().slice(0, 400);
+      if (modelObj.provider === 'claude' && /limit|quota|429|overloaded|rate/i.test(errMsg)) {
+        const alt = sideAvailableModels().filter(m => m.provider !== 'claude').map(m => m.name);
+        if (alt.length) errMsg += ' — Bascule sur ' + alt.join(' ou ') + ' en haut du Side Chat.';
+      }
+      log('side', s.id, modelObj.id, 'err', errMsg);
       sideNotify(st, { type: 'error', error: errMsg });
       st.listeners.clear();
       return;
@@ -352,7 +451,7 @@ function sideAsk(s, opts, onEvent) {
       id: 'sa_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
       role: 'assistant',
       text: finalText || '(réponse vide)',
-      model: st.model,
+      model: modelObj.id,
       cost,
       ms,
       at: Date.now(),
@@ -362,14 +461,17 @@ function sideAsk(s, opts, onEvent) {
     if (st.msgs.length > 40) st.msgs.splice(0, st.msgs.length - 40);
     sideSave(s);
     if (typeof broadcastList === 'function') broadcastList();
-    log('side', s.id, st.model, ms + 'ms', 'cout', cost.toFixed(5));
+    log('side', s.id, modelObj.id, ms + 'ms', 'cout', cost.toFixed(5));
     sideNotify(st, { type: 'done', msg: aiMsg, msgs: st.msgs, stopped: aborted });
     st.listeners.clear();
   };
 
   p.on('error', e => finish(1, e));
   p.on('close', code => finish(code, null));
-  try { p.stdin.end(input); } catch (e) { /* ferme */ }
+  if (spec.stdinText !== null && p.stdin) {
+    p.stdin.on('error', () => { /* processus deja parti */ });
+    try { p.stdin.end(spec.stdinText); } catch (e) { /* ferme */ }
+  }
 
-  return { ok: true, user: userMsg, model: st.model, detach: () => { if (onEvent) st.listeners.delete(onEvent); } };
+  return { ok: true, user: userMsg, model: modelObj.id, detach: () => { if (onEvent) st.listeners.delete(onEvent); } };
 }

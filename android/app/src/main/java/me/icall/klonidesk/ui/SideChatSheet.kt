@@ -1,28 +1,32 @@
 package me.icall.klonidesk.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -54,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +67,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.icall.klonidesk.Net
+import me.icall.klonidesk.VoiceHub
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -74,6 +81,38 @@ private data class SideMsg(
     val ms: Long = 0L,
     val stopped: Boolean = false,
 )
+
+private data class SideModelOpt(val id: String, val name: String)
+
+private val SIDE_DEFAULT_MODELS = listOf(
+    SideModelOpt("haiku", "Haiku"),
+    SideModelOpt("sonnet", "Sonnet"),
+)
+
+private val SIDE_STARTERS = listOf(
+    "Résume où on en est en 3 points",
+    "Explique la dernière erreur ou le dernier blocage",
+    "Quels risques avant de valider ?",
+)
+
+private fun sideModelLabel(id: String): String = when (id.lowercase()) {
+    "sonnet" -> "Sonnet"
+    "gemini" -> "Gemini"
+    "codex" -> "Codex"
+    "haiku" -> "Haiku"
+    else -> id.ifBlank { "Haiku" }
+}
+
+private fun parseSideModels(arr: JSONArray?): List<SideModelOpt> {
+    if (arr == null || arr.length() == 0) return SIDE_DEFAULT_MODELS
+    val out = ArrayList<SideModelOpt>(arr.length())
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val mid = o.optString("id", "").trim()
+        if (mid.isNotEmpty()) out.add(SideModelOpt(mid, o.optString("name", sideModelLabel(mid)).ifBlank { sideModelLabel(mid) }))
+    }
+    return if (out.isEmpty()) SIDE_DEFAULT_MODELS else out
+}
 
 private fun parseSideMsgs(arr: JSONArray?): List<SideMsg> {
     if (arr == null) return emptyList()
@@ -108,7 +147,9 @@ internal fun SideChatOverlay(
     textSize: Int,
     initialAskSeq: Long,
     initialAsk: String,
+    initialQuote: String = "",
     onConsumeInitialAsk: () -> Unit,
+    onConsumeInitialQuote: () -> Unit = {},
     onInsert: (String) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -116,14 +157,42 @@ internal fun SideChatOverlay(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val msgs = remember(sessionId) { mutableStateListOf<SideMsg>() }
+    var models by remember(sessionId) { mutableStateOf(SIDE_DEFAULT_MODELS) }
     var model by remember(sessionId) { mutableStateOf("haiku") }
     var busy by remember(sessionId) { mutableStateOf(false) }
     var liveText by remember(sessionId) { mutableStateOf("") }
     var errorText by remember(sessionId) { mutableStateOf("") }
     var draft by remember(sessionId) { mutableStateOf("") }
+    var pendingQuote by remember(sessionId) { mutableStateOf("") }
     var streamJob by remember(sessionId) { mutableStateOf<Job?>(null) }
+    val dictating = VoiceHub.isDraftDictating
 
-    BackHandler { onClose() }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) VoiceHub.startDraft(draft) { draft = it }
+        else Toast.makeText(ctx, "Micro refusé : autorise-le dans les réglages", Toast.LENGTH_LONG).show()
+    }
+    fun toggleMic() {
+        if (VoiceHub.isDraftDictating) {
+            VoiceHub.stopAndKeep()
+        } else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            VoiceHub.startDraft(draft) { draft = it }
+        } else {
+            micPerm.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    BackHandler {
+        if (VoiceHub.isDraftDictating) VoiceHub.stopAndKeep()
+        onClose()
+    }
+
+    DisposableEffect(sessionId) {
+        onDispose {
+            streamJob?.cancel()
+            streamJob = null
+            if (VoiceHub.isDraftDictating) VoiceHub.stopAndKeep()
+        }
+    }
 
     suspend fun refreshFromServer() {
         try {
@@ -131,8 +200,11 @@ internal fun SideChatOverlay(
             val j = Net.getJson("/api/side?id=$enc")
             msgs.clear()
             msgs.addAll(parseSideMsgs(j.optJSONArray("msgs")))
+            val parsedModels = parseSideModels(j.optJSONArray("models"))
+            models = parsedModels
             val m = j.optString("model", "")
-            if (m == "haiku" || m == "sonnet") model = m
+            if (parsedModels.any { it.id == m }) model = m
+            else if (parsedModels.none { it.id == model }) model = parsedModels.first().id
             busy = j.optBoolean("busy", false)
             liveText = if (busy) j.optString("liveText", "") else ""
             errorText = ""
@@ -142,14 +214,17 @@ internal fun SideChatOverlay(
     }
 
     fun sendQuestion(raw: String) {
+        if (VoiceHub.isDraftDictating) VoiceHub.stopAndKeep()
         val q = raw.trim()
         if (q.isEmpty() || busy) return
+        val qt = pendingQuote.trim().take(4000)
         draft = ""
+        pendingQuote = ""
         errorText = ""
         busy = true
         liveText = ""
         val tmpId = "tmp_" + System.currentTimeMillis()
-        msgs.add(SideMsg(id = tmpId, role = "user", text = q))
+        msgs.add(SideMsg(id = tmpId, role = "user", text = q, quote = qt))
         streamJob?.cancel()
         streamJob = scope.launch {
             try {
@@ -158,6 +233,7 @@ internal fun SideChatOverlay(
                     .put("text", q)
                     .put("model", model)
                     .put("stream", true)
+                if (qt.isNotEmpty()) body.put("quote", qt)
                 Net.postSse("/api/side/ask", body) { data ->
                     val o = try { JSONObject(data) } catch (e: Exception) { return@postSse }
                     withContext(Dispatchers.Main) {
@@ -199,11 +275,11 @@ internal fun SideChatOverlay(
         }
     }
 
-    DisposableEffect(sessionId) {
-        onDispose { streamJob?.cancel(); streamJob = null }
-    }
-
     LaunchedEffect(sessionId, initialAskSeq) {
+        if (initialQuote.isNotBlank()) {
+            pendingQuote = initialQuote.trim().take(4000)
+            onConsumeInitialQuote()
+        }
         refreshFromServer()
         if (initialAsk.isNotBlank()) {
             val q = initialAsk
@@ -228,101 +304,127 @@ internal fun SideChatOverlay(
             .background(Kc.bg)
     ) {
         Column(Modifier.fillMaxSize()) {
-            // En-tete Side Chat
-            Row(
+            // En-tete Side Chat (2 lignes compactes pour accueillir 2 a 4 fournisseurs sur petit ecran)
+            Column(
                 Modifier
                     .fillMaxWidth()
                     .background(Kc.card)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Side Chat", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
-                        Text(
-                            "/side",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Kc.clay,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Kc.claySoft)
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                        )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Side Chat", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+                            Text(
+                                "/side",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Kc.clay,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Kc.claySoft)
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                        Text(sessionTitle, fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(sessionTitle, fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                streamJob?.cancel()
+                                scope.launch {
+                                    runCatching { Net.post("/api/side/clear", JSONObject().put("id", sessionId)) }
+                                    msgs.clear(); busy = false; liveText = ""; errorText = ""; pendingQuote = ""
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.DeleteOutline, "Effacer", tint = Kc.mute, modifier = Modifier.size(18.dp))
+                    }
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (VoiceHub.isDraftDictating) VoiceHub.stopAndKeep()
+                                onClose()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Close, "Fermer", tint = Kc.ink, modifier = Modifier.size(19.dp))
+                    }
                 }
-                // Selecteur Haiku / Sonnet
+                // Selecteur de modele dynamique (Haiku / Sonnet / Gemini / Codex)
                 Row(
                     Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Kc.bg)
-                        .border(1.dp, Kc.line, RoundedCornerShape(999.dp))
-                        .padding(2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    for ((mid, lbl) in listOf("haiku" to "Haiku", "sonnet" to "Sonnet")) {
-                        val on = model == mid
+                    for (m in models) {
+                        val on = model == m.id
                         Text(
-                            lbl,
-                            fontSize = 11.sp,
+                            m.name,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (on) Color.White else Kc.mute,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (on) Kc.clay else Color.Transparent)
-                                .clickable(enabled = !busy) { model = mid }
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .background(if (on) Kc.clay else Kc.bg)
+                                .border(1.dp, if (on) Kc.clay else Kc.line, RoundedCornerShape(999.dp))
+                                .clickable(enabled = !busy) { model = m.id }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
-                }
-                Box(
-                    Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            streamJob?.cancel()
-                            scope.launch {
-                                runCatching { Net.post("/api/side/clear", JSONObject().put("id", sessionId)) }
-                                msgs.clear(); busy = false; liveText = ""; errorText = ""
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.DeleteOutline, "Effacer", tint = Kc.mute, modifier = Modifier.size(18.dp))
-                }
-                Box(
-                    Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onClose),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.Close, "Fermer", tint = Kc.ink, modifier = Modifier.size(19.dp))
                 }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Kc.line))
 
             // Fil des echanges Side Chat
             if (msgs.isEmpty() && !busy && errorText.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
                     Column(
                         Modifier
+                            .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(Kc.card)
                             .border(1.dp, Kc.line, RoundedCornerShape(14.dp))
-                            .padding(16.dp),
+                            .padding(14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text("Question rapide, zéro pollution", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
                         Text(
-                            "Le Side Chat lit le fil actuel en lecture seule et répond sans interrompre le tour en cours ni remplir le contexte.",
-                            fontSize = 12.5.sp,
+                            "Lit cette session en lecture seule sans interrompre le tour en cours ni remplir son contexte.",
+                            fontSize = 12.sp,
                             color = Kc.mute,
-                            lineHeight = 18.sp
+                            lineHeight = 17.sp
                         )
+                        Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (starter in SIDE_STARTERS) {
+                                Text(
+                                    starter,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Kc.ink,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Kc.bg)
+                                        .border(1.dp, Kc.line, RoundedCornerShape(10.dp))
+                                        .clickable { sendQuestion(starter) }
+                                        .padding(horizontal = 11.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -378,7 +480,7 @@ internal fun SideChatOverlay(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     val sec = if (m.ms > 0) String.format("%.1f s", m.ms / 1000.0).replace('.', ',') else ""
-                                    val ml = if (m.model == "sonnet") "Sonnet" else "Haiku"
+                                    val ml = sideModelLabel(m.model)
                                     val meta = listOfNotNull(ml, sec.ifEmpty { null }, if (m.stopped) "interrompu" else null).joinToString(" · ")
                                     Text(meta, fontSize = 11.sp, color = Kc.mute, modifier = Modifier.weight(1f))
                                     Text(
@@ -422,7 +524,7 @@ internal fun SideChatOverlay(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Spinner(10)
                                     Text(
-                                        if (liveText.isEmpty()) "Réflexion…" else "Réponse en cours…",
+                                        if (liveText.isEmpty()) "Réflexion (${sideModelLabel(model)})…" else "Réponse en cours…",
                                         fontSize = 11.sp,
                                         color = Kc.mute
                                     )
@@ -448,26 +550,72 @@ internal fun SideChatOverlay(
                 }
             }
 
-            // Zone de saisie Side Chat
+            // Bandeau d'extrait cite (depuis le bouton /side d'un message)
+            if (pendingQuote.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Kc.claySoft)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        "Extrait : " + pendingQuote.replace(Regex("\\s+"), " ").take(120),
+                        fontSize = 11.5.sp,
+                        color = Kc.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable { pendingQuote = "" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Close, "Retirer l'extrait", tint = Kc.mute, modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
+
+            // Zone de saisie Side Chat + micro dictee
             Box(Modifier.fillMaxWidth().height(1.dp).background(Kc.line))
             Row(
                 Modifier
                     .fillMaxWidth()
                     .background(Kc.card)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Box(
+                    Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (dictating) Kc.errBg else Kc.bg)
+                        .border(1.dp, if (dictating) Kc.err else Kc.line, CircleShape)
+                        .clickable { toggleMic() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (dictating) Icons.Default.Stop else Icons.Default.Mic,
+                        if (dictating) "Arrêter la dictée" else "Dicter",
+                        tint = if (dictating) Kc.err else Kc.clay,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
                 Box(
                     Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Kc.bg)
-                        .border(1.dp, Kc.line, RoundedCornerShape(16.dp))
+                        .border(1.dp, if (dictating) Kc.err else Kc.line, RoundedCornerShape(16.dp))
                         .padding(horizontal = 12.dp, vertical = 9.dp)
                 ) {
                     if (draft.isEmpty()) {
-                        Text("Question rapide…", fontSize = 14.sp, color = Kc.mute)
+                        Text(if (dictating) "Écoute en cours…" else "Question rapide…", fontSize = 14.sp, color = if (dictating) Kc.err else Kc.mute)
                     }
                     BasicTextField(
                         value = draft,
