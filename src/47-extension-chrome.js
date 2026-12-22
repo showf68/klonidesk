@@ -25,7 +25,7 @@ function extLoad() {
   extSave();
   return EXT;
 }
-function extSave() { try { fs.writeFileSync(EXT_FILE, JSON.stringify(EXT, null, 1), { mode: 0o600 }); fs.chmodSync(EXT_FILE, 0o600); } catch (e) { log('ext-browsers', e.message); } }
+function extSave() { try { writeSafe(EXT_FILE, JSON.stringify(EXT, null, 1)); } catch (e) { log('ext-browsers', e.message); } }
 // sha256(texte) : 19-appli-android.js
 function extByKey(key) {
   if (!/^[0-9a-f]{64}$/.test(String(key || ''))) return null;

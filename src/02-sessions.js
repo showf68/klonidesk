@@ -145,7 +145,9 @@ const OPEN_FILE = path.join(DATA_DIR, 'sessions.json');
 let saveBusy = false, savePending = false;
 // 21/12/2026 : garder aussi les nouvelles sessions encore vides (sinon une relance serveur pendant que l'utilisateur tape
 // son 1er message supprime la session, renvoie la page a l'Accueil et fait perdre la saisie).
+let openRestored = false; // tant que la liste n'est pas relue, `sessions` est vide : un arret a ce moment (demarrage rate) ecrivait [] par-dessus la vraie liste
 function saveOpen(now) {
+  if (!openRestored) return;
   const list = [...sessions.values()].filter(s => !s.closing && !s.kdReplaced)
     .map(s => ({ queue: s.queue && s.queue.length ? s.queue : undefined, relay: s.proc && s.proc.sock || undefined, status: s.proc && s.proc.sock ? s.status : undefined, pending: s.proc && s.proc.sock ? !!s.pending : undefined, perms: s.proc && s.proc.sock && s.perms.size ? [...s.perms] : undefined, tasks: s.proc && s.proc.sock && s.tasks && s.tasks.size ? [...s.tasks] : undefined, rc: s.proc && s.proc.sock && s.rc && s.rc.url ? { url: s.rc.url } : undefined, engine: s.engine || undefined, agy: s.agy || undefined, opencode: s.opencode || undefined, ocHadTurn: s.opencode && s._ocHadTurn ? true : undefined, codexThread: s.codexThread || undefined, kdMixed: s.kdMixed || undefined, kdCarry: s.kdCarry || undefined, cxCarry: s.cxCarry || undefined, cxAccount: s.cxAccount || undefined, quotaAt: s.quotaAt || undefined, forceAccount: s.forceAccount || undefined, taskId: s.taskId || undefined, id: s.id, cwd: s.cwd, model: s.model, mode: s.permissionMode || s.mode, env: s.env || null, resume: s.claudeSession, fork: !!s.fork, title: s.title, cost: s.cost, autoTitle: !!s.autoTitle, created: s.created, renamed: !!s.renamed, rcOff: !!s.rcOff, rcOn: s.rcOn === true || undefined, effort: s.effort || undefined, later: !!s.later, laterAt: s.laterAt || 0, napped: !!s.napped || undefined, reviewNote: s.reviewNote || undefined, reviewAt: s.reviewNote ? s.lastTurnAt : undefined })); // napped : au repos (pause auto / Liberer la memoire), reste dans En cours, pas reveillee a la relance
   const data = JSON.stringify(list);
@@ -228,6 +230,7 @@ function restoreOpen() {
       }
     } catch (e) { log('restore', e.message); }
   }
+  openRestored = true;
 }
 
 function startProcess(s) {

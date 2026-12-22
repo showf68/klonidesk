@@ -11,7 +11,7 @@ const ACC_PRIVATE = new Set(['.credentials.json', '.claude.json', 'backups', 'ch
 const ALIAS_RE = /^[\p{L}\p{N} ._-]{1,24}$/u;
 let ACC = { active: 'principal', list: [{ alias: 'principal', kind: 'main' }] };
 try { const a = JSON.parse(fs.readFileSync(ACC_FILE, 'utf8')); if (a && Array.isArray(a.list) && a.list.length) ACC = a; } catch (e) { /* 1er lancement */ }
-function saveAcc() { try { fs.writeFileSync(ACC_FILE, JSON.stringify(ACC, null, 1), { mode: 0o600 }); } catch (e) { log('comptes', e.message); } }
+function saveAcc() { try { writeSafe(ACC_FILE, JSON.stringify(ACC, null, 1)); } catch (e) { log('comptes', e.message); } }
 function accGet(alias) { return ACC.list.find(a => a.alias === alias); }
 function accActive() { return accGet(ACC.active) || ACC.list[0]; }
 function accCfgDir(a) { return a.kind === 'login' || a.kind === 'routerlab' ? path.join(ACC_DIR, a.id) : MAIN_CFG; }

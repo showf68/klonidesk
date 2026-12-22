@@ -15,7 +15,7 @@ function vapid() {
   return vapid.k;
 }
 let pushSubs = []; try { pushSubs = JSON.parse(fs.readFileSync(PUSH_FILE, 'utf8')); } catch (e) { /* aucun */ }
-function savePush() { try { fs.writeFileSync(PUSH_FILE, JSON.stringify(pushSubs), { mode: 0o600 }); } catch (e) { log('push', e.message); } }
+function savePush() { try { writeSafe(PUSH_FILE, JSON.stringify(pushSubs)); } catch (e) { log('push', e.message); } }
 // Chiffrement aes128gcm d'un message pour un abonne (RFC 8291) ; asKey/salt fixes seulement pour le test de l'exemple du RFC
 function pushEncrypt(payload, p256dh, authSecret, asPriv, salt) {
   const ua = unb64u(p256dh), auth = unb64u(authSecret);

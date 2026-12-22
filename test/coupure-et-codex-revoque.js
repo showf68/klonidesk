@@ -39,6 +39,23 @@ const auth = uid => JSON.stringify({ tokens: { access_token: jwt(uid), refresh_t
   run('saveOpen()'); await delay(200); assert(!run('saveBusy'));
   console.log('OK ecriture en echec : ancienne liste intacte, sauvegarde suivante possible');
 
+  // comptes et appareils : ecriture en echec = ancien fichier intact, aucun reste ; ecriture normale = lisible, 0600
+  for (const [save, file] of [['saveAcc()', 'ACC_FILE'], ['cxSave()', 'CX_FILE'], ['savePush()', 'PUSH_FILE'], ['extSave()', 'EXT_FILE']]) {
+    const f = run(file); run(save); const ok = fs.readFileSync(f, 'utf8'); JSON.parse(ok); assert.equal(fs.statSync(f).mode & 0o777, 0o600);
+    const w = fs.writeFileSync; fs.writeFileSync = (t, d, o) => { w(t, String(d).slice(0, 3), o); throw new Error('EIO'); };
+    run(save); fs.writeFileSync = w; assert.equal(fs.readFileSync(f, 'utf8'), ok);
+  }
+  assert(!fs.readdirSync(tmp).some(n => /\.kd-\d+\.tmp$/.test(n)));
+  console.log('OK listes de comptes et d\'appareils : une ecriture coupee ne les vide pas');
+
+  // demarrage rate avant la relecture : la vraie liste reste
+  const early = path.join(tmp, 'early'); fs.mkdirSync(early); const real0 = JSON.stringify([{ id: 'bbbbbbbbbbbb', cwd: tmp, title: 'Intacte' }]);
+  fs.writeFileSync(path.join(early, 'sessions.json'), real0);
+  const child = "const vm=require('vm'),o=vm.runInThisContext;vm.runInThisContext=function(c,x){if(x&&/16-demarrage/.test(x.filename||''))process.exit(7);return o.apply(vm,arguments)};process.argv.push('--no-open','--port=0');require(" + JSON.stringify(path.join(__dirname, '..', 'kloni.js')) + ")";
+  const r7 = require('child_process').spawnSync(process.execPath, ['-e', child], { env: Object.assign({}, process.env, { KLONIDESK_DATA: early, HOME: early }), timeout: 20000 });
+  assert.equal(r7.status, 7); assert.equal(fs.readFileSync(path.join(early, 'sessions.json'), 'utf8'), real0);
+  console.log('OK arret avant la relecture des sessions : la vraie liste n\'est pas videe');
+
   const home = path.join(tmp, 'cx'); fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(path.join(home, 'auth.json'), auth('u1'));
   const real = globalThis.fetch;
   const answer = (status, body) => { globalThis.fetch = async () => new Response(JSON.stringify(body), { status }); };

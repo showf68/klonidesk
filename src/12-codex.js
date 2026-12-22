@@ -23,7 +23,7 @@ function findCodex() {
 let CODEX = findCodex();
 let CX = { active: 'codex', list: [{ alias: 'codex', id: 'main' }] };
 try { const a = JSON.parse(fs.readFileSync(CX_FILE, 'utf8')); if (a && Array.isArray(a.list) && a.list.length) CX = a; } catch (e) { /* 1er lancement */ }
-function cxSave() { try { fs.writeFileSync(CX_FILE, JSON.stringify(CX, null, 1), { mode: 0o600 }); } catch (e) { log('codex comptes', e.message); } }
+function cxSave() { try { writeSafe(CX_FILE, JSON.stringify(CX, null, 1)); } catch (e) { log('codex comptes', e.message); } }
 function cxGet(alias) { return CX.list.find(a => a.alias === alias); }
 function cxActive() { return cxGet(CX.active) || CX.list[0]; }
 function cxHome(a) { return a.id === 'main' ? CX_MAIN : path.join(CX_DIR, a.id); }

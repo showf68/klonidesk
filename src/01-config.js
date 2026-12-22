@@ -31,6 +31,13 @@ try { const pf = personalFile('personal.json'); if (pf) CONFIG = Object.assign({
 const ASK_FIRST = new Set([].concat(CONFIG.askFirstAccounts || []).map(String));
 const USER_NAME = String(CONFIG.userName || 'l’utilisateur').slice(0, 60);
 // Reglages modifiables depuis la page (ecran Parametres), communs a tous les appareils : %DATA_DIR%/settings.json
+// Listes qu'on ne peut pas perdre (comptes, appareils) : contenu force sur le disque AVANT le renommage. Une ecriture en place coupee par
+// une panne laisse un fichier vide, donc « aucun compte » (22/12/2026, meme defaut que sessions.json).
+function writeSafe(file, data, mode = 0o600) {
+  const tmp = file + '.kd-' + process.pid + '.tmp';
+  try { fs.writeFileSync(tmp, data, { mode, flush: true }); fs.renameSync(tmp, file); }
+  catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { /* jamais cree */ } throw e; }
+}
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 // Boutons au-dessus de la saisie : ceux de personal.json / config.json (« quick »), sinon deux boutons neutres. Modifiables dans Parametres.
 const QUICK_DEFAULT = Array.isArray(CONFIG.quick) && CONFIG.quick.length ? CONFIG.quick.filter(q => q && q.label && q.text).slice(0, 24)

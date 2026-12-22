@@ -94,7 +94,7 @@ function ggSave() {
     if (GG.list.length < ggLastN) log('comptes google RETRECIT', ggLastN, '->', GG.list.length, String(new Error().stack).split('\n').slice(2, 5).map(x => x.trim()).join(' < '));
     ggLastN = GG.list.length;
     try { if (fs.existsSync(GG_FILE) && JSON.parse(fs.readFileSync(GG_FILE, 'utf8')).list.length) fs.copyFileSync(GG_FILE, GG_FILE + '.bak'); } catch (e) { /* pas de copie, on ecrit quand meme */ }
-    fs.writeFileSync(GG_FILE, JSON.stringify(GG, null, 1), { mode: 0o600 });
+    writeSafe(GG_FILE, JSON.stringify(GG, null, 1));
   } catch (e) { log('comptes google', e.message); }
 }
 function ggGet(alias) { return GG.list.find(a => a.alias === alias); }
