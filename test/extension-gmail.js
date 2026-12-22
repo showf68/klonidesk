@@ -7,8 +7,8 @@ const { spawnChromium } = require('./fixtures/chromium.js');
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..');
-const GMAIL_JS_PATH = [path.join(ROOT, '..', 'EXTENSIONS', 'klonidesk-chrome', 'gmail-kd.js'), path.join(ROOT, 'extension', 'gmail-kd.js')].find(p => fs.existsSync(p));
-const SW_JS_PATH = [path.join(ROOT, '..', 'EXTENSIONS', 'klonidesk-chrome', 'sw.js'), path.join(ROOT, 'extension', 'sw.js')].find(p => fs.existsSync(p));
+const GMAIL_JS_PATH = [path.join(ROOT, 'extension', 'gmail-kd.js')].find(p => fs.existsSync(p)); // 22/12 : exemplaire UNIQUE = extension/ de ce depot
+const SW_JS_PATH = [path.join(ROOT, 'extension', 'sw.js')].find(p => fs.existsSync(p));
 if (!GMAIL_JS_PATH || !SW_JS_PATH) { console.error('gmail-kd.js ou sw.js introuvable'); process.exit(2); }
 const GMAIL_JS = fs.readFileSync(GMAIL_JS_PATH, 'utf8');
 const SW_JS = fs.readFileSync(SW_JS_PATH, 'utf8');
@@ -137,6 +137,8 @@ function makeGmailPage(modelsJson) {
           return;
         }
         if (msg.op === 'gmail_open') { window.__testLog.opens.push(msg); return setTimeout(() => cb({ ok: true }), 5); }
+        if (msg.op === 'gmail_servers') return setTimeout(() => cb({ ok: true, list: [{ url: 'https://desk.example.com', name: 'KDC', local: false, connected: true, cur: !window.__testLog.srvSet }, { url: 'http://127.0.0.1:47999', name: 'PC-A', local: true, connected: true, cur: !!window.__testLog.srvSet }] }), 5);
+        if (msg.op === 'gmail_set_server') { window.__testLog.srvSet = msg.url; return setTimeout(() => cb({ ok: true, server: { url: msg.url, name: 'PC-A', connected: true } }), 5); }
         cb({ ok: false, error: 'unknown' });
       }
     }
@@ -278,7 +280,8 @@ async function cdpClient(wsUrl) {
     const tab = (targets || []).find(t => t.type === 'page' && t.url.includes('127.0.0.1:' + WEBP));
     check(!!tab, 'page Gmail chargee dans Chromium');
     const cdp = await cdpClient(tab.webSocketDebuggerUrl);
-    await sleep(400);
+    for (let w = 0; w < 50; w++) { await sleep(100); if (await cdp.evalJs(`!!document.getElementById('kd-mail-host')`)) break; }   // bouton pose (au lieu d'un 400 ms fixe)
+    await sleep(200);
 
     // Bouton present a gauche de la poubelle (et apres Retour hors vmrr-th) ET cliquable au-dessus du ::before absolu de .G-atb
     const placed = await cdp.evalJs(`(() => {
@@ -341,6 +344,32 @@ async function cdpClient(wsUrl) {
     })()`);
     check(arrowRes.visBefore && arrowRes.hiddenCtrl && arrowRes.visAfter, 'touche Ctrl masque puis re-affiche la fleche', JSON.stringify(arrowRes));
     check(arrowRes.openedByArrow && arrowRes.launches === 0, 'clic simple sur la fleche ouvre le panneau sans Ctrl', JSON.stringify(arrowRes));
+
+    // Choix du KloniDesk (22/12) : 2 KloniDesk relies -> 2 etiquettes ; clic sur « Ce PC » = memorise + modeles recharges ; temoin : l'etiquette deja choisie ne renvoie rien
+    const srvRes = await cdp.evalJs(`(async () => {
+      const sr = document.getElementById('kd-mail-host').shadowRoot;
+      sr.querySelector('.kd-arrow').click();
+      await new Promise(r => setTimeout(r, 250));
+      const ov = document.getElementById('kd-mail-overlay').shadowRoot;
+      const btns = [...ov.querySelectorAll('.panel .srvsel button')];
+      const names = btns.map(b => b.textContent);
+      const curBefore = (btns.find(b => b.classList.contains('cur')) || {}).textContent || '';
+      if (btns[0]) btns[0].click();   // deja choisie : rien
+      await new Promise(r => setTimeout(r, 120));
+      const afterSame = window.__testLog.srvSet || '';
+      const pc = btns.find(b => /Ce PC/.test(b.textContent)); if (pc) pc.click();
+      await new Promise(r => setTimeout(r, 300));
+      const curAfter = (ov.querySelector('.panel .srvsel button.cur') || {}).textContent || '';
+      const modelsBack = !!ov.querySelector('.panel .mbtn');
+      const x = ov.querySelector('.p-x'); if (x) x.click();
+      await new Promise(r => setTimeout(r, 100));
+      const launches = window.__testLog.launches.length;
+      window.__testLog.srvSet = '';
+      return { names, curBefore, afterSame, set: window.__testLog.lastSet, curAfter, modelsBack, launches };
+    })()`);
+    check(srvRes.names.length === 2 && /KDC/.test(srvRes.curBefore), 'menu Gmail : 2 KloniDesk relies affiches, KDC choisi', JSON.stringify(srvRes));
+    check(srvRes.afterSame === '', 'temoin : clic sur le KloniDesk deja choisi -> aucun changement', JSON.stringify(srvRes));
+    check(/Ce PC \(PC-A\)/.test(srvRes.curAfter) && srvRes.modelsBack && srvRes.launches === 0, 'clic « Ce PC » : choisi, modeles recharges, aucun mail envoye', JSON.stringify(srvRes));
 
     // Ctrl+clic -> ouvre le panneau de modeles -> clic Sonnet -> memorise + lance
     const ctrlRes = await cdp.evalJs(`(async () => {

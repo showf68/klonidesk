@@ -251,9 +251,12 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
 });
 
 // ---------- serveur distant (KDC) pour le bouton Gmail ----------
+// Choix de l'utilisateur dans le menu du bouton Gmail (22/12) : gmailServer = url du KloniDesk vise ; sinon le distant relie, sinon le 1er
 async function pickRemoteServer() {
-  const { servers = [] } = await chrome.storage.local.get('servers');
+  const { servers = [], gmailServer = '' } = await chrome.storage.local.get(['servers', 'gmailServer']);
   const { state = {} } = await chrome.storage.session.get('state');
+  const chosen = gmailServer && servers.find(s => s.url === gmailServer);
+  if (chosen) return { srv: chosen, connected: !!(state[chosen.url] && state[chosen.url].ok) };
   const remotes = servers.filter(s => /^https:\/\//.test(s.url));
   const pool = remotes.length ? remotes : servers;
   const ok = pool.find(s => state[s.url] && state[s.url].ok);
@@ -298,6 +301,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const freshCache = gmailModelsCache && srv && gmailModelsCache.url === srv.url ? gmailModelsCache : null;
       if (srv && (!freshCache || Date.now() - (freshCache.at || 0) > 2 * 60000)) fetchRemoteModels(srv).catch(() => {});
       return sendResponse({ ok: true, server: srv ? { url: srv.url, name: srv.name || new URL(srv.url).host, connected } : null, saved, models: freshCache ? freshCache.data : null });
+    }
+    if (msg.op === 'gmail_servers') {   // liste des KloniDesk relies, pour choisir ou partent les mails
+      const { servers = [] } = await chrome.storage.local.get('servers');
+      const { state = {} } = await chrome.storage.session.get('state');
+      const { srv } = await pickRemoteServer();
+      return sendResponse({ ok: true, list: servers.map(s => ({ url: s.url, name: s.name || '', local: !/^https:\/\//.test(s.url), connected: !!(state[s.url] && state[s.url].ok), cur: !!(srv && srv.url === s.url) })) });
+    }
+    if (msg.op === 'gmail_set_server') {
+      const { servers = [] } = await chrome.storage.local.get('servers');
+      const s = servers.find(x => x.url === msg.url);
+      if (!s) return sendResponse({ ok: false, error: 'KloniDesk inconnu' });
+      await chrome.storage.local.set({ gmailServer: s.url });
+      await chrome.storage.local.remove('gmailModelsCache');   // les modeles dependent du KloniDesk vise
+      const { state = {} } = await chrome.storage.session.get('state');
+      return sendResponse({ ok: true, server: { url: s.url, name: s.name || new URL(s.url).host, connected: !!(state[s.url] && state[s.url].ok) } });
     }
     if (msg.op === 'gmail_models') {
       const { srv } = await pickRemoteServer();

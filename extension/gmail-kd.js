@@ -29,6 +29,7 @@
   const pillList = () => (pinned.length ? pinned : [savedModel]);
   const MAXPIN = 6;
   let serverInfo = null;
+  let serverList = [];   // KloniDesk relies (22/12 : l'utilisateur choisit ou partent les mails)
   let modelsData = null;
   let modelsFetchedAt = 0;
   let busy = false;
@@ -498,6 +499,18 @@
       .srv i { width: 6px; height: 6px; border-radius: 50%; background: #1e8e3e; flex: none; }
       .srv.off i { background: #d97706; }
       .ph-r { display: flex; align-items: center; gap: 4px; }
+      .srvsel { display: flex; gap: 4px; flex-wrap: wrap; margin: -3px 0 9px; }
+      .srvsel button {
+        display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font: inherit;
+        font-size: 11px; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(0,0,0,.10);
+        background: transparent; color: #5b584f; transition: background .15s, border-color .15s, color .15s;
+      }
+      .srvsel button:hover { background: rgba(0,0,0,.05); }
+      .srvsel button.cur { background: #1f2024; border-color: #1f2024; color: #fff; font-weight: 600; }
+      .panel.dark .srvsel button { border-color: rgba(255,255,255,.14); color: #b5b2a8; }
+      .panel.dark .srvsel button.cur { background: #eceae4; border-color: #eceae4; color: #1f2024; }
+      .srvsel i { width: 6px; height: 6px; border-radius: 50%; background: #1e8e3e; flex: none; }
+      .srvsel button.off i { background: #d97706; }
       .icbtn {
         width: 24px; height: 24px; border: 0; border-radius: 7px; background: transparent;
         color: inherit; opacity: .65; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 13px;
@@ -646,8 +659,13 @@
     panelEl.classList.toggle('dark', dark);
     const srvHost = serverInfo && serverInfo.url ? serverInfo.url.replace(/^https?:\/\//, '') : 'KDC';
     const srvOk = !!(serverInfo && serverInfo.connected);
-    let h = '<div class="ph"><div class="ph-l"><b>Envoyer à KDC</b><span class="srv' + (srvOk ? '' : ' off') + '" title="' + escHtml(srvHost) + '"><i></i>' + escHtml(srvHost) + '</span></div>'
+    const srvName = s => s.local ? 'Ce PC' + (s.name ? ' (' + s.name + ')' : '') : (s.name || s.url.replace(/^https?:\/\//, '').replace(/\/$/, ''));
+    const many = serverList.length > 1;
+    let h = '<div class="ph"><div class="ph-l"><b>Envoyer à ' + (many ? '' : 'KDC') + '</b>' + (many ? '' : '<span class="srv' + (srvOk ? '' : ' off') + '" title="' + escHtml(srvHost) + '"><i></i>' + escHtml(srvHost) + '</span>') + '</div>'
       + '<div class="ph-r"><button type="button" class="icbtn p-edit' + (panelEdit ? ' on' : '') + '" title="Choisir les modèles de la barre" aria-label="Choisir les modèles de la barre"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" class="icbtn p-ref" title="Actualiser les modèles">&#8635;</button><button type="button" class="icbtn p-x" aria-label="Fermer">&#10005;</button></div></div>';
+    if (many) {   // choix du KloniDesk : clic = memorise, les modeles de ce KloniDesk se rechargent
+      h += '<div class="srvsel">' + serverList.map(s => '<button type="button" class="' + (s.cur ? 'cur' : '') + (s.connected ? '' : ' off') + '" data-url="' + escHtml(s.url) + '" title="' + escHtml(s.url + (s.connected ? '' : ' — hors ligne')) + '"><i></i>' + escHtml(srvName(s)) + '</button>').join('') + '</div>';
+    }
     if (errMsg) {
       h += '<div class="errbox"><span>' + escHtml(errMsg) + '</span>'
         + (errCf || errUrl ? '<button type="button" class="errbtn">Ouvrir KDC</button>' : '')
@@ -687,6 +705,21 @@
       if (r && r.ok && r.data) { modelsData = r.data; if (r.url) serverInfo = Object.assign(serverInfo || {}, { url: r.url, connected: true }); renderPanelBody(); positionPanel(); }
       else { renderPanelBody((r && r.error) || 'Erreur de chargement', !!(r && r.cf), r && r.url); positionPanel(); }
     };
+    panelEl.querySelectorAll('.srvsel button').forEach((b) => {
+      b.addEventListener('click', async (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (b.classList.contains('cur')) return;
+        const r = await sendBg({ op: 'gmail_set_server', url: b.dataset.url });
+        if (!r || !r.ok) { showToast((r && r.error) || 'Choix impossible', 'err', null, null, 3000); return; }
+        serverInfo = r.server; serverList = serverList.map(s => Object.assign({}, s, { cur: s.url === b.dataset.url }));
+        modelsData = null; modelsFetchedAt = 0; renderPanelBody(); positionPanel();
+        const m = await sendBg({ op: 'gmail_models' });
+        if (!panelEl) return;
+        if (m && m.ok && m.data) { modelsData = m.data; modelsFetchedAt = Date.now(); renderPanelBody(); }
+        else renderPanelBody((m && m.error) || 'KloniDesk injoignable', !!(m && m.cf), m && m.url);
+        positionPanel();
+      });
+    });
     const eb = panelEl.querySelector('.errbtn');
     if (eb) eb.onclick = () => { closePanel(); sendBg({ op: 'gmail_open', url: errUrl || (serverInfo && serverInfo.url) || '' }); };
     const noteIn = panelEl.querySelector('.note-in');
@@ -733,6 +766,7 @@
     overlayShadow.appendChild(panelEl);
     renderPanelBody();
     positionPanel();
+    sendBg({ op: 'gmail_servers' }).then((r) => { if (r && r.ok && Array.isArray(r.list) && panelEl) { const sig = JSON.stringify(r.list); if (sig !== JSON.stringify(serverList)) { serverList = r.list; renderPanelBody(); positionPanel(); } } });
     closeOutside = (e) => {
       const path = e.composedPath ? e.composedPath() : [];
       if (path.includes(panelEl) || path.includes(hostEl)) return;
