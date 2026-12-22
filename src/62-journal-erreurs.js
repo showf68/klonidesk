@@ -37,6 +37,7 @@ function errOfResponse(res, code, o) {
   const r = res.req || {}, p = String(r.url || '').split('?')[0].replace(/\/[0-9a-f]{8,}(?=\/|$)/g, '/:id');
   if (p === '/api/errlog') return;
   const ua = String(r.headers && r.headers['user-agent'] || '');
+  if (code === 404 && o && o.error === 'session inconnue' && r.method === 'GET') return; // session fermee ailleurs : l'ecran le dit deja, ce n'est pas une panne
   errNote({ src: 'serveur', where: (r.method || '') + ' ' + p, code, msg: o && (o.error || o.message) || '', dev: /Dalvik|KloniDesk/i.test(ua) ? 'appli ' + ((ua.match(/; ([^;)]+?)(?: Build|\))/) || [])[1] || '') : /Mozilla/.test(ua) ? 'page' : ua.slice(0, 20) });
 }
 // POST /api/errlog { items: [{ at, where, code, msg, stack, n, net }], src, ver, dev }
