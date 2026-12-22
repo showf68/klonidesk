@@ -262,6 +262,15 @@ async function archiveLines(fn) { // du mois le plus recent au plus ancien ; fn 
     if (fn(txt.split('\n').reverse())) return;
   }
 }
+// Tri prealable par ripgrep (22/12) : chaque recherche lisait ~3 200 journaux un par un et s'arretait a la limite de 6 s, donc sans avoir tout lu.
+// Rend l'ensemble des fichiers qui contiennent le texte, ou null (rg absent ou en echec) : lecture un par un comme avant.
+function searchPrefilter(needle, dirs) {
+  const have = dirs.filter(d => fs.existsSync(d)); if (!have.length) return Promise.resolve(null);
+  return new Promise(resolve => {
+    require('child_process').execFile('rg', ['-l', '-i', '-F', '-j2', '--no-messages', '--no-ignore', '--hidden', '--no-config', '--max-depth', '2', '-g', '*.jsonl', '--', needle].concat(have), { timeout: 5000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+      (e, so) => resolve(e && e.code !== 1 ? null : new Set(String(so).split(/\r?\n/).filter(Boolean).map(p => path.resolve(p))))); // code 1 = aucun fichier
+  });
+}
 async function searchArchive(needle, max) {
   const hits = [], seen = new Set();
   await archiveLines(lines => {
@@ -297,6 +306,7 @@ async function searchAll(q) {
   let files = [];
   try {
     for (const d of fs.readdirSync(PROJECTS_DIR)) {
+      if (/^-tmp-kloni-/.test(d)) continue; // titres et relectures automatiques : pas des discussions
       let names = []; try { names = fs.readdirSync(path.join(PROJECTS_DIR, d)).filter(f => f.endsWith('.jsonl')); } catch (e) { continue; }
       for (const f of names) { const p = path.join(PROJECTS_DIR, d, f); try { const st = fs.statSync(p); if (st.mtimeMs > cutoff && st.size > 2000 && st.size < 40e6) files.push({ p, f, mtime: st.mtimeMs, size: st.size }); } catch (e) { /* parti */ } }
     }
@@ -310,6 +320,9 @@ async function searchAll(q) {
       try { const st = fs.statSync(p); if (st.size > 50 && st.size < 40e6) files.push({ p, f: eng.thread, mtime: eng.mtime || st.mtimeMs, size: st.size, eng }); } catch (e) { /* absent */ }
     }
   }
+  const only = await searchPrefilter(needle, [PROJECTS_DIR, typeof CX_LOG !== 'undefined' ? CX_LOG : path.join(DATA_DIR, 'codex-transcripts')]);
+  if (gen !== searchGen) return out;
+  if (only) files = files.filter(x => only.has(path.resolve(x.p)));
   files.sort((a, b) => b.mtime - a.mtime);
   for (const x of files) {
     if (out.length >= 30 || Date.now() - t0 > 6000) break;
