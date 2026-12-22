@@ -69,6 +69,15 @@ async function run() {
   fs.writeFileSync(fEnvLocal, 'SECRET=1');
   try { fs.symlinkSync(fOauth, fSymlink); } catch (e) { /* win */ }
 
+  // Conversation Google effacee apres 7 jours : ses fichiers sont ranges dans google-fichiers/ (22/12)
+  const GONE = '01234567-89ab-4def-8123-456789abcdef', OTHER = 'fedcba98-7654-4321-8fed-cba987654321';
+  const kept = path.join(DATA, 'google-fichiers', '2026-12', GONE), oldBrain = path.join(gHome, '.gemini', 'antigravity-cli', 'brain');
+  fs.mkdirSync(path.join(kept, 'scratch'), { recursive: true }); fs.mkdirSync(path.join(kept, 'user_uploaded'), { recursive: true });
+  fs.writeFileSync(path.join(kept, 'scratch', 'billet.pdf'), '%PDF-1.4 garde');
+  fs.writeFileSync(path.join(kept, 'user_uploaded', 'photo.pdf'), '%PDF-1.4 photo');
+  fs.writeFileSync(path.join(kept, 'scratch', '.env'), 'SECRET=1');
+  try { fs.symlinkSync(fOauth, path.join(kept, 'scratch', 'leak.txt')); } catch (e) { /* win */ }
+
   const { srv, token } = await startServer();
   const base = 'http://127.0.0.1:' + PORT;
   const hdrs = { 'X-Kloni-Token': token };
@@ -101,7 +110,20 @@ async function run() {
     const dDir = await rDir.json();
     check('/api/dir sur brain/scratch -> 200 + liste billet_test.pdf', rDir.status === 200 && Array.isArray(dDir.list) && dDir.list.some(x => x.n === 'billet_test.pdf'), dDir);
 
+    const rKept = await getF(path.join(kept, 'scratch', 'billet.pdf'));
+    check('Fichier garde (google-fichiers) -> 200', rKept.status === 200 && (await rKept.text()) === '%PDF-1.4 garde', rKept.status);
+    const rOld = await getF(path.join(oldBrain, GONE, 'scratch', 'billet.pdf'));
+    check('Ancien lien brain/<conversation effacee>/scratch -> fichier garde', rOld.status === 200 && (await rOld.text()) === '%PDF-1.4 garde', rOld.status);
+    const rUp = await getF(path.join(oldBrain, GONE, '.user_uploaded', 'photo.pdf'));
+    check('Ancien lien .user_uploaded -> fichier garde', rUp.status === 200 && (await rUp.text()) === '%PDF-1.4 photo', rUp.status);
+    const rKd = await (await fetch(base + '/api/dir?p=' + encodeURIComponent(path.join(DATA, 'google-fichiers')), { headers: hdrs })).json();
+    check('/api/dir sur google-fichiers -> liste les mois', Array.isArray(rKd.list) && rKd.list.some(x => x.n === '2026-12') && !rKd.up, rKd);
+
     // NEGATIFS (SECURITE)
+    check('TEMOIN REFUS : ancien lien inconnu -> 404', (await getF(path.join(oldBrain, OTHER, 'scratch', 'billet.pdf'))).status === 404);
+    check('TEMOIN REFUS : ancien lien avec .. -> 404', (await getF(oldBrain + '/' + GONE + '/../../../server.json')).status === 404);
+    check('TEMOIN REFUS : .env garde -> 404', (await getF(path.join(oldBrain, GONE, 'scratch', '.env'))).status === 404);
+    if (process.platform !== 'win32') check('TEMOIN REFUS : lien garde vers oauth-token -> 404', (await getF(path.join(oldBrain, GONE, 'scratch', 'leak.txt'))).status === 404);
     check('TEMOIN REFUS : antigravity-oauth-token -> 404', (await getF(fOauth)).status === 404);
     check('TEMOIN REFUS : google-homes/.claude.json -> 404', (await getF(fDotClaude)).status === 404);
     check('TEMOIN REFUS : HOME/.ssh/id_rsa -> 404', (await getF(path.join(HOME_DIR, '.ssh', 'id_rsa'))).status === 404);

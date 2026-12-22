@@ -28,6 +28,18 @@ function brainRoots() {
   }
   return out;
 }
+// Fichiers de travail des conversations Google effacees apres 7 jours, ranges par mois : google-fichiers/AAAA-MM/<conversation>/ (22/12).
+function keptRoot() { const d = path.join(DATA_DIR, 'google-fichiers'); try { return fs.statSync(d).isDirectory() ? [d] : []; } catch (e) { return []; } }
+// Ancien lien brain/<conversation>/... dont le fichier a ete range : son nouvel emplacement, sinon le chemin recu.
+function keptPath(full) {
+  const m = /[\\/]antigravity-cli[\\/]brain[\\/]([0-9a-f-]{36})(?:[\\/](.*))?$/.exec(full);
+  if (!m || fs.existsSync(full)) return full;
+  for (const root of keptRoot()) {
+    let months = []; try { months = fs.readdirSync(root); } catch (e) { /* absent */ }
+    for (const mo of months) { const x = path.join(root, mo, m[1], (m[2] || '').replace(/^\./, '')); if (fs.existsSync(x)) return x; }
+  }
+  return full;
+}
 function homeSafeBases() {
   const out = [path.resolve(HOME)];
   try {
@@ -63,19 +75,19 @@ function fsAllowed(p) {
   if (IS_WIN && /^\/[a-z]:[\\/]/i.test(raw)) raw = raw.slice(1); // file:///C:/... -> C:/...
   if (IS_WIN && /^\/[a-z]\//i.test(raw)) raw = raw[1] + ':' + raw.slice(2);
   if (!path.isAbsolute(raw)) return null;
-  const full = path.resolve(raw), real = fsRealOf(full);
+  const full = keptPath(path.resolve(raw)), real = fsRealOf(full);
   if (FS_SECRET_RE.test(full) || FS_SECRET_RE.test(real)) return null;
   const roots = [path.resolve(DEV_ROOT), path.resolve(DATA_DIR, 'uploads'), path.resolve(os.tmpdir()), path.join(HOME, '.git-safe')]
-    .concat(IS_WIN ? [] : ['/tmp'], memoryRoots(), brainRoots());
+    .concat(IS_WIN ? [] : ['/tmp'], memoryRoots(), brainRoots(), keptRoot());
   const bases = homeSafeBases();
   const realRoots = roots.map(fsRealOf), realBases = bases.map(fsRealOf);
   const low = s => s.toLowerCase();
   const inside = (x, r) => low(x) === low(r) || low(x).startsWith(low(r) + path.sep);
-  const dataRoots = [path.resolve(DATA_DIR, 'uploads')].concat(memoryRoots(), brainRoots());
+  const dataRoots = [path.resolve(DATA_DIR, 'uploads')].concat(memoryRoots(), brainRoots(), keptRoot());
   const dataRealRoots = dataRoots.map(fsRealOf);
   const gBases = bases.slice(1), gRealBases = realBases.slice(1);
   const dataFull = path.resolve(DATA_DIR), dataReal = fsRealOf(dataFull);
-  // Si le chemin est dans DATA_DIR (meme si DATA_DIR est sous /tmp en test), seuls uploads, memory, brain et sous-dossiers non-caches de google-homes/* sont permis.
+  // Si le chemin est dans DATA_DIR (meme si DATA_DIR est sous /tmp en test), seuls uploads, memory, brain, google-fichiers et sous-dossiers non-caches de google-homes/* sont permis.
   const dataGate = (t, dr, allowR, allowB) => !inside(t, dr) || allowR.some(r => inside(t, r)) || fsUnderSafeHome(t, allowB);
   if (!dataGate(full, dataFull, dataRoots, gBases) || !dataGate(real, dataReal, dataRealRoots, gRealBases)) return null;
   const okFull = roots.some(r => inside(full, r)) || fsUnderSafeHome(full, bases);
