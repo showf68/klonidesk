@@ -88,7 +88,9 @@ setInterval(() => {
   for (const s of sessions.values()) all.push(...s.clients);
   // + evenement nomme « ping » (19/11) : la page le VOIT (un commentaire est invisible en JS) et rouvre un flux muet depuis 50 s ;
   // une ancienne page l'ignore (seul onmessage est branche chez elle).
-  for (const r of all) { try { r.write(': ping\nevent: ping\ndata: {}\n\n'); } catch (e) { /* parti */ } }
+  // 22/12 : l'appli Android (jusqu'a 1.56) lisait ce « data: {} » comme une liste, echouait et rouvrait tout le flux TOUTES LES 20 S (3 300 fois en
+  // 8 jours). Elle ne recoit que le commentaire.
+  for (const r of all) { try { r.write(r.req && r.req.headers['x-kloni-app'] ? ': ping\n\n' : ': ping\nevent: ping\ndata: {}\n\n'); } catch (e) { /* parti */ } }
 }, 20000);
 
 // Arret automatique : aucune fenetre ouverte et aucune session au travail depuis 30 min.

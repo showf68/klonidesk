@@ -4,7 +4,7 @@
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
 const src = fs.readFileSync(path.join(__dirname, '..', 'src', '29-mails.js'), 'utf8');
-const a = src.indexOf('const VmShield ='), b = src.indexOf('// Fil + HTML nettoye de chaque message');
+const a = src.indexOf('const VmShield ='), b = src.indexOf('async function mailThreadHtml');
 assert(a > 0 && b > a, 'bornes du bloc introuvables');
 const unent = src.match(/function mailUnent[\s\S]*?\n/)[0], ents = src.match(/const HTML_ENT = [\s\S]*?\n/);
 function run(cfg, html) {
@@ -12,8 +12,8 @@ function run(cfg, html) {
   const sb = { path, require, __dirname: path.join(__dirname, '..'), CONFIG: cfg, log() {}, Buffer, fetch: async () => { throw new Error('reseau interdit'); }, AbortSignal, console, fetched,
     HTML_ENT: { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' } };
   vm.createContext(sb);
-  vm.runInContext(unent + src.slice(a, b) + '\nmailFetchImg = async (u) => { fetched.push(u); return "data:image/png;base64,AAAA"; };\nmailRawHtml.set("m1", { html: ' + JSON.stringify(html) + ' });\nthis.mailSafe = mailSafe;', sb);
-  return sb.mailSafe('m1').then(r => ({ r, fetched }));
+  vm.runInContext(unent + src.slice(a, b) + '\nmailFetchImg = async (u) => { fetched.push(u); return "data:image/png;base64,AAAA"; };\nmailRawHtml.set("boite@exemple.fr:m1", { html: ' + JSON.stringify(html) + ' });\nthis.mailSafe = mailSafe;', sb);
+  return sb.mailSafe("m1", "boite@exemple.fr").then(r => ({ r, fetched }));
 }
 const HTML = [
   '<div>Bonjour</div>',

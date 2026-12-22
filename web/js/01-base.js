@@ -181,7 +181,28 @@ async function apiHttp(p, body) {
     }
   }
 }
-function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2200); }
+// 22/12 : aucune erreur ne se perd. Tout message d'erreur affiche et toute exception de la page partent au journal du serveur
+// (src/62-journal-erreurs.js), regroupes ; serveur injoignable = garde en memoire et renvoye plus tard.
+const kErrs = [];
+function kErr(where, msg, stack) {
+  if (!msg && !where) return;
+  const l = kErrs[kErrs.length - 1];
+  if (l && l.msg === msg && l.where === where) { l.n++; return; }
+  if (kErrs.length < 100) kErrs.push({ at: Date.now(), where, msg: String(msg).slice(0, stack ? 1500 : 300), stack: !!stack, n: 1 });
+  clearTimeout(kErr.t); kErr.t = setTimeout(kErrSend, 4000);
+}
+async function kErrSend() {
+  if (!kErrs.length) return;
+  const items = kErrs.splice(0);
+  try {
+    const r = await fetch('/api/errlog', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: JSON.stringify({ src: 'page', dev: (navigator.userAgent.match(/\(([^)]+)\)/) || [])[1] || '', items }) });
+    if (!r.ok && r.status !== 404) throw new Error(String(r.status));
+  } catch (e) { kErrs.unshift(...items.slice(-60)); clearTimeout(kErr.t); kErr.t = setTimeout(kErrSend, 60000); }
+}
+addEventListener('error', e => { if (e.message) kErr('page ' + String(e.filename || '').split('?')[0].split('/').pop() + ':' + (e.lineno || 0), e.error && e.error.stack || e.message, true); });
+addEventListener('unhandledrejection', e => { const r = e.reason; if (r && r.name === 'AbortError') return; kErr('page promesse', r && (r.stack || r.message) || r, true); });
+const K_ERR_RE = /erreur|impossible|[eé]chec|injoignable|expir|refus|illisible|introuvable|inconnu|r[eé]essaie/i;
+function toast(t) { if (K_ERR_RE.test(String(t))) kErr('page message', t); const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2200); }
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
 function ago(ms) {

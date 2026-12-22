@@ -32,7 +32,7 @@ const all = fs.readdirSync(path.join(__dirname, '..', 'src')).filter(f => f.ends
 const raw = all.filter(([f, s]) => /claudeAiOauth/.test(s)).map(([f]) => f).sort();
 check('lecture brute de claudeAiOauth seulement dans 03 (garde) et 07 (dictee gardee)', raw.join(',') === '03-comptes.js,07-dictee.js', raw);
 check('dictee : garde claudeToken avant la lecture', /claudeToken !== true\) return null;[^\n]*\r?\n[^\n]*claudeAiOauth/.test(SRC('07-dictee.js')));
-check('jeton de l\'environnement (23) garde', /claudeToken === true \? \(process\.env\.CLAUDE_CODE_OAUTH_TOKEN/.test(SRC('23-derniers-modeles.js')));
+check('jeton de l\'environnement (23) garde', /if \(CONFIG\.claudeToken === true\) \{\s*if \(process\.env\.CLAUDE_CODE_OAUTH_TOKEN/.test(SRC('23-derniers-modeles.js')));
 check('compte « jeton » refuse sans claudeToken (14)', /op === 'add-token' && CONFIG\.claudeToken !== true\) return json\(res, 403/.test(SRC('14-routes-http.js')));
 
 // personalDir : personal.json lu dans le dossier prive, pas dans le depot

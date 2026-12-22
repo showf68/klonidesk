@@ -44,9 +44,10 @@ function mailBoxesView() {
 async function mailCall(action, input, acct) {
   if (!MAIL_API) throw new Error('panneau Mails non configure sur ce serveur (reglage mailApi)');
   const box = mailBoxOf(acct);
-  // 14/12 : lectures seulement -> 3 essais (0 s, 1,5 s, 4 s) sur erreur transitoire ; jamais pour un envoi.
-  const READ = /^(get_thread|search|list_labels|get_attachments)$/.test(action);
-  const waits = READ ? [0, 1500, 4000] : [0];
+  // 14/12 : lectures -> 3 essais (0 s, 1,5 s, 4 s) sur erreur transitoire. 22/12 : poser / retirer un libelle aussi (le refaire ne change
+  // rien : un incident d'une seconde annulait « Traite »). Jamais pour un envoi.
+  const SAFE = /^(get_thread|search|list_labels|get_attachments|add|remove)$/.test(action);
+  const waits = SAFE ? [0, 1500, 4000] : [0];
   let lastErr;
   for (let i = 0; i < waits.length; i++) {
     if (waits[i]) await new Promise(ok => setTimeout(ok, waits[i]));
@@ -356,10 +357,12 @@ async function mailMark(id, done, label, acct) {
   if (!MAIL_ID_RE.test(String(id || ''))) throw new Error('identifiant de fil invalide');
   const box = mailBoxOf(acct), ak = box.email.toLowerCase();
   const L = await mailLabelOf(label, box.email);
-  if (L.sys) throw new Error('« Traité » seulement sur un label a vous (pas sur ' + L.name + ')');
-  await mailCall(done ? 'remove' : 'add', { threadId: id, labelName: L.name }, box.email);
+  // 22/12 : boite de reception = archiver (le fil quitte la boite, rien n'est supprime ; une nouvelle reponse le fait revenir)
+  if (L.sys && L.id !== 'INBOX') throw new Error('« Traité » seulement sur un label a vous (pas sur ' + L.name + ')');
+  const r = await mailCall(done ? 'remove' : 'add', { threadId: id, labelName: L.sys ? L.id : L.name }, box.email);
+  if (L.sys && r.labelId && r.labelId !== L.id) throw new Error('libellé ' + L.id + ' introuvable (' + r.labelId + ')');
   mailListCache.delete(ak + ':' + L.id);
-  return { done: !!done };
+  return { done: !!done, archived: L.sys && done ? true : undefined };
 }
 async function mailMove(id, from, to, acct) {
   if (!MAIL_ID_RE.test(String(id || ''))) throw new Error('identifiant de fil invalide');

@@ -127,7 +127,9 @@ const server = http.createServer(async (req, res) => {
     if (!tokEq(tok, TOKEN)) { res.writeHead(403); res.end('jeton invalide'); return; }
   }
   lastActivity = Date.now();
+  req._authOk = true; // 62-journal-erreurs.js : au-dela d'ici, toute reponse d'erreur est journalisee
   try {
+    if (u.pathname === '/api/errlog' && req.method === 'POST') return json(res, 200, { ok: true, n: errIncoming(await readBody(req)) }); // 22/12 : erreurs vues sur la page ou l'appli
     if (u.pathname.startsWith('/api/app/remote') && typeof remoteRoute === 'function' && await remoteRoute(req, res, u, appDev)) return; // 54-pilotage-appli.js
     if (u.pathname === '/api/ping') return json(res, 200, { ok: true, pid: process.pid });
     if (u.pathname === '/api/reglages/get') return json(res, 200, reglagesGet(u.searchParams.get('engine') || ''));
@@ -1078,8 +1080,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-process.on('uncaughtException', e => log('ERREUR', e && e.stack || e));
-process.on('unhandledRejection', e => log('ERREUR promesse', e && e.stack || e));
+process.on('uncaughtException', e => { log('ERREUR', e && e.stack || e); errNote({ src: 'serveur', where: 'exception', msg: e && e.stack || e, stack: true }); });
+process.on('unhandledRejection', e => { log('ERREUR promesse', e && e.stack || e); errNote({ src: 'serveur', where: 'promesse', msg: e && e.stack || e, stack: true }); });
 
 // /ici : change le dossier de travail d'une session au repos et garde la conversation (voir /api/send)
 function moveSessionCwd(s, name) {

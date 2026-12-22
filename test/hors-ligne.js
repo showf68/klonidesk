@@ -83,6 +83,11 @@ const upload = async name => (await post('/api/upload-chunk', { up: 'a' + crypto
     const txt = zlib.unzipSync(gz.b, { finishFlush: zlib.constants.Z_SYNC_FLUSH }).toString();
     check(gz.h['x-kloni-gz'] === '1' && !gz.ended && txt.includes('replay_end') && txt.replace(/"uptime":\d+/g, '').length === clair.b.toString().length, 'flux compresse = meme contenu, reste ouvert (' + clair.b.length + ' -> ' + gz.b.length + ' octets)');
     check(peek.ended && zlib.gunzipSync(peek.b).toString().includes('replay_end'), 'peek : complet puis ferme');
+    // journal d'erreurs (src/62-journal-erreurs.js)
+    const inc = await post('/api/errlog', { ver: '1.57.0', dev: 'essai', items: [{ at: Date.now(), where: 'Mails', msg: 'label refuse pour jean@exemple.fr token=abc123secret', n: 2 }] });
+    await sleep(400); const J = fs.readFileSync(path.join(DATA, 'erreurs.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+    check(J.some(x => x.src === 'serveur' && x.where === 'POST /api/rename' && x.code === 400) && J.some(x => x.where === 'POST /api/voice/file' && x.code === 503), 'reponses d’erreur du serveur au journal');
+    const a = J.find(x => x.src === 'appli'); check(inc.j.n === 1 && a && a.where === 'Mails' && a.n === 2 && a.ver === '1.57.0' && !/jean@|abc123/.test(JSON.stringify(a)), 'erreur de l’appli au journal, sans adresse ni jeton');
   } catch (e) { ko++; console.error('ERREUR', e); }
   if (srv) srv.kill(); stt.close();
   setTimeout(() => { try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) { /* tant pis */ } console.log(ok + ' OK, ' + ko + ' echec(s)'); process.exit(ko ? 1 : 0); }, 500);
