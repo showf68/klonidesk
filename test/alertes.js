@@ -13,12 +13,19 @@ const auths = { cxfin: { tokens: { id_token: mkJwt({ chatgpt_plan_type: 'pro', c
   cxfree: { tokens: { id_token: mkJwt({ chatgpt_plan_type: 'free', chatgpt_subscription_active_until: new Date(now + 5 * H).toISOString() }) } } };
 const ctx = { require, process: { env: { KLONIDESK_NO_ALERTS: '1' } }, Buffer, Date, Math, JSON, Object, Promise, console, fs, path, setTimeout, setInterval,
   DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'kloni-al-')), log: () => {}, CLI_UA: 'x',
-  ACC: { list: Object.keys(rates).map(alias => ({ alias })) }, rateOf: a => rates[a],
+  ACC: { list: Object.keys(rates).map(alias => ({ alias })).concat([
+    { alias: 'resilie', subEndAt: new Date(now + 19 * H).toISOString(), subCanceled: true },
+    { alias: 'expire', subEndAt: new Date(now - 2 * H).toISOString(), subCanceled: true },
+    { alias: 'futur', subEndAt: '2026-12-10' },
+  ]) }, rateOf: a => rates[a],
   CX: { list: Object.keys(auths).map(alias => ({ alias })) }, cxRates: new Map([['cxok', { at: now, plan: 'pro', d7: { pct: 30, resetsAt: (now + 3 * H) / 1000 } }]]), cxAuth: a => auths[a.alias] };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', '21-alertes-comptes.js'), 'utf8') + '\n;this.computeAlerts = computeAlerts; this.subInfo = subInfo; this.nextMonthly = nextMonthly;', ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', '21-alertes-comptes.js'), 'utf8') + '\n;this.computeAlerts = computeAlerts; this.subInfo = subInfo; this.nextMonthly = nextMonthly; this.subView = subView;', ctx);
 ctx.subInfo.set('pleine', { at: now, status: 'active', plan: 'Ultra plan', renewAt: ctx.nextMonthly(Date.parse('2026-10-21T17:49:54Z'), now) });
 ctx.subInfo.set('loin', { at: now, status: 'past_due', plan: 'Max' });
+ctx.subInfo.set('resilie', { at: now, status: 'active', plan: 'Ultra plan', renewAt: Date.parse('2026-12-07T14:30:00Z') });
+ctx.subInfo.set('expire', { at: now, status: 'active', plan: 'Ultra plan' });
+ctx.subInfo.set('futur', { at: now, status: 'active', plan: 'Ultra plan', renewAt: now + H });
 const al = ctx.computeAlerts(now), keys = al.map(x => x.key);
 let ok = true; const chk = (n, c) => { console.log((c ? 'OK   ' : 'ECHEC') + ' ' + n); if (!c) ok = false; };
 chk('semaine 20 h, 60 % restant -> alerte', keys.some(k => k.startsWith('d7:c:pleine')));
@@ -27,6 +34,10 @@ chk('temoin 10 % restant -> rien', !keys.some(k => k.startsWith('d7:c:vide')));
 chk('temoin mesure perimee -> rien', !keys.some(k => k.startsWith('d7:c:vieux')));
 chk('renouvellement Claude 21/11 (dans 3 j) -> alerte', keys.some(k => k.startsWith('ren:c:pleine')));
 chk('Claude etat past_due -> alerte', keys.some(k => k === 'sub:c:loin:past_due'));
+chk('Claude subEndAt + subCanceled (19 h) malgre status active -> alerte', keys.some(k => k.startsWith('end:c:resilie:')) && al.some(x => x.who === 'Claude resilie' && /résilié/.test(x.text)));
+chk('Claude subEndAt depasse -> alerte expire', keys.some(k => k.startsWith('sub:c:expire:ended:')));
+chk('Claude subEndAt lointain prime sur renewAt proche -> rien', !keys.some(k => k.startsWith('ren:c:futur') || k.startsWith('end:c:futur')));
+chk('subView remplace renewAt par subEndAt et expose canceled', ctx.subView(ctx.ACC.list.find(a => a.alias === 'resilie')).canceled === true && ctx.subView(ctx.ACC.list.find(a => a.alias === 'resilie')).renewAt === Date.parse(new Date(now + 19 * H).toISOString()));
 chk('Codex fin dans 30 h -> alerte', keys.some(k => k.startsWith('end:x:cxfin')));
 chk('temoin Codex fin dans 20 j -> rien', !keys.some(k => k.includes(':x:cxok') && !k.startsWith('d7')));
 chk('Codex semaine 3 h, 70 % restant -> alerte', keys.some(k => k.startsWith('d7:x:cxok')));

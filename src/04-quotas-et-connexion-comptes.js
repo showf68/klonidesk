@@ -95,7 +95,7 @@ async function accountsView() {
       // grants = remises a zero des limites en reserve : montrees seulement si allowLimitReset (version publique : non, 25/11)
       const r = rateOf(a.alias), uw = r && r.unifiedWindows;
       const win = x => x ? { pct: x.resetsAt && x.resetsAt * 1000 < Date.now() ? 0 : Math.round(x.utilization * 100), resetsAt: x.resetsAt } : null; // fenetre deja finie = repartie de zero (22/11)
-      return { alias: a.alias, kind: a.kind, askFirst: ASK_FIRST.has(a.alias) || undefined, credit: a.kind === 'routerlab' ? rlCredit(a) : undefined, email: accEmail(a), pending: !!a.pending, h5: uw ? win(uw.five_hour) : null, d7: uw ? win(uw.seven_day) : null, at: r ? r.at || null : null, grants: CONFIG.allowLimitReset === true ? grantsVivantes(a.alias) : [], sub: typeof subInfo !== 'undefined' ? subInfo.get(a.alias) || null : null, sessions: [...sessions.values()].filter(s => s.proc && s.account === a.alias).length };
+      return { alias: a.alias, kind: a.kind, askFirst: ASK_FIRST.has(a.alias) || undefined, credit: a.kind === 'routerlab' ? rlCredit(a) : undefined, email: accEmail(a), pending: !!a.pending, h5: uw ? win(uw.five_hour) : null, d7: uw ? win(uw.seven_day) : null, at: r ? r.at || null : null, grants: CONFIG.allowLimitReset === true ? grantsVivantes(a.alias) : [], sub: typeof subView === 'function' ? subView(a) : (typeof subInfo !== 'undefined' ? subInfo.get(a.alias) || null : null), sessions: [...sessions.values()].filter(s => s.proc && s.account === a.alias).length };
     }),
   };
 }

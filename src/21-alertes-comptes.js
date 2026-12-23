@@ -13,6 +13,23 @@ let accAlerts = [];
 const frWhen = ms => new Date(ms).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', weekday: 'long', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
 const frIn = ms => { const h = Math.max(0, Math.round(ms / 36e5)); return h >= 48 ? Math.round(h / 24) + ' j' : h + ' h'; };
 // prochain anniversaire mensuel d'une date de debut d'abonnement (jour du mois borne a la fin du mois)
+function parseSubEnd(a) {
+  if (!a || !a.subEndAt) return 0;
+  const v = a.subEndAt;
+  if (typeof v === 'number' && isFinite(v)) return v;
+  const s = String(v).trim();
+  const t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? s + 'T23:59:59Z' : s);
+  return isFinite(t) ? t : 0;
+}
+function subView(a) {
+  const s = subInfo.get(a.alias) || null;
+  const endAt = parseSubEnd(a), canceled = !!(a && a.subCanceled);
+  if (!endAt && !canceled) return s;
+  const out = Object.assign({}, s || {});
+  if (endAt) { out.endAt = endAt; out.renewAt = endAt; }
+  if (canceled) out.canceled = true;
+  return out;
+}
 function nextMonthly(start, now) {
   const c = new Date(start); let y = new Date(now).getUTCFullYear(), m = new Date(now).getUTCMonth() - 1;
   for (let i = 0; i < 4; i++, m++) {
@@ -52,8 +69,14 @@ function computeAlerts(now) {
     const r = rateOf(a.alias), w = r && r.unifiedWindows && r.unifiedWindows.seven_day;
     if (w && w.resetsAt) week('Claude ' + a.alias, 'd7:c:' + a.alias + ':' + w.resetsAt, w.utilization * 100, w.resetsAt * 1000, r.at);
     const s = subInfo.get(a.alias);
+    const endAt = parseSubEnd(a), canceled = !!a.subCanceled;
+    const planTxt = s && s.plan ? ' (' + s.plan + ')' : '';
     if (s && s.status && s.status !== 'active') out.push({ key: 'sub:c:' + a.alias + ':' + s.status, kind: 'sub', who: 'Claude ' + a.alias, text: 'Abonnement Claude ' + a.alias + ' : état « ' + s.status + ' » (plus actif ?)' });
-    else if (s && s.renewAt && s.renewAt - now < A_SUB_DAYS * 864e5) out.push({ key: 'ren:c:' + a.alias + ':' + s.renewAt, kind: 'renew', who: 'Claude ' + a.alias, text: 'Abonnement Claude ' + a.alias + (s.plan ? ' (' + s.plan + ')' : '') + ' : renouvellement mensuel ' + frWhen(s.renewAt) + ' (dans ' + frIn(s.renewAt - now) + ')' });
+    else if (endAt) {
+      if (endAt < now) out.push({ key: 'sub:c:' + a.alias + ':ended:' + endAt, kind: 'sub', who: 'Claude ' + a.alias, text: 'Abonnement Claude ' + a.alias + planTxt + ' : expiré le ' + frWhen(endAt) });
+      else if (endAt - now < A_SUB_DAYS * 864e5) out.push({ key: 'end:c:' + a.alias + ':' + endAt, kind: 'renew', who: 'Claude ' + a.alias, text: 'Abonnement Claude ' + a.alias + planTxt + (canceled ? ' : résilié — fin le ' : ' : fin / renouvellement le ') + frWhen(endAt) + ' (dans ' + frIn(endAt - now) + ')' });
+    } else if (canceled) out.push({ key: 'sub:c:' + a.alias + ':canceled-manual', kind: 'sub', who: 'Claude ' + a.alias, text: 'Abonnement Claude ' + a.alias + planTxt + ' : résiliation programmée (date de fin non renseignée)' });
+    else if (s && s.renewAt && s.renewAt - now < A_SUB_DAYS * 864e5) out.push({ key: 'ren:c:' + a.alias + ':' + s.renewAt, kind: 'renew', who: 'Claude ' + a.alias, text: 'Abonnement Claude ' + a.alias + planTxt + ' : renouvellement mensuel ' + frWhen(s.renewAt) + ' (dans ' + frIn(s.renewAt - now) + ')' });
   }
   for (const a of (typeof CX !== 'undefined' ? CX.list : [])) {
     const r = cxRates.get(a.alias) || {};
