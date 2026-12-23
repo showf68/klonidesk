@@ -104,6 +104,15 @@ function makeSandbox(envLogsDir, extraCfg) {
   check('CLOP Claude fini : done / error, jamais actif', l2.active.length === 2 && st(16841) === 'done' && st(16842) === 'error' && st(16844) === 'done', { a: l2.active.map(x => x.id), s: [16841, 16842, 16843, 16844].map(st) });
   for (const id of [16841, 16842, 16843, 16844]) fs.unlinkSync(path.join(clops, 'clop_' + id + '.out'));
 
+  // 2ter. CLOK sur Claude : le modele arrive apres ~7 Ko de crochets, le journal dit « (CLAUDE) » sans modele
+  const tCl = path.join(ticks, '20261221T190600Z-cla003'), tNu = path.join(ticks, '20261221T190700Z-cla004');
+  for (const [d, th] of [[tCl, 'a'], [tNu, 'b']]) { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'meta.json'), JSON.stringify({ started_at: new Date().toISOString(), thread_id: th })); }
+  fs.writeFileSync(path.join(tCl, 'stream.jsonl'), JSON.stringify({ type: 'system', subtype: 'hook_started', x: 'z'.repeat(7000) }) + '\n' + JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-opus-5-6' }) + '\n');
+  fs.appendFileSync(path.join(tmp, 'orchestrator.log'), '[2026-12-21T19:06:01Z] [INFO] spawn LLM (CLAUDE) tick=20261221T190600Z-cla003 thread=a\n');
+  const l3 = (await sb.clokListAsync(true)).active, e3 = id => { const x = l3.find(y => y.id === 'tick:' + id) || {}; return x.engine + '/' + x.model; };
+  check('CLOK sur Claude : jamais affiche Codex', e3('20261221T190600Z-cla003') === 'claude/claude-opus-5-6' && e3('20261221T190700Z-cla004') === 'claude/' && /^codex/.test(e3('20261221T190500Z-act001')), l3.map(x => [x.id, x.engine, x.model]));
+  fs.rmSync(tCl, { recursive: true }); fs.rmSync(tNu, { recursive: true });
+
   // 3. Flux SSE lecture seule + clok_header
   const chunks = [];
   const req = new EventEmitter();

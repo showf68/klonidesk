@@ -223,16 +223,20 @@ function clokExtractTicket(text) {
   try { return JSON.parse(m[1]); } catch (e) { return null; }
 }
 
-function clokDetectEngine(meta, resObj, streamHead, liveModel) {
+// lastEngine : moteur du dernier lancement note dans orchestrator.log ; sert quand le passage n'a encore rien ecrit (jamais « codex » au hasard).
+function clokDetectEngine(meta, resObj, streamHead, liveModel, lastEngine) {
   const b = String((resObj && resObj._backend) || (meta && (meta.backend_used || meta.llm_backend)) || (liveModel && liveModel.engine) || '').toLowerCase();
   const m = String((resObj && resObj._model) || (meta && meta.model) || (liveModel && liveModel.model) || '');
+  const cm0 = !m && b && streamHead && streamHead.match(/"model"\s*:\s*"(claude[^"]+)"/);
+  if (cm0) return { engine: 'claude', model: cm0[1] };
   if (b || m) return { engine: b || (/claude/i.test(m) ? 'claude' : /gemini|neon|carbon|hydrogen|helium/i.test(m) ? 'google' : 'codex'), model: m };
   if (streamHead) {
     if (/"type"\s*:\s*"thread\.started"/.test(streamHead)) return { engine: 'codex', model: 'codex' };
     const cm = streamHead.match(/"model"\s*:\s*"([^"]+)"/);
     if (cm) return { engine: /claude/i.test(cm[1]) ? 'claude' : /gemini/i.test(cm[1]) ? 'google' : 'codex', model: cm[1] };
+    if (/^\s*\{"type"\s*:\s*"system"/.test(streamHead)) return { engine: 'claude', model: '' };
   }
-  return { engine: 'codex', model: '' };
+  return { engine: lastEngine || 'codex', model: '' };
 }
 
 function clokLiveModelsFromLog(root) {
@@ -240,13 +244,13 @@ function clokLiveModelsFromLog(root) {
   const logFile = path.join(root, 'orchestrator.log');
   const txt = clokReadTailSync(logFile, 48 * 1024).text;
   if (!txt) return map;
-  const re = /spawn LLM\s*\(\s*([A-Z]+)\s+([^\s/)]+)(?:\/[^\s)]+)?\s*\)\s+tick=([A-Za-z0-9_-]{8,64})/g;
+  const re = /spawn LLM\s*\(\s*([A-Z]+)(?:\s+([^\s/)]+)(?:\/[^\s)]+)?)?\s*\)\s+tick=([A-Za-z0-9_-]{8,64})/g;
   let m;
   while ((m = re.exec(txt)) !== null) {
     const rawEng = m[1].toLowerCase();
     const eng = rawEng === 'anthropic' || rawEng === 'claude' ? 'claude'
       : (rawEng === 'gemini' || rawEng === 'google' || rawEng === 'antigravity') ? 'google' : 'codex';
-    map.set(m[3], { engine: eng, model: m[2] });
+    map.set(m[3], { engine: eng, model: m[2] || '' });
   }
   return map;
 }
@@ -294,8 +298,8 @@ async function clokInspectTick(ticksDir, name, now, liveModels) {
   if (!isLive && (now - lastMtime) > CLOK_RECENT_WINDOW_MS) return null;
 
   const pm = clokParsePromptMeta(promptPath);
-  const head = streamStat ? clokReadHeadSync(streamPath, 1500) : '';
-  const em = clokDetectEngine(meta, resObj, head, liveModels && liveModels.get(name));
+  const head = streamStat ? clokReadHeadSync(streamPath, 32 * 1024) : '';
+  const em = clokDetectEngine(meta, resObj, head, liveModels && liveModels.get(name), liveModels && [...liveModels.values()].map(x => x.engine).pop());
 
   const threadId = String(meta.thread_id || meta.forced_thread || (ticket && ticket.thread_id) || '');
   const agent = String((ticket && ticket.agent_email) || meta.agent_email || pm.from || '');
