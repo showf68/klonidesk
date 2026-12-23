@@ -31,7 +31,10 @@ function foundGo() {
     foundAt = Object.assign(f, { more: 0 }); b.click(); return;
   }
   for (let k; (k = [...hit.children].reverse().find(has));) hit = k;
-  pinUntil = 0; pinStop(); hit.scrollIntoView({ block: 'center' }); hit.classList.add('foundhit'); setTimeout(() => hit.classList.remove('foundhit'), 5000);
+  pinUntil = 0; pinStop(); followBottom = false; // sinon le prochain texte de l'IA ramenait en bas
+  const t0 = Date.now(), aller = () => { if (hit.isConnected && userAt < t0) hit.scrollIntoView({ block: 'center' }); };
+  aller(); for (const ms of [80, 350, 900]) setTimeout(aller, ms); // les messages hors ecran prennent leur vraie hauteur en arrivant dessus
+  hit.classList.add('foundhit'); setTimeout(() => hit.classList.remove('foundhit'), 5000);
 }
 
 // --- Collage en bas pendant les premieres secondes (arrete au moindre geste utilisateur) ---
