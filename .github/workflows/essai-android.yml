@@ -60,6 +60,7 @@ jobs:
           - { nom: ecrans, etapes: 'ecrans_en_ligne,chantiers,serveur_detail,reset_compte,archiver_dev,mail_vers_ia,panneau_rapide,touche_1er_appui' }
           - { nom: horsligne, etapes: 'hors_ligne,appli_tuee_puis_reseau,serveur_injoignable' }
           - { nom: connexion, etapes: 'connexion_perdue,connexion_google' }
+          - { nom: coupures, etapes: 'coupures' }
           - { nom: dictee, etapes: 'dictee_hors_ligne,dictee_interrompue,arriere_plan,journal_erreurs' }
     steps:
       - uses: actions/checkout@v4
