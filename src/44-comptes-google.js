@@ -444,6 +444,7 @@ const GG_TOOLS = {
   replace_file_content: 'Edit', multi_replace_file_content: 'Edit', edit_file: 'Edit', sed_file: 'Edit', notebook_edit: 'NotebookEdit',
   view_file: 'Read', read_file: 'Read', grep_search: 'Grep', find_by_name: 'Glob', list_dir: 'Glob',
   search_web: 'WebSearch', read_url_content: 'WebFetch', update_steps: 'TodoWrite', ask_question: 'AskUserQuestion',
+  manage_task: 'Tâche de fond', schedule: 'Minuterie', invoke_subagent: 'Sous-agent', // 23/12 : noms lisibles (1 100 lignes « manage_task {…} » en 10 jours)
 };
 function ggToolName(name, p) {
   p = p || {};
@@ -474,6 +475,9 @@ function ggToolInput(name, p) {
   if (name === 'grep_search') return { pattern: String(p.Query || p.query || ''), path: String(p.SearchPath || p.path || '') };
   if (name === 'search_web') return { query: String(p.query || p.Query || '') };
   if (name === 'call_mcp_tool') return p.Arguments || p;
+  if (name === 'manage_task') return Object.assign({ description: ({ status: 'où en est la tâche', kill: 'arrêt de la tâche', list: 'liste des tâches', send_input: 'réponse à la tâche' }[p.Action] || String(p.Action || '')) + (p.TaskId ? ' ' + String(p.TaskId).split('/').pop() : '') }, p);
+  if (name === 'schedule') return Object.assign({ description: (p.DurationSeconds ? 'dans ' + (p.DurationSeconds < 120 ? p.DurationSeconds + ' s' : Math.round(p.DurationSeconds / 60) + ' min') : String(p.CronExpression || '')) + ' : ' + String(p.Prompt || '').slice(0, 200) }, p);
+  if (name === 'invoke_subagent') return Object.assign({ description: [p.Role || p.TypeName, String(p.Prompt || '').slice(0, 200)].filter(Boolean).join(' : ') }, p);
   if (name === 'update_steps' && Array.isArray(p.steps)) {
     return { todos: p.steps.map(x => ({ content: String(x.title || ''), status: x.status === 'done' ? 'completed' : x.status === 'in_progress' ? 'in_progress' : 'pending' })) };
   }
