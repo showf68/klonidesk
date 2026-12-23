@@ -169,6 +169,7 @@ function makeEnv(mockMode) {
     send: null,
   });
   const root = path.join(__dirname, '..');
+  vm.runInContext(fs.readFileSync(path.join(root, 'src/36-commandes-slash.js'), 'utf8'), ctx); // slashExpand
   vm.runInContext(fs.readFileSync(path.join(root, 'src/12-codex.js'), 'utf8'), ctx, { filename: '12-codex.js' });
   vm.runInContext(fs.readFileSync(path.join(root, 'src/55-codex-appserver.js'), 'utf8'), ctx, { filename: '55-codex-appserver.js' });
   vm.runInContext(`CODEX = [${JSON.stringify(process.execPath)}, ${JSON.stringify(mockBin)}];`, ctx);

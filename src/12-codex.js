@@ -230,7 +230,7 @@ function cxCarryText(s, text) {
     }
   }
   return turns.length ? 'Historique de la discussion (contexte uniquement) :\n' + turns.join('\n\n')
-    + '\n\nDemande actuelle :\n' + text : text;
+    + '\n\nDemande actuelle :\n' + slashExpand(s, text) : text;
 }
 function cxSend(s, text, images) {
   if (s.cxCarry) {

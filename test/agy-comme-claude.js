@@ -45,6 +45,7 @@ function on(o) {
   }
   if (/^modifie/.test(t)) { up(sid, { sessionUpdate: 'tool_call', toolCallId: 'e', name: 'edit_file', rawInput: { Path: '/x/a.txt', Edits: [{ Target: 'avant1', Replacement: 'apres1' }, { Target: 'avant2', Replacement: 'apres2' }] }, status: 'completed', rawOutput: {} }); return fin('modifie'); }
   if (/^inconnu/.test(t)) { out({ id: '9', method: 'fs/inconnu', params: {} }); pend = () => fin('debloque'); return; }
+  if (/^\\/compact/.test(t)) return ok({ stopReason: 'end_turn' });
   if (/^lent/.test(t)) return setTimeout(() => fin('lent fini'), 6000);
   fin('ok');
 }
@@ -113,12 +114,32 @@ async function tour(sid, text) { const n = evs.length; await api('/api/send', { 
       const pr = journal().filter(x => x.prompt).pop().prompt, f = (/fichier ("[^"]+")/.exec(pr) || [])[1];
       check(pr.length < 60000 && pr.startsWith('DEBUT consigne') && pr.endsWith('FIN consigne') && f && fs.readFileSync(JSON.parse(f), 'utf8') === gros, '7. gros collage : texte entier dans un fichier (agy le coupait en silence)', pr.length); }
 
+    { // commandes « / » : Claude Code insere leur mode d'emploi, agy oubliait de le lire une fois sur deux
+      const proj = path.join(DATA, 'proj'), C = path.join(proj, '.claude', 'commands'); fs.mkdirSync(C, { recursive: true }); fs.mkdirSync(path.join(proj, '.claude', 'skills', 'dessin'), { recursive: true });
+      fs.writeFileSync(path.join(C, 'goafond.md'), '---\ndescription: a fond\n---\nMETHODE-GOAFOND pour « $ARGUMENTS »'); fs.writeFileSync(path.join(C, 'longue.md'), 'DEBUT-LONGUE ' + 'z'.repeat(90000) + ' FIN-LONGUE');
+      fs.writeFileSync(path.join(proj, '.claude', 'skills', 'dessin', 'SKILL.md'), 'METHODE-DESSIN');
+      const sc = (await api('/api/new', { engine: 'agy', model: 'gemini-4-hydrogen-low', mode: 'bypassPermissions', cwd: proj, title: 'Commandes' })).id; ac.abort(); listen(sc); await sleep(400);
+      const der = () => journal().filter(x => x.prompt).pop().prompt; n = evs.length;
+      await tour(sc, '/goafond le point 2'); let d = der();
+      check(d.startsWith('/goafond le point 2\n') && d.includes('METHODE-GOAFOND pour « le point 2 »') && !d.includes('description: a fond'), '10a. commande « / » : mode d’emploi insere, avec la precision tapee', d);
+      check(evs.slice(n).some(e => e.subtype === 'user' && e.text === '/goafond le point 2'), '10b. a l’ecran : seulement ce qui a ete tape');
+      await tour(sc, '/dessin'); check(der().includes('METHODE-DESSIN'), '10c. idem pour un skill', der());
+      await tour(sc, '/longue'); d = der(); check(d.length < 20000 && d.includes('DEBUT-LONGUE') && /lis le fichier en entier/.test(d), '10d. mode d’emploi tres long : son debut et l’ordre de le lire', d.length);
+      await tour(sc, '/inconnue x'); check(der() === '/inconnue x', '10e. temoin : commande inconnue, texte intact', der());
+      await tour(sc, 'voir /goafond plus tard'); check(der() === 'voir /goafond plus tard', '10f. temoin : le nom au milieu d’une phrase n’est pas une commande', der());
+      const l = (await api('/api/slash?id=' + sc)).map(x => x.n), ini = evs.filter(e => e.subtype === 'init').pop();
+      check(l.includes('goafond') && l.includes('dessin') && l.includes('compact') && !l.includes('clear') && ini && ini.init.slash.includes('goafond'), '10g. liste proposee : le projet et ce qu’agy sait faire, pas /clear', l);
+      await tour(sc, '/compact'); check(evs.some(e => e.subtype === 'notice' && /résumée/.test(e.text)), '10h. /compact : un retour s’affiche');
+      await api('/api/close', { id: sc }); ac.abort(); listen(id); await sleep(300);
+    }
+
+    const avant = journal().filter(x => x.start).length;
     n = evs.length; await api('/api/send', { id, text: 'lent' }); await sleep(800);
     await api('/api/quit', { keep: 1 }).catch(() => {}); await until(() => srv.exitCode !== null, 8000); if (ac) ac.abort();
     await start(['--restart']); listen(id);
     const f = await until(() => { const k = evs.findIndex((e, x) => x >= n && e.type === 'assistant' && e.message.content.some(c => c.text === 'lent fini')); return k >= 0 && evs.slice(k).find(e => e.type === 'result'); }, 15000); // le flux rejoue l'historique : attendre CETTE reponse
     check(!!f, '6a. relance du serveur en plein tour : la reponse arrive');
-    await tour(id, 'bonjour'); check(journal().filter(x => x.start).length === 3, '6b. le processus garde son reglage apres la relance', journal().filter(x => x.start).length);
+    await tour(id, 'bonjour'); check(journal().filter(x => x.start).length === avant, '6b. le processus garde son reglage apres la relance', journal().filter(x => x.start).length);
 
     fs.writeFileSync(JOURNAL + '.casse', ''); await api('/api/control', { id, mode: 'default' });
     t = await tour(id, 'suite'); const pr = journal().filter(x => x.prompt).pop().prompt;

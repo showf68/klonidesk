@@ -1050,7 +1050,7 @@ function ocOnAcp(s, o) {
       return;
     }
     if (kind === 'available_commands_update' && Array.isArray(u.availableCommands)) {
-      if (s.init) s.init.slash = u.availableCommands.map(c => c.name).filter(Boolean);
+      s.acpCmds = u.availableCommands.map(c => c.name).filter(Boolean); if (s.init) s.init.slash = slashNames(s);
       return;
     }
   }
@@ -1161,7 +1161,7 @@ async function ocEnsureAcp(s) {
     s.acpReady = true;
     const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
     s.mode = mode; s.permissionMode = mode;
-    s.init = { model: s.model || ocDefaultModel(), permissionMode: mode, mcp: mcp.initMcp, slash: (s.init && s.init.slash) || [], cwd: s.cwd };
+    s.init = { model: s.model || ocDefaultModel(), permissionMode: mode, mcp: mcp.initMcp, slash: slashNames(s), cwd: s.cwd };
     emit(s, { type: 'kloni', subtype: 'init', init: s.init }, true);
     await ocApplyConfig(s);
   })();
@@ -1234,7 +1234,7 @@ async function ocSend(s, text, images) {
     for (const im of images || []) {
       if (im && im.data && im.type) prompt.push({ type: 'image', data: im.data, mimeType: im.type });
     }
-    let bodyText = text || 'Regarde les images jointes.';
+    let bodyText = slashExpand(s, text) || 'Regarde les images jointes.';
     if (isFirst && !s._ocSysSent && typeof agySystemPrompt === 'function') {
       s._ocSysSent = true;
       bodyText = '[Consignes KloniDesk — à appliquer dans tes réponses]\n' + agySystemPrompt(s) + '\n\n[Demande de l’utilisateur]\n' + bodyText;

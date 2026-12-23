@@ -820,7 +820,7 @@ function agyOnAcp(s, o) {
       return;
     }
     if (kind === 'available_commands_update' && Array.isArray(u.availableCommands)) {
-      if (s.init) s.init.slash = u.availableCommands.map(c => c.name).filter(Boolean);
+      s.acpCmds = u.availableCommands.map(c => c.name).filter(Boolean); if (s.init) s.init.slash = slashNames(s);
       return;
     }
   }
@@ -953,7 +953,7 @@ async function agyEnsureAcp(s, acc, warm) {
     s.acpReady = true;
     const mode = agyMode(s);
     s.mode = mode; s.permissionMode = mode;
-    s.init = { model: s.model, permissionMode: mode, mcp: initMcp, slash: (s.init && s.init.slash) || [], cwd: s.cwd };
+    s.init = { model: s.model, permissionMode: mode, mcp: initMcp, slash: slashNames(s), cwd: s.cwd };
     emit(s, { type: 'kloni', subtype: 'init', init: s.init }, true);
     await agyApplyConfig(s);
   })();
@@ -1025,7 +1025,7 @@ const AGY_TEXT_MAX = 120000;
 function agyPrompt(s, text, images) {
   const prompt = [];
   for (const im of images || []) if (im && im.data && im.type) prompt.push({ type: 'image', data: im.data, mimeType: im.type });
-  let t = text || 'Regarde les images jointes.';
+  let t = slashExpand(s, text) || 'Regarde les images jointes.'; // 36-commandes-slash.js
   if (Buffer.byteLength(t) > AGY_TEXT_MAX) {
     try {
       const dir = path.join(DATA_DIR, 'uploads', new Date().toISOString().slice(0, 10)); fs.mkdirSync(dir, { recursive: true });
@@ -1077,6 +1077,7 @@ async function agySend(s, text, images) {
       s.cxEnded = true;
       const aborted = s.cxAborted || (r && r.stopReason === 'cancelled');
       if (typeof consoGoogle === 'function') consoGoogle(s, s.ggPromptChars || 0, String(s.cxLast || '').length, r && r.usage);
+      if (!aborted && /^\s*\/compact\b/.test(text || '') && !String(s.cxLast || '').trim()) emit(s, { type: 'kloni', subtype: 'notice', text: 'Conversation résumée : la mémoire de la session est allégée.' });
       cxFinish(s, false, aborted ? 'Interrompu.' : '', aborted);
       const a2 = ggGet(s.cxAccount); if (a2) ggUsageSoft(a2).then(() => broadcastList()).catch(() => {});
     }

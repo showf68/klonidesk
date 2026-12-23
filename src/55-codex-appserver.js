@@ -85,7 +85,7 @@ function cxAppBuildInput(text, images, tmpList) {
       input.push({ type: 'localImage', path: f });
     } catch (e) { /* image illisible */ }
   }
-  input.push({ type: 'text', text: text || 'Regarde les images jointes.' });
+  input.push({ type: 'text', text: (typeof slashExpand === 'function' ? slashExpand(s, text) : text) || 'Regarde les images jointes.' });
   return input;
 }
 

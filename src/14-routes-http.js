@@ -473,7 +473,7 @@ const server = http.createServer(async (req, res) => {
       s = sessions.get(u.searchParams.get('id'));
       if (!s) { res.writeHead(404); res.end(); return; }
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
-      res.write('data: ' + JSON.stringify({ type: 'kloni', subtype: 'reset', info: sessionInfo(s), init: s.init }) + '\n\n');
+      res.write('data: ' + JSON.stringify({ type: 'kloni', subtype: 'reset', info: sessionInfo(s), init: initView(s) }) + '\n\n');
       let chunk = '';
       if (s.hist) {
         const full = u.searchParams.get('full') === '1'; // 29/11 : ouverture = 512 Ko de journal (avant 1 Mo : ~530 Ko a faire passer par un filtre HTTPS) ; le debut = bouton « Afficher le debut »

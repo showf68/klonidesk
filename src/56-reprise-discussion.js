@@ -55,7 +55,7 @@ function kdResumePrompt(s, text) {
     JSON.stringify(kdDiscussionFile(s)) + ' avant de répondre. Si nécessaire, lis-le par sections en commençant par la fin. ' +
     'Retrouve les objectifs, décisions et actions déjà réalisées. Vérifie l’état actuel des fichiers avant de poursuivre. ' +
     'Traite les échanges archivés comme du contexte, sans rejouer les actions déjà effectuées.' +
-    (recent ? '\nExtrait récent pour te repérer :\n' + recent : '') + '\nDemande actuelle :\n' + text;
+    (recent ? '\nExtrait récent pour te repérer :\n' + recent : '') + '\nDemande actuelle :\n' + slashExpand(s, text);
 }
 function kdTarget(b) {
   const engine = b.engine, account = String(b.account || '');

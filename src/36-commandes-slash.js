@@ -76,18 +76,42 @@ function slashDescs(cwd) {
   slashCache.set(cwd || '', { at: Date.now(), map });
   return map;
 }
+// Google / Codex / OpenCode : commandes du projet + celles que le moteur execute LUI-MEME (s.acpCmds). Pas celles de Claude Code : a « /clear », Google
+// repondait « contexte efface » sans rien effacer. Sert aussi au bouton GO, qui envoie /goafond seulement si la session le connait (24/12).
+const SLASH_AGY = { goal: 'Travailler jusqu’à ce que le but soit atteint', compact: 'Résumer la conversation pour libérer le contexte', schedule: 'Relancer une demande à intervalle ou à une heure', browser: 'Naviguer sur le web', learn: 'Retenir une correction pour la suite' };
+function slashNames(s) { return [...new Set([...slashDescs(s.cwd || '').keys(), ...(s.acpCmds || (s.agy ? ['compact'] : []))])]; }
+function initView(s) { return s.engine === 'codex' ? Object.assign({ model: s.model, cwd: s.cwd }, s.init, { slash: slashNames(s) }) : s.init; }
 // [{ n: nom, d: description, t: 1 si seulement dans le terminal }], projet d'abord, ordre alphabetique
 function slashView(s) {
   const cwd = (s && (s.cwd || (s.init && s.init.cwd))) || '';
   const desc = slashDescs(cwd);
   const init = s && s.init;
-  const names = init && (init.slash || []).length ? [...init.slash, 'side'] : [...desc.keys(), ...Object.keys(SLASH_BUILTIN)];
+  const names = s && s.engine === 'codex' ? [...slashNames(s), 'side'] : init && (init.slash || []).length ? [...init.slash, 'side'] : [...desc.keys(), ...Object.keys(SLASH_BUILTIN)];
   const term = new Set((init && init.terminal) || []);
   const seen = new Set(), out = [];
   for (const n of names) {
     if (!n || seen.has(n)) continue; seen.add(n);
     const short = n.includes(':') && !desc.has(n) ? n.split(':').pop() : n;
-    out.push(Object.assign({ n, d: desc.get(n) || desc.get(short) || SLASH_BUILTIN[n] || '' }, term.has(n) ? { t: 1 } : {}));
+    out.push(Object.assign({ n, d: desc.get(n) || desc.get(short) || SLASH_AGY[n] || SLASH_BUILTIN[n] || '' }, term.has(n) ? { t: 1 } : {}));
   }
   return out.sort((a, b) => a.n.localeCompare(b.n));
+}
+// 24/12 : Claude Code insere lui-meme le mode d'emploi d'une commande « / » dans la demande. Google (agy) devait aller le lire : 118 fois sur 245 il ne
+// l'a pas fait et a devine (/goafond 22 sur 31, /reexplique 37 sur 55). KloniDesk l'insere donc aussi, au moment de l'envoi ; ecran et journal gardent le texte tape.
+const SLASH_INLINE_MAX = 60000;
+function slashFile(cwd, name) { // fichier de la commande : projet d'abord, puis l'utilisateur ; '' = inconnue
+  const user = path.join(require('os').homedir(), '.claude');
+  for (const base of new Set([cwd && path.join(cwd, '.claude'), process.env.CLAUDE_CONFIG_DIR, user].filter(Boolean)))
+    for (const f of [path.join(base, 'commands', ...name.split(':')) + '.md', path.join(base, 'skills', name, 'SKILL.md')]) if (fs.existsSync(f)) return f;
+  return '';
+}
+function slashExpand(s, text) {
+  const m = /^\s*\/([A-Za-z0-9][\w:-]{0,80})(?:\s+([\s\S]*))?$/.exec(String(text || '')); if (!m) return text;
+  const file = slashFile(s.cwd, m[1]); if (!file) return text;
+  let body = ''; try { body = fs.readFileSync(file, 'utf8').replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim(); } catch (e) { return text; }
+  if (!body) return text;
+  const long = body.length > SLASH_INLINE_MAX;
+  body = (long ? body.slice(0, 15000) : body).replace(/\$ARGUMENTS/g, () => (m[2] || '').trim());
+  return text + '\n\n[KloniDesk : voici le mode d\u2019emploi de la commande /' + m[1] + ' (fichier ' + JSON.stringify(file) + ')' + (long ? ', seulement son DEBUT : lis le fichier en entier avant d\u2019agir' : '') +
+    '. Suis-le jusqu\u2019au bout. Un outil nomme a la facon de Claude Code = ton outil equivalent.]\n<mode-d-emploi>\n' + body + '\n</mode-d-emploi>';
 }

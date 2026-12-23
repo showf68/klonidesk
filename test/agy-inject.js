@@ -38,6 +38,7 @@ function loadAgy() {
     execFile: () => {},
   };
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', '36-commandes-slash.js'), 'utf8'), ctx); // slashExpand
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', '44-comptes-google.js'), 'utf8')
     + '\n;this.agyOnAcp=agyOnAcp;this.agySend=agySend;this.agyInject=agyInject;this.agyPromptsInFlight=agyPromptsInFlight;this.agyRecoverBlockedPrompt=agyRecoverBlockedPrompt;this.GG=GG;this.AGY=AGY;', ctx, { filename: '44-comptes-google.js' });
   // Fake compte Google connecte + binaire AGY

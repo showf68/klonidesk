@@ -170,7 +170,7 @@ function onEv(o) {
       case 'peer': stick(() => peerCard(o)); break; // message d'une autre session (23/11)
       case 'mode': if (initInfo) initInfo.permissionMode = o.mode; updateTop(); note('Mode : ' + modeLabel(o.mode)); break;
       case 'error_note': note(o.text, 'err'); break;
-      case 'init': initInfo = o.init; updateTop(); break;
+      case 'init': initInfo = initInfo && !(o.init.slash || []).length ? Object.assign({}, o.init, { slash: initInfo.slash }) : o.init; updateTop(); break; // vieux journal Google sans liste de commandes : garder celle recue a l'ouverture
       case 'user':
         // Fin d'une commande lancee en arriere-plan : Claude Code l'injecte comme un message « utilisateur »
         // (<task-notification>). Ce n'est PAS l’auteur qui parle : petite ligne grise a la place de la bulle.
