@@ -24,7 +24,8 @@ object NetState {
     private val _online = MutableStateFlow(true)
     /** faux = on travaille sur la copie du telephone */
     val online: StateFlow<Boolean> = _online
-    val hasNet: Boolean get() = try { cm?.activeNetwork != null } catch (e: Exception) { true }
+    val hasNet: Boolean get() = try { cm?.let { it.activeNetwork != null } ?: true } catch (e: Exception) { true }
+    private val later = android.os.Handler(android.os.Looper.getMainLooper())
     /** le reseau existe mais repond mal : on n'attend pas 30 s avant de montrer la copie gardee */
     val weak: Boolean get() {
         if (lastFail > 0 && System.currentTimeMillis() - lastFail < 60_000) return true
@@ -39,13 +40,15 @@ object NetState {
             val req = NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
             m.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) { fails = 0; lastFail = 0; publish(); wake() }
-                override fun onLost(network: Network) { publish() }
+                // 23/12 : pendant cet appel, activeNetwork peut encore rendre le reseau qui vient de tomber (mobile puis wifi perdus en 0,4 s) :
+                // l'appli se croyait « en ligne ». On relit donc l'etat juste apres.
+                override fun onLost(network: Network) { publish(); later.postDelayed({ publish() }, 300); later.postDelayed({ publish() }, 1500) }
             })
         } catch (e: Exception) { /* ROM qui refuse : les requetes suffisent */ }
         publish()
     }
     private fun publish() { _online.value = hasNet && fails < 2 }
-    fun ok() { if (fails > 0 || !_online.value) { fails = 0; lastFail = 0; _online.value = true; wake() } }
+    fun ok() { if (fails > 0 || !_online.value) { fails = 0; lastFail = 0; publish(); if (_online.value) wake() } } // publish : une reponse arrivee apres la coupure ne remet pas « en ligne »
     fun fail() { fails++; lastFail = System.currentTimeMillis(); publish() }
     /** le reseau revient : les flux se rouvrent et la file repart TOUT DE SUITE, sans attendre la fin de leur pause (jusqu'a 30 s avant) */
     fun wake() { Sessions.wake(); Chats.wake(); Outbox.kick(); ErrLog.flush(1500); BgSync.soon() }
