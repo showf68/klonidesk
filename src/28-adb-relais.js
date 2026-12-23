@@ -136,7 +136,6 @@ adbEnsureListener(ADB_PORT, adbCur);
 // Debogage a la demande (22/11) : le debogage du telephone est ETEINT par defaut (plus de notification permanente). Cette
 // commande demande a l'appli de l'allumer `minutes` minutes (puis elle l'eteint seule) ou de l'eteindre tout de suite.
 // Appli >= 1.14.1 : ALLUMER le debogage demande l'autorisation de l'utilisateur sur le telephone (notification + fenetre « Autoriser ? ») ; eteindre = direct.
-function adbAppAtLeast(t, v) { const a = String((t.hello && t.hello.app) || '').split('.').map(Number), b = v.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i]; } return true; }
 function adbDebug(on, minutes, id) {
   const t = id ? adbTs.get(String(id)) : adbCur(); if (!t) return false;
   const m = Math.max(1, Math.min(240, Math.round(Number(minutes) || 60)));

@@ -17,10 +17,6 @@ function codexLogged(a) {
   const au = cxAuth(a);
   return !!(au && ((au.tokens && au.tokens.access_token) || au.OPENAI_API_KEY));
 }
-function googleLogged() {
-  return typeof AGY !== 'undefined' && !!AGY && typeof GG !== 'undefined' && Array.isArray(GG.list)
-    && GG.list.some(a => !a.pending && typeof ggConnected === 'function' && ggConnected(a));
-}
 function loginState() {
   const gate = String(process.env.KLONIDESK_LOGIN_GATE || '').toLowerCase();
   const forced = gate === 'on';
@@ -59,7 +55,4 @@ function loginAdopt(a) {
 }
 function cxLoginAdopt(a) {
   if (codexLogged(a) && !codexLogged(cxActive())) { CX.active = a.alias; cxSave(); log('compte codex actif', a.alias, '(le precedent n’etait pas connecte)'); }
-}
-function ggLoginAdopt(a) {
-  if (a && typeof GG !== 'undefined' && typeof ggConnected === 'function' && ggConnected(a) && !GG.active) { GG.active = a.alias; if (typeof ggSave === 'function') ggSave(); log('compte google actif', a.alias); }
 }

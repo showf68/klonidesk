@@ -599,7 +599,6 @@ function pageOfSite(u, base) {
   if (!(x.protocol === 'https:' || (local && x.protocol === 'http:'))) return false;
   return !!x.hostname && baseDomain(x.hostname) === base;
 }
-function hostOfUrl(u) { try { return new URL(u).hostname; } catch (e) { return ''; } }
 function recipeFill(x, vars) {
   if (typeof x === 'string') return x.replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] !== undefined ? String(vars[k]) : m);
   if (Array.isArray(x)) return x.map(y => recipeFill(y, vars));

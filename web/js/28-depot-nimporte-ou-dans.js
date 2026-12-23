@@ -5,7 +5,6 @@
 //  - on le cherche d'abord sur le disque de la machine KloniDesk (meme depot, Bureau, Telechargements...) ;
 //  - introuvable (KloniDesk Cloud, dossier du PC) => il est RECOPIE sur le serveur, arborescence gardee, et ce chemin est ecrit.
 //  - depuis VS Code & co, la liste d'adresses file:// donne le chemin exact.
-const boxEl = $('#box');
 function insertAtCursor(t) {
   const a = input.selectionStart ?? input.value.length, b = input.selectionEnd ?? a;
   const pre = input.value.slice(0, a), sp = pre && !/\s$/.test(pre) ? ' ' : '';

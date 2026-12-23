@@ -1,7 +1,6 @@
 'use strict';
 // ---------- Couts (refaite 21/12 : 3 tuiles claires KD + CLOK, tableau par jour en $ + % CLOK, 0 clignotement) ----------
 const MODEL_COL = { opus: '#c2603f', sonnet: '#3c6db0', haiku: '#7a8794', fable: '#8a5cc2', codex: '#10a37f', other: '#b9a37a' };
-const famCol = m => MODEL_COL[famOf(m) || 'other'];
 const famName = f => f === 'other' ? 'Autres' : f[0].toUpperCase() + f.slice(1);
 const ymdLocal = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const dayLabel = ymd => { const d = new Date(ymd + 'T12:00:00'); return isNaN(d) ? ymd : d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' }); };

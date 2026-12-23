@@ -40,13 +40,6 @@ function agyRamReady(accId) {
     return true;
   } catch (e) { return true; }
 }
-function agyRamInit(accId) {
-  if (!GG_RAM_DIR || !fs.existsSync(GG_RAM_SYNC)) return;
-  try { fs.mkdirSync(path.join(path.dirname(GG_RAM_DIR), 'chromium-cache-kdr'), { recursive: true }); } catch (e) { /* best effort */ }
-  // 09/12 : en relance a chaud, /dev/shm/.ready est deja la -> ne PAS lancer python3 (evite le deadlock 120 s sur le lock d'un sync en cours)
-  if (agyRamReady(accId)) return;
-  try { execFileSync('python3', [GG_RAM_SYNC, 'init', GG_DIR, GG_RAM_DIR].concat(accId ? [accId] : []), { windowsHide: true, stdio: 'ignore', timeout: 120000 }); } catch (e) { log('google ram init', e.message); }
-}
 // 12/12 : version NON bloquante pour les sessions (agyEnsureAcp). execFileSync figeait TOUT le serveur jusqu'a 120 s quand python3
 // attendait le verrou d'une synchro en cours (18:18 UTC : « serveur fige 120663 ms », page 502, sessions « perdues »).
 function agyRamInitAsync(accId) {

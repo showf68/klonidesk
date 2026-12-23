@@ -14,7 +14,6 @@ document.addEventListener('contextmenu', e => {
 }, true);
 
 // --- 20 : onde sonore retiree (le bouton micro clignote deja) ---
-function voiceLevel() { const old = $('#vbars'); if (old) old.remove(); }
 
 // --- 23 : agents prets a l'emploi (boutons d'action) en cartes sur l'accueil ---
 const AGENT_ICON = [[/test|prouv|verif/i, '🧪'], [/doc|readme|fiche/i, '📝'], [/relis|revue|review|audit/i, '🔍'], [/design|visuel|image/i, '🎨'], [/mail|repond/i, '✉️'], [/deploy|serveur|infra/i, '🚀'], [/git|commit|publie/i, '📦']];

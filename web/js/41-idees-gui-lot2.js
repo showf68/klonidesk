@@ -48,7 +48,6 @@ function syncWelcomeQuotas() {
 function syncWelcomeExt() {
   if (typeof kextPaint === 'function' && document.querySelector('#wprefs #setcard')) kextPaint();
 }
-function syncWelcomePrefs() { /* conserve pour compatibilite : #setcard gere tous les reglages */ }
 let wStatsMode = 'usd', wStatsCache = null, wStatsSelDay = -1;
 function paintWelcomeChart(w) {
   const host = w && w.querySelector('#wstats-chart');

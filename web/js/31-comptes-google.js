@@ -44,10 +44,6 @@ function ggClaudeCardsHtml(g) {
   }
   return h;
 }
-function ggClaudeHtml(g) {
-  const cards = ggClaudeCardsHtml(g);
-  return cards ? accFam('Via Google', 'google') + cards + '</div></section>' : '';
-}
 let ggWait = 0;
 async function ggClick(t, card) {
   const alias = card.dataset.a;

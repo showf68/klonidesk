@@ -1,7 +1,6 @@
 'use strict';
 let sendSeq = 0; // incremente a chaque envoi de message (26-longs-textes-colle-replie.js)
 // ---------- Dictee : STT de Claude Code (bouton micro ou Espace maintenu) ----------
-const LANGS = ['fr', 'he', 'en'];
 let voiceLang = 'fr'; try { voiceLang = localStorage.getItem('kloni.lang') || 'fr'; } catch (e) { /* rien */ }
 
 let rec = null, recStarting = false, dictBusy = false, micOrigSvg = '', micOrigTitle = '';

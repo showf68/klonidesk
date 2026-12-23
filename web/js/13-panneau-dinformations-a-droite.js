@@ -21,13 +21,6 @@ $('#infobtn').onclick = () => {
 $('#gearbtn').onclick = () => openSettings();
 function infoSoon() { if (!document.body.classList.contains('info-on') && !document.body.classList.contains('info-open')) return; clearTimeout(infoT); infoT = setTimeout(renderInfo, 700); }
 new MutationObserver(infoSoon).observe(conv, { childList: true });
-function limBlock(label, w, span, extra) {
-  if (!w) return '';
-  const c = span ? pace(w) : lvl(w.pct, 50, 75);
-  const reset = w.resetsAt ? accWhen(w.resetsAt) : '';
-  const rythme = span && w.elapsed > 2 ? (w.pct / w.elapsed > 1.2 ? ' · plus vite que le temps' : ' · dans le rythme') : '';
-  return '<div class="lim"><div class="t"><span>' + label + '</span><b>' + w.pct + ' %</b></div><div class="bar2"><i class="' + c + '" style="width:' + Math.max(2, Math.min(100, w.pct)) + '%"></i></div><small>' + esc((extra || reset) + rythme) + '</small></div>';
-}
 // meme regle que le bouton « Fermer » de la ligne de session a gauche (10-sessions-vivantes) : fini ou vide, et pas en travail
 function closeReady(s) { if (!s) return false; const empty = !!s.empty && s.status !== 'working' && s.status !== 'waiting'; return (!!s.canClose || empty) && s.status !== 'working'; }
 function infoModelLabel(s, d, isCx, fam) {

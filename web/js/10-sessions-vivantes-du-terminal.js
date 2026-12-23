@@ -41,7 +41,6 @@ async function loadTerm() {
   try { liveList = await api('/api/live'); } catch (e) { return; }
   renderLive();
 }
-function renderTerm() { renderLive(); }
 function openLive(l) {
   if (es) es.close();
   saveDraft();

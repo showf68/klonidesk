@@ -93,4 +93,3 @@ function accessEmailOf(body) {
   const email = String(body && body.email || '').toLowerCase();
   return email && ALLOWED.includes(email) ? email : null;
 }
-async function accessUser(req) { return accessEmailOf(await accessJwt(req)); }

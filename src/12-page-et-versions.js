@@ -73,7 +73,6 @@ function json(res, code, o) {
   sendRawComp(res.req, res, code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, Buffer.from(JSON.stringify(o)), 2048);
 }
 
-function fileVer(f) { try { return crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex').slice(0, 12); } catch (e) { return '?'; } }
 // Version du serveur = empreinte de kloni.js + src/*.js (le code qui tourne : lue au demarrage ; sur le disque : relue avec cache 1 s)
 let _srvVerAt = 0, _srvVerVal = '';
 function serverVer() {

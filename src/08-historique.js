@@ -40,15 +40,6 @@ function sessionTitle(file, size) {
   titleCache.set(k, title); if (typeof titleCache2 !== 'undefined') titleCache2.set(file, { size, at: Date.now(), title });
   return title;
 }
-function listHistory(cwd, limit) {
-  const dir = path.join(PROJECTS_DIR, slugOf(cwd));
-  let files = [];
-  try { files = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')); } catch (e) { return []; }
-  return files.map(f => { const p = path.join(dir, f); const st = fs.statSync(p); return { id: f.slice(0, -6), mtime: st.mtimeMs, size: st.size, p }; })
-    .filter(x => x.size > 2000)
-    .sort((a, b) => b.mtime - a.mtime).slice(0, Math.max(1, Math.min(300, Number(limit) || 40)))
-    .map(x => ({ id: x.id, mtime: x.mtime, size: x.size, title: sessionTitle(x.p, x.size) }));
-}
 // 05/12 : liste « Recentes » SANS bloquer : 1357 journaux dans le dossier PROJET, statSync de chacun + relecture de 512 Ko par session
 // active (sa taille change a chaque message => cache titre manque) = /api/history de 1 a 3,7 s, serveur fige pendant ce temps.
 // Maintenant : readdir/stat/lecture en fs.promises (par paquets), titre garde 5 min meme si le fichier grandit.
