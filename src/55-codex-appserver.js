@@ -85,7 +85,7 @@ function cxAppBuildInput(text, images, tmpList) {
       input.push({ type: 'localImage', path: f });
     } catch (e) { /* image illisible */ }
   }
-  input.push({ type: 'text', text: (typeof slashExpand === 'function' ? slashExpand(s, text) : text) || 'Regarde les images jointes.' });
+  input.push({ type: 'text', text: text || 'Regarde les images jointes.' });
   return input;
 }
 
@@ -479,7 +479,7 @@ async function cxAppSend(s, text, images) {
       sendText = cxAppFallbackText(s, text);
       if (sendText !== text) cxEmit(s, { type: 'kloni', subtype: 'notice', text: 'Codex : ancien fil introuvable, reprise dans un nouveau fil avec l’historique.' });
     }
-    const input = cxAppBuildInput(sendText, images, s.cxTmp);
+    const input = cxAppBuildInput(slashExpand(s, sendText), images, s.cxTmp);
     const params = {
       threadId: s.codexThread,
       input,
@@ -511,7 +511,7 @@ async function cxAppSteer(s, text, images) {
     return;
   }
   s.cxTmp = s.cxTmp || [];
-  const input = cxAppBuildInput(text, images, s.cxTmp);
+  const input = cxAppBuildInput(slashExpand(s, text), images, s.cxTmp);
   const tid = s.cxTurnId;
   log('codex steer', s.id, 'turn=' + tid);
   try {
