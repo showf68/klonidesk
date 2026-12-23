@@ -14,28 +14,33 @@ function bgTask(s, o) {
   } else if (o.subtype === 'task_updated' && o.patch && o.patch.is_backgrounded) { /* deja suivie */ }
   if (T.size !== before) broadcastList();
 }
+// 12/12 : une commande de fond TERMINEE dont la fin n'a jamais ete annoncee (serveur relance, compactage) restait « en cours » 12 h.
+// Claude Code ecrit la sortie de chaque tache dans /tmp/claude-<uid>/<dossier>/<session>/tasks/<id>.output et la GARDE OUVERTE tant
+// qu'elle tourne : plus aucun processus qui l'ouvre (et tache de plus de 90 s) = fantome, on l'oublie.
+// 23/12 : UNE recherche pour toutes les sessions, sans arreter le serveur. Avant : un `find` bloquant par session et par liste
+// (122 s de gel sur 600 s mesurees, 153 gels de plus de 0,3 s en 10 min avec 12 sessions). Linux seulement (/proc).
+let bgSweepAt = 0, bgSweepBusy = false;
+function bgSweep() {
+  if (bgSweepBusy || Date.now() - bgSweepAt < 8000) return;
+  const old = () => [...sessions.values()].filter(s => s.proc && s.tasks && [...s.tasks.values()].some(t => !t.agent && Date.now() - t.at > 90000));
+  if (!old().length || !fs.existsSync('/proc/self/fd')) return;
+  bgSweepBusy = true; bgSweepAt = Date.now();
+  const me = '/proc/' + process.pid + '/fd/'; // temoin : nos propres fichiers ouverts doivent sortir, sinon la mesure ne vaut rien
+  require('child_process').execFile('find', ['/proc', '-maxdepth', '3', '-path', '/proc/[0-9]*/fd/*', '(', '-lname', '*.output', '-o', '-path', me + '*', ')', '-printf', '%p %l\n'],
+    { encoding: 'utf8', timeout: 6000, maxBuffer: 8 * 1048576 }, (e, out) => { // find sort 1 des qu'un /proc d'un autre compte est illisible : la sortie reste valable
+      bgSweepBusy = false;
+      if (e && e.killed || !String(out).includes(me)) return;
+      const open = new Set(); for (const l of String(out).split('\n')) { const m = /\/([^/]+)\.output$/.exec(l); if (m) open.add(m[1]); }
+      let gone = 0;
+      for (const s of old()) for (const [k, t] of s.tasks) if (!t.agent && Date.now() - t.at > 90000 && !t.ids.some(i => open.has(i))) { s.tasks.delete(k); gone++; }
+      if (gone) broadcastList();
+    });
+}
 // Taches vivantes : seulement si le processus de Claude tourne (il les porte) ; filet : 12 h max sans fin annoncee
 function bgInfo(s) {
   if (!s.proc || !s.tasks || !s.tasks.size) return null;
   for (const [k, t] of s.tasks) if (Date.now() - t.at > 12 * 3600 * 1000) s.tasks.delete(k);
-  // 12/12 : une commande de fond TERMINEE dont la fin n'a jamais ete annoncee (serveur relance, compactage) restait « en cours » 12 h.
-  // Claude Code ecrit la sortie de chaque tache dans /tmp/claude-<uid>/<dossier>/<session>/tasks/<id>.output et la GARDE OUVERTE tant
-  // qu'elle tourne : fichier absent, ou plus aucun processus qui l'ouvre (et tache de plus de 90 s) = fantome, on l'oublie.
-  if (Date.now() - (s.bgChk || 0) > 8000) {
-    s.bgChk = Date.now();
-    try {
-      const root = '/tmp/claude-' + (process.getuid ? process.getuid() : 0), files = new Map();
-      const ls = d => { try { return fs.readdirSync(d); } catch (e) { return []; } };
-      for (const d1 of ls(root)) for (const d2 of ls(path.join(root, d1))) { const td = path.join(root, d1, d2, 'tasks'); let l; try { l = fs.readdirSync(td); } catch (e) { continue; } for (const f of l) if (f.endsWith('.output')) files.set(f.slice(0, -7), path.join(td, f)); }
-      for (const [k, t] of s.tasks) {
-        if (t.agent || Date.now() - t.at < 90000) continue;
-        const f = t.ids.map(i => files.get(i)).find(Boolean);
-        let alive = !!f;
-        if (f) { let r = ''; try { r = require('child_process').execFileSync('find', ['/proc', '-maxdepth', '3', '-path', '/proc/[0-9]*/fd/*', '-lname', '*' + path.basename(f)], { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { r = e.status === 1 && e.stdout ? String(e.stdout) : 'mesure-impossible'; } alive = !!r.trim(); } // find sort 1 des qu'un /proc d'un autre compte est illisible : la sortie reste valable
-        if (!alive) s.tasks.delete(k);
-      }
-    } catch (e) { /* mesure impossible : on garde l'etat */ }
-  }
+  bgSweep();
   const v = [...s.tasks.values()]; if (!v.length) return null;
   return { n: v.length, agents: v.filter(t => t.agent).length, desc: (v.find(t => t.agent) || v[0]).desc };
 }

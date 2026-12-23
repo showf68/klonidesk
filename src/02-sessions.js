@@ -451,7 +451,8 @@ function onEvent(s, o) {
       }, true);
     }
   }
-  if (o.type === 'system' && (o.subtype === 'hook_started' || o.subtype === 'hook_progress')) { emit(s, o, false); return; }
+  // 23/12 : `thinking_tokens` (compteur que ni la page ni l'appli n'affichent) = jusqu'a un tiers des 4 000 evenements gardes par session
+  if (o.type === 'system' && (o.subtype === 'hook_started' || o.subtype === 'hook_progress' || o.subtype === 'thinking_tokens')) { emit(s, o, false); return; }
   if (o.type === 'result') { s._clStreamOpen = false; if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s); }
   emit(s, trimEvent(o));
   if (o.type === 'assistant' && !o.parent_tool_use_id) { s._clStreamOpen = false; if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s); }

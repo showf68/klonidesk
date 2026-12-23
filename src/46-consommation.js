@@ -113,8 +113,11 @@ function consoSnapLoad(cutoff) {
     consoMem.snapAt = Date.now();
   } catch (e) { /* pas de snapshot valide : lecture complete une fois */ }
 }
+// 23/12 : une fois par heure et non toutes les 5 min (10 Mo reecrits 288 fois par jour) : la copie ne sert qu'au demarrage, les lignes
+// arrivees depuis sont relues dans les journaux. Les copies coupees par un arret (…tmp.<ancien pid>) sont retirees au demarrage.
+setTimeout(() => { try { const b = path.basename(CONSO_SNAP) + '.tmp.'; for (const f of fs.readdirSync(DATA_DIR)) if (f.startsWith(b) && f !== b + process.pid && Date.now() - fs.statSync(path.join(DATA_DIR, f)).mtimeMs > 3600e3) fs.unlinkSync(path.join(DATA_DIR, f)); } catch (e) { /* menage au mieux */ } }, 60000).unref();
 function consoSnapSave(force) {
-  if (consoMem.snapSaving || (!force && Date.now() - consoMem.snapAt < 5 * 60000)) return;
+  if (consoMem.snapSaving || (!force && Date.now() - consoMem.snapAt < 60 * 60000)) return;
   if (!consoMem.ulOff && !consoMem.qhOff) return;
   consoMem.snapSaving = true;
   consoMem.snapAt = Date.now();
@@ -216,11 +219,15 @@ function quotaShare() {
   const { led, qh } = consoLoad();
   const pools = {}, out = { acc: {}, sessions: {}, today: { w: 0, pct: null, byProv: {} }, at: Date.now() };
   const day0 = new Date(); day0.setHours(0, 0, 0, 0);
-  const keys = new Set(led.map(x => poolKey(x.p, x.acc, x.fam)));
-  for (const key of keys) {
-    const rows = qh.filter(r => r.key === key).sort((a, b) => a.at - b.at), last = rows[rows.length - 1], P = pools[key] = { k: null, delta: 0, w: 0, other: null, winStart: 0 };
+  // 23/12 : lignes rangees par quota en UN passage (avant : toute la liste relue et la cle recalculee pour chaque quota, 200 a 345 ms de gel par minute)
+  const byLed = new Map(), byQh = new Map(), ledP = new Array(led.length);
+  const grp = (m, k) => { let g = m.get(k); if (!g) m.set(k, g = []); return g; };
+  for (let i = 0; i < led.length; i++) { const x = led[i], k = poolKey(x.p, x.acc, x.fam); ledP[i] = k; grp(byLed, k).push(x); }
+  for (const r of qh) grp(byQh, r.key).push(r);
+  for (const key of byLed.keys()) {
+    const rows = (byQh.get(key) || []).sort((a, b) => a.at - b.at), last = rows[rows.length - 1], P = pools[key] = { k: null, delta: 0, w: 0, other: null, winStart: 0 };
     if (!last) continue;
-    const win = rows.filter(r => r.r === last.r), ent = led.filter(x => poolKey(x.p, x.acc, x.fam) === key).sort((a, b) => a.at - b.at);
+    const win = rows.filter(r => r.r === last.r), ent = byLed.get(key).sort((a, b) => a.at - b.at);
     P.winStart = last.r ? (last.r - (last.sp || 604800)) * 1000 : 0;
     const t0 = Math.max(P.winStart, ent[0] ? ent[0].at : 0);
     // points = seulement les CHANGEMENTS de valeur (le journal en a des centaines identiques) ; somme cumulee des poids + recherche dichotomique : O(n log n), pas O(n^2)
@@ -239,8 +246,8 @@ function quotaShare() {
     else if (P.delta >= 2 && P.w >= 5) P.k = P.delta / P.w; // pas assez de poids local (5 $ eq) : pas de taux, « mesure en cours »
     if (P.k != null) P.other = Math.max(0, P.delta - P.k * P.w);
   }
-  for (const x of led) {
-    const P = pools[poolKey(x.p, x.acc, x.fam)] || {};
+  for (let i = 0; i < led.length; i++) {
+    const x = led[i], P = pools[ledP[i]] || {};
     if (x.clok) { const inW = !P.winStart || x.at >= P.winStart; if (x.at >= day0.getTime()) { out.today.clok = out.today.clok || { w: 0, pct: null }; out.today.clok.w += x.w; if (P.k != null && inW) out.today.clok.pct = (out.today.clok.pct || 0) + x.w * P.k; } continue; }
     const e = out.sessions[x.sid] || (out.sessions[x.sid] = { w: 0, pct: null, p: x.p, est: false });
     e.w += x.w; e.p = x.p; if (x.est) e.est = true;

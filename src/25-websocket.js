@@ -56,7 +56,7 @@ server.on('upgrade', async (req, socket) => {
   const send = o => {
     if (!open) return;
     try {
-      const pl = Buffer.from(JSON.stringify(o));
+      const pl = Buffer.from(typeof o === 'string' ? o : JSON.stringify(o));
       if (zOn && pl.length > 512) { const z = zlib.deflateRawSync(pl, { finishFlush: zlib.constants.Z_SYNC_FLUSH }); const f = wsFrame(1, z.subarray(0, z.length - 4)); f[0] |= 0x40; socket.write(f); } // RSV1 = message compresse
       else socket.write(wsFrame(1, pl));
     } catch (e) { /* parti */ }
@@ -82,6 +82,9 @@ server.on('upgrade', async (req, socket) => {
     freq.url = pu.pathname + pu.search; freq.method = 'GET'; freq.headers = req.headers; freq.socket = req.socket;
     subs.set(n, freq);
     let pend = '', ended = false;
+    // 23/12 : ouverture d'un long fil = 2 400 petits messages compresses un par un (1,7 Mo). Page a jour (`pk=1`) : les evenements d'une
+    // meme ecriture partent par paquets de ~128 Ko de JSON brut (2 fois moins d'octets, 100 fois moins de messages) ; le direct ne change pas.
+    const pk = pu.searchParams.get('pk') === '1';
     const res = {
       statusCode: 200, headersSent: false, writableEnded: false,
       writeHead(code) { this.statusCode = code; this.headersSent = true; return this; },
@@ -89,9 +92,12 @@ server.on('upgrade', async (req, socket) => {
       write(chunk) {
         if (ended || !open) return false;
         pend += String(chunk);
-        let i;
-        while ((i = pend.indexOf('\n\n')) >= 0) {
-          const block = pend.slice(0, i); pend = pend.slice(i + 2);
+        let i, at = 0, pack = [], packN = 0;
+        const flush = () => { if (!pack.length) return; send(pack.length === 1 ? { n, ev: 'msg', data: pack[0] } : '{"n":' + n + ',"ev":"msgs","d":[' + pack.join(',') + ']}'); pack = []; packN = 0; };
+        while ((i = pend.indexOf('\n\n', at)) >= 0) {
+          const block = pend.slice(at, i); at = i + 2;
+          if (pk && block.startsWith('data: ') && !block.includes('\n')) { pack.push(block.slice(6)); if ((packN += block.length) > 131072) flush(); continue; }
+          flush();
           let ev = 'msg', data = null;
           for (const line of block.split('\n')) {
             if (line.startsWith('event: ')) ev = line.slice(7).trim() === 'ping' ? 'ping' : 'msg';
@@ -99,6 +105,8 @@ server.on('upgrade', async (req, socket) => {
           }
           if (data !== null || ev === 'ping') send({ n, ev, data });
         }
+        flush();
+        pend = pend.slice(at);
         return true;
       },
       end(chunk) {

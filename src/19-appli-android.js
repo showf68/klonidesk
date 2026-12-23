@@ -99,9 +99,15 @@ async function appAtelierToken(dev, b) {
 }
 function appUpdTools() { return !IS_WIN && fs.existsSync(appTool('phone-pose.sh')) && fs.existsSync(path.join(HOME, 'bin', 'phone')) && fs.existsSync(path.join(DEV_ROOT, ATELIER.dir, 'tools', 'atelier.sh')); }
 function appGit(args) { return new Promise(r => require('child_process').execFile('git', ['-C', apkRepo()].concat(args), { windowsHide: true, timeout: 30000 }, (e, out) => r(e ? null : String(out).trim()))); }
+// 23/12 : l'appli n'attend plus le `git fetch` (jusqu'a 16 s mesurees) : derniere version connue tout de suite, verification derriere
 async function appLatest() {
   if (Date.now() - appUpd.at < 5 * 60000) return appUpd.v;
   appUpd.at = Date.now();
+  const job = appLatestLook();
+  if (appUpd.v) { job.catch(() => {}); return appUpd.v; }
+  return job;
+}
+async function appLatestLook() {
   await appGit(['fetch', '-q', 'origin', 'klonidesk-apk']);
   const m = /^(\d+)\s+(\S+)/.exec((await appGit(['show', 'origin/klonidesk-apk:VERSION'])) || '');
   appUpd.v = m ? { code: +m[1], name: m[2].slice(0, 20) } : null;
@@ -330,7 +336,11 @@ function appItems(o, st) {
 // ⛔ gz=1 (applis 1.57.0 et 1.57.1) : leur lecteur gardait la fin du flux jusqu'aux ~8 Ko suivants (« réfléchit… » fige, reponse visible
 // seulement apres le message suivant) -> compresse pour une copie (peek, qui se termine), JAMAIS pour le direct. gz=2 = lecteur corrige.
 function appGz(q) { const g = q.get('gz'); return g === '2' || (g === '1' && q.get('peek') === '1'); }
-function appEvents(req, res, s, full, gz, peek) {
+async function appEvents(req, res, s, full, gz, peek) {
+  // 23/12 : historique lu SANS arreter le serveur (jusqu'a 8 Mo), comme /api/events ; tout le reste se fait d'un trait ensuite
+  let histEvs = [], gone = false; req.on('close', () => { gone = true; });
+  if (s.hist) { try { histEvs = await readTranscriptAsync(s.hist.cwd, s.hist.id, s.hist.size, full ? 8 * 1024 * 1024 : 512 * 1024, s.hist.stop); } catch (e) { log('appli : historique illisible', s.id, e.message); } }
+  if (gone) return;
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive', ...(gz ? { 'X-Kloni-Gz': '1' } : {}) });
   const z = gz ? zlib.createGzip({ level: 6 }) : null;
   if (z) { z.on('data', c => { try { res.write(c); } catch (e) { /* parti */ } }); z.on('end', () => { try { res.end(); } catch (e) { /* parti */ } }); z.on('error', () => { /* ferme */ }); }
@@ -341,7 +351,7 @@ function appEvents(req, res, s, full, gz, peek) {
   const head = put({ type: 'kloni', subtype: 'reset', info: sessionInfo(s), slash: slashView(s) });
   const parts = [];
   if (s.hist) {
-    for (const ev of readTranscript(s.hist.cwd, s.hist.id, s.hist.size, full ? 8 * 1024 * 1024 : 512 * 1024, s.hist.stop)) parts.push(put(ev));
+    for (const ev of histEvs) parts.push(put(ev));
     parts.push(put({ type: 'kloni', subtype: 'history_end' }));
   }
   for (const ev of s.buffer) parts.push(put(ev));

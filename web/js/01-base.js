@@ -52,6 +52,7 @@ function kHubOpen() {
     if (o.ev === 'hb') { kHub.hbOk = true; const t0 = Number(o.data); if (t0 > 0) kHub.rtt = Date.now() - t0; return; } // aller-retour (gardien de sante, 29/11) // le serveur sait repondre : le battement de coeur fait foi (22/11)
     const s = kHub.subs.get(o.n); if (!s) return;
     if (o.ev === 'msg') { if (s.readyState !== 1) { s.readyState = 1; if (s.onopen) s.onopen(); } if (s.onmessage) s.onmessage({ data: o.data }); }
+    else if (o.ev === 'msgs') { if (s.readyState !== 1) { s.readyState = 1; if (s.onopen) s.onopen(); } for (const x of o.d) { if (s.readyState === 2) break; if (s.onmessage) s.onmessage({ obj: x }); } } // 23/12 : evenements groupes a l'ouverture d'un fil (25-websocket.js)
     else if (o.ev === 'ping') (s._ls.ping || []).forEach(f => f({ data: o.data }));
     else if (o.ev === 'end') { s.readyState = 2; kHub.subs.delete(o.n); if (s.onerror) s.onerror(new Event('error')); }
   };

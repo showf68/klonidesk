@@ -70,8 +70,8 @@ let esSeen = 0, esArmed = false, esFull = false;
 function esOpen(id, full) {
   if (es) es.close();
   esFull = !!full; esSeen = Date.now(); esArmed = false;
-  const me = es = kSource('/api/events?t=' + TOKEN + '&id=' + id + (full ? '&full=1' : ''));
-  me.onmessage = m => { esSeen = Date.now(); try { onEv(JSON.parse(m.data)); } catch (e) { console.error(e); } };
+  const me = es = kSource('/api/events?t=' + TOKEN + '&id=' + id + (full ? '&full=1' : '') + '&pk=1');
+  me.onmessage = m => { esSeen = Date.now(); try { onEv(m.obj || JSON.parse(m.data)); } catch (e) { console.error(e); } };
   me.addEventListener('ping', () => { esSeen = Date.now(); esArmed = true; });
   me.onerror = () => { if (es === me && me.readyState === 2) { const id = cur; setTimeout(() => { if (cur === id && es === me && sessions.some(x => x.id === id)) esOpen(id, esFull); }, 2000); } };
 }

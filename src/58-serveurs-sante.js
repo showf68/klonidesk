@@ -219,7 +219,8 @@ async function fleetView(fresh) {
 async function fleetSweep(specs) {
     const needMysql = specs.some(s => s.type === 'mysql-health' || s.type === 'mysql-db');
     const mysqlPromise = needMysql ? fleetQueryMysqlHealth() : Promise.resolve(null);
-    const probes = specs.map(async spec => {
+    const probes = specs.map(async (spec, k) => {
+      if (k) await new Promise(r => setTimeout(r, k * 40)); // lancements etales : 13 d'un coup = 340 ms de gel
       if (spec.type === 'local') return fleetProbeLocal(spec);
       if (spec.type === 'ssh') return fleetProbeSsh(spec);
       if (spec.type === 'tcp') return fleetProbeTcp(spec);
