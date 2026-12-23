@@ -78,7 +78,7 @@ const look = (dir, cx) => {
   return true;
 };
 let sure = true;
-try { for (const d of fs.readdirSync(PROJECTS)) if (!/^-tmp-kloni-/.test(d)) look(path.join(PROJECTS, d), false); } catch (e) { sure = false; } // titres automatiques : pas des discussions
+try { for (const d of fs.readdirSync(PROJECTS)) if (!/^-tmp-kloni-|-recap-cwd$/.test(d)) look(path.join(PROJECTS, d), false); } catch (e) { sure = false; } // titres et resumes automatiques : pas des discussions (3 468 sur 4 278 le 24/12)
 look(CXLOG, true);
 todo.sort((a, b) => b.st.mtimeMs - a.st.mtimeMs); // les plus recentes d'abord : deja utile pendant le tout premier passage
 let done = 0, lastSave = Date.now();

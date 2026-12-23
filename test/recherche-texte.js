@@ -15,6 +15,7 @@ const a = t => JSON.stringify({ type: 'assistant', timestamp: '2026-12-20T10:01:
   fs.writeFileSync(f(3), u('autre sujet') + JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'motdansunresultat' }] } }) + '\n' + u('rappel cache', { isMeta: true }));
   fs.writeFileSync(f(4), u('copie du fil zebre42')); old(f(4), 2); fs.writeFileSync(f(5), u('copie du fil zebre42') + a('suite')); // une reprise recopie le fil
   fs.writeFileSync(f(6), u('בדיקה של החשבונית') + JSON.stringify({ type: 'custom-title', customTitle: 'Facture Ornithorynque' }) + '\n');
+  fs.mkdirSync(PROJ + '-recap-cwd'); fs.writeFileSync(path.join(PROJ + '-recap-cwd', U(7) + '.jsonl'), u('resume interne lynx5')); // appels internes : pas des discussions
   const cx = (sid, t) => fs.writeFileSync(path.join(DATA, 'codex-transcripts', sid + '.jsonl'), JSON.stringify({ type: 'kloni', subtype: 'user', ts: '2026-12-21T09:00:00Z', text: t }) + '\n' + a('reponse finale'));
   cx('aaaaaaaaaaaa', 'demande girafe9 ouverte'); cx('bbbbbbbbbbbb', 'demande girafe9 fermee'); cx('cccccccccccc', 'demande girafe9 orpheline\nligne deux');
   fs.writeFileSync(path.join(DATA, 'closed-engines.json'), JSON.stringify([{ sid: 'bbbbbbbbbbbb', thread: 'fil-b', agy: true, title: 'fermee', mtime: Date.now() }]));
@@ -38,6 +39,7 @@ const a = t => JSON.stringify({ type: 'assistant', timestamp: '2026-12-20T10:01:
     ok('9. session Google fermee : reprise sur son fil', c && c.engine === 'agy' && c.title === 'fermee', r);
     const ar = p && await get('/api/archive?id=' + p.id); ok('10. discussion sans fil : son texte se lit', ar && ar.mine[0] === 'demande girafe9 orpheline\nligne deux' && ar.last === 'reponse finale' && ar.date === '2026-12-20', ar || r);
     ok('11. caracteres speciaux : pas d\u2019erreur', Array.isArray(await find('a.*(b[')) && Array.isArray(await find('--files')));
+    ok('11b. resumes automatiques de KloniDesk : ecartes', !(await find('lynx5')).length);
     ok('12. trop court', !(await find('k')).length);
     fs.appendFileSync(f(3), u('ajout koala7') + '{"type":"user","message":{"role":"user","content":"ligne pas fin'); fs.unlinkSync(f(1)); await pause();
     ok('13. message ajoute depuis : trouve', (await find('koala7')).length === 1);
