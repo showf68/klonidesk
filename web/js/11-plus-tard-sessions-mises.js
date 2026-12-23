@@ -84,7 +84,7 @@ function histSearchContent() {
   }, 350);
 }
 // Resultat de recherche : conversation encore la = rouverte ; effacee (plus de 7 jours) = son resume, a lire ou a reprendre dans une session neuve.
-function openFound(x) { return x.archive ? openArchive(x.id) : resume({ id: x.id, title: x.title, engine: x.engine }, x.cwd || meta.defaultCwd); }
+function openFound(x) { return x.open && sessions.some(s => s.id === x.open) ? openSession(x.open) : x.archive ? openArchive(x.id) : resume({ id: x.id, title: x.title, engine: x.engine }, x.cwd || meta.defaultCwd); }
 async function openArchive(id) {
   let a; try { a = await api('/api/archive?id=' + encodeURIComponent(id)); } catch (e) { a = null; }
   if (!a || a.error) return toast('Résumé introuvable');
@@ -119,7 +119,7 @@ function renderHist() {
   const skip = new Set(liveList.map(l => l.sessionId).concat(sessions.map(s => s.claudeSession), sessions.map(s => s.codexThread)));
   const byTitle = histList.filter(h => !skip.has(h.id) && (!q || h.title.toLowerCase().includes(q)));
   const shownIds = new Set(byTitle.map(h => h.id));
-  const inside = histHits.q === q && q ? histHits.list.filter(x => !skip.has(x.id) && !shownIds.has(x.id)) : [];
+  const inside = histHits.q === q && q ? histHits.list.filter(x => (x.open || !skip.has(x.id)) && !shownIds.has(x.id)) : [];
   const list = q ? byTitle : byTitle.slice(0, histLimit);
   sectCount('#cHist', q ? byTitle.length + inside.length : byTitle.length);
   if (!list.length && !inside.length) box.appendChild(el('div', 'empty', q ? (q.length >= 3 && histHits.q !== q ? 'Recherche dans le contenu...' : 'Aucun resultat') : 'Rien d\u2019autre'));
@@ -135,7 +135,7 @@ function renderHist() {
   if (inside.length) {
     box.appendChild(el('div', 'dsep', 'Dans le contenu'));
     for (const x of inside) {
-      const it = itemEl({ title: x.title, metaHtml: '<span class="snip">' + esc(x.snippet || '') + '</span>', dot: 'hist', onclick: () => openFound(x) });
+      const it = itemEl({ title: x.title, metaHtml: '<span class="snip">' + (x.open ? '<b>Ouverte</b> \u00b7 ' : '') + esc(x.snippet || '') + '</span>', dot: 'hist', onclick: () => openFound(x) });
       if (x.archive) it.classList.add('archived');
       it.title = x.title + '\n' + (x.who || '') + ' : ' + (x.snippet || ''); box.appendChild(it);
     }

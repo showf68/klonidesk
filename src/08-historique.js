@@ -248,9 +248,7 @@ function lastModel(file, size) {
 }
 
 // ---------- Recherche dans toutes les conversations (17/11/2026) ----------
-// Les fichiers de conversation des 90 derniers jours (les plus recents d'abord), texte des messages de l'utilisateur et de
-// Claude seulement. Bornes : 30 resultats, 6 s, 40 Mo par fichier. Rend de quoi rouvrir la conversation (dossier + id).
-let searchGen = 0;
+// La recherche elle-meme est dans 63-recherche.js (index du texte). Ici : les resumes des conversations effacees.
 // 22/12 : les conversations de plus de 7 jours sont effacees la nuit (ICALL SCRIPTS/MEMORY/mem_purge_conversations.py) ; il en reste un RESUME
 // (titre, ce que l'utilisateur a ecrit, derniere reponse), garde 180 jours. La recherche les lit aussi, sinon elle s'arretait a 7 jours.
 const ARCHIVE_DIR = path.join(DATA_DIR, 'conversations-resumes');
@@ -262,27 +260,19 @@ async function archiveLines(fn) { // du mois le plus recent au plus ancien ; fn 
     if (fn(txt.split('\n').reverse())) return;
   }
 }
-// Tri prealable par ripgrep (22/12) : chaque recherche lisait ~3 200 journaux un par un et s'arretait a la limite de 6 s, donc sans avoir tout lu.
-// Rend l'ensemble des fichiers qui contiennent le texte, ou null (rg absent ou en echec) : lecture un par un comme avant.
-function searchPrefilter(needle, dirs) {
-  const have = dirs.filter(d => fs.existsSync(d)); if (!have.length) return Promise.resolve(null);
-  return new Promise(resolve => {
-    require('child_process').execFile('rg', ['-l', '-i', '-F', '-j2', '--no-messages', '--no-ignore', '--hidden', '--no-config', '--max-depth', '2', '-g', '*.jsonl', '--', needle].concat(have), { timeout: 5000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
-      (e, so) => resolve(e && e.code !== 1 ? null : new Set(String(so).split(/\r?\n/).filter(Boolean).map(p => path.resolve(p))))); // code 1 = aucun fichier
-  });
-}
-async function searchArchive(needle, max) {
+async function searchArchive(words, max) { // tous les mots, accents ignores (63-recherche.js)
+  const has = t => { const f = findFold(t); return words.every(w => f.includes(w)); }, phrase = words.join(' ');
   const hits = [], seen = new Set();
   await archiveLines(lines => {
     for (const l of lines) {
-      if (!l || !l.toLowerCase().includes(needle)) continue;
+      if (!l || !has(l)) continue;
       let o; try { o = JSON.parse(l); } catch (e) { continue; }
-      const mine = (o.yossef || []).map(String), i = [archTitle(o), ...mine, String(o.fin || '')].findIndex(t => t.toLowerCase().includes(needle));
-      if (i < 0) continue;
+      const mine = (o.yossef || []).map(String), all = [archTitle(o), ...mine, String(o.fin || '')]; if (!has(all.join('\n'))) continue;
+      let i = all.findIndex(has); if (i < 0) i = all.findIndex(t => words.some(w => findFold(t).includes(w)));
       const key = mine.length ? mine[0].slice(0, 200) : o.id; if (seen.has(key)) continue; seen.add(key); // Google : le journal et la base donnent le meme texte
-      const text = [archTitle(o), ...mine, String(o.fin || '')][i], at = text.toLowerCase().indexOf(needle);
+      const text = all[i], low = findFold(text), at = Math.max(0, low.includes(phrase) ? low.indexOf(phrase) : low.indexOf(words.find(w => low.includes(w))));
       hits.push({ id: o.id, archive: true, cwd: DEFAULT_CWD, mtime: Date.parse(o.date) || 0, title: archTitle(o), who: i > mine.length ? 'IA' : 'toi',
-        snippet: (at > 60 ? '\u2026' : '') + text.slice(Math.max(0, at - 60), at + needle.length + 100).replace(/\s+/g, ' ') + '\u2026' });
+        snippet: (at > 60 ? '\u2026' : '') + text.slice(Math.max(0, at - 60), at + phrase.length + 100).replace(/\s+/g, ' ') + '\u2026' });
     }
     return false;
   });
@@ -294,77 +284,8 @@ async function archiveGet(id) {
     for (const l of lines) if (l.includes('"' + id + '"')) { try { const o = JSON.parse(l); if (o.id === id) { r = { id, date: o.date, title: archTitle(o), mine: o.yossef || [], last: o.fin || '' }; return true; } } catch (e) { /* ligne coupee */ } }
     return false;
   });
-  return r;
+  return r || (/^[0-9a-f-]{12,36}$/.test(String(id || '')) ? findArchive(id) : null);
 }
-// 03/12 : ASYNCHRONE. Avant, la boucle lisait des centaines de journaux en lecture synchrone : tout le serveur (page, envois, flux) gelait ~6 s a chaque recherche
-// (mesure : /api/ping repondait en 5,6 s pendant une recherche). On rend la main a chaque fichier, et une recherche plus recente annule la precedente.
-async function searchAll(q) {
-  const gen = ++searchGen;
-  const needle = String(q || '').trim().toLowerCase();
-  if (needle.length < 2) return [];
-  const t0 = Date.now(), out = [], cutoff = Date.now() - 90 * 86400000;
-  let files = [];
-  try {
-    for (const d of fs.readdirSync(PROJECTS_DIR)) {
-      if (/^-tmp-kloni-/.test(d)) continue; // titres et relectures automatiques : pas des discussions
-      let names = []; try { names = fs.readdirSync(path.join(PROJECTS_DIR, d)).filter(f => f.endsWith('.jsonl')); } catch (e) { continue; }
-      for (const f of names) { const p = path.join(PROJECTS_DIR, d, f); try { const st = fs.statSync(p); if (st.mtimeMs > cutoff && st.size > 2000 && st.size < 40e6) files.push({ p, f, mtime: st.mtimeMs, size: st.size }); } catch (e) { /* parti */ } }
-    }
-  } catch (e) { /* PROJECTS_DIR absent */ }
-  // Sessions Google / Codex / OpenCode fermees : leurs journaux sont dans codex-transcripts/<sid>.jsonl
-  if (Array.isArray(closedEng)) {
-    const cxDir = typeof CX_LOG !== 'undefined' ? CX_LOG : path.join(DATA_DIR, 'codex-transcripts');
-    for (const eng of closedEng) {
-      if (!eng || !eng.sid || !eng.thread || (eng.mtime && eng.mtime <= cutoff)) continue;
-      const p = path.join(cxDir, eng.sid + '.jsonl');
-      try { const st = fs.statSync(p); if (st.size > 50 && st.size < 40e6) files.push({ p, f: eng.thread, mtime: eng.mtime || st.mtimeMs, size: st.size, eng }); } catch (e) { /* absent */ }
-    }
-  }
-  const only = await searchPrefilter(needle, [PROJECTS_DIR, typeof CX_LOG !== 'undefined' ? CX_LOG : path.join(DATA_DIR, 'codex-transcripts')]);
-  if (gen !== searchGen) return out;
-  if (only) files = files.filter(x => only.has(path.resolve(x.p)));
-  files.sort((a, b) => b.mtime - a.mtime);
-  for (const x of files) {
-    if (out.length >= 30 || Date.now() - t0 > 6000) break;
-    await new Promise(r => setImmediate(r)); if (gen !== searchGen) return out; // une recherche plus recente est partie
-    let txt; try { txt = await fs.promises.readFile(x.p, 'utf8'); } catch (e) { continue; }
-    if (!txt.toLowerCase().includes(needle)) continue;
-    let cwd = x.eng ? (x.eng.cwd || DEFAULT_CWD) : '', hit = null;
-    for (const l of txt.split('\n')) {
-      let o;
-      if (x.eng) {
-        if (!l || l.length > 2 * 1024 * 1024) continue;
-        try { o = JSON.parse(l); } catch (e) { continue; }
-        let who = '', text = '';
-        if (o.type === 'kloni' && o.subtype === 'user' && o.text) { who = 'toi'; text = String(o.text); }
-        else if (o.type === 'assistant' && o.message) {
-          const c = o.message.content;
-          who = x.eng.opencode ? 'OpenCode' : x.eng.agy ? 'Google' : 'Codex';
-          text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(b => b && b.type === 'text').map(b => b.text).join('\n') : '';
-        } else continue;
-        const i = text.toLowerCase().indexOf(needle);
-        if (i >= 0) { hit = { who, snippet: (i > 60 ? '\u2026' : '') + text.slice(Math.max(0, i - 60), i + needle.length + 100).replace(/\s+/g, ' ') + '\u2026' }; break; }
-      } else {
-        if (!l.includes('"message"')) continue;
-        try { o = JSON.parse(l); } catch (e) { continue; }
-        if (!cwd && o.cwd) cwd = o.cwd;
-        if ((o.type !== 'user' && o.type !== 'assistant') || o.isMeta || o.isSidechain || !o.message) continue;
-        const c = o.message.content;
-        const text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(b => b.type === 'text').map(b => b.text).join('\n') : '';
-        const i = text.toLowerCase().indexOf(needle);
-        if (i >= 0) { hit = { who: o.type === 'user' ? 'toi' : 'Claude', snippet: (i > 60 ? '\u2026' : '') + text.slice(Math.max(0, i - 60), i + needle.length + 100).replace(/\s+/g, ' ') + '\u2026' }; if (!cwd && o.cwd) cwd = o.cwd; }
-        if (hit && cwd) break;
-      }
-    }
-    if (hit) out.push(x.eng
-      ? { id: x.eng.thread, cwd: cwd || DEFAULT_CWD, mtime: x.mtime, title: x.eng.title || '(sans titre)', engine: x.eng.opencode ? 'opencode' : x.eng.agy ? 'agy' : 'codex', who: hit.who, snippet: hit.snippet }
-      : { id: x.f.slice(0, -6), cwd: cwd || DEFAULT_CWD, mtime: x.mtime, title: sessionTitle(x.p, x.size), who: hit.who, snippet: hit.snippet });
-  }
-  if (gen !== searchGen) return out;
-  const alive = new Set(out.map(x => x.id));
-  return out.concat((await searchArchive(needle, 30)).filter(x => !alive.has(x.id)).slice(0, Math.max(10, 30 - out.length)));
-}
-
 // Texte d'une session Codex / Google (agy) : son journal (codex-transcripts/<id>.jsonl) a nos lignes « kloni/user » (ce que l’auteur a ecrit)
 // et des messages « assistant » au format Claude. Sert a « Copier le texte » et au changement de fournisseur (04/12 : une discussion Claude par
 // Google basculee vers Claude repartait SANS contexte, le texte etant cherche seulement dans le journal Claude).
