@@ -28,6 +28,12 @@ let fini = code => { fs.rmSync(tmp, { recursive: true, force: true }); process.e
   assert.equal(g('createSession')(Object.assign({}, disk.find(x => x.id === a.id), { id: 'relu', title: 'Titre genere' })).chantier, '01'); sessions.delete('relu');
   pushOnWaiting(a); pushOnDone(a, 1, true); assert.equal(T.envois.length, 0, 'un chantier ne notifie pas');
   pushOnWaiting(mail); assert.equal(T.envois.length, 1, 'une session normale notifie toujours (temoin)');
+  // bouton GO d'une notification = ce qu'envoie le bouton GO de l'ecran (session Google qui connait /goafond), « go » sinon
+  fs.mkdirSync(path.join(tmp, '.claude', 'commands'), { recursive: true }); fs.writeFileSync(path.join(tmp, '.claude', 'commands', 'goafond.md'), 'a fond');
+  g('T.f0 = fcmSend; T.recu = []; fcmSend = async m => { T.recu.push(m); return 0; };');
+  const go = T.mk('Une demande de GO', { set: { engine: 'codex', agy: true, askGo: 'go' } }); pushOnDone(go, 0, false, 'go'); pushOnDone(go, 0, true, '');
+  assert.equal(T.recu[0].go, '/goafond'); assert(T.recu[0].goLabel && T.recu[1].go === undefined, 'sans demande de GO : rien de plus');
+  g('fcmSend = T.f0;'); sessions.delete(go.id); fs.rmSync(path.join(tmp, '.claude'), { recursive: true });
   console.log('OK serveur : drapeau, sauvegarde, notifications');
   // --- page
   const cdp = 9400 + Math.floor(Math.random() * 400), ch = spawnChromium(['--headless=new', '--no-sandbox', '--disable-gpu', '--window-size=1280,800', '--remote-debugging-port=' + cdp, '--user-data-dir=' + path.join(tmp, 'chr'), 'about:blank']);

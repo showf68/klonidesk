@@ -64,7 +64,8 @@ function pushOnDone(s, startedAt, canClose, askGo) {
   const who = s.opencode ? 'OpenCode' : s.agy ? 'Google' : s.engine === 'codex' ? 'Codex' : 'Claude';
   const m = { title: s.title.slice(0, 60), body: askGo ? 'Attend ton GO' + (askGo.toLowerCase() !== 'go' ? ' (« ' + askGo + ' »)' : '') : canClose ? 'Fini : tu peux fermer' : who + ' a fini', id: s.id, tag: 'kloni-' + s.id };
   if (pushSubs.length) pushSend(m);
-  fcmSend(Object.assign({ kind: 'done' }, m));
+  const g = askGo && typeof finView === 'function' ? finView(s).go : null; // 24/12 : le bouton GO de la notification envoie la meme chose que celui de l'ecran (/goafond), plus un simple « go »
+  fcmSend(Object.assign({ kind: 'done' }, g ? { go: g.text, goLabel: g.label } : {}, m));
 }
 
 // ---------- Appli Android : Firebase Cloud Messaging (API HTTP v1, sans paquet) ----------
