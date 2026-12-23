@@ -342,7 +342,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                         )
                     }
                     for ((name, url) in peers) DropdownMenuItem(text = { Text("⇄  " + name) }, onClick = { srvMenu = false; me.icall.klonidesk.Servers.switchTo(ctx, url, name) })
-                    DropdownMenuItem(text = { Text("＋  Ajouter une machine", color = Kc.blue, fontWeight = FontWeight.SemiBold) }, onClick = { srvMenu = false; me.icall.klonidesk.Servers.addMachine(ctx) })
+                    DropdownMenuItem(text = { Text("＋  Ajouter une machine", color = Kc.blue, fontWeight = FontWeight.SemiBold) }, onClick = { srvMenu = false; me.icall.klonidesk.Servers.addMachine() })
                 }
             }
             Spacer(Modifier.width(if (narrow) 4.dp else 6.dp))

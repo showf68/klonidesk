@@ -3,6 +3,7 @@ package me.icall.klonidesk
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 
 data class BridgedMachine(val id: String, val name: String, val os: String, val sessions: Int, val working: Int, val waiting: Int)
@@ -25,6 +26,9 @@ object Servers {
                 }
             } catch (e: Exception) { /* ignore */ }
         }
+        // le serveur par defaut reste toujours proposable, meme absent de la liste enregistree
+        val def = me.icall.klonidesk.BuildConfig.SERVER_URL.trimEnd('/')
+        if (def.isNotBlank() && def != cur && !seen.containsKey(def)) seen[def] = "Serveur principal"
         return seen.entries.map { it.value to it.key }
     }
 
@@ -47,6 +51,7 @@ object Servers {
     } catch (e: Exception) { emptyList() }
 
     private fun restart(c: Context) {
+        adding.value = false
         Chats.clear()
         Sessions.reset()
         WatchService.sync(c)
@@ -70,11 +75,11 @@ object Servers {
         restart(c)
     }
 
-    /** Ouvre l'ecran d'ajout/appairage d'une nouvelle machine sans effacer les serveurs deja enregistres. */
-    fun addMachine(c: Context) {
-        Store.server = ""
-        Store.machineId = ""
-        Store.machineName = ""
-        restart(c)
+    /** Ecran « Ajouter une machine » ouvert par-dessus la connexion en cours (en memoire seulement : Retour ou relance = on retrouve son serveur). */
+    val adding = MutableStateFlow(false)
+    /** ⛔ Ne jamais vider Store.server ici : la connexion en cours reste intacte tant que la nouvelle machine n'a pas repondu. */
+    fun addMachine() {
+        if (Store.server.isNotBlank()) Store.addSavedServer(Store.serverName, Store.server)
+        adding.value = true
     }
 }

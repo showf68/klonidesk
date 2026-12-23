@@ -66,7 +66,8 @@ object Store {
 
     /** Serveur KloniDesk actif (Cloud ou PC local LAN/Tailscale). Une connexion (jeton d'appareil chiffre) par serveur. */
     var server: String
-        get() = p.getString("server", null) ?: BuildConfig.SERVER_URL
+        // 23/12 : une adresse VIDE vaut « serveur par defaut ». « Ajouter une machine » l'ecrivait vide : au retour, plus de bouton Google, un code demande, meme apres relance.
+        get() = p.getString("server", null)?.ifBlank { null } ?: BuildConfig.SERVER_URL
         set(v) { p.edit().putString("server", v.trimEnd('/')).apply() }
     /** Machine locale reliee par pont WebSocket (Option A) sur le serveur Cloud actif ; vide = le serveur lui-meme. */
     var machineId: String

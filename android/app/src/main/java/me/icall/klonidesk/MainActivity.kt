@@ -104,8 +104,10 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) {
                 val relogin by Sessions.relogin.collectAsState()
                 if (relogin) { Sessions.relogin.value = false; logged = false }
+                val adding by Servers.adding.collectAsState()
                 if (!logged) LoginScreen(this@MainActivity) { logged = true; Sessions.relogin.value = false; WatchService.schedule(this@MainActivity); WatchService.sync(this@MainActivity); Push.start(this@MainActivity) }
                 else if (locked) me.icall.klonidesk.ui.LockScreen { askUnlock() }
+                else if (adding) LoginScreen(this@MainActivity, adding = true) { Servers.adding.value = false }
                 else {
                     BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
                     when (screen) {

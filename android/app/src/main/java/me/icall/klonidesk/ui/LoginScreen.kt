@@ -2,6 +2,7 @@ package me.icall.klonidesk.ui
 
 import android.app.Activity
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -47,19 +48,23 @@ import me.icall.klonidesk.Store
 import org.json.JSONObject
 
 /**
- * Connexion multi-machines :
- *  - Mode open source (defaut) : adresse du serveur KloniDesk (local LAN/Tailscale ou Cloud) + code d'appairage a usage unique
- *    (genere dans KloniDesk > Parametres > Code telephone), ou lien klonidesk://pair?... colle directement.
- *  - Mode Google (optionnel, flavor perso) : affiche uniquement si BuildConfig.GOOGLE_WEB_CLIENT_ID est configure.
+ * Connexion :
+ *  - Edition avec Google (BuildConfig.GOOGLE_WEB_CLIENT_ID rempli) : le bouton Google SEUL, aucun champ de code (ordre du 23/12).
+ *    Le code ne reapparait que sur demande (« Utiliser un code »), et seulement pour une machine qui n'est pas le serveur par defaut.
+ *  - Edition open source (defaut) : adresse du serveur + code d'appairage a usage unique, ou lien klonidesk://pair?... colle directement.
+ *  - adding = true : « Ajouter une machine », par-dessus la connexion en cours, avec Annuler / Retour.
  */
 @Composable
-fun LoginScreen(activity: Activity, done: () -> Unit) {
+fun LoginScreen(activity: Activity, adding: Boolean = false, done: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
-    var urlInput by remember { mutableStateOf(Store.server.ifBlank { BuildConfig.SERVER_URL }) }
+    var urlInput by remember { mutableStateOf(if (adding) "" else Store.server) }
     var codeInput by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    val hasGoogle = BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank() && Store.server.isNotBlank()
+    val hasGoogle = !adding && BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank() && Store.server.isNotBlank()
+    val otherServer = Store.server.trimEnd('/') != BuildConfig.SERVER_URL.trimEnd('/')
+    var codeOpen by remember { mutableStateOf(false) }
+    val showCode = !hasGoogle || codeOpen
     val saved = remember { Servers.list() }
 
     suspend fun finishGoogle(idToken: String) {
@@ -104,11 +109,13 @@ fun LoginScreen(activity: Activity, done: () -> Unit) {
                 Store.email = ""
                 Store.addSavedServer(srvName, u)
                 me.icall.klonidesk.BgSync.soon()
-                done()
+                if (adding) Servers.switchTo(activity, u, srvName) else done()
             } catch (e: Exception) { err = e.message ?: "échec de l’appairage" }
             busy = false
         }
     }
+
+    BackHandler(enabled = adding) { done() }
 
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val acc = GoogleAuth.accountFromResult(res.data)
@@ -142,32 +149,34 @@ fun LoginScreen(activity: Activity, done: () -> Unit) {
                 Button(onClick = { startGoogle(false) }, modifier = Modifier.fillMaxWidth()) { Text("Se connecter avec Google") }
                 TextButton(onClick = { startGoogle(true) }) { Text("Choisir un autre compte du téléphone", fontSize = 12.sp) }
             }
-            Spacer(Modifier.height(12.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(12.dp))
+            if (otherServer && !codeOpen) TextButton(onClick = { codeOpen = true }) { Text("Utiliser un code d’appairage", fontSize = 12.sp, color = Kc.mute) }
+            if (showCode) { Spacer(Modifier.height(12.dp)); HorizontalDivider(); Spacer(Modifier.height(12.dp)) }
         }
 
-        Text("Connexion par code (serveur local ou Cloud)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink)
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = urlInput,
-            onValueChange = { if (!applyPairLink(it)) urlInput = it },
-            label = { Text("Adresse du serveur (ou lien klonidesk://pair…)") },
-            placeholder = { Text("https://... ou http://192.168.1.x:47999") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = codeInput,
-            onValueChange = { if (!applyPairLink(it)) codeInput = it },
-            label = { Text("Code d’appairage (Paramètres > Code téléphone)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
-        if (busy && !hasGoogle) CircularProgressIndicator(color = Kc.blue)
-        else Button(onClick = { pairWithCode() }, modifier = Modifier.fillMaxWidth()) { Text("Appairer cet appareil") }
+        if (showCode) {
+            Text(if (adding) "Ajouter une machine" else "Connexion par code (serveur local ou Cloud)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = { if (!applyPairLink(it)) urlInput = it },
+                label = { Text("Adresse du serveur (ou lien klonidesk://pair…)") },
+                placeholder = { Text("https://... ou http://192.168.1.x:47999") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = codeInput,
+                onValueChange = { if (!applyPairLink(it)) codeInput = it },
+                label = { Text("Code d’appairage (Paramètres > Code téléphone)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            if (busy && !hasGoogle) CircularProgressIndicator(color = Kc.blue)
+            else Button(onClick = { pairWithCode() }, modifier = Modifier.fillMaxWidth()) { Text("Appairer cet appareil") }
+        }
+        if (adding) TextButton(onClick = { done() }) { Text("Annuler") }
 
         if (err.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
@@ -176,7 +185,7 @@ fun LoginScreen(activity: Activity, done: () -> Unit) {
 
         if (saved.isNotEmpty()) {
             Spacer(Modifier.height(18.dp))
-            Text("Machines déjà appairées", fontSize = 12.sp, color = Kc.mute)
+            Text("Mes autres serveurs", fontSize = 12.sp, color = Kc.mute)
             Spacer(Modifier.height(6.dp))
             for ((name, url) in saved) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -186,9 +195,6 @@ fun LoginScreen(activity: Activity, done: () -> Unit) {
                 }
                 Spacer(Modifier.height(6.dp))
             }
-        } else if (BuildConfig.SERVER_URL.isNotBlank() && Store.server != BuildConfig.SERVER_URL) {
-            Spacer(Modifier.height(12.dp))
-            TextButton(onClick = { Servers.switchTo(activity, BuildConfig.SERVER_URL, "") }) { Text("Revenir au serveur par défaut", fontSize = 12.sp) }
         }
     }
 }

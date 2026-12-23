@@ -95,6 +95,31 @@ def connexion():
     sh('input keyevent 4'); time.sleep(.6)
     check('appairage par code', tap('Appairer cet appareil') and bool(wait('Corriger le menu vocal', 15)), texts()); shot('sessions')
 
+def connexion_perdue():
+    """23/12 : « Ajouter une machine » vidait l'adresse du serveur ; l'appli redemandait un code, meme relancee."""
+    vu = lambda: bool(wait('Corriger le menu vocal', 12))
+    def ajouter():
+        start('--ez', 'sessions', 'true'); b = wait('Essai ▾', 8)
+        if b: tapb(b); time.sleep(1)
+        return tap('Ajouter une machine') and bool(wait('Annuler', 8))
+    check('ecran Ajouter une machine', ajouter(), texts()); shot('ajouter_machine')
+    tap('Annuler', exact=True); check('Annuler : toujours connecte', vu(), texts())
+    check('ecran Ajouter une machine (2)', ajouter(), texts())
+    sh('am force-stop ' + PKG); start('--ez', 'sessions', 'true'); check('appli relancee pendant l ajout : toujours connecte', vu(), texts())
+    # telephone deja bloque par 1.57.0 a 1.58.0 : adresse vide sur le disque
+    adb('root'); time.sleep(3); adb('wait-for-device'); sh('am force-stop ' + PKG); f = f'/data/data/{PKG}/shared_prefs/kloni.xml'
+    # copie puis cat : le fichier garde son proprietaire et ses droits
+    sh(f"""sed -e '/<string name="server">/d' -e 's#</map>#<string name="server"></string></map>#' {f} > /data/local/tmp/k.xml && cat /data/local/tmp/k.xml > {f}""")
+    check('adresse vide posee', '<string name="server"></string>' in sh(f'cat {f}'), sh(f'ls -l {f}'))
+    start('--ez', 'sessions', 'true'); check('telephone deja bloque : reconnecte tout seul', vu(), texts()); shot('repare')
+
+def connexion_google():
+    """Edition avec Google : le bouton Google seul, aucun champ a remplir."""
+    adb('uninstall', PKG); r = adb('install', 'essai-google.apk', timeout=180) # cle d'essai differente : pas de mise a jour possible; check('edition Google installee', 'Success' in r, r)
+    sh(f'pm grant {PKG} android.permission.POST_NOTIFICATIONS'); start()
+    check('bouton Google', bool(wait('Se connecter avec Google', 12)), texts()); shot('connexion_google')
+    n = nodes(); check('aucun champ de code', not [1 for _, _, _, c in n if c.endswith('EditText')] and not find('code', ns=n), texts())
+
 def ecrans(tag):
     ok = tag == 'enligne'
     start('--es', 'open', 's1'); check(f'conversation lisible ({tag})', bool(wait('Explorer les', 10)), texts()); shot(tag + '_conversation')
@@ -249,7 +274,7 @@ sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
 W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
-STEPS = [connexion, ecrans_en_ligne, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, hors_ligne, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs]
+STEPS = [connexion, connexion_perdue, ecrans_en_ligne, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, hors_ligne, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs, connexion_google]
 only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
 for s in STEPS:
     if only is None or s.__name__ in only or s is connexion: step(s)
