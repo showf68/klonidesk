@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,6 +32,8 @@ data class SessionInfo(
     val engine: String = "claude",
     /** « Attend ton GO » : libelle du bouton (vide = rien ne t'est demande) */
     val goLabel: String = "",
+    /** ce que le bouton GO envoie vraiment (« /goafond », « go »...), comme a l'ecran */
+    val goText: String = "",
     /** agents / taches de fond qui travaillent apres la fin du tour (anneau bleu) */
     val bgN: Int = 0, val bgAgents: Int = 0, val bgDesc: String = "",
     /** contexte utilise / fenetre (jetons), RAM du processus de la session (Mo) */
@@ -71,6 +74,7 @@ data class SessionInfo(
                 o.optString("model"), o.optBoolean("unread"), o.optBoolean("later"), o.optBoolean("canClose"),
                 List(q.length()) { q.optString(it) }, o.optDouble("cost", 0.0), o.optLong("created"), o.optLong("idleSince"), o.optJSONObject("ask"), o.optLong("quotaAt"), o.optString("engine", "claude"),
                 goLabel = if (o.optString("askGo").isBlank()) "" else (o.optJSONObject("fin")?.optJSONObject("go")?.optString("label").orEmpty().ifBlank { "GO" }),
+                goText = o.optJSONObject("fin")?.optJSONObject("go")?.optString("text").orEmpty(),
                 bgN = bg?.optInt("n") ?: 0, bgAgents = bg?.optInt("agents") ?: 0, bgDesc = bg?.optString("desc").orEmpty(),
                 ctxUsed = cx?.optLong("used") ?: 0L, ctxWin = cx?.optLong("win") ?: 0L, ramMB = o.optInt("ramMB"),
                 account = o.optString("account"), empty = o.optBoolean("empty"), rc = o.optJSONObject("rc") != null, claudeSession = if (o.isNull("claudeSession")) "" else o.optString("claudeSession") /* 26/11 : JSON null -> optString rendait "null" : 3 sessions avec la meme cle => crash a l appui long */, napped = o.optBoolean("napped"),
@@ -100,7 +104,12 @@ object Sessions {
     /** Session affichee a l'ecran en ce moment : pas de notification pour elle */
     @Volatile var shown: String? = null
     /** 05/12 : l'appli est visible (MainActivity onStart/onStop) : une discussion « ouverte » mais appli en arriere-plan doit quand meme notifier */
-    @Volatile var fg = false
+    private val _fg = MutableStateFlow(false)
+    val fgFlow: StateFlow<Boolean> = _fg
+    var fg: Boolean get() = _fg.value; set(v) { _fg.value = v }
+    /** 24/12 : a mettre dans toute boucle qui interroge le serveur. Compose ne les arrete PAS quand l'ecran s'eteint : une page restee ouverte
+     *  continuait a interroger le serveur dans la poche (jusqu'a 48 requetes par minute) tant qu'Android gardait l'appli en vie. */
+    suspend fun awaitFg() { if (!fg) _fg.first { it } }
     private const val NOTIF_GROUP = "kloni_sessions"
     private const val NOTIF_SUMMARY_ID = 7099
     @Volatile private var cachedLogo: Bitmap? = null
@@ -224,6 +233,17 @@ object Sessions {
             try { accounts.value = Net.getJson("/api/accounts") } catch (e: Exception) { }
         }
     }
+    // quota du widget : comptes actifs (24/12 : Google n'y etait pas). « Claude G » = le Claude de Google, quota a part, montre s'il a servi
+    fun quotaLine(a: JSONObject): String {
+        fun on(o: JSONObject?, f: (JSONObject) -> Boolean): JSONObject? { val l = o?.optJSONArray("list") ?: return null; return (0 until l.length()).map { l.getJSONObject(it) }.firstOrNull(f) }
+        fun part(o: JSONObject?, name: String, five: Boolean = true): String {
+            val h5 = o?.optJSONObject("h5")?.optInt("pct"); val d7 = o?.optJSONObject("d7")?.optInt("pct")
+            return if (h5 == null && d7 == null) "" else name + (if (h5 != null && five) " 5 h $h5 %" else "") + (if (d7 != null) " sem. $d7 %" else "")
+        }
+        val g = on(a.optJSONObject("google")) { it.optBoolean("on") }; val cg = g?.optJSONObject("cl"); val cx = a.optJSONObject("codex")
+        return listOf(part(g?.optJSONObject("gem"), "Gemini"), if ((cg?.optJSONObject("d7")?.optInt("pct") ?: 0) > 0) part(cg, "Claude G") else "",
+            part(on(a) { it.optString("alias") == a.optString("active") }, "Claude", false), part(on(cx) { it.optString("alias") == cx?.optString("active") }, "Codex")).filter { it.isNotBlank() }.joinToString("   |   ")
+    }
     private fun quotaLoop() {
         if (quotaJob?.isActive == true) return
         quotaJob = scope.launch {
@@ -231,13 +251,7 @@ object Sessions {
                 try {
                     val a = Net.getJson("/api/accounts")
                     accounts.value = a; accountsAt = System.currentTimeMillis()
-                    fun line(o: org.json.JSONObject?, name: String): String {
-                        val l = o?.optJSONArray("list") ?: return ""
-                        val act = (0 until l.length()).map { l.getJSONObject(it) }.firstOrNull { it.optString("alias") == o.optString("active") } ?: return ""
-                        val h5 = act.optJSONObject("h5"); val d7 = act.optJSONObject("d7")
-                        return name + (if (h5 != null && name != "Claude") " 5 h " + h5.optInt("pct") + " %" else "") + (if (d7 != null) " sem. " + d7.optInt("pct") + " %" else "")
-                    }
-                    KloniWidget.render(app, list.value, listOf(line(a, "Claude"), line(a.optJSONObject("codex"), "Codex")).filter { it.isNotBlank() }.joinToString("   |   "))
+                    KloniWidget.render(app, list.value, quotaLine(a))
                 } catch (e: Exception) { }
                 delay(300_000)
             }
@@ -342,7 +356,7 @@ object Sessions {
             if (isCloseReady) {
                 act("Fermer", android.os.Bundle().apply { putString("kind", "close") })
             } else if (isGoReady) {
-                act(s.goLabel.ifBlank { "GO" }, android.os.Bundle().apply { putString("kind", "send"); putString("text", "go") })
+                act(s.goLabel.ifBlank { "GO" }, android.os.Bundle().apply { putString("kind", "send"); putString("text", s.goText.ifBlank { "go" }) })
             } else {
                 act("Continue", android.os.Bundle().apply { putString("kind", "send"); putString("text", "continue") })
             }
@@ -425,7 +439,7 @@ object Sessions {
         }
         if (id.isNotEmpty() && id == shown && fg) return
         val existing = list.value.firstOrNull { it.id == id }
-        val s = existing ?: SessionInfo.of(JSONObject().put("id", id).put("title", d["title"].orEmpty()))
+        val s = (existing ?: SessionInfo.of(JSONObject().put("id", id).put("title", d["title"].orEmpty()))).let { x -> if (d["go"].isNullOrBlank()) x else x.copy(goText = d["go"].orEmpty(), goLabel = d["goLabel"].orEmpty()) } // la liste gardee peut dater d'avant la question
         val ask = d["ask"]?.let { try { JSONObject(it) } catch (e: Exception) { null } }
         notify(s, d["body"].orEmpty().ifBlank { "${s.aiName} attend ton accord" }, ask, done = d["kind"] == "done")
     }
@@ -439,6 +453,30 @@ object Sessions {
         return Net.post("/api/new", b).optString("id")
     }
     suspend fun op(path: String, id: String, extra: JSONObject = JSONObject()) = Net.post(path, extra.put("id", id))
+
+    /** 24/12 : MEME discussion, autre moteur (/api/continue-here, comme le menu du site). Avant, l'appli ouvrait une 2e session et lui envoyait tout le fil
+     *  dans un message. Compte non precise = le moins entame de ce fournisseur. Rend le compte choisi. */
+    suspend fun continueHere(id: String, engine: String, model: String, account: String? = null): String {
+        var acc = account.orEmpty()
+        if (acc.isEmpty() && engine != "opencode") {
+            val all = Net.getJson("/api/accounts").optJSONObject(if (engine == "agy") "google" else "codex")?.optJSONArray("list")
+            val fam = if (Regex("claude|opus|sonnet", RegexOption.IGNORE_CASE).containsMatchIn(model)) "cl" else "gem"
+            fun used(x: JSONObject): Int {
+                val w = if (engine == "agy") x.optJSONObject(fam) else x
+                return listOf("h5", "d7").mapNotNull { k -> w?.optJSONObject(k)?.let { if (it.isNull("pct")) null else it.optInt("pct") } }.maxOrNull() ?: 50 // inconnu = au milieu, comme le site
+            }
+            acc = (if (all == null) emptyList() else List(all.length()) { all.getJSONObject(it) })
+                .filter { !it.optBoolean("pending") && it.optBoolean("on", true) && it.optString("error").isEmpty() }.minByOrNull { used(it) }?.optString("alias").orEmpty()
+            if (acc.isEmpty()) throw IllegalStateException("Aucun compte connecté pour ce moteur.")
+        }
+        op("/api/continue-here", id, JSONObject().put("engine", engine).put("model", model).apply { if (acc.isNotEmpty()) put("account", acc) })
+        return acc
+    }
+    /** « Repartir d'ici » : copie de la discussion arretee juste avant ce message (sessions Google, Codex, OpenCode). Le serveur repere le message a son heure exacte. */
+    suspend fun forkBefore(id: String, ts: Long): String {
+        val iso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(ts))
+        return Net.post("/api/new", JSONObject().put("forkOf", id).put("before", iso)).optString("id")
+    }
 
     // ---- Actions par lot avec annulation 5 s dans le singleton (survit aux rotations / navigation) ----
     val pendingCloseIds = MutableStateFlow<Set<String>>(emptySet())

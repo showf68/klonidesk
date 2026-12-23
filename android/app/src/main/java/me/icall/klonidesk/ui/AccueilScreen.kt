@@ -86,7 +86,7 @@ fun AccueilPane(active: Boolean, settings: () -> Unit, superchrome: () -> Unit, 
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { err = e.message ?: "erreur" }
     }
-    LaunchedEffect(active) { if (active) while (true) { load(); delay(30_000) } }
+    LaunchedEffect(active) { if (active) while (true) { load(); delay(30_000); me.icall.klonidesk.Sessions.awaitFg() } }
     fun op(body: JSONObject, ok: String = "", after: () -> Unit = {}) = scope.launch {
         try { Net.post("/api/account", body); if (ok.isNotEmpty()) Toast.makeText(ctx, ok, Toast.LENGTH_SHORT).show(); after(); load() }
         catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
@@ -468,7 +468,7 @@ private fun ServerTools() {
     var arm by remember { mutableStateOf("") } // geste arme (2e touche = confirmer)
     var busy by remember { mutableStateOf("") }
     LaunchedEffect(arm) { if (arm.isNotEmpty()) { delay(5000); arm = "" } }
-    LaunchedEffect(Unit) { while (true) { try { sante = Net.getJson("/api/sante") } catch (e: Exception) { }; delay(60_000) } }
+    LaunchedEffect(Unit) { while (true) { try { sante = Net.getJson("/api/sante") } catch (e: Exception) { }; delay(60_000); me.icall.klonidesk.Sessions.awaitFg() } }
     fun arr(a: org.json.JSONArray?): List<JSONObject> = if (a == null) emptyList() else List(a.length()) { a.getJSONObject(it) }
     fun loadOpen(w: String) = scope.launch {
         try { when (w) { "hogs" -> hogs = arr(Net.getJson("/api/mem/hogs").optJSONArray("hogs")); "upd" -> upd = Net.getJson("/api/updates", 60000); "dev" -> devs = arr(org.json.JSONArray(Net.get("/api/app/devices"))) } }

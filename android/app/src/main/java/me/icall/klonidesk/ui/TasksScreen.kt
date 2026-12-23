@@ -106,7 +106,7 @@ fun TasksScreen(back: () -> Unit, open: (String) -> Unit) {
         while (true) {
             try { val a = Net.getJson("/api/taches").optJSONArray("tasks") ?: org.json.JSONArray(); tasks = List(a.length()) { taskOf(a.getJSONObject(it)) }; error = "" }
             catch (e: ReloginException) { Sessions.relogin.value = true } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "erreur" }
-            delay(20000)
+            delay(20000); me.icall.klonidesk.Sessions.awaitFg()
         }
     }
     fun op(o: JSONObject, ok: String) = scope.launch {

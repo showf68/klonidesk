@@ -11,6 +11,8 @@ const LIST = [
   S('s4', 'Nettoyage des journaux du serveur', 'idle', { model: 'sonnet', idleSince: now - 3 * 3600e3 }),
   S('s5', 'Idee : traduction des messages', 'stopped', { later: true }),
   // 23/12 : travaux de fond de l'onglet « Chantiers » (drapeau `chantier` du serveur), jamais dans « En cours »
+  // 24/12 : session Google (Gemini par `agy`), la seule que l'utilisateur a quand son abonnement Claude est fini
+  S('gg1', 'Devis du site vitrine', 'idle', { engine: 'codex', agy: true, model: 'gemini-4-neon-high', account: 'gmail-a' }),
   S('g2', 'GA02 Annonces en anglais', 'idle', { chantier: '02', canClose: true }),
   S('g7', 'GA07 Tarifs des appels', 'idle', { chantier: '07' }),
   S('g9', 'GA09 Export des factures', 'working', { chantier: '09', created: now - 95 * 60e3 }),
@@ -34,6 +36,8 @@ const CHAT = [
   { k: 'perm', reqId: 'r1', tool: 'AskUserQuestion', title: '', desc: '', body: '', always: false, questions: [{ question: 'Je deploie la correction sur les deux serveurs maintenant ?', multi: false, options: [{ label: 'Oui, deploie', description: 'Les deux noeuds, avec verification' }, { label: 'Seulement le serveur de test', description: '' }, { label: 'Attends', description: '' }] }] },
   { k: 'replay_end', status: 'waiting' },
 ];
+const GG_TS = [now - 40 * 60e3 + 123, now - 12 * 60e3 + 45];
+const GG = [{ k: 'user', text: 'Prepare un devis pour trois pages', nimg: 0, ts: GG_TS[0] }, { k: 'ai', key: 'g1', text: 'Devis pret : 3 pages, 1 200 euros.' }, { k: 'user', text: 'Ajoute une page contact', nimg: 0, ts: GG_TS[1] }, { k: 'ai', key: 'g2', text: 'Page contact ajoutee, total 1 450 euros.' }];
 const sse = (res, gz) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', ...(gz ? { 'X-Kloni-Gz': '1' } : {}) });
   if (!gz) return;
@@ -45,9 +49,10 @@ const sse = (res, gz) => {
 const json = (res, o) => { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
 // ---- Partie VIVANTE (essai.py, 22/12) : les gestes de l'appli changent vraiment l'etat, tout est note, et le reseau se coupe a la demande ----
 //  GET /ctl/mode?m=ok|down|e500|slow   down = coupe net toutes les connexions ; slow = 6 s par reponse
+//  GET /ctl/cmd                        une commande a autoriser arrive ; journal.flux = flux ouverts par l'appli en ce moment
 //  GET /ctl/journal                    { posts: [{ t, path, body, dup }], gets: { chemin: nombre } } ; /ctl/reset = journal vide
-const live = { mode: 'ok', aiMode: 'ok', posts: [], gets: {}, idem: new Map(), order: [], pins: [], moved: new Set(), grants: null, extra: {}, nNew: 0, voice: new Map() };
-const lists = new Set(), feeds = new Map(), socks = new Set();
+const live = { mode: 'ok', aiMode: 'ok', posts: [], gets: {}, idem: new Map(), order: [], pins: [], moved: new Set(), grants: null, cmd: null, extra: {}, nNew: 0, voice: new Map() };
+const lists = new Set(), pends = new Set(), feeds = new Map(), socks = new Set();
 const push = (set, o) => { for (const r of set || []) try { r.write('data: ' + JSON.stringify(o) + '\n\n'); } catch (e) { /* parti */ } };
 const pushList = () => push(lists, LIST);
 const DEV = [
@@ -75,6 +80,12 @@ function act(p, b) { // un geste recu = un effet
   if (p === '/api/nap' && s) { Object.assign(s, { status: 'stopped', napped: true }); pushList(); return { ok: true }; }
   if (p === '/api/later' && s) { s.later = !!b.on; pushList(); return { ok: true }; }
   if (p === '/api/rename' && s) { s.title = b.title; pushList(); return { ok: true }; }
+  if (p === '/api/new' && b.forkOf) { // « repartir d'ici » : comme le vrai serveur, le message se retrouve par son heure EXACTE
+    const o = LIST.find(x => x.id === b.forkOf), i = GG.findIndex(x => x.ts && new Date(x.ts).toISOString() === b.before); if (!o || i < 0) return { error: 'Ce message n’est plus dans le journal de la session.' };
+    const id = 'n' + (++live.nNew); LIST.unshift(Object.assign({}, o, { id, title: o.title + ' (reprise)' })); live.extra[id] = GG.slice(0, i); pushList(); return { ok: true, id };
+  }
+  if (p === '/api/continue-here' && s) { Object.assign(s, { engine: 'codex', agy: b.engine === 'agy', model: b.model, account: b.account }); pushList(); return { ok: true, id: s.id }; }
+  if (p === '/api/cmdok/answer') { live.cmd = null; push(pends, { cmd: [] }); return { ok: true }; }
   if (p === '/api/new') { const id = 'n' + (++live.nNew); LIST.unshift(S(id, 'Nouvelle session', 'idle')); pushList(); return { ok: true, id }; }
   if (p === '/api/mail/ai') {
     if (live.aiMode === 'ghost') return { ok: true, id: 'ghost' + (++live.nNew) }; // temoin negatif : session inexistante
@@ -101,7 +112,8 @@ const srvHttp = http.createServer((q, res) => {
     if (u.pathname === '/ctl/mode') { live.mode = u.searchParams.get('m') || 'ok'; if (live.mode === 'down') for (const s of socks) if (s !== q.socket) s.destroy(); }
     if (u.pathname === '/ctl/ai') live.aiMode = u.searchParams.get('m') || 'ok';
     if (u.pathname === '/ctl/reset') { live.posts = []; live.gets = {}; }
-    return json(res, { mode: live.mode, aiMode: live.aiMode, posts: live.posts, gets: live.gets, pins: live.pins, sessions: LIST.map(s => s.id) });
+    if (u.pathname === '/ctl/cmd') { live.cmd = { id: 'c' + Date.now(), why: 'Vider le dossier des essais', cmd: 'rm -rf ~/essais/tmp', cwd: '/', at: Date.now(), state: 'pending', stitle: 'Devis du site vitrine', danger: true }; push(pends, { cmd: [live.cmd.id] }); }
+    return json(res, { mode: live.mode, aiMode: live.aiMode, posts: live.posts, gets: live.gets, pins: live.pins, sessions: LIST.map(s => s.id), flux: { pend: pends.size, liste: lists.size, fils: [...feeds].filter(([, f]) => f.size).map(([id]) => id) }, gg1: LIST.find(s => s.id === 'gg1') });
   }
   if (live.mode === 'down') return q.socket.destroy();
   if (live.mode === 'e500') { res.writeHead(502); return res.end('Bad gateway'); }
@@ -132,11 +144,13 @@ const srvHttp = http.createServer((q, res) => {
   }
   if (u.pathname === '/api/list') { sse(res); lists.add(res); q.on('close', () => lists.delete(res)); res.write('data: ' + JSON.stringify(LIST) + '\n\n'); const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
   if (u.pathname === '/api/app/events') { const fid = u.searchParams.get('id'), info = LIST.find(x => x.id === fid); if (!info) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'session inconnue' })); } sse(res, u.searchParams.get('gz') === '2'); if (!feeds.has(fid)) feeds.set(fid, new Set()); feeds.get(fid).add(res); q.on('close', () => feeds.get(fid).delete(res));
-    for (const it of [{ k: 'reset', info }, ...(fid === 's1' ? CHAT.slice(1, -1) : []), ...(live.extra[fid] || []), CHAT[CHAT.length - 1]]) res.write('data: ' + JSON.stringify(it) + '\n\n'); if (u.searchParams.get('peek') === '1') { feeds.get(fid).delete(res); return res.end(); } const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
+    for (const it of [{ k: 'reset', info }, ...(fid === 's1' ? CHAT.slice(1, -1) : fid === 'gg1' ? GG : []), ...(live.extra[fid] || []), { k: 'replay_end', status: info.status }]) res.write('data: ' + JSON.stringify(it) + '\n\n'); if (u.searchParams.get('peek') === '1') { feeds.get(fid).delete(res); return res.end(); } const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
+  if (u.pathname === '/api/pend') { sse(res); pends.add(res); q.on('close', () => pends.delete(res)); res.write('data: ' + JSON.stringify({ pin: [], cmd: live.cmd ? [live.cmd.id] : [] }) + '\n\n'); const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
+  if (u.pathname === '/api/cmdok/pending') return json(res, { list: live.cmd ? [live.cmd] : [] });
   if (u.pathname === '/api/settings') return json(res, { quick: [{ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }, { label: '/oucaenest', text: '/oucaenest' }, { label: '/goafond', text: '/goafond' }, { label: '/ameliore', text: '/ameliore' }] });
   // onglet CLOK allume, comme chez l'utilisateur : la barre a donc 5 onglets quand un chantier est ouvert
   if (u.pathname === '/api/clok/sessions') { const R = (i, a) => ({ id: 'k' + i, title: 'Tri des messages ' + i, status: a ? 'running' : 'done', active: a, startedAt: Date.now() - i * 600e3, updatedAt: Date.now() - i * 300e3, durationSec: 120 }); return json(res, { enabled: true, canStop: false, active: [R(1, true), R(2, true)], recent: Array.from({ length: 20 }, (_, i) => R(i + 3, false)) }); }
-  if (u.pathname === '/api/accounts') return json(res, { codex: { available: true, active: 'codex', list: [{ alias: 'codex', kind: 'main', plan: 'prolite', h5: null, d7: { pct: 69, resetsAt: Math.floor(now / 1000) + 4 * 86400 } }] }, active: 'principal', list: [
+  if (u.pathname === '/api/accounts') return json(res, { google: { available: true, active: 'gmail-a', list: ['gmail-a', 'gmail-b'].map((alias, i) => ({ alias, email: alias + '@example.com', on: true, gem: { h5: { pct: i ? 5 : 72, resetsAt: Math.floor(now / 1000) + 7200 }, d7: { pct: i ? 11 : 80, resetsAt: Math.floor(now / 1000) + 3 * 86400 } }, cl: { h5: { pct: 30 }, d7: { pct: 35 } } })) }, codex: { available: true, active: 'codex', list: [{ alias: 'codex', kind: 'main', plan: 'prolite', h5: null, d7: { pct: 69, resetsAt: Math.floor(now / 1000) + 4 * 86400 } }] }, active: 'principal', list: [
     { alias: 'principal', kind: 'main', email: 'demo@example.com', at: now - 60e3, sub: { plan: 'claude_max', status: 'active', renewAt: now + 14 * 86400e3 }, grants: live.grants || [{ id: 'g1', label: 'One full limit reset (demo)', left: 1, endsAt: new Date(now + 18 * 86400e3).toISOString(), usable: true, clears: ['five_hour', 'seven_day'], why: '', fable: false }], h5: { pct: 42, resetsAt: new Date(now + 2.5 * 3600e3).toISOString() }, d7: { pct: 61, resetsAt: new Date(now + 3 * 86400e3).toISOString() } },
     { alias: 'second', kind: 'login', email: 'second@example.com', at: now - 5 * 60e3, sub: { plan: 'claude_pro', status: 'active', renewAt: now + 3 * 86400e3 }, grants: [], h5: { pct: 8, resetsAt: new Date(now + 4 * 3600e3).toISOString() }, d7: { pct: 93, resetsAt: new Date(now + 86400e3).toISOString() } }] });
   if (u.pathname === '/api/mails') {
@@ -160,7 +174,7 @@ const srvHttp = http.createServer((q, res) => {
     { id: 't1', title: 'Alibaba : reponses des vendeurs', when: Date.now() + 5 * 3600e3, model: 'opus', repeat: '', state: 'attente', live: '', sessionId: '', last: '', prompt: 'Ouvre la messagerie Alibaba sur SUPERCHROME, releve les reponses arrivees depuis hier et relance les vendeurs muets.', error: '' },
     { id: 't2', title: 'Tour du matin : mails du label traiting', when: Date.now() - 2 * 3600e3, model: 'sonnet', repeat: 'jour', state: 'lancee', live: 'attend', sessionId: 's1', last: 'Trois fils traites, un brouillon attend ton accord avant envoi.', prompt: 'Passe en revue les mails du label traiting.', error: '' },
     { id: 't3', title: 'Verifier le certificat du site', when: Date.now() - 26 * 3600e3, model: 'fable', repeat: '', state: 'lancee', live: 'finie', sessionId: '', last: 'Certificat valable 71 jours, renouvellement automatique en place.', prompt: 'Verifie la date du certificat.', error: '' }] });
-  if (u.pathname === '/api/meta') return json(res, { models: [{ key: 'fable', name: 'Fable 5.2', id: 'claude-fable-5-2' }, { key: 'opus', name: 'Opus 5.5', id: 'claude-opus-5-5' }, { key: 'sonnet', name: 'Sonnet 5.5', id: 'claude-sonnet-5-5' }, { key: 'haiku', name: 'Haiku 5.5', id: 'claude-haiku-5-5' }], codex: true, presets: [{ id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'opus-icall', name: 'Opus · ICALL' }] });
+  if (u.pathname === '/api/meta') return json(res, { models: [{ key: 'fable', name: 'Fable 5.2', id: 'claude-fable-5-2' }, { key: 'opus', name: 'Opus 5.5', id: 'claude-opus-5-5' }, { key: 'sonnet', name: 'Sonnet 5.5', id: 'claude-sonnet-5-5' }, { key: 'haiku', name: 'Haiku 5.5', id: 'claude-haiku-5-5' }], codex: true, google: true, presets: [{ id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'opus-icall', name: 'Opus · ICALL' }] });
   if (u.pathname === '/api/sc/tabs') return json(res, { up: true, tabs: [{ id: 'A1B2C3D4E5', title: 'Exemple', url: 'https://example.com/' }, { id: 'F6E5D4C3B2', title: 'Documentation', url: 'https://example.org/docs' }] });
   if (u.pathname === '/api/img') { const img = require('fs').readFileSync(require('path').join(__dirname, 'sc-demo.jpg')); res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end(img); }
   if (u.pathname === '/api/sc/stream') {

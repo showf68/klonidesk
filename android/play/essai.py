@@ -115,6 +115,46 @@ def connexion_perdue():
     check('adresse vide posee', '<string name="server"></string>' in sh(f'cat {f}'), sh(f'ls -l {f}'))
     start('--ez', 'sessions', 'true'); check('telephone deja bloque : reconnecte tout seul', vu(), texts()); shot('repare')
 
+def google():
+    """24/12 : session Google (plus d'abonnement Claude) : lire, ecrire, repartir d'un ancien message sans abimer la discussion"""
+    ctl('reset'); start('--es', 'open', 'gg1'); check('session Google : discussion lisible', bool(wait('Page contact', 12)), texts()); shot('google_conversation')
+    b = [x for t, d, x, _ in nodes() if 'repartir d' in (t + d)]; check('« repartir d’ici » sous chaque message ecrit', len(b) == 2, texts())
+    if b:
+        tapb(b[-1]); time.sleep(1); shot('google_repartir'); check('explique avant de copier', bool(wait('La discussion d', 5)), texts()); tap("Repartir d'ici", 5, True)
+        r = until(lambda: posts('/api/new'), 10); check('copie demandee une fois, a l’heure exacte du message', len(r or []) == 1 and r[0]['body'].get('forkOf') == 'gg1' and str(r[0]['body'].get('before', '')).endswith('Z'), r)
+        check('la copie s’ouvre, le texte revient dans la saisie', bool(until(lambda: [1 for t, _, _, c in nodes() if c.endswith('EditText') and 'Ajoute une page contact' in t], 10)), texts())
+        t = texts(); check('la copie s’arrete avant ce message', 'Devis pret' in t and 'total 1 450' not in t, t); shot('google_copie')
+    start('--es', 'open', 'gg1'); check('la discussion d’origine n’a pas bouge', bool(wait('Page contact', 10)), texts())
+    ctl('reset'); check('message Google ecrit', ecrire('et le delai'), texts()); r = until(lambda: posts('/api/send'), 15); check('message Google parti une fois', [x['body'].get('text') for x in (r or [])] == ['et le delai'], r)
+
+def bascule_moteur():
+    """24/12 : changer de moteur garde la MEME discussion (avant : 2e session et tout le fil recolle)"""
+    ctl('reset'); start('--es', 'open', 's4'); page(1); time.sleep(1.5); g = None
+    for _ in range(7):
+        g = find('Gemini', True)
+        if g and g[3] < H - dp(60): break
+        g = None; sh(f'input swipe {W // 2} {int(H * .75)} {W // 2} {int(H * .35)} 300'); time.sleep(.9)
+    check('choix Gemini propose', bool(g), texts()); shot('bascule_choix')
+    if not g: return
+    tapb(g); time.sleep(1.5); shot('bascule'); r = until(lambda: posts('/api/continue-here'), 8)
+    check('bascule dans la meme discussion', len(r or []) == 1 and r[0]['body'].get('id') == 's4' and r[0]['body'].get('engine') == 'agy', (r, texts()))
+    check('sur le compte Google le moins utilise', bool(r) and r[0]['body'].get('account') == 'gmail-b', r); check('aucune 2e session creee', not posts('/api/new') and not posts('/api/handoff'), posts())
+
+def commande_a_autoriser():
+    ctl('reset'); start('--es', 'open', 'gg1'); time.sleep(2); t0 = time.time(); ctl('cmd'); b = wait('Commande à autoriser', 10)
+    check('la demande apparait aussitot', bool(b) and time.time() - t0 < 6, (round(time.time() - t0, 1), texts())); t = texts(); shot('commande')
+    check('la commande exacte et l’alerte sont lisibles', 'rm -rf ~/essais/tmp' in t and 'supprime ou publie' in t and 'Vider le dossier' in t, t)
+    tap('Refuser', 5, True); r = until(lambda: posts('/api/cmdok/answer'), 8); check('refus parti une fois', len(r or []) == 1 and r[0]['body'].get('ok') is False, r)
+    time.sleep(1); check('la fenetre se ferme', not find('Commande à autoriser'), texts())
+
+def poche():
+    """24/12 : telephone en poche : apres 1 minute l'appli se tait ; au retour elle rouvre et n'a rien rate"""
+    start('--es', 'open', 'gg1'); wait('Page contact', 10); f = ctl('journal')['flux']; check('affichee : flux ouverts', f['pend'] == 1 and 'gg1' in f['fils'], f)
+    sh('input keyevent 3'); time.sleep(75); ctl('reset'); time.sleep(45); j = ctl('journal'); print('       en 45 s dans la poche :', json.dumps(j['gets']), json.dumps(j['flux']), flush=True)
+    check('en poche : discussion et demandes fermees', j['flux']['pend'] == 0 and not j['flux']['fils'], j['flux']); check('en poche : au plus 3 requetes en 45 s', sum(j['gets'].values()) <= 3, j['gets'])
+    ctl('cmd'); start(); check('au retour : la demande arrivee entre-temps est la', bool(wait('Commande à autoriser', 12)), texts()); tap('Refuser', 5, True)
+    check('au retour : la discussion se rouvre', bool(until(lambda: 'gg1' in ctl('journal')['flux']['fils'], 12)) and bool(wait('Page contact', 10)), (ctl('journal')['flux'], texts()))
+
 def connexion_google():
     """Edition avec Google : le bouton Google seul, aucun champ a remplir."""
     adb('uninstall', PKG); r = adb('install', 'essai-google.apk', timeout=180) # cle d'essai differente : pas de mise a jour possible; check('edition Google installee', 'Success' in r, r)
@@ -296,7 +336,7 @@ sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
 W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
-STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, hors_ligne, coupures, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs, connexion_google]
+STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, hors_ligne, coupures, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs, connexion_google]
 only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
 for s in STEPS:
     if only is None or s.__name__ in only or s is connexion: step(s)

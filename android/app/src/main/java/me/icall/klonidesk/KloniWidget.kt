@@ -14,7 +14,11 @@ import android.widget.RemoteViews
  * quota du compte actif. Rafraichi par la liste des sessions (Sessions.kt) tant que l'appli ou la veille tourne.
  */
 class KloniWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) { Store.init(context); render(context, Sessions.list.value, lastQuota) }
+    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+        Store.init(context)
+        if (lastQuota.isBlank()) lastQuota = try { NetCache.get("/api/accounts")?.let { Sessions.quotaLine(org.json.JSONObject(it)) }.orEmpty() } catch (e: Exception) { "" } // appli relancee par Android : la derniere copie connue
+        render(context, Sessions.list.value, lastQuota)
+    }
 
     companion object {
         @Volatile var lastQuota: String = ""

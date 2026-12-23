@@ -264,7 +264,7 @@ fun AgentViewSheet(agent: AgentInfo, sessionId: String = "", onDismiss: () -> Un
             } catch (_: Exception) {
                 if (!agent.busy) break
             }
-            delay(5000)
+            delay(5000); me.icall.klonidesk.Sessions.awaitFg()
         }
     }
     LaunchedEffect(stopArmed) {

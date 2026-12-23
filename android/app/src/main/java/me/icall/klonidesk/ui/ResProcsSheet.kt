@@ -165,7 +165,7 @@ fun ResourcesProcsSheet(initialTab: String, onDismiss: () -> Unit, onChanged: ()
         if (!live) return@LaunchedEffect
         while (true) {
             val waitMs = if (data != null && !data!!.optBoolean("hasDelta", false)) 1100L else 3000L
-            delay(waitMs)
+            delay(waitMs); me.icall.klonidesk.Sessions.awaitFg()
             fetchProcs(false)
         }
     }

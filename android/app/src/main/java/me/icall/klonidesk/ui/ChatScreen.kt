@@ -115,6 +115,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.icall.klonidesk.Chat
@@ -303,6 +304,14 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     DisposableEffect(id) {
         chat.start(); Sessions.shown = id; Sessions.clearNotif(id)
         onDispose { chat.stop(); if (Sessions.shown == id) Sessions.shown = null; if (!Outbox.isLocal(id) && Sessions.list.value.any { it.id == id }) Sessions.later { Sessions.op("/api/read", id) } }
+    }
+    // 24/12 : appli partie de l'ecran depuis 1 min = plus de flux de discussion (il restait ouvert dans la poche : batterie, donnees, et le serveur gardait la
+    // session en memoire et la croyait lue). Au retour, le fil est deja affiche et le flux se rouvre.
+    LaunchedEffect(id) {
+        var paused = false
+        me.icall.klonidesk.Sessions.fgFlow.collectLatest { shown ->
+            if (!shown) { kotlinx.coroutines.delay(60_000); chat.stop(); paused = true } else if (paused) { paused = false; chat.start() }
+        }
     }
     LaunchedEffect(shared) { if (shared != null) { text = if (text.isBlank()) shared else text + "\n" + shared; onShared() } }
     LaunchedEffect(Unit) {
@@ -640,7 +649,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                         is Row0.Tools -> ToolGroup(r.list, id)
                         is Row0.Media -> MediaBlock(r.imgs, r.files)
                         is Row0.One -> when (val it = r.it) {
-                            is Item.User -> UserBubble(it, size, id, onOpenUrl)
+                            is Item.User -> UserBubble(it, size, id, info0?.engine == "codex", onOpenUrl, openSession)
                             is Item.Ai -> AiBlock(it, size, id, info0?.cwd.orEmpty(), onOpenFile) { q ->
                                 sidePendingQuote = q.take(4000)
                                 sidePendingSeq += 1L
@@ -1298,7 +1307,7 @@ internal fun slashMatches(text: String, all: List<me.icall.klonidesk.Slash>): Li
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UserBubble(it: Item.User, size: Int, sid: String, onUrl: (String) -> Unit) {
+private fun UserBubble(it: Item.User, size: Int, sid: String, forkable: Boolean, onUrl: (String) -> Unit, openSession: (String) -> Unit) {
     val ctx = LocalContext.current
     val hasUrl = remember(it.text) { containsUrl(it.text) }
     Column(Modifier.fillMaxWidth()) {
@@ -1322,10 +1331,26 @@ private fun UserBubble(it: Item.User, size: Int, sid: String, onUrl: (String) ->
     // heure d'envoi sous la bulle (23/11, comme la page) : « 19:42 », « hier 19:42 », « 21/11 19:42 »
     val tm = remember(it.ts) { msgTime(it.ts) }
     Row(Modifier.fillMaxWidth().padding(top = 2.dp, end = 4.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-        if (it.uuid.isNotEmpty()) RewindLink(it.uuid, sid)
+        if (forkable) { if (it.ts > 0 && !it.key.startsWith("local-")) ForkLink(it, sid, openSession) } else if (it.uuid.isNotEmpty()) RewindLink(it.uuid, sid) // fichiers sauvegardes : Claude seulement
         if (tm.isNotEmpty()) Text(tm, fontSize = 10.5.sp, color = Kc.mute.copy(alpha = 0.8f))
     }
     }
+}
+
+/** 24/12 : « ↶ repartir d'ici » (Google, Codex, OpenCode), comme le menu de la page : copie arretee avant ce message, son texte pret a corriger dans la saisie */
+@Composable
+private fun ForkLink(m: Item.User, sid: String, openSession: (String) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var ask by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    Text(if (busy) "copie…" else "↶ repartir d'ici", fontSize = 10.5.sp, color = Kc.mute, modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(999.dp)).clickable(enabled = !busy) { ask = true }.padding(horizontal = 6.dp, vertical = 2.dp))
+    if (ask) AlertDialog(onDismissRequest = { ask = false }, text = { Text("Ouvrir une copie de la discussion, arrêtée juste avant ce message ? Son texte sera remis dans la saisie pour le corriger. La discussion d'origine ne change pas.", fontSize = 14.sp) },
+        confirmButton = { TextButton(onClick = { ask = false; busy = true; scope.launch {
+            try { val n = Sessions.forkBefore(sid, m.ts); if (n.isNotBlank()) { me.icall.klonidesk.Store.setDraft(n, m.text); openSession(n) } } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+            busy = false
+        } }) { Text("Repartir d'ici") } },
+        dismissButton = { TextButton(onClick = { ask = false }) { Text("Annuler") } })
 }
 
 /** « ↶ » sous un message : remettre les FICHIERS comme avant ce message (/api/rewind, essai a blanc d'abord, comme le menu de la page) */

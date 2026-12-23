@@ -160,7 +160,7 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
     LaunchedEffect(id, active) {
         if (!active) return@LaunchedEffect
         recap = null; st = null; chg = null; closeArm = false
-        while (true) { load(); delay(25_000) }
+        while (true) { load(); delay(25_000); me.icall.klonidesk.Sessions.awaitFg() }
     }
     LaunchedEffect(closeArm) { if (closeArm) { delay(4000); closeArm = false } }
 
@@ -841,13 +841,8 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
     fun ctl(o: JSONObject, ok: String) = scope.launch { try { Sessions.op("/api/control", s.id, o); Toast.makeText(ctx, ok, Toast.LENGTH_SHORT).show() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
     fun handoff(engine: String, model: String, label: String, account: String? = null) = scope.launch {
         try {
-            val txt = try { Net.getJson("/api/session-text?id=" + s.id).optString("text") } catch (e: Exception) { "" }
-            val body = JSONObject().put("engine", engine).put("model", model).put("cwd", s.cwd)
-            if (!account.isNullOrBlank()) body.put("account", account)
-            val r = Net.post("/api/new", body)
-            val nid = r.optString("id")
-            if (nid.isNotBlank() && txt.isNotBlank()) Net.post("/api/send", JSONObject().put("id", nid).put("text", "Je reprends avec toi une discussion commencée avec un autre modèle (« " + s.title + " »). Voici la conversation jusqu'ici. Lis-la, résume en deux lignes où on en est et attends ma demande, sans rien modifier.\n\n" + txt.takeLast(60000)))
-            Toast.makeText(ctx, "Nouvelle discussion sur $label (voir la liste des sessions)", Toast.LENGTH_LONG).show()
+            val acc = Sessions.continueHere(s.id, engine, model, account)
+            Toast.makeText(ctx, "Même discussion · $label" + (if (acc.isNotEmpty() && acc !in label) " · $acc" else "") + " · au prochain message", Toast.LENGTH_LONG).show()
         } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -865,19 +860,9 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                 } else emptyList()
             }
             s.agy -> {
-                val isClG = s.model.contains("claude", true)
-                val gModels = if (isClG) listOf(
-                    Triple("opus-g", "Opus G", "claude-opus-5-5-medium"),
-                    Triple("sonnet-g", "Sonnet G", "claude-sonnet-5-5-medium"),
-                ) else listOf(
-                    Triple("neon", "Neon", "gemini-4-neon-high"),
-                    Triple("helium", "Helium", "gemini-helium-medium"),
-                    Triple("hydrogen", "Hydrogen", "gemini-4-hydrogen-medium"),
-                )
-                gModels.map { m ->
-                    val cur = if (modelSet.isNotEmpty()) modelSet == m.first else s.model.contains(m.first.removeSuffix("-g"), true)
-                    TuneModelOpt(m.first, m.second, m.third, modelColor(m.third), cur)
-                }
+                // 24/12 : tous les modeles Google, comme sur le site (avant : 3 Gemini OU les 2 Claude, sans pouvoir passer de l'un a l'autre)
+                val now = s.model.lowercase().let { m -> when { "orchestrator" in m -> "orchestrator"; "opus" in m -> "opus-g"; "sonnet" in m -> "sonnet-g"; else -> listOf("neon", "carbon", "helium", "hydrogen").firstOrNull { it in m }.orEmpty() } }
+                quickModelCatalog().filter { it.kind == "google" }.map { m -> TuneModelOpt(m.key, m.name, m.arg, m.color, if (modelSet.isNotEmpty()) modelSet == m.key else now == m.key) }
             }
             s.engine == "codex" -> {
                 val cxArr = meta?.optJSONArray("codexModels")
@@ -1014,7 +999,7 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                 }
             }
         }
-        // ---- 4. Continuer ailleurs : grille symetrique 2 colonnes de tuiles relais ----
+        // ---- 4. Autre moteur (meme discussion ; Claude = nouvelle session) : grille symetrique 2 colonnes de tuiles relais ----
         run {
             val m = meta
             val cx = m?.optJSONArray("codexModels")
@@ -1027,7 +1012,7 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                 if (m?.optBoolean("google") == true && !s.agy) add(HandoffOpt("Gemini", "Neon", Kc.gNeon) { handoff("agy", "gemini-4-neon-high", "Gemini Neon") })
                 if (sol != null && (s.engine != "codex" || s.agy || s.opencode)) add(HandoffOpt("OpenAI", "Sol", Kc.codex) { handoff("codex", sol, "OpenAI Sol") })
             }
-            if (opts.isNotEmpty()) SubCard("Continuer ailleurs", "relais") {
+            if (opts.isNotEmpty()) SubCard("Continuer avec un autre moteur", "même discussion") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (row in opts.chunked(2)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1058,7 +1043,7 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
             val effOpts = when {
                 s.opencode ->
                     listOf("auto" to "Auto", "low" to "Légère", "medium" to "Moyenne", "high" to "Haute", "xhigh" to "Très haute")
-                s.agy && (curModel.contains("carbon", true) || curModel.contains("claude", true)) ->
+                s.agy && (curModel.contains("carbon", true) || curModel.contains("claude", true) || curModel.endsWith("-g")) ->
                     listOf("low" to "Légère", "medium" to "Moyenne", "high" to "Haute")
                 s.agy ->
                     listOf("low" to "Légère", "medium" to "Moyenne", "high" to "Haute", "xhigh" to "Très haute")

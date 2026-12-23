@@ -212,7 +212,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
     // 22/12 : partage avec le panneau rapide de la conversation (Sessions.order / pins), et garde hors ligne
     val order by Sessions.order.collectAsState()
     val pins by Sessions.pins.collectAsState()
-    LaunchedEffect(Unit) { while (true) { try { Sessions.refreshOrder() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* le dernier connu */ }; kotlinx.coroutines.delay(25_000) } }
+    LaunchedEffect(Unit) { while (true) { try { Sessions.refreshOrder() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* le dernier connu */ }; kotlinx.coroutines.delay(25_000); me.icall.klonidesk.Sessions.awaitFg() } }
     fun keyOf(s: SessionInfo) = Sessions.keyOf(s)
     val idx = remember(order) { order.withIndex().associate { it.value to it.index } }
     val active = remember(list, pins, idx) {
@@ -444,7 +444,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 dismissButton = { TextButton(onClick = { Authz.answer(ctx, false) }) { Text("Refuser") } })
         }
         LaunchedEffect(updTick) { while (true) { try { upd = Net.getJson("/api/app/update?code=" + me.icall.klonidesk.BuildConfig.VERSION_CODE) } catch (e: Exception) { }
-            kotlinx.coroutines.delay(if (upd?.optBoolean("running") == true) 2500 else 300_000) } }
+            kotlinx.coroutines.delay(if (upd?.optBoolean("running") == true) 2500 else 300_000); me.icall.klonidesk.Sessions.awaitFg() } }
         upd?.let { u ->
             // 03/12 : nouvelle version trouvee a l'ouverture => la meme petite demande que la notification (une fois par version et par lancement)
             run {
@@ -1056,6 +1056,8 @@ fun quickModelCatalog(): List<QuickModel> = listOf(
     QuickModel("opus", "Opus", "Opus", "puissant", "CLAUDE", "claude", "opus", Kc.opus),
     QuickModel("sonnet", "Sonnet", "Sonnet", "rapide", "CLAUDE", "claude", "sonnet", Kc.sonnet),
     QuickModel("neon", "Neon", "Neon", "le + fort", "GEMINI", "google", "gemini-4-neon-high", Kc.gNeon),
+    QuickModel("carbon", "Carbon", "Carbon", "projets longs", "GEMINI", "google", "gemini-4-carbon-high", Kc.gCarbon),
+    QuickModel("orchestrator", "Orchestrator", "Orch.", "planifie puis exécute", "GEMINI", "google", "gemini-pro-orchestrator-neon", Kc.gNeon),
     QuickModel("helium", "Helium", "Helium", "équilibré", "GEMINI", "google", "gemini-helium-medium", Kc.gHelium),
     QuickModel("hydrogen", "Hydrogen", "Hydro", "rapide", "GEMINI", "google", "gemini-4-hydrogen-medium", Kc.gHydrogen),
     QuickModel("opus-g", "Opus G", "Opus G", "via Google", "CLAUDE · GOOGLE", "google", "claude-opus-5-5-medium", Kc.opus),
@@ -1454,13 +1456,8 @@ private fun SessionActionsSheet(
                                 onDismiss()
                                 scope.launch {
                                     try {
-                                        val txt = try { Net.getJson("/api/session-text?id=" + s.id).optString("text") } catch (e: Exception) { "" }
-                                        val r = Net.post("/api/new", JSONObject().put("engine", "agy").put("model", "gemini-4-neon-high").put("cwd", s.cwd))
-                                        val nid = r.optString("id")
-                                        if (nid.isNotBlank()) {
-                                            if (txt.isNotBlank()) Net.post("/api/send", JSONObject().put("id", nid).put("text", "Je reprends avec toi une discussion commencée avec un autre modèle (« " + s.title + " »). Voici la conversation jusqu'ici. Lis-la, résume en deux lignes où on en est et attends ma demande, sans rien modifier.\n\n" + txt.takeLast(60000)))
-                                            open(nid)
-                                        }
+                                        Sessions.continueHere(s.id, "agy", "gemini-4-neon-high")
+                                        open(s.id)
                                     } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                                 }
                             }.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1475,13 +1472,8 @@ private fun SessionActionsSheet(
                                 onDismiss()
                                 scope.launch {
                                     try {
-                                        val txt = try { Net.getJson("/api/session-text?id=" + s.id).optString("text") } catch (e: Exception) { "" }
-                                        val r = Net.post("/api/new", JSONObject().put("engine", "opencode").put("model", "google-ai-plan/gemini-4-neon").put("cwd", s.cwd))
-                                        val nid = r.optString("id")
-                                        if (nid.isNotBlank()) {
-                                            if (txt.isNotBlank()) Net.post("/api/send", JSONObject().put("id", nid).put("text", "Je reprends avec toi une discussion commencée avec un autre modèle (« " + s.title + " »). Voici la conversation jusqu'ici. Lis-la, résume en deux lignes où on en est et attends ma demande, sans rien modifier.\n\n" + txt.takeLast(60000)))
-                                            open(nid)
-                                        }
+                                        Sessions.continueHere(s.id, "opencode", "google-ai-plan/gemini-4-neon")
+                                        open(s.id)
                                     } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                                 }
                             }.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1498,9 +1490,20 @@ private fun SearchDialog(autoFocus: Boolean = true, onDone: (String?) -> Unit) {
     var q by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var res by remember { mutableStateOf<org.json.JSONArray?>(null) }
+    var opening by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    fun go() { if (q.trim().length < 2) return; busy = true; scope.launch { try { res = Net.getArray("/api/search?q=" + java.net.URLEncoder.encode(q.trim(), "UTF-8")) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }; busy = false } }
+    var archive by remember { mutableStateOf<JSONObject?>(null) }
+    fun go() {
+        val ask = q.trim(); if (ask.length < 2) return; busy = true
+        scope.launch {
+            try { val r = Net.getArray("/api/search?q=" + java.net.URLEncoder.encode(ask, "UTF-8")); if (q.trim() == ask) res = r } // reponse d'une frappe plus ancienne : ignoree
+            catch (e: Exception) { if (q.trim() == ask) me.icall.klonidesk.toastErr(ctx, e) }
+            if (q.trim() == ask) busy = false
+        }
+    }
+    val opened by Sessions.list.collectAsState()
+    archive?.let { a -> ArchiveReader(a, onBack = { archive = null }, onOpen = { archive = null; onDone(it) }); return }
     // 04/12 : plein ecran (avant : une petite fenetre que le clavier ecrasait : un seul resultat visible), recherche des 2 lettres tapees (0,5 s)
     androidx.compose.runtime.LaunchedEffect(q) { if (q.trim().length >= 2) { kotlinx.coroutines.delay(500); go() } else res = null }
     androidx.compose.ui.window.Dialog(onDismissRequest = { onDone(null) }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -1521,17 +1524,25 @@ private fun SearchDialog(autoFocus: Boolean = true, onDone: (String?) -> Unit) {
             if (r != null) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(r.length()) { i -> val x = r.getJSONObject(i)
                     val eng = x.optString("engine")
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable {
+                    // 24/12 : une session deja ouverte s'affiche (avant : une copie s'ouvrait a cote) ; un journal efface se lit (avant : session cassee)
+                    val live = x.optString("open").takeIf { o -> o.isNotEmpty() && opened.any { it.id == o } }
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable(enabled = !opening) {
+                        if (live != null) { onDone(live); return@clickable }
+                        opening = true
                         scope.launch {
                             try {
+                                if (x.optBoolean("archive")) { archive = Net.getJson("/api/archive?id=" + java.net.URLEncoder.encode(x.optString("id"), "UTF-8")); opening = false; return@launch }
                                 val body = if (eng.isNotEmpty()) JSONObject().put("resumeEngine", x.optString("id")).put("title", x.optString("title"))
                                 else JSONObject().put("cwd", x.optString("cwd")).put("resume", x.optString("id")).put("title", x.optString("title"))
                                 val n = Net.post("/api/new", body)
                                 onDone(n.optString("id"))
                             } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                            opening = false
                         }
                     }.padding(12.dp)) {
                         Text(x.optString("title"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text((if (live != null) "ouverte · " else if (x.optBoolean("archive")) "à lire · " else "") + ago(x.optLong("mtime")) + when (eng) { "agy" -> " · Google"; "codex" -> " · Codex"; "opencode" -> " · OpenCode"; else -> "" },
+                            fontSize = 11.5.sp, color = if (live != null) Kc.ok else Kc.mute)
                         Text(x.optString("who") + " : " + x.optString("snippet"), fontSize = 12.sp, color = Kc.mute, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
                     }
                 }
@@ -1541,6 +1552,46 @@ private fun SearchDialog(autoFocus: Boolean = true, onDone: (String?) -> Unit) {
     }
 }
 
+
+/** Discussion effacee du serveur : ce qu'il en reste (mes messages, la derniere reponse), a lire ou a reprendre dans une session neuve. */
+@Composable
+private fun ArchiveReader(a: JSONObject, onBack: () -> Unit, onOpen: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    val mine = remember(a) { a.optJSONArray("mine")?.let { m -> List(m.length()) { m.optString(it).replace(Regex("<command-message>[^<]*</command-message>"), "").replace(Regex("</?command-[a-z]+>"), " ").trim() } }.orEmpty().filter { it.isNotBlank() } }
+    val last = a.optString("last"); val title = a.optString("title")
+    androidx.compose.ui.window.Dialog(onDismissRequest = onBack, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().background(Kc.bg).statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = Kc.ink) }
+                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(a.optString("date") + " · la discussion complète a été effacée", fontSize = 11.5.sp, color = Kc.mute)
+                    }
+                }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { Text("TES MESSAGES", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.mute) }
+                    items(mine.size) { i -> Text(mine[i], fontSize = 14.sp, color = Kc.ink, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.card).padding(10.dp)) }
+                    if (last.isNotBlank()) { item { Text("DERNIÈRE RÉPONSE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.padding(top = 6.dp)) }; item { Markdown(last, 14) } }
+                }
+                // rien n'est envoye tout seul : le texte attend dans la saisie de la nouvelle session
+                androidx.compose.material3.Button(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            val id = Net.post("/api/new", JSONObject().put("title", title).apply { if (Store.newCwd.isNotBlank()) put("cwd", Store.newCwd) }).optString("id")
+                            Store.setDraft(id, "Je reprends une discussion du " + a.optString("date") + " (« " + title + " »). Résumé gardé :\n\nMes messages :\n" + mine.joinToString("\n") { "- $it" } + "\n\nDernière réponse :\n" + last + "\n\nOù en est-on ?")
+                            onOpen(id)
+                        } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                        busy = false
+                    }
+                }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) { Text(if (busy) "Ouverture…" else "Reprendre dans une nouvelle session") }
+            }
+        }
+    }
+}
 
 /** Recherche vide (12/12, voyage sans PC) : sessions EN DIRECT dans un terminal (/api/live : « Continuer ici » = copie, « Déplacer ici »
  *  = ferme le terminal et reprend, 2 appuis) puis ANCIENNES sessions (/api/history du dossier de depart choisi), comme la barre de la page. */

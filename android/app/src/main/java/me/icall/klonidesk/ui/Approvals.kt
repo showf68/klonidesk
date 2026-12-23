@@ -31,9 +31,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.icall.klonidesk.Net
+import me.icall.klonidesk.Sessions
 import org.json.JSONObject
 
 /**
@@ -42,7 +47,7 @@ import org.json.JSONObject
  *    supprime ou publie ; RIEN ne tourne sans « Autoriser ». Le resultat arrive tout seul dans la session (pas besoin d'ecrire « fait »).
  *  - Phrase d'un coffre R2 / GPG (serveur src/30-saisie-secrete.js) : tapee ICI, jamais dans la conversation ; champ masque,
  *    sans suggestions du clavier ; la phrase part au serveur et n'est gardee qu'en memoire (lue une seule fois).
- * Releve toutes les 2,5 s tant que l'appli est affichee (la notification FCM fait ouvrir l'appli quand elle est fermee).
+ * Prevenu par un flux tant que l'appli est affichee (la notification FCM fait ouvrir l'appli quand elle est fermee).
  */
 @Composable
 fun Approvals() {
@@ -51,13 +56,18 @@ fun Approvals() {
     var cmd by remember { mutableStateOf<JSONObject?>(null) }
     var pin by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(false) }
+    suspend fun pull() {
+        if (busy) return
+        cmd = try { Net.getJson("/api/cmdok/pending").optJSONArray("list")?.optJSONObject(0) } catch (e: CancellationException) { throw e } catch (e: Exception) { cmd }
+        pin = try { Net.getJson("/api/pin/pending").optJSONArray("list")?.optJSONObject(0) } catch (e: CancellationException) { throw e } catch (e: Exception) { pin }
+    }
     LaunchedEffect(Unit) {
-        while (true) {
-            if (!busy) {
-                cmd = try { Net.getJson("/api/cmdok/pending").optJSONArray("list")?.optJSONObject(0) } catch (e: Exception) { cmd }
-                pin = try { Net.getJson("/api/pin/pending").optJSONArray("list")?.optJSONObject(0) } catch (e: Exception) { pin }
+        // 24/12 : un seul flux, comme la page, qui ne parle qu'au changement (avant : 2 requetes toutes les 2,5 s, meme ecran eteint) ; coupe des que l'appli quitte l'ecran
+        Sessions.fgFlow.collectLatest { shown ->
+            while (shown) {
+                try { Net.sse("/api/pend") { withContext(Dispatchers.Main) { pull() } } } catch (e: CancellationException) { throw e } catch (e: Exception) { /* coupure : on reessaie */ }
+                delay(4000); pull()
             }
-            delay(2500)
         }
     }
     fun answer(path: String, body: JSONObject, ok: String) {
@@ -66,7 +76,7 @@ fun Approvals() {
         scope.launch {
             try { Net.post(path, body); if (ok.isNotEmpty()) Toast.makeText(ctx, ok, Toast.LENGTH_SHORT).show() }
             catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e, "Échec : ") }
-            cmd = null; pin = null; busy = false
+            cmd = null; pin = null; busy = false; pull() // la demande suivante, arrivee pendant l'envoi de celle-ci
         }
     }
 
