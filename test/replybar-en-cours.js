@@ -97,6 +97,7 @@ function makeEnv() {
     md: s => String(s || ''),
     dirOf: () => 'ltr',
     longText: s => { const d = makeEl('div'); d.textContent = s; return d; },
+    setInterval: () => 0, clearInterval() {}, setTimeout, clearTimeout,
     msgTime: () => null,
     stick: fn => fn(),
     aiFiles() {},

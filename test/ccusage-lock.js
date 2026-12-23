@@ -22,7 +22,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'src', '06-couts.js'), 'u
   .replace(/const CC_CACHE_DIR = [^\n]*\n/, 'const CC_CACHE_DIR = __CACHE;\n')
   .replace(/const CC_LOCK = [^\n]*\n/, 'const CC_LOCK = __LOCK;\n')
   .replace(/process\.on\('exit', ccKillChild\);/, '');
-const g = { fs, os, path, spawn, IS_WIN: false, alive, log: (...a) => logs.push(a.join(' ')), __CACHE: cacheTmp, __LOCK: lockFile, PROJECTS_DIR: projTmp, UUID_RE: /./, sessionTitle: () => '' };
+const g = { fs, os, path, spawn, IS_WIN: false, alive, log: (...a) => logs.push(a.join(' ')), __CACHE: cacheTmp, __LOCK: lockFile, PROJECTS_DIR: projTmp, DATA_DIR: tmp, UUID_RE: /./, sessionTitle: () => '' };
 const api = new Function(...Object.keys(g), src + '\nreturn { CCUSAGE_VER, ccFindCachedBin, ccIsCcusageArgv, ccScanLinux, ccLockedByOther, ccAcquireLock, ccPrepareFilteredDir };')(...Object.values(g));
 
 function makeFakeNpx(ver) {

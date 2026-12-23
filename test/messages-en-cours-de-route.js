@@ -4,7 +4,7 @@
 // Temoins : message normal (ligne user) = 1 bulle ; fin de tache de fond (<task-notification>) = traitee a part (pas en double) ;
 // message lu en cours de route = 1 bulle, a sa place. Logique seule (vm), aucun serveur.  Usage : node test/messages-en-cours-de-route.js
 const fs = require('fs'), path = require('path'), vm = require('vm');
-const ctx = { console, require, Buffer, path, fs, os: require('os'), PROJECTS_DIR: '/x', slugOf: s => s, peerEventOf: () => null };
+const ctx = { console, require, Buffer, path, fs, os: require('os'), PROJECTS_DIR: '/x', DATA_DIR: '/x', setTimeout, clearTimeout, setInterval, slugOf: s => s, peerEventOf: () => null };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', '08-historique.js'), 'utf8') + '\n;this.transcriptLine = transcriptLine;', ctx);
 const L = [
