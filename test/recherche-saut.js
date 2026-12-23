@@ -71,6 +71,8 @@ async function browser(errors) {
     v = await vu(); check(v && / 12$/.test(v.t) && v.dedans, 'discussion ouverte depuis la recherche : reste sur le passage, ne redescend pas ' + JSON.stringify(v));
     await br.ev(`conv.querySelectorAll('.foundhit').forEach(x => x.classList.remove('foundhit')); window._clic = 0; { const b = document.createElement('button'); b.className = 'more'; b.onclick = () => window._clic++; conv.prepend(b); } foundAt = { q: 'introuvable', until: Date.now() + 9000, more: 1 }; foundGo(); foundGo(); 1`);
     check(await br.ev('window._clic === 1 && foundAt === null'), 'passage dans le debut non charge : demande UNE fois');
+    await br.ev(`conv.querySelectorAll('button.more').forEach(x => x.remove()); { const g = document.createElement('div'); g.className = 'tgroup'; g.innerHTML = '<div class="gh">1 action</div><div class="gb" style="display:none"><pre>nedarim remboursement</pre></div>'; conv.append(g); } openFound({ open: cur, q: 'nedarim remboursement' }); 1`); await sleep(200);
+    v = await vu(); check(v && / 12$/.test(v.t) && v.dedans, 'mot aussi dans le detail replie d\'une commande : va au message ecrit ' + JSON.stringify(v));
     await br.ev(`openFound({ archive: true, id: 'x', q: 'nedarim' }); 1`).catch(() => {});
     check(await br.ev('foundAt === null'), 'un resume garde s\'ouvre comme avant');
     await shot('saut');

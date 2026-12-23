@@ -24,7 +24,8 @@ let foundAt = null; // { q, until, more } pose par openFound (11-plus-tard-sessi
 function foundGo() {
   const f = foundAt; if (!f) return; foundAt = null; if (Date.now() > f.until) return;
   const has = n => hasWords(n.textContent || '', f.q); // sans accents ni majuscules, dans n'importe quel ordre
-  let hit = [...conv.children].reverse().find(has);
+  const OUTILS = '.tgroup, .tool, .note'; // la recherche ne lit que ce qui est ECRIT : un mot dans le detail replie d'une commande laissait la page en bas
+  let hit = [...conv.children].reverse().find(n => !n.matches(OUTILS) && has(n));
   if (!hit) { // seule la fin d'une longue discussion est chargee : demander le debut, une fois
     const b = f.more && conv.querySelector('button.more'); if (!b) return;
     foundAt = Object.assign(f, { more: 0 }); b.click(); return;
