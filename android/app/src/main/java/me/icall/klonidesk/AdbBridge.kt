@@ -468,8 +468,9 @@ object AdbBridge {
                         t.isDaemon = true; t.start()
                     }
                 } else if (Store.debugOurs) {
+                    // Ne jamais couper Settings.Global.ADB_ENABLED (debogage USB) :
+                    // couper uniquement l'exposition reseau (ADB Wi-Fi ici, port TCP 5555 plus bas).
                     if (wifi) Settings.Global.putInt(cr, "adb_wifi_enabled", 0)
-                    Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 0)
                 }
             } catch (e: Exception) { /* refuse (proprietaire d'appareil, ROM) : repli root possible */ }
         }
