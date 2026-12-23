@@ -17,7 +17,8 @@ for (let i = 0; i < N; i++) {
 fs.writeFileSync(UL, led.join('\n') + '\n'); fs.writeFileSync(QH, qh.join('\n') + '\n');
 function run(withClok) {
   if (withClok) fs.writeFileSync(CK, JSON.stringify({ ok: true, rows: clok })); else try { fs.unlinkSync(CK); } catch (e) { /* absent */ }
-  const g = { fs, path, IS_WIN: false, log: () => {}, qhLast: new Map(), UL_FILE: UL, QH_FILE: QH, CLOK_FILE: CK, DATA_DIR: dir, CONFIG: {}, __dirname: dir };
+  const g = { fs, path, IS_WIN: false, log: () => {}, qhLast: new Map(), UL_FILE: UL, QH_FILE: QH, CLOK_FILE: CK, DATA_DIR: dir, CONFIG: {}, __dirname: dir, appTool: x => path.join(dir, x), USER_NAME: 'T' };
+  try { fs.unlinkSync(path.join(dir, 'conso-snap.json')); } catch (e) { /* pas encore de copie */ }
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', '46-consommation.js'), 'utf8').replace(/^'use strict';/, '').replace(/const CLOK_FILE = [^\n]*\n/, '').replace('setTimeout(clokRefresh, 15000); setInterval(clokRefresh, 10 * 60000);', '');
   const f = new Function(...Object.keys(g), src + ';return quotaShare();');
   return f(...Object.values(g));
