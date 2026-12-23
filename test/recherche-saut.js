@@ -77,6 +77,11 @@ async function browser(errors) {
     v = await vu(); check(v && / 12$/.test(v.t) && v.dedans, 'l\'IA ecrit pendant ce temps : on reste sur le passage ' + JSON.stringify(v));
     await br.ev(`openFound({ archive: true, id: 'x', q: 'nedarim' }); 1`).catch(() => {});
     check(await br.ev('foundAt === null'), 'un resume garde s\'ouvre comme avant');
+    await br.ev(`kloniLazy('palette').then(() => 1)`);
+    const pal = await br.ev(`(() => { const so = sessions.find(x => x.id === cur), av = Object.assign({}, so), vu = {}; const lire = () => palCommands().filter(x => x.k === 'Modele').map(x => x.t).join(' | ') + ' / RC ' + palCommands().some(x => /^Remote Control/.test(x.t));
+      Object.assign(so, { engine: 'codex', agy: true, model: 'gemini-4-neon-high' }); updateTop(); vu.google = lire(); Object.assign(so, { engine: '', agy: false, model: 'claude-opus-5-5' }); updateTop(); vu.claude = lire(); Object.assign(so, av); updateTop(); return vu; })()`);
+    check(/neon/i.test(pal.google) && !/fable|haiku/i.test(pal.google) && / RC false$/.test(pal.google), 'Ctrl+K dans une session Google : les modeles de Google, pas ceux de Claude ' + pal.google.slice(0, 120));
+    check(/opus/i.test(pal.claude) && / RC true$/.test(pal.claude), 'Ctrl+K dans une session Claude : inchange ' + pal.claude.slice(0, 120));
     await shot('saut');
     check(!errors.length, 'aucune erreur dans la page ' + errors.join(' | '));
   } catch (e) { ko++; console.error('  ECHEC', e.message); }

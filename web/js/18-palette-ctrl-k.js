@@ -19,10 +19,11 @@ function palCommands() {
   for (const l of liveList) L.push({ k: 'Terminal', t: l.title, run: () => openLive(l) });
   for (const h of histList) L.push({ k: 'Recente', t: h.title, run: () => resume(h, meta.defaultCwd) });
   if (cur) {
-    for (const m of (meta.models || [])) L.push({ k: 'Modele', t: m.name, run: async () => { await api('/api/control', { id: cur, model: m.id }); const so = sessions.find(x => x.id === cur); if (so) so.model = m.id; updateTop(); toast('Modele : ' + m.name); } });
+    // les modeles de CETTE session, ceux de la barre du haut (avant : toujours ceux de Claude, meme dans une session Google)
+    for (const b of document.querySelectorAll('#seg button')) L.push({ k: 'Modele', t: b.title || b.textContent.trim(), run: () => b.click() });
     for (const md2 of MODES) L.push({ k: 'Mode', t: modeLabel(md2), run: () => setMode(md2) });
     L.push({ k: 'Session', t: 'Side Chat (/side · Alt+Q)', run: () => openSideChat({ toggle: true }) });
-    L.push({ k: 'Session', t: 'Remote Control (activer / couper)', run: () => $('#rcbtn').click() });
+    if ((sessions.find(x => x.id === cur) || {}).engine !== 'codex') L.push({ k: 'Session', t: 'Remote Control (activer / couper)', run: () => $('#rcbtn').click() }); // propre a Claude Code
     L.push({ k: 'Session', t: 'Modifications de la session', run: openChanges });
     L.push({ k: 'Session', t: 'Renommer la session', run: () => $('#ttl').dispatchEvent(new MouseEvent('dblclick')) });
   }
