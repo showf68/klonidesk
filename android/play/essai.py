@@ -142,7 +142,8 @@ def chantiers(): # 23/12 : travaux de fond dans leur onglet, absents de « En co
     check('resume des chantiers', all(x in t for x in ('1 au travail', '1 à l’arrêt', '1 fini')), t)
     y = [(find(x, True, ns) or (0, 0, 0, 0))[1] for x in ('Export des factures', 'Tarifs des appels', 'Annonces en anglais')]
     check('au travail, puis en pause, puis fini', 0 < y[0] < y[1] < y[2], y)
-    check('la barre des 5 onglets tient sur l’ecran', all((find(x, False, ns) or (0, 0, W + 1, 0))[2] <= W for x in ('En cours', 'Chant', 'tard', 'Ferm')), t)
+    b = [find(x, False, ns) for x in ('En cours', 'CLOK', 'Chant', 'tard', 'Ferm')]
+    check('les 5 onglets sont la, de gauche a droite, sans se toucher ni sortir', all(b) and all(b[i][2] <= b[i + 1][0] for i in range(4)) and b[4][2] < W, b)
     check('un chantier s’ouvre', tap('Export des factures') and bool(wait('Export des factures', 8)), texts()); sh('input keyevent 4')
 
 def serveur_detail():

@@ -672,19 +672,21 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                         .clickable { if (Sessions.undoPending()) Toast.makeText(ctx, "Action annulée", Toast.LENGTH_SHORT).show() }.padding(horizontal = 10.dp, vertical = 4.dp))
             }
         }
-        // 21/12 : les 4 onglets alignes sur le site : En cours · CLOK · Plus tard · Fermees
+        // 21/12 : les 4 onglets alignes sur le site : En cours · CLOK · Plus tard · Fermees ; 23/12 : + Chantiers.
+        // A cinq, chaque onglet prend la largeur de son texte (a parts egales, « En cours » serait coupe sur 320 dp)
+        val five = clokEnabled && chantiers.isNotEmpty()
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
                 .clip(RoundedCornerShape(12.dp)).background(Kc.code).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = if (five) Arrangement.SpaceBetween else Arrangement.spacedBy(2.dp),
         ) {
             @Composable fun CatTabBtn(idxTab: Int, title: String, badge: String? = null, liveDot: Boolean = false) {
                 val on = catTab == idxTab
                 Row(
-                    Modifier.weight(1f).height(if (narrow) 30.dp else 32.dp).clip(RoundedCornerShape(9.dp))
+                    (if (five) Modifier else Modifier.weight(1f)).height(if (narrow) 30.dp else 32.dp).clip(RoundedCornerShape(9.dp))
                         .background(if (on) Kc.card else Color.Transparent)
                         .clickable { catTab = idxTab }
-                        .padding(horizontal = 3.dp),
+                        .padding(horizontal = if (!five) 3.dp else if (narrow) 2.dp else 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
@@ -717,7 +719,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             if (clokEnabled) CatTabBtn(1, "CLOK", clokBadge, liveDot = clokActive.isNotEmpty())
             if (chantiers.isNotEmpty()) CatTabBtn(4, if (narrow) "Chant." else "Chantiers", chantiers.size.toString())
             CatTabBtn(2, if (narrow) "P. tard" else "Plus tard", if (later.isNotEmpty()) later.size.toString() else null)
-            CatTabBtn(3, "Fermées")
+            CatTabBtn(3, if (five && narrow) "Ferm." else "Fermées")
         }
         if (ampPending.isNotEmpty() && catTab != 0) {
             Row(
