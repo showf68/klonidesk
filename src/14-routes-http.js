@@ -451,7 +451,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
       let last = '';
       const tick = () => { let j; try { j = JSON.stringify({ pin: pinPending().map(r => r.id), cmd: [...cmdReqs.values()].filter(r => r.state === 'pending').map(r => r.id) }); } catch (e) { return; } if (j !== last) { last = j; try { res.write('data: ' + j + '\n\n'); } catch (e) { /* parti */ } } };
-      tick(); const t = setInterval(tick, 1000); req.on('close', () => clearInterval(t));
+      tick(); const t = setInterval(tick, 1000), hb = setInterval(() => { try { res.write(': ping\n\n'); } catch (e) { /* parti */ } }, 20000); req.on('close', () => { clearInterval(t); clearInterval(hb); }); // battement : l'appli Android tient un flux muet pour mort apres 70 s
       return;
     }
     if (u.pathname === '/api/list') {
