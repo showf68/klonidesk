@@ -3,6 +3,8 @@
 Description=KloniDesk (enveloppe web de Claude Code)
 After=network-online.target
 Wants=network-online.target
+# Relance sans limite : sinon 5 plantages en 10 s = service arrete pour de bon (RestartSec court)
+StartLimitIntervalSec=0
 
 [Service]
 User=klonidesk
@@ -11,7 +13,8 @@ Environment=HOME=/home/klonidesk
 Environment=DISPLAY=:99
 ExecStart=/usr/local/bin/node /home/klonidesk/dev/SOFTWARES/KloniDesk/kloni.js --no-open --restart --port=47999
 Restart=always
-RestartSec=1
+# KloniDesk demarre en 0,4 s : chaque seconde d'attente ici est une seconde de 502 pour la page et l'appli (5 s jusqu'au 23/12)
+RestartSec=500ms
 # Relais (17/11) : une relance pour mise a jour laisse vivre les relais et leurs Claude (tools/relay.js) -> systemd ne doit
 # tuer QUE le processus principal. Arret complet (systemctl stop) : KloniDesk recoit SIGTERM et ferme lui-meme ses Claude.
 # Bonus : le Chrome de SUPERCHROME survit aussi aux relances.
