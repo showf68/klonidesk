@@ -6,9 +6,9 @@ let palItems = [], palSel = 0, palFound = [], palT = 0, palWait = false;
 function palSearch(q) {
   clearTimeout(palT); palFound = []; palWait = q.length >= 3; if (!palWait) return;
   palT = setTimeout(async () => {
-    let r; try { r = await api('/api/search?q=' + encodeURIComponent(q)); } catch (e) { r = []; }
+    const r = await findTalks(q);
     if (($('#palette input').value || '').trim() !== q) return;
-    palFound = Array.isArray(r) ? r : []; palWait = false; renderPalette();
+    palFound = r || []; palWait = false; renderPalette();
   }, 250);
 }
 function palCommands() {

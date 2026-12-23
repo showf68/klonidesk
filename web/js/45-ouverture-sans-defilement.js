@@ -19,6 +19,20 @@ function placeOverlay(box) {
   return host;
 }
 
+// --- Discussion ouverte depuis une recherche (24/12) : montrer le dernier passage qui contient les mots, surligne quelques secondes ---
+let foundAt = null; // { q, until, more } pose par openFound (11-plus-tard-sessions-mises.js)
+function foundGo() {
+  const f = foundAt; if (!f) return; foundAt = null; if (Date.now() > f.until) return;
+  const has = n => hasWords(n.textContent || '', f.q); // sans accents ni majuscules, dans n'importe quel ordre
+  let hit = [...conv.children].reverse().find(has);
+  if (!hit) { // seule la fin d'une longue discussion est chargee : demander le debut, une fois
+    const b = f.more && conv.querySelector('button.more'); if (!b) return;
+    foundAt = Object.assign(f, { more: 0 }); b.click(); return;
+  }
+  for (let k; (k = [...hit.children].reverse().find(has));) hit = k;
+  pinUntil = 0; pinStop(); hit.scrollIntoView({ block: 'center' }); hit.classList.add('foundhit'); setTimeout(() => hit.classList.remove('foundhit'), 5000);
+}
+
 // --- Collage en bas pendant les premieres secondes (arrete au moindre geste utilisateur) ---
 function pinApply() {
   if (pinFree || Date.now() > pinUntil) return;
@@ -105,13 +119,13 @@ onEv = function (o) {
     if (moreCover) {
       const a = moreAnchor; pinUntil = 0;
       const fix = () => { if (a !== null) scrollEl.scrollTop = Math.max(0, scrollEl.scrollHeight - a); };
-      fix(); requestAnimationFrame(() => { fix(); requestAnimationFrame(() => { fix(); moreDone(); }); });
+      fix(); requestAnimationFrame(() => { fix(); requestAnimationFrame(() => { fix(); moreDone(); foundGo(); }); });
     } else {
       if (scrollEl.classList.contains('opening')) {
         scrollEl.scrollTop = scrollEl.scrollHeight;
         requestAnimationFrame(() => { scrollEl.scrollTop = scrollEl.scrollHeight; holdScroll(false); });
       }
-      pinBottom(3000);
+      pinBottom(3000); if (foundAt) setTimeout(foundGo, 120);
     }
   }
   return r;

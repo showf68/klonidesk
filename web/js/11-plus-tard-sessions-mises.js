@@ -78,13 +78,18 @@ function histSearchContent() {
   const q = histQuery();
   if (q.length < 3) { if (histHits.list.length) { histHits = { q: '', list: [] }; sigHist = ''; renderHist(); } return; }
   histHitT = setTimeout(async () => {
-    let r; try { r = await api('/api/search?q=' + encodeURIComponent(q)); } catch (e) { return; }
-    if (histQuery() !== q || !Array.isArray(r)) return; // frappe plus recente entre-temps
+    const r = await findTalks(q);
+    if (histQuery() !== q || !r) return; // frappe plus recente entre-temps
     histHits = { q, list: r }; sigHist = ''; renderHist();
   }, 350);
 }
 // Resultat de recherche : conversation encore la = rouverte ; effacee (plus de 7 jours) = son resume, a lire ou a reprendre dans une session neuve.
-function openFound(x) { return x.open && sessions.some(s => s.id === x.open) ? openSession(x.open) : x.archive ? openArchive(x.id) : resume({ id: x.id, title: x.title, engine: x.engine }, x.cwd || meta.defaultCwd); }
+// 24/12 : on arrive SUR le passage trouve, plus en bas de la discussion (foundGo, 45-ouverture-sans-defilement.js, a la fin du rejeu)
+async function findTalks(q) { let r; try { r = await api('/api/search?q=' + encodeURIComponent(q)); } catch (e) { return null; } return Array.isArray(r) ? r.map(x => Object.assign(x, { q })) : null; }
+function openFound(x) {
+  if (!x.archive && x.q) { foundAt = { q: x.q, until: Date.now() + 30000, more: 1 }; if (x.open && x.open === cur) return foundGo(); }
+  return x.open && sessions.some(s => s.id === x.open) ? openSession(x.open) : x.archive ? openArchive(x.id) : resume({ id: x.id, title: x.title, engine: x.engine }, x.cwd || meta.defaultCwd);
+}
 async function openArchive(id) {
   let a; try { a = await api('/api/archive?id=' + encodeURIComponent(id)); } catch (e) { a = null; }
   if (!a || a.error) return toast('Résumé introuvable');
@@ -148,8 +153,7 @@ function openSearchContent() {
   clearTimeout(openHitT);
   const q = query(), box = $('#openfound'); if (q.length < 3) { box.innerHTML = ''; return; }
   openHitT = setTimeout(async () => {
-    let r; try { r = await api('/api/search?q=' + encodeURIComponent(q)); } catch (e) { return; }
-    if (query() !== q || !Array.isArray(r)) return;
+    const r = await findTalks(q); if (query() !== q || !r) return;
     box.innerHTML = ''; const l = r.filter(x => !(x.open && sessions.some(s => s.id === x.open && !s.later && hasWords(s.title, q))));
     box.appendChild(el('div', 'dsep', l.length ? 'Dans toutes les discussions' : 'Rien d\u2019autre dans les discussions')); for (const x of l) box.appendChild(foundEl(x));
   }, 250);
