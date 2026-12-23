@@ -61,7 +61,15 @@ function rmEnsureModal() {
     rmSchedule();
   };
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && rmState.open) { e.stopPropagation(); closeResModal(); }
+    if (!rmState.open) return;
+    if (e.key === 'Escape') { e.stopPropagation(); closeResModal(); return; }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      const order = ['ram', 'io', 'cpu'];
+      const i = order.indexOf(rmState.tab);
+      rmState.tab = order[(i + (e.key === 'ArrowRight' ? 1 : 2)) % 3];
+      rmState.armPid = null;
+      rmRender();
+    }
   });
   return elM;
 }
@@ -85,11 +93,15 @@ function rmLvl(pct, warn, bad) { return pct === null || pct === undefined ? 'non
 function rmFriendlyName(r) {
   const a = String(r.args || ''), n = String(r.name || 'proc');
   if (/kloni\.js\b/.test(a)) return 'KloniDesk';
-  if (/superchrome/i.test(a) && /chrom/i.test(n + a)) return 'SuperChrome';
+  if (/tools\/relay\.js\b/.test(a)) return 'Relais session';
+  if (/superchrome/i.test(a) && /chrom/i.test(n + a)) return /--type=renderer\b/.test(a) ? 'SuperChrome (onglet)' : 'SuperChrome';
   if (/\bagy\b/.test(n) || /\/agy\b/.test(a)) return 'Antigravity';
   if (/\bclaude\b/.test(n) || /\/claude\b/.test(a)) return 'Claude Code';
   if (/\bcodex\b/.test(n) || /\/codex\b/.test(a)) return 'Codex';
-  if (n === 'MainThread' && /\/([^/\s]+\.(?:js|py|php))/.test(a)) return RegExp.$1;
+  const script = a.match(/\/([^/\s]+\.(?:py|php|js|sh))\b/);
+  if (script && /^(?:python3?|php|node|MainThread|bash|sh)$/i.test(n)) {
+    return (n === 'MainThread' ? 'node' : n) + ' · ' + script[1];
+  }
   return n;
 }
 
@@ -102,6 +114,12 @@ function rmSchedule() {
 }
 async function rmFetch(manual) {
   if (!rmState.open || rmState.busy) return;
+  // Ne jamais decaler les lignes pendant qu'un bouton « Confirmer ? » est arme sous le curseur
+  if (!manual && rmState.armPid && Date.now() <= rmState.armUntil) {
+    clearTimeout(rmState.timer);
+    rmState.timer = setTimeout(() => rmFetch(false), 1000);
+    return;
+  }
   rmState.busy = true;
   const rb = $('#rm-ref'); if (rb && manual) rb.classList.add('spin');
   try {
@@ -257,7 +275,9 @@ function rmRender() {
     const badges = (r.session ? '<span class="rm-sess" title="Session KloniDesk">' + esc(r.session.slice(0, 34)) + '</span>' : '')
       + (r.isD ? '<span class="rm-dbadge" title="En attente disque (état D)">D · bloqué</span>' : '');
     const act = r.protect
-      ? '<span class="rm-prot" title="Processus système ou KloniDesk protégé">' + RM_LOCK_ICO + ' Protégé</span>'
+      ? (r.protWhy === 'user'
+        ? '<span class="rm-prot other" title="Processus d’un autre utilisateur Linux — arrêt impossible depuis KloniDesk">' + RM_LOCK_ICO + ' Autre</span>'
+        : '<span class="rm-prot" title="Processus système ou KloniDesk protégé">' + RM_LOCK_ICO + ' Protégé</span>')
       : dying
         ? '<span class="rm-dying">Arrêt…</span>'
         : '<button type="button" class="rm-kill' + (armed ? ' armed' : '') + '" data-pid="' + r.pid + '" data-start="' + r.start + '">' + (armed ? 'Confirmer ?' : 'Tuer') + '</button>';

@@ -206,6 +206,8 @@ async function testServerProcs() {
   const p1 = await ctx.memProcs();
   ok('6a. memProcs : retourne ram, io, cpu et mem', !!(p1 && p1.ok && Array.isArray(p1.ram) && Array.isArray(p1.io) && Array.isArray(p1.cpu) && p1.mem && p1.mem.host === 'PLUTO'));
   ok('6b. memProcs : RAM triee par decroissant', p1.ram.length >= 1 && p1.ram.every((r, i) => i === 0 || p1.ram[i - 1].mb >= r.mb));
+  const pFast = await ctx.memProcs();
+  ok('6b2. memProcs : cache 600ms empeche la destruction du delta sur appels rapproches', pFast === p1 && pFast.ts === p1.ts);
 
   // Protection : notre propre PID doit etre protege et refuse au kill
   const selfStart = ctx.procStart(process.pid);
@@ -305,7 +307,8 @@ window._mockProcs = {
   ],
   cpu: [
     { pid: 44102, name: 'ffmpeg', mb: 480, cpu: 88.2, cpuNow: 142.5, age: 190, stat: 'Rl', isD: false, ioKBps: 410, ioRKBps: 300, ioWKBps: 110, ioTotalMB: 280, session: 'Clip album photo', args: 'ffmpeg -i input.mp4 -c:v libx264 out.mp4', start: 555, protect: false },
-    { pid: 32812, name: 'chromium', mb: 710, cpu: 23.6, cpuNow: 18.2, age: 607, stat: 'Sl', isD: false, ioKBps: 120, ioRKBps: 80, ioWKBps: 40, ioTotalMB: 95, session: '', args: '/usr/lib/chromium/chromium --type=renderer', start: 111, protect: false }
+    { pid: 33054, name: 'php', mb: 36, cpu: 12.1, cpuNow: 14.0, age: 40, stat: 'Rl', isD: false, ioKBps: 0, ioRKBps: 0, ioWKBps: 0, ioTotalMB: 1, session: '', args: 'php /mnt/remoteAsterisk/SCRIPTS/CRON/clok_mailbox_queue.php', start: 666, protect: true, protWhy: 'user' },
+    { pid: 32812, name: 'chromium', mb: 710, cpu: 23.6, cpuNow: 18.2, age: 607, stat: 'Sl', isD: false, ioKBps: 120, ioRKBps: 80, ioWKBps: 40, ioTotalMB: 95, session: '', args: '/usr/lib/chromium/chromium --type=renderer --user-data-dir=/home/klonidesk/.local/share/superchrome', start: 111, protect: false }
   ]
 };
 
@@ -395,20 +398,29 @@ info.classList.add('done-test');
   $('#rm-tabs .rm-tab[data-tab="cpu"]').click();
   const cpuTabActive = $('#rm-tabs .rm-tab.on').dataset.tab === 'cpu';
   const cpuFirst = $('#rm-list .rm-name').textContent;
-  $('#rm-tabs .rm-tab[data-tab="ram"]').click();
+  const hasOtherBadge = !!$('#rm-list .rm-prot.other');
+  const hasPhpScript = [...document.querySelectorAll('#rm-list .rm-name')].some(n => n.textContent === 'php · clok_mailbox_queue.php');
+  // Fleche droite : CPU -> RAM
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  const arrowToRam = $('#rm-tabs .rm-tab.on').dataset.tab === 'ram';
   const ramFirst = $('#rm-list .rm-name').textContent;
   const hasProt = !!$('#rm-list .rm-prot');
-  // 1er clic = Confirmer ? (0 appel kill), 2e clic = appel /api/mem/kill
+  // 1er clic = Confirmer ? (0 appel kill) + auto-refresh gele pendant confirmation
   $('#rm-list .rm-kill').click();
   const armedTxt = $('#rm-list .rm-kill.armed') ? $('#rm-list .rm-kill.armed').textContent : '';
   const killsAfter1 = window._killed.length;
+  rmState.busy = false;
+  await rmFetch(false);
+  const stillArmed = $('#rm-list .rm-kill.armed') && $('#rm-list .rm-kill.armed').textContent === 'Confirmer ?';
   $('#rm-list .rm-kill.armed').click();
   await new Promise(r => setTimeout(r, 20));
   const killsAfter2 = window._killed.length;
   const killPid = window._killed[0] && window._killed[0].pid;
-  // Laisser le modal ouvert sur RAM pour le screenshot si KLONI_MODAL_SHOT
-  rmState.killing.clear(); rmState.armPid = null; rmRender();
-  results._modal = { mOn, ioTabActive, hasBlocked, cpuTabActive, cpuFirst, ramFirst, hasProt, armedTxt, killsAfter1, killsAfter2, killPid };
+  // Basculer en mode sombre sur onglet CPU pour capture visuelle
+  rmState.killing.clear(); rmState.armPid = null; rmState.tab = 'cpu';
+  document.documentElement.dataset.theme = 'dark';
+  rmRender();
+  results._modal = { mOn, ioTabActive, hasBlocked, cpuTabActive, cpuFirst, hasOtherBadge, hasPhpScript, arrowToRam, ramFirst, hasProt, armedTxt, killsAfter1, stillArmed, killsAfter2, killPid };
   info.classList.add('done-test');
   $('#out').style.display = 'none';
   $('#out').textContent = JSON.stringify(results, null, 2);
@@ -442,9 +454,9 @@ info.classList.add('done-test');
   }
   const M = R._modal || {};
   ok('Modal 7a : clic sur I/O ouvre le modal sur onglet I/O', M.mOn && M.ioTabActive && M.hasBlocked, JSON.stringify(M));
-  ok('Modal 7b : bascule onglet CPU affiche ffmpeg en tete', M.cpuTabActive && M.cpuFirst === 'ffmpeg', JSON.stringify(M));
-  ok('Modal 7c : onglet RAM affiche SuperChrome + badge Protege', M.ramFirst === 'SuperChrome' && M.hasProt, JSON.stringify(M));
-  ok('Modal 7d : 1er clic Tuer = Confirmer ? (0 kill), 2e clic = kill', M.armedTxt === 'Confirmer ?' && M.killsAfter1 === 0 && M.killsAfter2 === 1 && M.killPid === 32812, JSON.stringify(M));
+  ok('Modal 7b : bascule onglet CPU affiche ffmpeg + script php + badge Autre', M.cpuTabActive && M.cpuFirst === 'ffmpeg' && M.hasPhpScript && M.hasOtherBadge, JSON.stringify(M));
+  ok('Modal 7c : Fleche droite -> RAM affiche SuperChrome (onglet) + badge Protege', M.arrowToRam && M.ramFirst === 'SuperChrome (onglet)' && M.hasProt, JSON.stringify(M));
+  ok('Modal 7d : 1er clic Tuer = Confirmer ? (auto-refresh gele, 0 kill), 2e clic = kill', M.armedTxt === 'Confirmer ?' && M.stillArmed && M.killsAfter1 === 0 && M.killsAfter2 === 1 && M.killPid === 32812, JSON.stringify(M));
 
   // Screenshot reel du modal si demande
   const shotOut = process.env.KLONI_MODAL_SHOT || '';

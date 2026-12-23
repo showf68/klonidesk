@@ -24,6 +24,7 @@ function procIoInfo(pid) {
   } catch (e) { return null; }
 }
 let procPrev = { at: 0, map: new Map() };
+let procCache = { at: 0, data: null };
 async function memScanProcs() {
   if (IS_WIN) return { all: [], hasDelta: false, load5: 0, load15: 0 };
   const out = await execFileP('ps', ['-eo', 'pid=,ppid=,uid=,rss=,pcpu=,etimes=,stat=,comm=,args='], { timeout: 5000 });
@@ -83,7 +84,10 @@ async function memScanProcs() {
     r.ioTotalMB = ioTotalMB;
     r.isD = isD;
     r.session = sessionOf(r.pid);
-    r.protect = r.uid !== me || r.pid === process.pid || r.pid === process.ppid || HOG_NOKILL.test(r.args);
+    const otherUser = r.uid !== me;
+    const isSys = r.pid === process.pid || r.pid === process.ppid || HOG_NOKILL.test(r.args);
+    r.protect = otherUser || isSys;
+    r.protWhy = isSys ? 'sys' : otherUser ? 'user' : '';
     all.push(r);
   }
   procPrev = { at: now, map: nextMap };
@@ -96,6 +100,8 @@ async function memScanProcs() {
   return { all, hasDelta, load5, load15 };
 }
 async function memProcs() {
+  const now0 = Date.now();
+  if (procCache.data && now0 - procCache.at < 600) return procCache.data;
   if (typeof memRead === 'function' && typeof memLast !== 'undefined') memLast = memRead();
   const snap = await memScanProcs();
   const all = snap.all;
@@ -107,13 +113,15 @@ async function memProcs() {
     .sort((a, b) => (b.cpuNow - a.cpuNow) || (b.cpu - a.cpu) || (b.mb - a.mb))
     .slice(0, 20);
   const mv = typeof memView === 'function' ? memView() : {};
-  return {
+  const res = {
     ok: true,
     ts: Date.now(),
     hasDelta: snap.hasDelta,
     mem: Object.assign({}, mv, { load5: snap.load5, load15: snap.load15 }),
     ram, io, cpu
   };
+  procCache = { at: res.ts, data: res };
+  return res;
 }
 async function memHogs() {
   if (IS_WIN) return [];

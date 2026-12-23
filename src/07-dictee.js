@@ -217,6 +217,7 @@ function wake(s) { if (s.engine !== 'codex' && keepAlive() && !s.later && !s.nap
 function stopIdle(s) {
   const p = s.proc || s.acpProc || s.cxApp;
   if (!p || s.status === 'working' || s.status === 'waiting' || s.acpBusy || s.acpStarting || s.cxBusy || s.cxStarting) return;
+  flushPendingUserEvs(s);
   s.proc = null; s.acpProc = null; s.acpReady = false; s.cxApp = null; s.cxAppReady = false; s.cxTurnId = null; s.status = 'stopped';
   try { p.stdin.end(); } catch (e) { /* ferme */ }
   setTimeout(() => killTree(p), 3000);
@@ -224,6 +225,7 @@ function stopIdle(s) {
 }
 
 function closeSession(s) {
+  flushPendingUserEvs(s);
   // 12/12 : journal de TOUTES les fermetures (moteur, a-t-elle un journal/fil a rouvrir ?) : « une session a disparu de Recentes » devient verifiable
   try { fs.appendFileSync(path.join(DATA_DIR, 'closed-log.jsonl'), JSON.stringify({ at: new Date().toISOString(), id: s.id, engine: s.engine || 'claude', title: (s.title || '').slice(0, 80), cwd: s.cwd, status: s.status, claudeSession: s.claudeSession || null, codexThread: s.codexThread || null, agy: !!s.agy, opencode: !!s.opencode, reopenable: !!(s.claudeSession || s.codexThread) }) + '\n'); } catch (e) { /* journal facultatif */ }
   if (typeof closedEngRemember === 'function') { try { closedEngRemember(s); } catch (e) { /* jamais bloquant */ } } // Codex / Google : reste dans « Recentes » (08-historique.js)

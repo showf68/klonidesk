@@ -17,7 +17,7 @@ async function memPoll() {
       + '<button id="memhogsbtn" title="Liste les processus les plus lourds">Voir les gros processus</button>'
       + '<button id="memtmpbtn" title="Supprime les dossiers de test de /tmp (en RAM) que plus rien n utilise">Vider /tmp</button><div id="memhogs" style="flex-basis:100%"></div>';
     b.style.display = '';
-    $('#memhogsbtn').onclick = memHogsOpen; $('#memtmpbtn').onclick = memTmpFree;
+    $('#memhogsbtn').onclick = () => typeof openResModal === 'function' ? openResModal('io') : memHogsOpen(); $('#memtmpbtn').onclick = memTmpFree;
     return;
   }
   const red = d.pct >= d.hold;
@@ -29,7 +29,7 @@ async function memPoll() {
     + '<button id="memhogsbtn" title="Liste les processus qui mangent le plus de RAM ; tu choisis lesquels tuer">Voir les gros processus</button>'
     + '<button id="memtmpbtn" title="Supprime les dossiers de test de /tmp (en RAM) que plus rien n utilise">Vider /tmp</button><div id="memhogs" style="flex-basis:100%"></div>';
   b.style.display = '';
-  $('#memlater').onclick = memFree; $('#memhogsbtn').onclick = memHogsOpen; $('#memtmpbtn').onclick = memTmpFree;
+  $('#memlater').onclick = memFree; $('#memhogsbtn').onclick = () => typeof openResModal === 'function' ? openResModal('ram') : memHogsOpen(); $('#memtmpbtn').onclick = memTmpFree;
 }
 async function memFree() {
   {

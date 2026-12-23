@@ -400,9 +400,9 @@
 #resmodal .rm-live.on { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, var(--panel)); }
 #resmodal .rm-live.on i { background: var(--ok); animation: pulse 1.8s ease-in-out infinite; }
 #resmodal .rm-ibtn {
-  width: 30px; height: 30px; border: 1px solid var(--line); background: var(--bg); color: var(--muted);
+  width: 30px; height: 30px; border: 1px solid var(--line); background: var(--code-bg); color: var(--muted);
   border-radius: 9px; display: grid; place-items: center; cursor: pointer; padding: 0; font-size: 14px;
-  transition: border-color .13s, color .13s, background .13s;
+  transition: border-color .13s, color .13s;
 }
 #resmodal .rm-ibtn:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 28%, var(--line)); background: var(--panel); }
 #resmodal .rm-ibtn.spin svg { animation: rot .7s linear infinite; }
@@ -523,6 +523,7 @@
   color: var(--muted); background: var(--code-bg); border: 1px solid var(--line);
   padding: 5px 8px; border-radius: 8px; white-space: nowrap;
 }
+#resmodal .rm-prot.other { background: transparent; border-style: dashed; opacity: .82; }
 #resmodal .rm-dying { font: 600 11px var(--sans); color: var(--muted); }
 #resmodal .rm-kill {
   border: 1px solid color-mix(in srgb, var(--err) 45%, var(--line));
