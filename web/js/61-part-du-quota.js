@@ -62,4 +62,6 @@ function consoDaysHtml(days) {
     + days.slice().reverse().map(d => '<tr><th>' + esc(d.date === t ? 'aujourd’hui' : new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })) + '</th>' + cell(d, 'claude') + cell(d, 'codex') + cell(d, 'google') + '</tr>').join('')
     + '</tbody></table><div class="cnote2">% = part du quota du compte (taux mesuré sur la hausse réelle). <b>CLOK</b> = ticks et jobs CLOP mesurés localement (Codex, Claude, Google). « autres » = hausse réelle non expliquée (claude.ai, autres appareils).</div>';
 }
-loadQs(); setInterval(loadQs, 45000);
+// 24/12 : onglet cache = rien (le serveur recalculait la part de quota de toutes les sessions pour des pages que personne ne regarde) ; rattrape au retour
+let qsTickAt = Date.now(); const qsTick = () => { if (document.hidden || Date.now() - qsTickAt < 44000) return; qsTickAt = Date.now(); loadQs(); };
+loadQs(); setInterval(qsTick, 45000); document.addEventListener('visibilitychange', qsTick);

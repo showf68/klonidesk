@@ -62,6 +62,8 @@ function ccScanLinux(maxOrphanSec) {
   let up = 0; try { up = parseFloat(fs.readFileSync('/proc/uptime', 'utf8')); } catch (e) { return false; }
   const myPid = ccChild && ccChild.pid || 0;
   let ents; try { ents = fs.readdirSync('/proc'); } catch (e) { return false; }
+  // Presque toujours aucun ccusage en cours : une seule lecture par processus suffit a le savoir (24/12 : 3 lectures x 440 processus = 0,24 s de gel)
+  if (!ents.some(e => { if (!/^\d+$/.test(e)) return false; try { return fs.readFileSync('/proc/' + e + '/cmdline', 'latin1').includes('ccusage'); } catch (x) { return false; } })) return false;
   const found = [], pgMembers = new Map();
   for (const e of ents) {
     if (!/^\d+$/.test(e)) continue;
