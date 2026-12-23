@@ -88,7 +88,8 @@ def connexion():
     start(); shot('connexion')
     f = [b for _, _, b, c in nodes() if c.endswith('EditText')]; check('ecran de connexion', len(f) >= 2, texts())
     for _ in range(3): # tape d'un bloc, l'emulateur perdait des chiffres (« 12 ») et tout le reste echouait : un par un, relu, recommence
-        tapb(f[1]); time.sleep(1.5); sh('input keyevent 123 ' + '67 ' * 8)
+        # position relue a chaque essai : le clavier ouvert decale la page, l'ancienne position tombait sur sa touche « y » (23/12, grand ecran)
+        b = field(1) or f[1]; tapb(b); time.sleep(1.5); sh('input keyevent 123 ' + '67 ' * 8)
         for c in '123456': sh('input text ' + c); time.sleep(.25)
         time.sleep(.5)
         if find('123456', True): break
