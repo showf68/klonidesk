@@ -534,6 +534,7 @@ const server = http.createServer(async (req, res) => {
           const gMode = lockBypass() ? 'bypassPermissions' : (typeof b.mode === 'string' && b.mode) || (p0 && p0.mode) || 'bypassPermissions';
           const s = createSession({ cwd, model: parts.slug, mode: gMode, engine: 'codex', agy: true, cxAccount: ggGet(String(b.account || '')) ? String(b.account) : null, title: b.title || '', autoTitle: !b.title });
           s.permissionMode = gMode; if (parts.canEffort) s.effort = parts.effort;
+          agyWarmup(s);
           return newDone({ id: s.id, ids: [s.id] });
         }
         if (b.engine === 'codex') {

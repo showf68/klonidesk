@@ -897,9 +897,12 @@ function agyDropProc(s) {
     try { p.stdin.end(); } catch (e) { killTree(p); }
   });
 }
-async function agyEnsureAcp(s, acc) {
+async function agyEnsureAcp(s, acc, warm) {
+  if (s.acpStarting) { await s.acpStarting.catch(e => { if (!warm && !s.acpWarming) throw e; }); if (warm) return; } // un prechauffage rate ne fait pas echouer le 1er message
+  if (s.acpProc && s.acpReady && s.acpNew && !s.codexThread && s.acpAcc === acc.id) { s.codexThread = s.acpNew; saveOpen(); } // fil prepare a l'ouverture (agyWarmup)
+  s.acpNew = '';
   if (s.acpProc && s.acpReady && s.codexThread && !!s.acpSkip === agySkip(s)) return;
-  if (s.acpStarting) return s.acpStarting;
+  s.acpWarming = !!warm;
   s.acpStarting = (async () => {
     if (s.acpProc) await agyDropProc(s); // autre mode : meme discussion, nouveau processus
     const skip = agySkip(s);
@@ -947,7 +950,9 @@ async function agyEnsureAcp(s, acc) {
     } else {
       res = await agyReq(s, 'session/new', { cwd: s.cwd, mcpServers: acpServers, _meta: sysMeta });
     }
-    if (res && res.sessionId && s.codexThread !== res.sessionId) { s.codexThread = res.sessionId; saveOpen(); }
+    s.acpAcc = acc.id;
+    if (warm) s.acpNew = res && res.sessionId || ''; // la session reste « vide » tant que rien n'est envoye
+    else if (res && res.sessionId && s.codexThread !== res.sessionId) { s.codexThread = res.sessionId; saveOpen(); }
     s.acpReady = true;
     const mode = agyMode(s);
     s.mode = mode; s.permissionMode = mode;
@@ -958,6 +963,15 @@ async function agyEnsureAcp(s, acc) {
   try { await s.acpStarting; }
   catch (e) { if (s.acpProc && !s.acpReady) agyDropProc(s); throw e; } // demarrage rate : ne pas laisser un agy orphelin
   finally { s.acpStarting = null; }
+}
+
+// 23/12 : nouvelle session Google = agy et son fil prepares pendant que l'utilisateur tape (2 s de moins au 1er message ; Claude et OpenCode le faisaient deja)
+function agyWarmup(s) {
+  if (!s || !s.agy || s.codexThread || s.acpProc || s.acpStarting || s.later || s.napped || !AGY) return;
+  if (typeof memFull === 'function' && memFull()) return; // memHold() sans session plantait /api/new quand la RAM etait pleine
+  const acc = (s.cxAccount && ggGet(s.cxAccount)) || ggPick(agyModelParts(s.model, s.effort).slug);
+  if (!acc || !ggConnected(acc)) return;
+  agyEnsureAcp(s, acc, true).catch(e => log('google prechauffage', s.id, e.message));
 }
 
 function agyClearCancelTimer(s) {
@@ -1008,6 +1022,24 @@ function agyInterrupt(s) {
   } else if (s.proc) killTree(s.proc);
 }
 
+// 23/12 : agy coupe EN SILENCE un message au-dela de ~190 Ko (« <truncated 82719 bytes> » mesure avec un collage de 274 Ko ; Claude le lit
+// en entier). Gros collage = texte entier dans un fichier que la session lit ; le debut et la fin restent dans le message (la consigne y est).
+const AGY_TEXT_MAX = 120000;
+function agyPrompt(s, text, images) {
+  const prompt = [];
+  for (const im of images || []) if (im && im.data && im.type) prompt.push({ type: 'image', data: im.data, mimeType: im.type });
+  let t = text || 'Regarde les images jointes.';
+  if (Buffer.byteLength(t) > AGY_TEXT_MAX) {
+    try {
+      const dir = path.join(DATA_DIR, 'uploads', new Date().toISOString().slice(0, 10)); fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, 'message-' + s.id + '-' + Date.now().toString(36) + '.txt'); fs.writeFileSync(file, t, { mode: 0o600 });
+      t = t.slice(0, 20000) + '\n\n[KloniDesk : ce message est long (' + t.length + ' caracteres). Le TEXTE ENTIER est dans le fichier ' + JSON.stringify(file) +
+        ' : lis-le en entier, par sections, avant de repondre. Ici : seulement son debut et sa fin.]\n\n' + t.slice(-10000);
+    } catch (e) { log('google gros message', s.id, e.message); }
+  }
+  prompt.push({ type: 'text', text: t });
+  return prompt;
+}
 async function agySend(s, text, images) {
   const parts = agyModelParts(s.model, s.effort);
   s.model = parts.slug;
@@ -1037,12 +1069,7 @@ async function agySend(s, text, images) {
         catch (e) { log('google acp reprise du fil', s.id, e.message); }
       }
     }
-    const prompt = [];
-    for (const im of images || []) {
-      if (im && im.data && im.type) prompt.push({ type: 'image', data: im.data, mimeType: im.type });
-    }
-    prompt.push({ type: 'text', text: text || 'Regarde les images jointes.' });
-    const r = await agyReq(s, 'session/prompt', { sessionId: s.codexThread, prompt });
+    const r = await agyReq(s, 'session/prompt', { sessionId: s.codexThread, prompt: agyPrompt(s, text, images) });
     // 11/12 : on conclut seulement quand PLUS AUCUN session/prompt n'est en vol (agy acp peut resoudre hors ordre en rafale)
     if (s.acpTurnGen !== myGen || agyPromptsInFlight(s) > 0) return;
     s._agyPermRecover = false;
@@ -1090,12 +1117,7 @@ async function agyInject(s, text, images) {
   s.ggPromptChars = (s.ggPromptChars || 0) + String(text || '').length;
   log('google inject', s.id, 'prompt', myPromptId);
   try {
-    const prompt = [];
-    for (const im of images || []) {
-      if (im && im.data && im.type) prompt.push({ type: 'image', data: im.data, mimeType: im.type });
-    }
-    prompt.push({ type: 'text', text: text || 'Regarde les images jointes.' });
-    const r = await agyReq(s, 'session/prompt', { sessionId: s.codexThread, prompt });
+    const r = await agyReq(s, 'session/prompt', { sessionId: s.codexThread, prompt: agyPrompt(s, text, images) });
     if (s.acpTurnGen !== myGen || agyPromptsInFlight(s) > 0) return;
     s._agyPermRecover = false;
     agyClearCancelTimer(s);

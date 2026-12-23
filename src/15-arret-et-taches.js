@@ -3,6 +3,20 @@
 // Claude tourne en processus ENFANT du serveur et lui parle par ses tuyaux (stdin/stdout) : arreter le serveur
 // arrete donc aussi les tours en cours. On note ces sessions pour le dire dans la conversation au redemarrage.
 const INTERRUPTED_FILE = path.join(DATA_DIR, 'interrupted.json');
+// 23/12 : serveur FIGE deux minutes pour tout le monde (23:06:53 -> 23:08:55) : un profil CPU etait branche (SIGUSR1, port 9229) pendant une
+// relance ; `process.exit` attend alors « Waiting for the debugger to disconnect » sans fin. On ferme l'inspecteur avant de sortir. Si celui qui
+// est branche est lui-meme gele, close() bloque aussi : un `kill -9` de l'exterieur, 8 s plus tard (tout est deja enregistre a ce moment).
+function exitNow(code) {
+  try {
+    const insp = require('inspector');
+    if (insp.url()) {
+      log('sortie : inspecteur ouvert, ferme avant de partir');
+      if (!IS_WIN) spawn('sh', ['-c', 'sleep 8; kill -9 ' + process.pid + ' 2>/dev/null'], { detached: true, stdio: 'ignore' }).unref();
+      insp.close();
+    }
+  } catch (e) { /* node sans inspecteur */ }
+  process.exit(code);
+}
 function shutdown(keep) {
   if (typeof ccKillChild === 'function') ccKillChild();
   if (typeof sideShutdownAll === 'function') sideShutdownAll();
@@ -17,7 +31,7 @@ function shutdown(keep) {
     }
     // 09/12 : relance a chaud = /dev/shm reste intact et le cron */5 synchronise deja ; ne PAS lancer agy-ram-sync ici
     // (il bloquait la SD et tenait /tmp/agy-ram-sync.lock pendant le redemarrage du nouveau kloni.js).
-    setTimeout(() => process.exit(0), 300);
+    setTimeout(() => exitNow(0), 300);
     return;
   }
   saveOpen(true);
@@ -26,7 +40,7 @@ function shutdown(keep) {
   for (const s of sessions.values()) { try { s.proc && s.proc.stdin.end(); } catch (e) { /* ferme */ } }
   setTimeout(() => {
     for (const s of sessions.values()) killTree(s.proc);
-    process.exit(0);
+    exitNow(0);
   }, 2500);
 }
 

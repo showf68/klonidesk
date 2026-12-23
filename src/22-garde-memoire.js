@@ -113,7 +113,7 @@ function memTick() {
   }
   // 3) reprendre : une session en attente a la fois, sous le seuil de reprise
   // messages restes en file sans processus (ex. apres une relance du serveur) : meme chemin que l'attente memoire
-  for (const s of sessions.values()) if (!s.proc && s.engine !== 'codex' && s.queue && s.queue.length && s.status !== 'working' && !memWaitQ.includes(s.id)) { s.memWait = true; memWaitQ.push(s.id); }
+  for (const s of sessions.values()) if (!s.proc && (s.engine !== 'codex' || ((s.agy || s.opencode) && !s.acpBusy && !s.acpStarting && !s.quotaAt)) && s.queue && s.queue.length && s.status !== 'working' && !memWaitQ.includes(s.id)) { s.memWait = true; memWaitQ.push(s.id); }
   if (pct < memCfg('resume')) {
     while (memWaitQ.length && !sessions.has(memWaitQ[0])) memWaitQ.shift();
     const id = memWaitQ.shift(), s = id && sessions.get(id);

@@ -58,7 +58,7 @@ fs.writeFileSync(path.join(GH, 'antigravity-oauth-token'), JSON.stringify({ acce
 let srv = null;
 async function start(more) {
   TOKEN = '';
-  srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--port=' + PORT].concat(more || []), { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1', KLONIDESK_NO_ALERTS: '1', KLONIDESK_LOGIN_GATE: 'off' }), stdio: 'ignore' });
+  srv = spawn(process.execPath, [path.join(ROOT, 'kloni.js'), '--no-open', '--port=' + PORT].concat(more || []), { env: Object.assign({}, process.env, { KLONIDESK_DATA: DATA, KLONIDESK_NO_RC: '1', KLONIDESK_NO_ALERTS: '1', KLONIDESK_LOGIN_GATE: 'off', KLONIDESK_MEM_TEST: '1' }), stdio: 'ignore' });
   await until(() => { try { const st = JSON.parse(fs.readFileSync(path.join(DATA, 'server.json'), 'utf8')); if (st.pid === srv.pid) TOKEN = st.token; } catch (e) { /* attend */ } return TOKEN; }, 25000);
   await sleep(300);
 }
@@ -76,7 +76,11 @@ async function tour(sid, text) { const n = evs.length; await api('/api/send', { 
     const { id } = await api('/api/new', { engine: 'agy', model: 'gemini-4-hydrogen-low', mode: 'bypassPermissions', cwd: ROOT, title: 'Essai' }); check(!!id, 'session Google creee');
     listen(id); await sleep(300);
 
+    const liste = async () => JSON.parse((await (async () => { const c = new AbortController(), r = await fetch('http://127.0.0.1:' + PORT + '/api/list?t=' + TOKEN, { signal: c.signal }), rd = r.body.getReader(); let b = ''; while (!b.includes('\n\n')) b += new TextDecoder().decode((await rd.read()).value); c.abort(); return b; })()).split('\n\n')[0].slice(6)).find(x => x.id === id);
+    const prep = await until(() => journal().find(x => x.neuf), 6000), l0 = await liste();
+    check(!!prep && l0.empty === true && !l0.codexThread, '8a. nouvelle session : agy pret avant le 1er message, session toujours « vide »', { prep, empty: l0.empty, fil: l0.codexThread });
     let t = await tour(id, 'commande'), j = journal();
+    check(j.filter(x => x.start).length === 1 && j.filter(x => x.neuf).length === 1 && (await liste()).codexThread === (prep || {}).neuf, '8b. le 1er message prend ce fil, sans rien relancer', j.filter(x => x.start || x.neuf));
     check((j.find(x => x.start) || {}).start.includes('--dangerously-skip-permissions'), '1a. « tout autoriser » : agy lance sans bac a sable', j[0]);
     check(j.some(x => x.config === 'mode' && x.valeur === 'accept-edits') && !j.some(x => x.valeur === 'auto'), '1b. jamais le mode « auto », qui impose le bac a sable', j.filter(x => x.config));
     check(t.texte === 'HOME ' + os.homedir() + ' /ailleurs', '1c. commandes avec le vrai HOME, un HOME choisi par un script reste', t.texte);
@@ -105,6 +109,10 @@ async function tour(sid, text) { const n = evs.length; await api('/api/send', { 
     check(st.length === 3 && st[2].start.includes('--dangerously-skip-permissions'), '4c. retour a « tout autoriser »', st.map(x => x.start));
     await tour(id, 'bonjour'); check(journal().filter(x => x.start).length === 3, '4d. meme mode : aucun processus de plus');
 
+    { const gros = 'DEBUT consigne ' + 'x'.repeat(150000) + ' MILIEU-SECRET ' + 'y'.repeat(150000) + ' FIN consigne'; t = await tour(id, gros);
+      const pr = journal().filter(x => x.prompt).pop().prompt, f = (/fichier ("[^"]+")/.exec(pr) || [])[1];
+      check(pr.length < 60000 && pr.startsWith('DEBUT consigne') && pr.endsWith('FIN consigne') && f && fs.readFileSync(JSON.parse(f), 'utf8') === gros, '7. gros collage : texte entier dans un fichier (agy le coupait en silence)', pr.length); }
+
     n = evs.length; await api('/api/send', { id, text: 'lent' }); await sleep(800);
     await api('/api/quit', { keep: 1 }).catch(() => {}); await until(() => srv.exitCode !== null, 8000); if (ac) ac.abort();
     await start(['--restart']); listen(id);
@@ -117,6 +125,14 @@ async function tour(sid, text) { const n = evs.length; await api('/api/send', { 
     check(/Reprise de la discussion KloniDesk/.test(pr) && /lent fini/.test(pr) && /suite$/.test(pr), '5a. fil perdu chez Google : la discussion est redonnee', pr.slice(-300));
     check(t.ev.some(e => e.type === 'kloni' && e.subtype === 'notice' && /redonnée/.test(e.text)) && !t.r.is_error, '5b. et c’est dit a l’ecran');
     await api('/api/close', { id });
+
+    await api('/api/mem-test', { id, hold: 1, resume: 1 }); await sleep(200);
+    const s9 = (await api('/api/new', { engine: 'agy', model: 'gemini-4-hydrogen-low', mode: 'bypassPermissions', cwd: ROOT, title: 'Essai memoire' })).id; await sleep(700);
+    const nb = journal().filter(x => x.start).length; ac.abort(); listen(s9); await sleep(200); n = evs.length; await api('/api/send', { id: s9, text: 'bonjour' }); await sleep(1500);
+    check(journal().filter(x => x.start).length === nb && evs.slice(n).some(e => /Memoire du serveur/.test(e.text || '')), '9a. RAM pleine : la session Google attend, comme Claude');
+    await api('/api/mem-test', { id: s9, hold: 100, resume: 100 });
+    check(!!await until(() => evs.slice(n).find(e => e.type === 'result'), 16000), '9b. le message garde part tout seul quand la RAM redescend');
+    await api('/api/close', { id: s9 });
   } catch (e) { fails++; console.error('EXCEPTION', e); }
   finally { try { ac && ac.abort(); } catch (e) { /* fini */ } try { srv && srv.kill(); } catch (e) { /* fini */ } await sleep(3500); try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) { /* tant pis */ } }
   console.log(fails ? '\nECHEC : ' + fails : '\nTOUT OK'); process.exit(fails ? 1 : 0);

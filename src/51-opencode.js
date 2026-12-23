@@ -1172,7 +1172,7 @@ async function ocEnsureAcp(s) {
 // pendant que l'utilisateur tape son 1er message, `opencode acp` + `session/new` + `set_config_option` terminent en arriere-plan -> 0 s de boot a l'envoi.
 function ocWarmup(s) {
   if (!s || !s.opencode || !ocInstalled() || s.later || s.napped) return;
-  if (typeof memHold === 'function' && memHold()) return;
+  if (typeof memFull === 'function' && memFull()) return; // memHold() sans session plantait /api/new quand la RAM etait pleine
   if (s.acpProc || s.acpStarting) return;
   ocEnsureAcp(s).catch(e => log('opencode warmup', s.id, e.message));
 }

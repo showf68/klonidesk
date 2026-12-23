@@ -142,6 +142,8 @@ function send(s, text, images) {
   }
   // Codex (exec) ou ACP encore en demarrage : un 2e tour en parallele casserait le fil -> le message attend la fin du tour
   if (s.engine === 'codex' && ((s.agy || s.opencode) ? s.acpBusy : (s.cxApp ? s.cxBusy : (s.proc || s.cxLive)))) { (s.queue || (s.queue = [])).push({ text, images: images || [], at: Date.now() }); broadcastList(); return; }
+  // 23/12 : RAM pleine = une session Google / OpenCode sans processus attend aussi (avant : garde reservee a Claude, un agy de 270 Mo partait quand meme)
+  if ((s.agy || s.opencode) && !s.acpProc && !s.acpStarting && typeof memHold === 'function' && memHold(s)) { memDefer(s, text, images); return; }
   s.napped = false; // pause auto levee par un message (15-arret-et-taches.js napIdle)
   if (!s.proc) { startProcess(s); if (!s.proc && s.engine !== 'codex') { memDefer(s, text, images); return; } } // RAM pleine : le message attend
   s.lastUserText = text; // pour le fil de la session
