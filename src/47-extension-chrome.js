@@ -239,7 +239,7 @@ async function extMailLaunch(body, browser) {
   }
   const view = extModelsView();
   const reqKey = String(b.modelKey || '').trim();
-  const picked = view.models.find(m => m.key === reqKey) || (b.engine && b.model ? { key: reqKey || b.model, label: String(b.modelLabel || b.model), engine: String(b.engine), model: String(b.model), preset: b.preset } : null) || view.models.find(m => m.key === 'opus') || view.models[0];
+  const picked = view.models.find(m => m.key === reqKey) || (b.engine && b.model ? { key: reqKey || b.model, label: String(b.modelLabel || b.model), engine: String(b.engine), model: String(b.model), preset: b.preset } : null) || (claudeOver() && view.models.find(m => m.engine === 'agy')) || view.models.find(m => m.key === 'opus') || view.models[0];
   if (!picked) throw new Error('Aucun modele disponible sur ce serveur');
   let subj = String(b.subject || '').trim();
   if (!subj && rawText) subj = rawText.split('\n')[0].trim().slice(0, 80);

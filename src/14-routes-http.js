@@ -520,6 +520,7 @@ const server = http.createServer(async (req, res) => {
           const s = await kdForkBefore(sessions.get(String(b.forkOf)), String(b.before || '')); if (s.error) return json(res, 409, s);
           return newDone({ id: s.id, ids: [s.id] });
         }
+        if (!b.engine && !b.resume && (b.auto || (!b.preset && !b.model)) && claudeOver()) Object.assign(b, { engine: 'agy', model: '', preset: '' }); // 12-codex.js
         if (b.engine === 'opencode') { // OpenCode CLI ACP (51-opencode.js, pilote Google AI Ultra)
           if (typeof ocReady !== 'function' || !ocReady()) return json(res, 400, { error: 'OpenCode CLI non installe sur cette machine' });
           const p0 = wtPresets()[0]; if (!b.cwd && p0 && fs.existsSync(p0.cwd)) cwd = p0.cwd;
@@ -582,7 +583,7 @@ const server = http.createServer(async (req, res) => {
       if (u.pathname === '/api/mail/move') { try { return json(res, 200, Object.assign({ ok: true }, await mailMove(String(b.id || ''), b.from, b.to, b.account))); } catch (e) { return json(res, 502, { error: e.message }); } }
       if (u.pathname === '/api/mail/reply') { try { return json(res, 200, Object.assign({ ok: true }, await mailReply(String(b.id || ''), b))); } catch (e) { return json(res, 502, { error: e.message }); } } // 21/12 : reponse directe / brouillon
       if (u.pathname === '/api/taches') { try { return json(res, 200, Object.assign({ ok: true }, { task: taskOp(b) })); } catch (e) { return json(res, 400, { error: e.message }); } } // 35-taches-planifiees.js
-      if (u.pathname === '/api/mail/ai') { try { return json(res, 200, Object.assign({ ok: true }, await mailToAI(String(b.id || ''), String(b.to || 'opus'), b.note, b.account))); } catch (e) { return json(res, 502, { error: e.message }); } } // 29-mails.js
+      if (u.pathname === '/api/mail/ai') { try { return json(res, 200, Object.assign({ ok: true }, await mailToAI(String(b.id || ''), String(b.to || (claudeOver() ? 'neon' : 'opus')), b.note, b.account))); } catch (e) { return json(res, 502, { error: e.message }); } } // 29-mails.js
       if (u.pathname === '/api/move') {
         const sid = String(b.sid || '');
         const l = listLive().find(x => x.sessionId === sid);

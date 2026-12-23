@@ -46,9 +46,10 @@ function recapTurn(s, userText, result) {
     clearTimeout(kill);
     try {
       const last = JSON.parse(out.trim().split('\n').pop()), j = last.event === 'result' ? last.result : last, txt = String(j.result || j.response || '');
-      if (j.is_error && SUB_CUT_RE.test(txt) && !claudeCut()) { claudeCutAt = Date.now(); s.recapNext = s.recapNext || [userText, result]; return done(); }
+      if (j.is_error && SUB_CUT_RE.test(txt) && !claudeCut()) { claudeCutSet(Date.now()); s.recapNext = s.recapNext || [userText, result]; return done(); }
       const o = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]);
       if (o.etape) {
+        if (!google && claudeCutAt) claudeCutSet(0); // Claude repond de nouveau (reabonnement)
         r.steps.push({ t: Date.now(), user: String(userText || '').slice(0, 400), etape: String(o.etape).slice(0, 300) });
         if (r.steps.length > 200) r.steps.splice(0, r.steps.length - 200);
         if (o.ou) r.ou = String(o.ou).slice(0, 800);

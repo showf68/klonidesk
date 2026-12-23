@@ -74,5 +74,15 @@ const cartes = s => s.buffer.filter(e => e.type === 'kloni' && e.subtype === 'qu
   assert.deepEqual(fs.readFileSync(jr, 'utf8').trim().split('\n'), ['claude', 'google gemini-helium-low verrou', 'google gemini-helium-low verrou']);
   assert.equal(sideAvailableModels()[0].id, 'gemini', 'Side Chat : Google par defaut quand Claude est coupe');
   console.log('OK fil de la session et Side Chat : Google prend la suite');
+  // 6. nouvelle session que personne n'a voulue sur Claude (bouton d'action, resume repris, appli) : Google ; choix expres d'un modele Claude : garde
+  while (!server.listening) await new Promise(k => setTimeout(k, 20));
+  const neuve = async b => { const r = await fetch('http://127.0.0.1:' + server.address().port + '/api/new', { method: 'POST', headers: { 'X-Kloni-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(x => x.json()); assert(r.id, r.error); return sessions.get(r.id); };
+  await new Promise(k => setTimeout(k, 100));
+  assert(JSON.parse(fs.readFileSync(path.join(tmp, 'claude-fini.json'), 'utf8')).at > 0, 'la coupure survit a une relance du serveur');
+  assert((await neuve({})).agy, 'sans choix : Google'); assert((await neuve({ preset: 'sonnet', auto: 1 })).agy, 'bouton d action : Google');
+  assert(!(await neuve({ preset: 'sonnet' })).agy, 'clic sur Sonnet : Sonnet'); assert.equal((await neuve({})).model, 'gemini-4-neon-high');
+  quotaGuard(s5, { type: 'result', is_error: false, result: 'Bonjour, voici la suite.' });
+  assert(!(await neuve({})).agy && !(await neuve({ preset: 'sonnet', auto: 1 })).agy, 'Claude repond de nouveau : tout revient comme avant');
+  console.log('OK nouvelle session par defaut : Google pendant la coupure, Claude apres reabonnement');
 })().then(() => finish(0), e => { console.error(e); finish(1); });
 function finish(code) { fs.rmSync(tmp, { recursive: true, force: true }); process.exit(code); }

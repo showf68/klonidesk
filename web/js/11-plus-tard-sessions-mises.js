@@ -103,7 +103,7 @@ async function openArchive(id) {
   card.querySelector('.archx').onclick = () => m.classList.remove('on');
   card.querySelector('.archgo').onclick = async e => {
     e.currentTarget.disabled = true;
-    const r = await api('/api/new', { preset: ((meta.presets || [])[0] || {}).id, title: a.title }).catch(() => ({}));
+    const r = await api('/api/new', { preset: ((meta.presets || [])[0] || {}).id, auto: 1, title: a.title }).catch(() => ({}));
     if (!r.id) { e.target.disabled = false; return toast('Échec : ' + (r.error || '?')); }
     drafts[r.id] = 'Je reprends une discussion du ' + day + ' (« ' + a.title + ' »). Résumé gardé :\n\nMes messages :\n' + a.mine.map(t => '- ' + clean(t)).join('\n') + '\n\nDernière réponse :\n' + a.last + '\n\nOù en est-on ?';
     storeDrafts(); m.classList.remove('on'); if (typeof setSideTab === 'function') setSideTab('open', false); openSession(r.id); // rien n'est envoye : le texte attend dans la saisie

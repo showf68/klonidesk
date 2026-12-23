@@ -421,11 +421,11 @@ function actionsHtml() {
 // sinon nouvelle session (modele de l'action, Sonnet par defaut).
 function runAction(a) {
   if (a.reuseEmpty) {
-    const live = x => x && x.empty && !x.done && (x.engine || 'claude') === 'claude';
+    const live = x => x && x.empty && !x.done && (x.agy || (x.engine || 'claude') === 'claude');
     const t = sessions.find(x => x.id === cur && live(x)) || sessions.find(live);
     if (t) { openSession(t.id); return api('/api/send', { id: t.id, text: a.prompt }); }
   }
-  const p = presetFor(a.model); if (p) return newSessions(p.id, 1, a.prompt);
+  const p = presetFor(a.model); if (p) return newSessions(p.id, 1, a.prompt, '', '', true); // auto : Google si l'abonnement Claude est fini
 }
 function presetFor(model) { return (meta.presets || []).find(p => presetCls(p) === (model === 'opus' ? 'opus' : 'sonnet')); }
 function bindLaunch(root) {
@@ -502,15 +502,15 @@ async function launchRun(label, f) {
 let launchLabelNext = '';
 const launchLbl = () => { const l = launchLabelNext; launchLabelNext = ''; return l; };
 function newCodex(prompt, model, engine, account) { return launchPending ? launchRun('', null) : launchRun(launchLbl(), () => newCodexGo(prompt, model, engine, account)); }
-function newSessions(presetId, count, prompt, model, account) { return launchPending ? launchRun('', null) : launchRun(launchLbl(), () => newSessionsGo(presetId, count, prompt, model, account)); }
+function newSessions(presetId, count, prompt, model, account, auto) { return launchPending ? launchRun('', null) : launchRun(launchLbl(), () => newSessionsGo(presetId, count, prompt, model, account, auto)); }
 async function newCodexGo(prompt, model, engine, account) {
   const r = await apiNew(Object.assign({ engine: engine === 'opencode' ? 'opencode' : engine === 'agy' ? 'agy' : 'codex', cwd: startCwd() }, model ? { model } : {}, account ? { account } : {}));
   if (!r.id) { toast('Echec : ' + (r.error || '?')); showWelcome(); return; }
   openSession(r.id);
   if (prompt) await api('/api/send', { id: r.id, text: prompt });
 }
-async function newSessionsGo(presetId, count, prompt, model, account) {
-  const r = await apiNew(Object.assign({ preset: presetId, count, cwd: startCwd() }, model ? { model } : {}, account ? { account } : {}));
+async function newSessionsGo(presetId, count, prompt, model, account, auto) {
+  const r = await apiNew(Object.assign({ preset: presetId, count, cwd: startCwd() }, model ? { model } : {}, account ? { account } : {}, auto ? { auto: 1 } : {}));
   if (!r.id) { toast('Echec : ' + (r.error || '?')); showWelcome(); return; }
   openSession(r.id);
   if (prompt) { await api('/api/send', { id: r.id, text: prompt }); }

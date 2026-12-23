@@ -441,7 +441,7 @@ function sideAsk(s, opts, onEvent) {
     }
     if ((isError && !st.liveText && !assistantText) || (!finalText && code && !aborted)) {
       let errMsg = (resultText || errBuf || ('erreur code ' + code)).trim().slice(0, 400);
-      if (modelObj.provider === 'claude' && SUB_CUT_RE.test(errMsg)) claudeCutAt = Date.now();
+      if (modelObj.provider === 'claude' && SUB_CUT_RE.test(errMsg)) claudeCutSet(Date.now());
       if (modelObj.provider === 'claude' && (claudeCut() || /limit|quota|429|overloaded|rate/i.test(errMsg))) {
         const alt = sideAvailableModels().filter(m => m.provider !== 'claude').map(m => m.name);
         if (alt.length) errMsg += ' — Bascule sur ' + alt.join(' ou ') + ' en haut du Side Chat.';
