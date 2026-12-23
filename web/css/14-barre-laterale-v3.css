@@ -326,3 +326,37 @@ body.dragging-sess #sidetabs .stab[data-k="later"], body.dragging-sess #sidetabs
 #archive .archbtns button { min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; cursor: pointer; }
 #archive .archgo { border-color: var(--accent, currentColor); font-weight: 600; }
 #hist .archived { opacity: .82; }
+
+/* Chantiers (23/12/2026) : travaux de fond, numero en pastille coloree selon l'etat */
+#sidetabs .stab[data-k="chantier"] { --bc: #d97706; }
+#sidetabs.five { gap: 1px; padding-left: 5px; padding-right: 5px; }
+#sidetabs.five .stab { flex: 1 1 auto; padding-left: 1px; padding-right: 1px; }
+#sidetabs.five .stab .stl { font-size: 10.5px; letter-spacing: -.01em; }
+.blk-chantier { --bc: #d97706; }
+#chantier .gsum { padding: 6px 10px 9px; }
+#chantier .gsl { display: flex; gap: 12px; font-size: 11.5px; font-weight: 650; margin-bottom: 6px; }
+#chantier .gsl .work { color: #d97706; } #chantier .gsl .stop { color: var(--muted); } #chantier .gsl .done { color: var(--ok); }
+#chantier .gbar { display: flex; gap: 2px; height: 4px; border-radius: 4px; overflow: hidden; background: var(--line); }
+#chantier .gbar i { display: block; min-width: 3px; }
+#chantier .gbar .done { background: var(--ok); } #chantier .gbar .work { background: #f59e0b; } #chantier .gbar .stop { background: color-mix(in srgb, var(--muted) 45%, transparent); }
+#chantier .item { --gc: var(--muted); display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: 9px; align-items: center; padding: 6px 10px; margin: 0; border-radius: 9px; background: transparent; box-shadow: none !important; }
+#chantier .item.g-work { --gc: #d97706; } #chantier .item.g-done { --gc: var(--ok); } #chantier .item.g-wait { --gc: var(--err); } #chantier .item.g-quota { --gc: #8b7cc8; }
+#chantier .item:hover { background: color-mix(in srgb, var(--line) 45%, transparent); }
+#chantier .item.sel { background: var(--panel) !important; box-shadow: 0 1px 2px rgba(0,0,0,.06) !important; }
+#chantier .item.sel::after { display: none; }
+#chantier .item > .dot { display: none; }
+#chantier .gnum { grid-column: 1; grid-row: 1; width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; font: 700 11.5px/1 var(--sans); font-variant-numeric: tabular-nums; color: var(--gc); background: color-mix(in srgb, var(--gc) 13%, transparent); }
+#chantier .g-work .gnum { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--gc) 55%, transparent); animation: gpulse 1.8s ease-in-out infinite; }
+@keyframes gpulse { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, #d97706 18%, transparent); } }
+@media (prefers-reduced-motion: reduce) { #chantier .g-work .gnum { animation: none; } }
+#chantier .item .t { grid-column: 2; grid-row: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+#chantier .item .tt { font-size: 13px; line-height: 1.35; text-align: left; }
+#chantier .item .s { font-size: 11px; line-height: 1.3; gap: 5px; margin: 0; min-height: 0; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+#chantier .item .s .stx { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--gc); }
+#chantier .item.g-pause .s .stx { color: var(--muted); }
+#chantier .item .when { grid-column: 3; grid-row: 1; margin: 0; font-size: 10.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#chantier .item .lt, #chantier .item .x { display: none; grid-row: 1; }
+/* comme partout : boutons seulement en tenant Maj */
+body.shift-held #chantier .item:hover { grid-template-columns: 28px minmax(0, 1fr) auto auto; }
+body.shift-held #chantier .item:hover .when { display: none; }
+body.shift-held #chantier .item:hover .lt, body.shift-held #chantier .item:hover .x { display: inline-flex; align-items: center; opacity: 1; }

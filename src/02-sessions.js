@@ -102,6 +102,11 @@ function ctxOf(s) {
   const used = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), win = s.ctxWin || 1000000;
   return used ? { used, win } : null;
 }
+// Chantier (23/12/2026) : travail de fond range dans son propre onglet, sans aucune notification. Drapeau pose a la creation et garde ;
+// valeur = numero lu dans le titre (« GA09 Facturation » -> '09'), sinon true.
+const CHANTIER_RE = /^GA(\d\d[a-z]?) /;
+const chantierOf = (title, flag) => { const m = CHANTIER_RE.exec(String(title || '')); return m ? m[1] : flag === true || typeof flag === 'string' && /^\d\d[a-z]?$/.test(flag) ? flag : null; };
+function isChantierId(id) { if (!id) return false; const s = sessions.get(id) || [...sessions.values()].find(x => x.claudeSession === id); return !!(s && s.chantier); }
 function sessionInfo(s) {
   const ggParts = s.agy && typeof agyModelParts === 'function' ? agyModelParts(s.model, s.effort) : null;
   const ggEff = ggParts ? ggParts.effort : '';
@@ -112,7 +117,7 @@ function sessionInfo(s) {
     ? (!s._ocHadTurn && !s.pending && !s.lastUserText && !s.hist)
     : (!s.claudeSession && !s.codexThread && !s.cxCarry && !s.kdCarry && !s.pending && !s.lastUserText && !s.hist);
   return { id: s.id, cwd: s.cwd, title: s.title, status: s.status, model: s.model || (s.engine === 'codex' ? 'codex' : ''), modelId: s.lastModelId || (s.init && s.init.model) || '', ctx: ctxOf(s), mode: s.permissionMode || s.mode, effort: s.agy ? (ggEff || 'auto') : (s.effort || cxDef || clDef || 'auto'), effortOwn: !!s.effort, effortDefault: s.agy ? (ggDef || 'auto') : (cxDef || clDef || 'auto'),
-    claudeSession: s.claudeSession, codexThread: s.codexThread || undefined, account: s.switchPending || s.account || s.cxAccount || (s.opencode ? ((typeof ocState !== 'undefined' && ocState.email) || 'OpenCode') : s.engine === 'codex' ? undefined : (s.forceAccount && accGet(s.forceAccount) ? s.forceAccount : (accActive() || {}).alias) || undefined), empty: isEmpty, engine: s.engine || 'claude', agy: s.agy || undefined, opencode: s.opencode || undefined, cost: s.cost, ask: askOf(s), unread: s.unread, rc: s.rc || null, created: s.created, done: !!s.done, canClose: !!s.canClose, askGo: s.askGo || '', askGoStore: !!s.askGoStore, bg: bgInfo(s), fin: finView(s), napped: !!s.napped || undefined, ext: typeof extInfo === 'function' ? extInfo(s) : undefined, later: !!s.later, laterAt: s.laterAt || 0, memWait: !!s.memWait, ramMB: s.proc ? s.ramMB || 0 : 0, quotaAt: s.quotaAt || 0, sideN: (s.sideChat && s.sideChat.msgs.length) || 0, queue: (s.queue || []).map(m => m.text.slice(0, 160) + (m.images && m.images.length ? ' [+' + m.images.length + ' image(s)]' : '')), idleSince: s.status === 'idle' || s.status === 'stopped' ? s.lastTurnAt || s.created || 0 : 0 };
+    claudeSession: s.claudeSession, codexThread: s.codexThread || undefined, account: s.switchPending || s.account || s.cxAccount || (s.opencode ? ((typeof ocState !== 'undefined' && ocState.email) || 'OpenCode') : s.engine === 'codex' ? undefined : (s.forceAccount && accGet(s.forceAccount) ? s.forceAccount : (accActive() || {}).alias) || undefined), empty: isEmpty, engine: s.engine || 'claude', agy: s.agy || undefined, opencode: s.opencode || undefined, cost: s.cost, ask: askOf(s), unread: s.unread, rc: s.rc || null, created: s.created, done: !!s.done, canClose: !!s.canClose, askGo: s.askGo || '', askGoStore: !!s.askGoStore, bg: bgInfo(s), fin: finView(s), napped: !!s.napped || undefined, ext: typeof extInfo === 'function' ? extInfo(s) : undefined, chantier: s.chantier || undefined, later: !!s.later, laterAt: s.laterAt || 0, memWait: !!s.memWait, ramMB: s.proc ? s.ramMB || 0 : 0, quotaAt: s.quotaAt || 0, sideN: (s.sideChat && s.sideChat.msgs.length) || 0, queue: (s.queue || []).map(m => m.text.slice(0, 160) + (m.images && m.images.length ? ' [+' + m.images.length + ' image(s)]' : '')), idleSince: s.status === 'idle' || s.status === 'stopped' ? s.lastTurnAt || s.created || 0 : 0 };
 }
 const listClients = new Set();
 let listTimer = null;
@@ -149,7 +154,7 @@ let openRestored = false; // tant que la liste n'est pas relue, `sessions` est v
 function saveOpen(now) {
   if (!openRestored) return;
   const list = [...sessions.values()].filter(s => !s.closing && !s.kdReplaced)
-    .map(s => ({ queue: s.queue && s.queue.length ? s.queue : undefined, relay: s.proc && s.proc.sock || undefined, status: s.proc && s.proc.sock ? s.status : undefined, pending: s.proc && s.proc.sock ? !!s.pending : undefined, perms: s.proc && s.proc.sock && s.perms.size ? [...s.perms] : undefined, tasks: s.proc && s.proc.sock && s.tasks && s.tasks.size ? [...s.tasks] : undefined, rc: s.proc && s.proc.sock && s.rc && s.rc.url ? { url: s.rc.url } : undefined, engine: s.engine || undefined, agy: s.agy || undefined, opencode: s.opencode || undefined, ocHadTurn: s.opencode && s._ocHadTurn ? true : undefined, codexThread: s.codexThread || undefined, kdMixed: s.kdMixed || undefined, kdCarry: s.kdCarry || undefined, cxCarry: s.cxCarry || undefined, cxAccount: s.cxAccount || undefined, quotaAt: s.quotaAt || undefined, forceAccount: s.forceAccount || undefined, taskId: s.taskId || undefined, id: s.id, cwd: s.cwd, model: s.model, mode: s.permissionMode || s.mode, env: s.env || null, resume: s.claudeSession, fork: !!s.fork, title: s.title, cost: s.cost, autoTitle: !!s.autoTitle, created: s.created, renamed: !!s.renamed, rcOff: !!s.rcOff, rcOn: s.rcOn === true || undefined, effort: s.effort || undefined, later: !!s.later, laterAt: s.laterAt || 0, napped: !!s.napped || undefined, reviewNote: s.reviewNote || undefined, reviewAt: s.reviewNote ? s.lastTurnAt : undefined })); // napped : au repos (pause auto / Liberer la memoire), reste dans En cours, pas reveillee a la relance
+    .map(s => ({ queue: s.queue && s.queue.length ? s.queue : undefined, relay: s.proc && s.proc.sock || undefined, status: s.proc && s.proc.sock ? s.status : undefined, pending: s.proc && s.proc.sock ? !!s.pending : undefined, perms: s.proc && s.proc.sock && s.perms.size ? [...s.perms] : undefined, tasks: s.proc && s.proc.sock && s.tasks && s.tasks.size ? [...s.tasks] : undefined, rc: s.proc && s.proc.sock && s.rc && s.rc.url ? { url: s.rc.url } : undefined, engine: s.engine || undefined, agy: s.agy || undefined, opencode: s.opencode || undefined, ocHadTurn: s.opencode && s._ocHadTurn ? true : undefined, codexThread: s.codexThread || undefined, kdMixed: s.kdMixed || undefined, kdCarry: s.kdCarry || undefined, cxCarry: s.cxCarry || undefined, cxAccount: s.cxAccount || undefined, quotaAt: s.quotaAt || undefined, forceAccount: s.forceAccount || undefined, taskId: s.taskId || undefined, id: s.id, cwd: s.cwd, model: s.model, mode: s.permissionMode || s.mode, env: s.env || null, resume: s.claudeSession, fork: !!s.fork, title: s.title, cost: s.cost, autoTitle: !!s.autoTitle, created: s.created, renamed: !!s.renamed, rcOff: !!s.rcOff, rcOn: s.rcOn === true || undefined, effort: s.effort || undefined, chantier: s.chantier || undefined, later: !!s.later, laterAt: s.laterAt || 0, napped: !!s.napped || undefined, reviewNote: s.reviewNote || undefined, reviewAt: s.reviewNote ? s.lastTurnAt : undefined })); // napped : au repos (pause auto / Liberer la memoire), reste dans En cours, pas reveillee a la relance
   const data = JSON.stringify(list);
   // 22/12/2026 (disque de pi6 decroche en pleine ecriture : liste videe, 13 sessions perdues) : contenu force sur le disque (flush)
   // AVANT le renommage, jamais d'ecriture en place, et une copie .bak de la derniere liste non vide, relue par restoreOpen().
@@ -213,7 +218,7 @@ function restoreOpen() {
       const s = createSession(Object.assign({}, x, { fork: !!x.fork }));
       if ((s.agy || s.opencode) && s.mode) s.permissionMode = s.mode;
       if (x.ocHadTurn) s._ocHadTurn = true;
-      s.renamed = !!x.renamed; s.rcOff = !!x.rcOff; s.rcOn = x.rcOn === true; s.effort = EFFORTS.includes(x.effort) || x.effort === 'auto' || x.effort === 'ultra' ? x.effort : ''; s.later = !!x.later; s.laterAt = x.laterAt || 0; s.napped = !!x.napped; if (x.reviewNote) { s.reviewNote = String(x.reviewNote).slice(0, 300); s.reviewAt = x.reviewAt || 0; } // 29/11 : avis du relecteur garde a travers une relance ; 06/12 : laterAt et napped etaient tombes DANS ce commentaire le 29/11 => sessions au repos reveillees a chaque relance (test/pause-auto.js)
+      s.renamed = !!x.renamed || !!s.chantier; s.rcOff = !!x.rcOff; s.rcOn = x.rcOn === true; s.effort = EFFORTS.includes(x.effort) || x.effort === 'auto' || x.effort === 'ultra' ? x.effort : ''; s.later = !!x.later; s.laterAt = x.laterAt || 0; s.napped = !!x.napped; if (x.reviewNote) { s.reviewNote = String(x.reviewNote).slice(0, 300); s.reviewAt = x.reviewAt || 0; } // 29/11 : avis du relecteur garde a travers une relance ; 06/12 : laterAt et napped etaient tombes DANS ce commentaire le 29/11 => sessions au repos reveillees a chaque relance (test/pause-auto.js)
       if (x.forceAccount) s.forceAccount = x.forceAccount;
       if (x.taskId) s.taskId = x.taskId;
       if (Array.isArray(x.tasks) && x.tasks.length && x.relay) s.tasks = new Map(x.tasks); // agents de fond : le relais a garde Claude (et eux) vivant
@@ -452,7 +457,7 @@ function onEvent(s, o) {
   if (o.type === 'assistant' && !o.parent_tool_use_id) { s._clStreamOpen = false; if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s); }
 }
 
-function createSession({ cwd, model, mode, resume, title, id, fork = true, cost = 0, env = null, lazy = false, autoTitle, created, resumeAt = null, engine, codexThread, cxCarry, cxAccount, agy, opencode, previous, kdMixed, kdCarry }) {
+function createSession({ cwd, model, mode, resume, title, id, fork = true, cost = 0, env = null, lazy = false, autoTitle, created, resumeAt = null, engine, codexThread, cxCarry, cxAccount, agy, opencode, previous, kdMixed, kdCarry, chantier }) {
   const s = {
     id: id || crypto.randomBytes(6).toString('hex'), cwd: cwd || DEFAULT_CWD, model: model || '', mode: mode || '', env,
     autoTitle: autoTitle !== undefined ? autoTitle : !title,
@@ -460,6 +465,7 @@ function createSession({ cwd, model, mode, resume, title, id, fork = true, cost 
     seq: 0, cost: cost || 0, created: created || Date.now(), updated: Date.now(), unread: false, pending: false, proc: null, init: null, perms: new Map(),
   };
   s.kdMixed = !!kdMixed; s.kdCarry = !!kdCarry;
+  s.chantier = chantierOf(s.title, chantier || (previous && previous.chantier)); if (s.chantier) s.renamed = true; // titre garde tel quel : son numero y est
   if (previous) {
     s.clients = previous.clients; s.seq = previous.seq; s.buffer = previous.buffer;
     previous.kdReplaced = true; previous.buffer = [];

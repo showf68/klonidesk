@@ -17,7 +17,7 @@ function drawKanban() {
   const k = $('#kanban'); if (!k) return;
   const ago2 = s => { const t = s.idleSince || s.created; return t ? ago(t) : ''; };
   k.innerHTML = '<div class="kb"><div class="kbh"><b>Tableau des sessions</b><span>glisser une carte pour la ranger · clic = ouvrir · Échap = fermer</span><button class="kbx">✕</button></div><div class="kbc">'
-    + KCOLS.map(([key, name, f]) => { const L = sessions.filter(f); return '<div class="kcol k-' + key + '" data-col="' + key + '"><h4>' + name + ' <span>' + L.length + '</span></h4>'
+    + KCOLS.map(([key, name, f]) => { const L = sessions.filter(s => (s.later || !s.chantier) && f(s)); return '<div class="kcol k-' + key + '" data-col="' + key + '"><h4>' + name + ' <span>' + L.length + '</span></h4>'
       + L.map(s => '<div class="kcard" draggable="true" data-id="' + esc(s.id) + '"><b dir="auto">' + esc(s.title || 'Session') + '</b><small>' + esc(((s.model || '').match(/fable|opus|sonnet|haiku|codex|gpt[\w.-]*/i) || [''])[0]) + (ago2(s) ? ' · ' + esc(ago2(s)) : '') + '</small></div>').join('') + '</div>'; }).join('') + '</div></div>';
   k.querySelector('.kbx').onclick = closeKanban;
   k.querySelectorAll('.kcard').forEach(c => {

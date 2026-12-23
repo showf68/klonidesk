@@ -167,7 +167,7 @@ async function loadWelcomeStats(w) {
 function renderDash() {
   const w = $('#welcome'); if (!w || w.dataset.dashBuilt === '1') return;
   w.dataset.dashBuilt = '1';
-  const open = sessions.filter(s => !s.later), waiting = open.filter(s => s.status === 'waiting'), working = open.filter(s => s.status === 'working' || s.status === 'starting');
+  const open = sessions.filter(s => !s.later && !s.chantier), waiting = open.filter(s => s.status === 'waiting'), working = open.filter(s => s.status === 'working' || s.status === 'starting');
   const d = typeof lastStatus !== 'undefined' && lastStatus || {};
   const money = v => typeof v === 'number' ? (v >= 100 ? Math.round(v) + ' $' : v.toFixed(2).replace('.', ',') + ' $') : '0,00 $';
   const recentOpen = open.slice().sort((a, b) => (b.idleSince || b.created || 0) - (a.idleSince || a.created || 0)).slice(0, 6);

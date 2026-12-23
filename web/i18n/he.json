@@ -767,5 +767,12 @@
   "Résumé gardé, la conversation complète a été effacée": "נשמר סיכום, השיחה המלאה נמחקה",
   "Tes messages": "ההודעות שלך",
   "Dernière réponse": "התשובה האחרונה",
-  "Reprendre dans une nouvelle session": "להמשיך בשיחה חדשה"
+  "Reprendre dans une nouvelle session": "להמשיך בשיחה חדשה",
+  "Chantiers": "פרויקטים",
+  "Chercher dans Chantiers…": "חיפוש בפרויקטים…",
+  "{n} au travail": "{n} בעבודה",
+  "{n} à l’arrêt": "{n} בעצירה",
+  "{n} fini": "{n} הסתיים",
+  "{n} finis": "{n} הסתיימו",
+  "Fini": "הסתיים"
 }

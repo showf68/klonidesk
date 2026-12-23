@@ -95,7 +95,7 @@ function permDone(reqId, decision, answers) {
 function notifyWaiting() {
   if (st.replaying) return;
   setStatus('<b>' + aiName() + ' attend votre accord</b>', false);
-  if (document.hidden) document.title = '\u25CF Accord demande \u2014 ' + APP_NAME;
+  if (document.hidden && !curChantier()) document.title = '\u25CF Accord demande \u2014 ' + APP_NAME;
 }
 let slashSel = 0, slashItems = [], slashKind = '/';
 // Brouillons par session GARDES dans le navigateur (17/11 : un long message tape a ete perdu au rechargement automatique

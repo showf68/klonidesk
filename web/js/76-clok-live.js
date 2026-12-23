@@ -671,7 +671,9 @@ if (typeof openSession === 'function') {
   const _clokOpenSession = openSession;
   openSession = function () { // eslint-disable-line no-func-assign
     clokLiveId = null; clokRestoreLiveBar(); clokSig = ''; clokAmpDockSig = '';
-    if (typeof sideTab !== 'undefined' && sideTab !== 'open' && typeof setSideTab === 'function') setSideTab('open', false);
+    renderChantiers(); // l'onglet doit etre visible avant d'y aller
+    const so = sessions.find(x => x.id === arguments[0]), want = so && so.chantier && !so.later ? 'chantier' : 'open';
+    if (typeof sideTab !== 'undefined' && sideTab !== want && typeof setSideTab === 'function') setSideTab(want, false);
     renderAmpDock(); renderClokList();
     return _clokOpenSession.apply(this, arguments);
   };

@@ -500,7 +500,7 @@ const server = http.createServer(async (req, res) => {
         // 06/12 : meme `nonce` = meme reponse (la page peut refaire la demande par fetch si le WebSocket tarde : jamais 2 sessions)
         const nonce = typeof b.nonce === 'string' && /^[a-z0-9]{6,40}$/.test(b.nonce) ? b.nonce : '';
         if (nonce && newNonces.has(nonce)) return json(res, 200, newNonces.get(nonce));
-        const newDone = o => { saveOpen(); if (nonce) { newNonces.set(nonce, o); setTimeout(() => newNonces.delete(nonce), 120000).unref(); } return json(res, 200, o); };
+        const newDone = o => { if (b.chantier === true) for (const i of o.ids || [o.id]) { const c = sessions.get(i); if (c && !c.chantier) { c.chantier = true; c.renamed = true; } } saveOpen(); if (nonce) { newNonces.set(nonce, o); setTimeout(() => newNonces.delete(nonce), 120000).unref(); } return json(res, 200, o); };
         if (loginState().need) return json(res, 403, { error: 'connexion requise : ajoutez un compte Claude ou Codex', needLogin: true }); // 37-connexion-obligatoire.js
         const okDir = d => d && fs.existsSync(d) && (path.resolve(d).toLowerCase() === path.resolve(DEV_ROOT).toLowerCase() || path.resolve(d).toLowerCase().startsWith(path.resolve(DEV_ROOT).toLowerCase() + path.sep)) || (d && path.resolve(d).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase()) && fs.existsSync(d));
         if (b.resume && !UUID_RE.test(String(b.resume))) return json(res, 400, { error: 'identifiant de session invalide' });

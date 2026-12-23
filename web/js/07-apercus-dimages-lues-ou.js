@@ -328,7 +328,7 @@ function onEv(o) {
     if (o.terminal_reason === 'aborted_streaming') note('Interrompu.');
     for (const id in st.tools) { const t = st.tools[id], s = t.e.querySelector('.st'); t.done = true; if (s.classList.contains('run')) { s.className = 'st'; s.textContent = ''; } }
     for (const g of st.groups.values()) updateGroup(g);
-    if (!st.replaying) { setWorking(false); refreshStatus(); if (document.hidden) { document.title = '\u25CF ' + APP_NAME; } }
+    if (!st.replaying) { setWorking(false); refreshStatus(); if (document.hidden && !curChantier()) { document.title = '\u25CF ' + APP_NAME; } }
     // \u00AB Tu peux fermer \u00BB dans la reponse finale = bouton pour fermer la session (avec les 5 s d'annulation habituelles)
     // => le bouton Envoyer devient \u00ab Fermer \u00bb tant que la saisie est vide (ecrire ou dicter le remet en Envoyer)
     // 19/11 : « attend ton GO » => le bouton devient GO ; « tu peux fermer » => Fermer (meme regle que le serveur : 00-fin-de-tour.js)

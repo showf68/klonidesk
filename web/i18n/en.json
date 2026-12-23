@@ -767,5 +767,12 @@
   "Résumé gardé, la conversation complète a été effacée": "Summary kept, the full conversation was deleted",
   "Tes messages": "Your messages",
   "Dernière réponse": "Last answer",
-  "Reprendre dans une nouvelle session": "Resume in a new session"
+  "Reprendre dans une nouvelle session": "Resume in a new session",
+  "Chantiers": "Projects",
+  "Chercher dans Chantiers…": "Search Projects…",
+  "{n} au travail": "{n} working",
+  "{n} à l’arrêt": "{n} stopped",
+  "{n} fini": "{n} done",
+  "{n} finis": "{n} done",
+  "Fini": "Done"
 }

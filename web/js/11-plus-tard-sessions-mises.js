@@ -143,7 +143,7 @@ function renderHist() {
 }
 $('#qh').addEventListener('input', () => { sigHist = ''; renderHist(); histSearchContent(); });
 $('#qh').addEventListener('keydown', e => { if (e.key === 'Enter') { const f = $('#hist .item'); if (f) f.click(); } });
-// Onglets de la barre laterale (21/12/2026) : 4 onglets compacts (En cours, CLOK, Fermees, Plus tard) ;
+// Onglets de la barre laterale (21/12/2026) : 5 onglets compacts (En cours, CLOK, Chantiers, Fermees, Plus tard) ;
 // Ctrl+clic (ou Cmd+clic) sur un onglet ouvre/ferme sa barre de recherche sans bouton loupe.
 let sideTab = 'open';
 function setSideTab(k, openSearch) {
@@ -204,6 +204,6 @@ $('#q').addEventListener('input', () => renderLive());
 $('#ql').addEventListener('input', () => { sigOpen = ''; renderLive(); });
 try {
   const savedTab = localStorage.getItem('kloni.sidetab');
-  if (savedTab && savedTab !== 'clok') setSideTab(savedTab, false);
+  if (savedTab && savedTab !== 'clok' && savedTab !== 'chantier') setSideTab(savedTab, false);
   else setSideTab('open', false);
 } catch (e) { setSideTab('open', false); }

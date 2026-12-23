@@ -40,6 +40,7 @@ function vapidAuth(endpoint) {
   return 'vapid t=' + head + '.' + body + '.' + b64u(sig) + ', k=' + k.pub;
 }
 async function pushSend(msg) {
+  if (isChantierId(msg.id)) return; // les chantiers ne derangent jamais (02-sessions.js)
   const payload = JSON.stringify(msg);
   for (const sub of pushSubs.slice()) {
     try {
@@ -89,6 +90,7 @@ async function fcmToken(sa) {
 }
 // Message DATA seulement (l'appli fabrique elle-meme la notification et ses boutons), priorite haute (reveille le telephone)
 async function fcmSend(msg) {
+  if (isChantierId(msg.id)) return 0; // chantier : aucune notification
   // 12/12 : un MEME jeton sur deux fiches (appareil re-appaire) = chaque message recu DEUX fois (mesure : deux mises a jour lancees en meme temps,
   // la 2e abandonnait la 1re) => un envoi par jeton, la fiche vue le plus recemment
   const byTok = new Map();

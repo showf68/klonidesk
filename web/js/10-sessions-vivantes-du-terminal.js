@@ -176,7 +176,7 @@ function closeLater(ids, force) {
   if (!ids.length) return;
   ids.forEach(id => closing.add(id));
   { const o = closeStore(), due = Date.now() + 5000; ids.forEach(id => { o[id] = force ? { due, force: true } : due; }); closeStore(o); }
-  const pos = openOrder.indexOf(cur), nextId = openOrder.slice(pos + 1).concat(openOrder.slice(0, pos).reverse()).find(id => !closing.has(id));
+  const order = curChantier() ? chantierOrder : openOrder, pos = order.indexOf(cur), nextId = order.slice(pos + 1).concat(order.slice(0, Math.max(0, pos)).reverse()).find(id => !closing.has(id));
   if (ids.includes(cur)) { if (nextId) openSession(nextId); else showWelcome(); }
   sigOpen = ''; renderLive();
   showUndoToast(
@@ -287,8 +287,8 @@ function renderLive() {
   if (sig === sigOpen) { renderHist(); return; }
   sigOpen = sig;
   const box = $('#open'); box.innerHTML = '';
-  const vis = sessions.filter(s => !closing.has(s.id) && !s.later);
-  renderLater();
+  const vis = sessions.filter(s => !closing.has(s.id) && !s.later && !s.chantier); // chantiers : leur onglet (11b)
+  renderLater(); renderChantiers();
   sectCount('#cOpen', vis.length + liveList.length);
   // Une ligne = une discussion ; epinglees d'abord, puis date d'OUVERTURE (la plus recente en haut), jamais l'activite
   const rows = vis.map(s => ({ k: 'k', t: s.created || 0, s })).concat(liveList.map(l => ({ k: 't', t: l.started || 0, l })));

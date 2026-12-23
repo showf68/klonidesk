@@ -15,7 +15,7 @@ if (!EMBED) {
       out.push({ amp: d, kind: 'amp', rank: 0 });
     }
     for (const s of (typeof sessions !== 'undefined' ? sessions : [])) {
-      if (s.later) continue;
+      if (s.later || s.chantier) continue;
       if (s.status === 'waiting' && s.ask) out.push({ s, kind: s.ask.question ? 'q' : 'perm', rank: 0 });
       else if (s.askGo && s.status !== 'working' && s.status !== 'starting') out.push({ s, kind: s.askGoStore ? 'store' : 'go', rank: 1 });
       else if (s.canClose && s.status !== 'working') out.push({ s, kind: 'done', rank: 2 });

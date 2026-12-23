@@ -35,6 +35,7 @@
   <div id="sidetabs" role="tablist" aria-label="Sections de la barre latérale">
     <button type="button" class="stab on" data-k="open" role="tab" aria-selected="true" title="Sessions en cours — Ctrl+clic : rechercher"><span class="stl">En cours</span><span class="cnt" id="cOpen">(0)</span></button>
     <button type="button" class="stab" data-k="clok" id="tabClok" style="display:none" role="tab" aria-selected="false" title="Sessions CLOK et CLOP en direct — Ctrl+clic : rechercher"><span class="stl">CLOK</span><span class="cnt" id="cClok">(0)</span></button>
+    <button type="button" class="stab" data-k="chantier" id="tabChantier" style="display:none" role="tab" aria-selected="false" title="Chantiers : travaux de fond, sans notification — Ctrl+clic : rechercher"><span class="stl">Chantiers</span><span class="cnt" id="cChantier">(0)</span></button>
     <button type="button" class="stab" data-k="hist" role="tab" aria-selected="false" title="Sessions fermées — Ctrl+clic : rechercher"><span class="stl">Fermées</span><span class="cnt" id="cHist">(0)</span></button>
     <button type="button" class="stab laters" data-k="later" role="tab" aria-selected="false" title="Sessions mises de côté — Ctrl+clic : rechercher · Glisser une session ici"><span class="stl">Plus tard</span><span class="cnt" id="cLater">(0)</span></button>
   </div>
@@ -46,6 +47,10 @@
     <section class="blk blk-clok" id="blkClok" data-k="clok">
       <div class="sqrow"><input id="qclok" placeholder="Chercher dans CLOK…" autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
       <div id="clokList" class="list"></div>
+    </section>
+    <section class="blk blk-chantier" data-k="chantier">
+      <div class="sqrow"><input id="qg" placeholder="Chercher dans Chantiers…" autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
+      <div id="chantier" class="list"></div>
     </section>
     <section class="blk blk-hist" data-k="hist">
       <div class="sqrow"><input id="qh" placeholder="Chercher dans Fermées…" autocomplete="off" dir="auto"><button type="button" class="sqx" title="Fermer la recherche" aria-label="Fermer la recherche">&#x2715;</button></div>
@@ -231,6 +236,7 @@
 <script src="/web/js/09-lancement-opus-ou-sonnet.js?v=__PAGE_VER__"></script>
 <script src="/web/js/10-sessions-vivantes-du-terminal.js?v=__PAGE_VER__"></script>
 <script src="/web/js/11-plus-tard-sessions-mises.js?v=__PAGE_VER__"></script>
+<script src="/web/js/11b-chantiers.js?v=__PAGE_VER__"></script>
 <script src="/web/js/12-barre-detat-le-meme.js?v=__PAGE_VER__"></script>
 <script src="/web/js/13-panneau-dinformations-a-droite.js?v=__PAGE_VER__"></script>
 <script src="/web/js/14-remote-control.js?v=__PAGE_VER__"></script>
