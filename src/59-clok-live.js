@@ -345,9 +345,11 @@ async function clokInspectClop(clopDir, fileName, now) {
     : (/claude/i.test(rawModel) ? 'claude' : /gemini|neon|carbon|hydrogen/i.test(rawModel) ? 'google' : 'codex');
   const model = rawModel.includes(':') ? rawModel.split(':').slice(1).join(':') : rawModel;
 
-  const tail = clokReadTailSync(full, 6000).text;
-  const endedOk = /"type"\s*:\s*"turn\.completed"|"type"\s*:\s*"result"[\s\S]*"is_error"\s*:\s*false|\[CLOP\]\s*(?:DONE|END)\b/i.test(tail);
-  const endedErr = /"type"\s*:\s*"turn\.failed"|"type"\s*:\s*"result"[\s\S]*"is_error"\s*:\s*true|\[CLOP\]\s*(?:FAIL|ERROR)\b/i.test(tail);
+  // Ligne finale « result » de Claude : l'ordre des champs varie selon la version (is_error avant ou apres type).
+  const tail = clokReadTailSync(full, 128 * 1024).text;
+  const resLine = tail.split('\n').reverse().find(l => /"type"\s*:\s*"result"/.test(l) && !/"type"\s*:\s*"(?:assistant|user|stream_event|item\.\w+)"/.test(l)) || '';
+  const endedErr = /"type"\s*:\s*"turn\.failed"|\[CLOP\]\s*(?:FAIL|ERROR)\b/i.test(tail) || /"is_error"\s*:\s*true/.test(resLine);
+  const endedOk = !endedErr && (!!resLine || /"type"\s*:\s*"turn\.completed"|\[CLOP\]\s*(?:DONE|END)\b/i.test(tail));
   const isLive = !endedOk && !endedErr && (now - st.mtimeMs) < CLOK_ACTIVE_IDLE_MS;
   const status = isLive ? 'running' : (endedErr ? 'error' : 'done');
   const startedAt = st.birthtimeMs && st.birthtimeMs > 0 && st.birthtimeMs <= st.mtimeMs ? st.birthtimeMs : st.ctimeMs;

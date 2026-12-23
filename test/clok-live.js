@@ -93,6 +93,17 @@ function makeSandbox(envLogsDir, extraCfg) {
   check('job CLOP actif reconnu avec modele', clopAct && clopAct.title === 'Audit nocturne' && clopAct.model === 'gpt-6.3-astra', clopAct);
   check('action en cours extraite sur tick actif', tickAct && tickAct.currentAction === 'Bash : echo hi', tickAct);
 
+  // 2bis. Travail Claude fini : ligne « result » avec is_error AVANT type (15 « actives » fantomes le 23/12)
+  const finClop = (id, o) => fs.writeFileSync(path.join(clops, 'clop_' + id + '.out'), "[CLOP] START job=" + id + " title='Fini' resolved_model=claude-opus-5-6\n===\n" + JSON.stringify(o) + '\n');
+  finClop(16841, { stop_reason: 'end_turn', is_error: false, subtype: 'success', result: 'ACTION: NON', type: 'result', duration_ms: 3483 });
+  finClop(16842, { is_error: true, result: 'quota', type: 'result' });
+  finClop(16843, { type: 'result', is_error: false, result: 'x'.repeat(40000) });
+  finClop(16844, { is_error: false, result: 'y'.repeat(40000), type: 'result' });
+  const l2 = await sb.clokListAsync(true);
+  const st = id => (l2.active.concat(l2.recent).find(x => x.id === 'clop:' + id) || {}).status;
+  check('CLOP Claude fini : done / error, jamais actif', l2.active.length === 2 && st(16841) === 'done' && st(16842) === 'error' && st(16844) === 'done', { a: l2.active.map(x => x.id), s: [16841, 16842, 16843, 16844].map(st) });
+  for (const id of [16841, 16842, 16843, 16844]) fs.unlinkSync(path.join(clops, 'clop_' + id + '.out'));
+
   // 3. Flux SSE lecture seule + clok_header
   const chunks = [];
   const req = new EventEmitter();
