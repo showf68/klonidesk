@@ -62,7 +62,7 @@ object NetCache {
     @Volatile private var writes = 0
     /** lectures utiles hors ligne. Absent d'ici = jamais garde (demandes d'accord, codes, pilotage, mises a jour, recherches...) */
     private val KEEP = setOf(
-        "/api/mails", "/api/mail", "/api/mail/att", "/api/mail/boxes", "/api/mail/copy", "/api/accounts", "/api/status", "/api/recap", "/api/mem",
+        "/api/mails", "/api/mail", "/api/mail/att", "/api/mail/boxes", "/api/mail/copy", "/api/accounts", "/api/status", "/api/recap", "/api/mem", "/api/mem/procs",
         "/api/order", "/api/meta", "/api/settings", "/api/taches", "/api/costs", "/api/costs-kind", "/api/conso-days", "/api/clok/costs",
         "/api/clok/sessions", "/api/clok/amp", "/api/fleet", "/api/side", "/api/changes", "/api/sante", "/api/history", "/api/live",
         "/api/session-text", "/api/quota-share", "/api/app/me", "/api/machines", "/api/agents", "/api/dirs", "/api/dir", "/api/reglages/get", "/api/codex-usage",

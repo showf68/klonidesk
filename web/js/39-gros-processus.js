@@ -274,13 +274,16 @@ function rmRender() {
     const label = rmFriendlyName(r);
     const badges = (r.session ? '<span class="rm-sess" title="Session KloniDesk">' + esc(r.session.slice(0, 34)) + '</span>' : '')
       + (r.isD ? '<span class="rm-dbadge" title="En attente disque (état D)">D · bloqué</span>' : '');
+    const pauseBtn = !r.protect && !dying && r.sessionId
+      ? '<button type="button" class="rm-pause" data-sid="' + esc(r.sessionId) + '" data-busy="' + (r.sessionBusy ? '1' : '0') + '" data-pid="' + r.pid + '" title="' + (r.sessionBusy ? 'Mettre en pause la session (interrompt le tour en cours, reprise au prochain message)' : 'Mettre la session au repos (libère la RAM, reprise au prochain message)') + '">Pause</button>'
+      : '';
     const act = r.protect
       ? (r.protWhy === 'user'
         ? '<span class="rm-prot other" title="Processus d’un autre utilisateur Linux — arrêt impossible depuis KloniDesk">' + RM_LOCK_ICO + ' Autre</span>'
         : '<span class="rm-prot" title="Processus système ou KloniDesk protégé">' + RM_LOCK_ICO + ' Protégé</span>')
       : dying
         ? '<span class="rm-dying">Arrêt…</span>'
-        : '<button type="button" class="rm-kill' + (armed ? ' armed' : '') + '" data-pid="' + r.pid + '" data-start="' + r.start + '">' + (armed ? 'Confirmer ?' : 'Tuer') + '</button>';
+        : pauseBtn + '<button type="button" class="rm-kill' + (armed ? ' armed' : '') + '" data-pid="' + r.pid + '" data-start="' + r.start + '">' + (armed ? 'Confirmer ?' : 'Tuer') + '</button>';
     return '<div class="rm-row' + (dying ? ' dying' : '') + (r.isD ? ' blocked' : '') + '">'
       + '<div class="rm-id">'
       + '<div class="rm-top"><b class="rm-name" data-noi18n>' + esc(label) + '</b>' + badges + '<span class="rm-meta">PID ' + r.pid + ' · ' + rmFmtAge(r.age) + '</span></div>'
@@ -296,6 +299,17 @@ function rmRender() {
   }).join('');
   listEl.scrollTop = keepScroll;
 
+  listEl.querySelectorAll('.rm-pause').forEach(btn => btn.onclick = async () => {
+    const sid = btn.dataset.sid, pid = Number(btn.dataset.pid), busy = btn.dataset.busy === '1';
+    rmState.armPid = null;
+    rmState.killing.add(pid);
+    rmRender();
+    try {
+      const k = await api('/api/nap', { id: sid, manual: true, interrupt: busy });
+      toast(k && k.ok ? 'Session mise en pause · reprise au prochain message' : 'Pause impossible : ' + ((k && k.error) || 'échec'));
+    } catch (e) { toast('Pause impossible'); }
+    setTimeout(() => { rmState.killing.delete(pid); rmFetch(true); memPoll(); }, 1600);
+  });
   listEl.querySelectorAll('.rm-kill').forEach(btn => btn.onclick = async () => {
     const pid = Number(btn.dataset.pid), start = Number(btn.dataset.start);
     if (rmState.armPid !== pid || Date.now() > rmState.armUntil) {

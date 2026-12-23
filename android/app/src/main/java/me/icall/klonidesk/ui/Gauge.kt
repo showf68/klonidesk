@@ -159,3 +159,67 @@ fun LinearMeter(
         }
     }
 }
+
+/** Cadran demi-cercle (Mix V2) : compact, lisible, aligne sur le panneau droit web. */
+@Composable
+fun SemiDialGauge(
+    pct: Int?,
+    label: String,
+    sub: String,
+    width: Dp = 70.dp,
+    warnAt: Int = 70,
+    errAt: Int = 90,
+    remaining: Boolean = false,
+    trackTint: Color? = null,
+    labelColor: Color? = null,
+) {
+    val p = (pct ?: 0).coerceIn(0, 100)
+    val c = if (pct == null) Kc.mute else gaugeColor(p, warnAt, errAt, remaining)
+    val vis = if (pct == null || p == 0) 0f else maxOf(3f, p.toFloat()) / 100f
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(vis) { anim.animateTo(vis, tween(500, easing = CubicBezierEasing(.2f, .8f, .2f, 1f))) }
+    val track = trackTint ?: Kc.line.copy(alpha = 0.85f)
+    val arcH = (width.value * 0.57f).dp
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(width, arcH), contentAlignment = Alignment.BottomCenter) {
+            Canvas(Modifier.size(width, arcH)) {
+                val sw = (this.size.width * 0.078f).coerceIn(4f, 9f)
+                val d = this.size.width - sw
+                val topY = sw / 2f + 1f
+                drawArc(track, 180f, 180f, false, Offset(sw / 2f, topY), Size(d, d), style = Stroke(sw, cap = StrokeCap.Round))
+                if (pct != null && anim.value > 0f) {
+                    drawArc(c, 180f, 180f * anim.value, false, Offset(sw / 2f, topY), Size(d, d), style = Stroke(sw, cap = StrokeCap.Round))
+                }
+            }
+            Text(
+                if (pct == null) "?" else "$p%",
+                fontSize = (width.value * 0.21f).coerceIn(12.5f, 16f).sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = c,
+                style = GaugeTnum,
+                maxLines = 1,
+                modifier = Modifier.padding(bottom = 1.dp),
+            )
+        }
+        Text(
+            label.uppercase(),
+            fontSize = 8.8.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.6.sp,
+            color = labelColor ?: Kc.mute,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 3.dp),
+        )
+        if (sub.isNotBlank()) Text(
+            sub,
+            fontSize = 9.5.sp,
+            color = Kc.mute,
+            style = GaugeTnum,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 1.dp),
+        )
+    }
+}

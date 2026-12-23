@@ -273,9 +273,11 @@ const prefGet = () => 'on';
 const prefSet = () => {};
 const toast = m => { window._toasts = (window._toasts || []).concat([m]); };
 window._killed = [];
+window._napped = [];
 const api = (p, b) => {
   if (p === '/api/mem/procs') return Promise.resolve(window._mockProcs);
   if (p === '/api/mem/kill') { window._killed.push(b); return Promise.resolve({ ok: true, pid: b.pid, mb: 710, name: 'chromium' }); }
+  if (p === '/api/nap') { window._napped.push(b); return Promise.resolve({ ok: true }); }
   return Promise.resolve({ ok: true, dirs: [], freedMB: 0 });
 };
 const memSig = d => d ? d.pct + ':' + d.ioPct + ':' + d.ioD + ':' + d.load1 + ':' + d.cpuPct : '';
@@ -298,7 +300,7 @@ window._mockProcs = {
   mem: { pct: 32, availMB: 11100, totalMB: 16384, swapPct: 0, ioPct: 8, ioD: 1, load1: 1.8, load5: 2.1, load15: 1.5, cpuPct: 34, cpus: 4, host: 'PLUTO', warn: 70, hold: 85 },
   ram: [
     { pid: 32812, name: 'chromium', mb: 710, cpu: 23.6, cpuNow: 18.2, age: 607, stat: 'Sl', isD: false, ioKBps: 120, ioRKBps: 80, ioWKBps: 40, ioTotalMB: 95, session: '', args: '/usr/lib/chromium/chromium --type=renderer --user-data-dir=/home/klonidesk/.local/share/superchrome', start: 111, protect: false },
-    { pid: 32625, name: 'agy', mb: 360, cpu: 1.4, cpuNow: 2.1, age: 1715, stat: 'Ssl', isD: false, ioKBps: 12, ioRKBps: 10, ioWKBps: 2, ioTotalMB: 24, session: 'Refonte panneau KloniDesk', args: '/home/klonidesk/.local/bin/agy acp', start: 222, protect: false },
+    { pid: 32625, name: 'agy', mb: 360, cpu: 1.4, cpuNow: 2.1, age: 1715, stat: 'Ssl', isD: false, ioKBps: 12, ioRKBps: 10, ioWKBps: 2, ioTotalMB: 24, session: 'Refonte panneau KloniDesk', sessionId: 's1', sessionBusy: false, args: '/home/klonidesk/.local/bin/agy acp', start: 222, protect: false },
     { pid: 1002, name: 'node', mb: 185, cpu: 0.9, cpuNow: 0.6, age: 42000, stat: 'Ssl', isD: false, ioKBps: 0, ioRKBps: 0, ioWKBps: 0, ioTotalMB: 14, session: '', args: '/usr/local/bin/node /home/klonidesk/dev/KLONIDESK/kloni.js', start: 333, protect: true }
   ],
   io: [
@@ -405,6 +407,11 @@ info.classList.add('done-test');
   const arrowToRam = $('#rm-tabs .rm-tab.on').dataset.tab === 'ram';
   const ramFirst = $('#rm-list .rm-name').textContent;
   const hasProt = !!$('#rm-list .rm-prot');
+  const hasPauseBtn = !!$('#rm-list .rm-pause[data-sid="s1"]');
+  $('#rm-list .rm-pause[data-sid="s1"]').click();
+  await new Promise(r => setTimeout(r, 20));
+  const napCalled = window._napped.length === 1 && window._napped[0].id === 's1' && window._napped[0].manual === true;
+  rmState.killing.clear(); rmRender();
   // 1er clic = Confirmer ? (0 appel kill) + auto-refresh gele pendant confirmation
   $('#rm-list .rm-kill').click();
   const armedTxt = $('#rm-list .rm-kill.armed') ? $('#rm-list .rm-kill.armed').textContent : '';
@@ -420,7 +427,7 @@ info.classList.add('done-test');
   rmState.killing.clear(); rmState.armPid = null; rmState.tab = 'cpu';
   document.documentElement.dataset.theme = 'dark';
   rmRender();
-  results._modal = { mOn, ioTabActive, hasBlocked, cpuTabActive, cpuFirst, hasOtherBadge, hasPhpScript, arrowToRam, ramFirst, hasProt, armedTxt, killsAfter1, stillArmed, killsAfter2, killPid };
+  results._modal = { mOn, ioTabActive, hasBlocked, cpuTabActive, cpuFirst, hasOtherBadge, hasPhpScript, arrowToRam, ramFirst, hasProt, hasPauseBtn, napCalled, armedTxt, killsAfter1, stillArmed, killsAfter2, killPid };
   info.classList.add('done-test');
   $('#out').style.display = 'none';
   $('#out').textContent = JSON.stringify(results, null, 2);
@@ -455,7 +462,7 @@ info.classList.add('done-test');
   const M = R._modal || {};
   ok('Modal 7a : clic sur I/O ouvre le modal sur onglet I/O', M.mOn && M.ioTabActive && M.hasBlocked, JSON.stringify(M));
   ok('Modal 7b : bascule onglet CPU affiche ffmpeg + script php + badge Autre', M.cpuTabActive && M.cpuFirst === 'ffmpeg' && M.hasPhpScript && M.hasOtherBadge, JSON.stringify(M));
-  ok('Modal 7c : Fleche droite -> RAM affiche SuperChrome (onglet) + badge Protege', M.arrowToRam && M.ramFirst === 'SuperChrome (onglet)' && M.hasProt, JSON.stringify(M));
+  ok('Modal 7c : Fleche droite -> RAM affiche SuperChrome (onglet) + Pause session + Protege', M.arrowToRam && M.ramFirst === 'SuperChrome (onglet)' && M.hasProt && M.hasPauseBtn && M.napCalled, JSON.stringify(M));
   ok('Modal 7d : 1er clic Tuer = Confirmer ? (auto-refresh gele, 0 kill), 2e clic = kill', M.armedTxt === 'Confirmer ?' && M.stillArmed && M.killsAfter1 === 0 && M.killsAfter2 === 1 && M.killPid === 32812, JSON.stringify(M));
 
   // Screenshot reel du modal si demande

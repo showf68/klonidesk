@@ -80,6 +80,8 @@ function act(p, b) { // un geste recu = un effet
     live.extra[id] = [{ k: 'user', text: 'Mail ' + (b.id || ''), nimg: 0, ts: Date.now() }];
     pushList(); return { ok: true, id };
   }
+  if (p === '/api/mem/kill') return { ok: true, pid: b.pid, mb: 420, name: 'chromium' };
+  if (p === '/api/mem/tmp') return { ok: true, dirs: [], freedMB: 0 };
   if (p === '/api/account' && b.op === 'reset') { live.grants = []; return { ok: true }; }
   if (p === '/api/app/pair-claim') return { token: 'demo-token-demo-token-demo-token-demo-token-0', server: 'Essai' };
   if (p === '/api/upload-chunk') return b.last ? { ok: true, path: '/tmp/essai/' + b.name } : { ok: true };
@@ -109,6 +111,12 @@ const srvHttp = http.createServer((q, res) => {
     }); return;
   }
   live.gets[u.pathname] = (live.gets[u.pathname] || 0) + 1;
+  if (u.pathname === '/api/mem') return json(res, { pct: 32, availMB: 11100, totalMB: 16384, swapPct: 0, ioPct: 4, ioD: 0, load1: 0.9, cpuPct: 18, cpus: 4, host: 'Essai', server: true, warn: 70, hold: 85 });
+  if (u.pathname === '/api/mem/procs') return json(res, { ok: true, ts: Date.now(), hasDelta: true, mem: { pct: 32, availMB: 11100, totalMB: 16384, swapPct: 0, ioPct: 4, ioD: 0, load1: 0.9, load5: 1.1, load15: 0.8, cpuPct: 18, cpus: 4, host: 'Essai', warn: 70, hold: 85 },
+    ram: [{ pid: 4102, name: 'chromium', mb: 520, cpu: 12, cpuNow: 9.4, age: 420, stat: 'Sl', isD: false, ioKBps: 20, ioRKBps: 15, ioWKBps: 5, ioTotalMB: 48, session: '', sessionId: '', sessionBusy: false, args: '/usr/lib/chromium/chromium --type=renderer', start: 111, protect: false, protWhy: '' },
+      { pid: 4205, name: 'agy', mb: 310, cpu: 2, cpuNow: 1.5, age: 800, stat: 'Ssl', isD: false, ioKBps: 0, ioRKBps: 0, ioWKBps: 0, ioTotalMB: 12, session: 'Corriger le menu vocal du repondeur', sessionId: 's1', sessionBusy: false, args: '/home/demo/.local/bin/agy acp', start: 222, protect: false, protWhy: '' }],
+    io: [{ pid: 4102, name: 'chromium', mb: 520, cpu: 12, cpuNow: 9.4, age: 420, stat: 'Sl', isD: false, ioKBps: 20, ioRKBps: 15, ioWKBps: 5, ioTotalMB: 48, session: '', sessionId: '', sessionBusy: false, args: '/usr/lib/chromium/chromium --type=renderer', start: 111, protect: false, protWhy: '' }],
+    cpu: [{ pid: 4102, name: 'chromium', mb: 520, cpu: 12, cpuNow: 9.4, age: 420, stat: 'Sl', isD: false, ioKBps: 20, ioRKBps: 15, ioWKBps: 5, ioTotalMB: 48, session: '', sessionId: '', sessionBusy: false, args: '/usr/lib/chromium/chromium --type=renderer', start: 111, protect: false, protWhy: '' }] });
   if (u.pathname === '/api/order') return json(res, { order: live.order, pins: live.pins });
   if (u.pathname === '/api/fleet') return json(res, { ok: true, at: Date.now(), summary: {}, servers: FLEET });
   if (u.pathname === '/api/app/me') return json(res, { email: 'demo@example.com', host: 'Essai', peers: [] });

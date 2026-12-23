@@ -477,7 +477,7 @@
 #resmodal .rm-qbtn:disabled { opacity: .5; cursor: default; }
 
 #resmodal .rm-cols {
-  display: grid; grid-template-columns: minmax(0, 1fr) 142px 92px; gap: 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 138px 136px; gap: 12px;
   padding: 7px 20px 6px; border-bottom: 1px solid var(--line); background: var(--panel);
   font: 700 10px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); flex: none;
 }
@@ -486,7 +486,7 @@
 #resmodal .rm-list { flex: 1; min-height: 160px; overflow-y: auto; padding: 4px 10px 10px; }
 #resmodal .rm-empty { text-align: center; padding: 36px 16px; color: var(--muted); font-size: 13px; }
 #resmodal .rm-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 142px 92px; align-items: center; gap: 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 138px 136px; align-items: center; gap: 12px;
   padding: 9px 10px; border-radius: 10px; transition: background .12s, opacity .15s;
 }
 #resmodal .rm-row + .rm-row { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
@@ -517,7 +517,14 @@
 #resmodal .rm-mval { font: 750 13px/1 var(--sans); }
 #resmodal .rm-mbar { height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--line) 85%, transparent); overflow: hidden; }
 #resmodal .rm-msub { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#resmodal .rm-act { display: flex; justify-content: flex-end; }
+#resmodal .rm-act { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
+#resmodal .rm-pause {
+  border: 1px solid color-mix(in srgb, var(--ok) 42%, var(--line));
+  background: color-mix(in srgb, var(--ok) 8%, var(--panel)); color: var(--ok);
+  border-radius: 8px; padding: 5px 9px; font: 650 11.5px/1 var(--sans); cursor: pointer;
+  white-space: nowrap; transition: background .12s, color .12s, border-color .12s;
+}
+#resmodal .rm-pause:hover { background: var(--ok); border-color: var(--ok); color: #fff; }
 #resmodal .rm-prot {
   display: inline-flex; align-items: center; gap: 4px; font: 600 10.5px/1 var(--sans);
   color: var(--muted); background: var(--code-bg); border: 1px solid var(--line);

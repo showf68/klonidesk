@@ -31,12 +31,14 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
@@ -141,6 +143,7 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
     var closeArm by remember { mutableStateOf(false) }
     var viewFile by remember { mutableStateOf<String?>(null) }
     var openAgentId by remember(id) { mutableStateOf<String?>(null) }
+    var resSheetTab by remember { mutableStateOf<String?>(null) }
     val chatObj = remember(id) { if (id != null) Chats.get(id) else null }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -271,7 +274,7 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
                 }
             }
         }
-        // ---- Carte 2 : 3 micro-sections fines et soignees : Serveur (RAM + I/O) · Provider (Quotas restants) · Discussion (Contexte restant) ----
+        // ---- Carte 2 : Panneau Ressources Mix V2 (bandeau PC RAM/IO/CPU cliquable + fournisseur gauche / compte droite + 2 blocs demi-cercles Quota | Contexte) ----
         run {
             val m = mem
             val tot = m?.optLong("totalMB") ?: 0L
@@ -284,32 +287,64 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
             val ioPct = if (hasIo) m!!.optInt("ioPct") else null
             val ioD = m?.optInt("ioD", 0) ?: 0
             val load1 = m?.optDouble("load1", 0.0) ?: 0.0
-            val ioSub = if (hasIo) if (ioSaturated0(ioD, ioPct)) "$ioD en attente" else if ((ioPct ?: 0) >= 15) "un peu lent" else "rapide" else "mesure…"
+            val cpus = m?.optInt("cpus", 4)?.coerceAtLeast(1) ?: 4
+            val cpuPct = if (m != null && !m.isNull("cpuPct")) m.optInt("cpuPct") else if (m != null) Math.round((load1 / cpus) * 100).toInt().coerceIn(0, 100) else null
+            val ioSub = if (hasIo) "$ioD D" + (if (ioD == 0 && (ioPct ?: 0) < 10) " · calme" else "") else "mesure…"
+            val cpuSub = "load " + String.format(java.util.Locale.FRENCH, "%.1f", load1)
             val ioSaturated = hasIo && ioSaturated0(ioD, ioPct)
             val ramHigh = ramPct != null && ramPct >= ramWarn
+            val hostLabel = "PC · " + (m?.optString("host").orEmpty().ifBlank { me.icall.klonidesk.Store.serverName })
 
-            @Composable fun SubLabel(title: String, badge: String = "", dotColor: Color = Kc.clay) {
-                Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).background(dotColor, CircleShape))
-                    Spacer(Modifier.width(6.dp))
-                    Text(title.uppercase(), fontSize = 9.5.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.weight(1f))
-                    if (badge.isNotBlank()) Text(badge, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TnumStyle)
+            @Composable fun RowScope.PcCell(tabKey: String, lbl: String, pct: Int?, sub: String, warnAt: Int, errAt: Int) {
+                val c = if (pct == null) Kc.mute else gaugeColor(pct, warnAt, errAt, remaining = false)
+                val wFrac = if (pct == null || pct == 0) 0f else (pct.coerceIn(3, 100) / 100f)
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { resSheetTab = tabKey }.padding(horizontal = 7.dp, vertical = 4.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(lbl, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, color = Kc.mute, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text(if (pct == null) "…" else "$pct%", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = c, style = TnumStyle, maxLines = 1)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Box(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(999.dp)).background(Kc.line.copy(alpha = 0.85f))) {
+                        if (wFrac > 0f) Box(Modifier.fillMaxWidth(wFrac).fillMaxHeight().clip(RoundedCornerShape(999.dp)).background(c))
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(sub, fontSize = 9.5.sp, color = Kc.mute, style = TnumStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            @Composable fun MiniTile(mod: Modifier, content: @Composable () -> Unit) =
-                Box(mod.clip(RoundedCornerShape(13.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.6f), RoundedCornerShape(13.dp)).padding(horizontal = 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) { content() }
 
             Sec {
-                // 1) SERVEUR : RAM + I/O disque
-                SubLabel("Serveur · " + me.icall.klonidesk.Store.serverName, if (ioSaturated) "disque chargé" else if (ramHigh) "mémoire haute" else "OK", if (ioSaturated || ramHigh) Kc.warn else Kc.ok)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniTile(Modifier.weight(1f)) { RingGauge(ramPct, "MÉMOIRE", ramSub, 56.dp, warnAt = ramWarn, errAt = ramHold) }
-                    MiniTile(Modifier.weight(1f)) { RingGauge(ioPct, "DISQUE", ioSub, 56.dp, warnAt = 15, errAt = 40) }
+                // En-tete RESSOURCES + pastille machine
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(3.dp).height(12.dp).clip(RoundedCornerShape(2.dp)).background(Kc.ok))
+                    Spacer(Modifier.width(7.dp))
+                    Text("RESSOURCES", fontSize = 10.5.sp, letterSpacing = 1.sp, color = Kc.ink, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                    Row(
+                        Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                            .clickable { resSheetTab = "ram" }.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.Computer, null, tint = Kc.mute, modifier = Modifier.size(11.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(hostLabel, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                // 1) Bandeau PC compact 3 colonnes cliquables (RAM | I/O | CPU)
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(11.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.75f), RoundedCornerShape(11.dp)).padding(horizontal = 3.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PcCell("ram", "RAM", ramPct, ramSub, ramWarn, ramHold)
+                    Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 4.dp).background(Kc.line))
+                    PcCell("io", "I/O", ioPct, ioSub, 15, 40)
+                    Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 4.dp).background(Kc.line))
+                    PcCell("cpu", "CPU", cpuPct, cpuSub, 65, 85)
                 }
                 if (ioSaturated) {
                     Spacer(Modifier.height(7.dp))
-                    Text("⚠ Disque chargé ($ioD processus bloqués · charge ${String.format(java.util.Locale.FRENCH, "%.1f", load1)})", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.warn,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(Kc.warn.copy(alpha = 0.11f)).padding(horizontal = 9.dp, vertical = 5.dp))
+                    Text("⚠ Disque chargé ($ioD bloqués · load ${String.format(java.util.Locale.FRENCH, "%.1f", load1)}) — toucher pour voir", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.warn,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(Kc.warn.copy(alpha = 0.11f)).clickable { resSheetTab = "io" }.padding(horizontal = 9.dp, vertical = 5.dp))
                 }
                 if (ramHigh) {
                     Spacer(Modifier.height(7.dp))
@@ -324,9 +359,9 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
                     }
                 }
 
-                // 2) PROVIDER : Quotas restants
+                // 2) Compte IA : fournisseur a gauche, compte a droite + 2 blocs demi-cercles sur la meme ligne (Quota | Contexte)
                 if (s != null) {
-                    HorizontalDivider(color = Kc.line.copy(alpha = 0.55f), modifier = Modifier.padding(vertical = 10.dp))
+                    HorizontalDivider(color = Kc.line.copy(alpha = 0.65f), modifier = Modifier.padding(vertical = 10.dp))
                     val acct = st?.optString("account").orEmpty().ifBlank { s.account }
                     fun accQuotaObj(): Pair<JSONObject?, JSONObject?> {
                         val a = acc ?: return null to null
@@ -357,72 +392,100 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
                     val h5Obj = st?.optJSONObject("h5") ?: fbH5
                     val d7Obj = st?.optJSONObject("d7") ?: fbD7
                     val ocQ = if (s.opencode) acc?.optJSONObject("opencode")?.optJSONObject("quota") else null
-                    val ocRem: Int? = if (ocQ != null && !ocQ.isNull("pct")) Math.round(ocQ.optDouble("remainingPct", (100 - ocQ.optInt("pct")).toDouble())).toInt().coerceIn(0, 100) else null
+                    val ocUsed: Int? = if (ocQ != null && !ocQ.isNull("pct")) ocQ.optInt("pct").coerceIn(0, 100) else null
                     val ocSub = if (ocQ != null) resetInSec(ocQ.optLong("resetsAt")).ifBlank { "mensuel" } else ""
-                    val h5Rem = if (h5Obj != null && !h5Obj.isNull("pct")) (100 - h5Obj.optInt("pct")).coerceIn(0, 100) else null
-                    val d7Rem = if (d7Obj != null && !d7Obj.isNull("pct")) (100 - d7Obj.optInt("pct")).coerceIn(0, 100) else null
-                    val h5Reset = resetOf(h5Obj).ifBlank { if (h5Rem == null) "mesure…" else "5 h" }
-                    val d7Reset = resetOf(d7Obj).ifBlank { if (d7Rem == null) "mesure…" else "7 j" }
+                    val h5Used = if (h5Obj != null && !h5Obj.isNull("pct")) h5Obj.optInt("pct").coerceIn(0, 100) else null
+                    val d7Used = if (d7Obj != null && !d7Obj.isNull("pct")) d7Obj.optInt("pct").coerceIn(0, 100) else null
+                    val h5Reset = resetOf(h5Obj).ifBlank { if (h5Used == null) "mesure…" else "5 h" }
+                    val d7Reset = resetOf(d7Obj).ifBlank { if (d7Used == null) "mesure…" else "7 j" }
                     val provLabel = when {
                         s.opencode -> "OpenCode"
-                        s.agy -> if (s.model.contains("claude", true)) "Google · Claude" else "Gemini"
+                        s.agy -> if (s.model.contains("claude", true)) "Claude · Google" else "Gemini"
                         s.engine == "codex" -> "Codex"
                         else -> "Claude"
                     }
-                    SubLabel("Provider · $provLabel", acct.ifBlank { if (s.opencode) "Ultra" else "" }, mc)
-                    when {
-                        s.opencode && ocRem != null -> {
-                            MiniTile(Modifier.fillMaxWidth()) {
-                                LinearMeter(ocRem, "Quota mensuel restant", "$ocRem % libre", ocSub, remaining = true)
-                            }
+                    val provCol = when {
+                        s.opencode -> Color(0xFF7C3AED)
+                        s.agy && !s.model.contains("claude", true) -> Color(0xFF3B5BDB)
+                        s.engine == "codex" && !s.agy -> Kc.codex
+                        else -> Color(0xFFC25938)
+                    }
+                    // Fournisseur a gauche, compte a droite
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(999.dp)).background(provCol.copy(alpha = 0.12f))
+                                .border(1.dp, provCol.copy(alpha = 0.28f), RoundedCornerShape(999.dp)).padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(6.5.dp).background(provCol, CircleShape))
+                            Spacer(Modifier.width(5.dp))
+                            Text(provLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = provCol, maxLines = 1)
                         }
-                        s.opencode -> {
-                            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.6f), RoundedCornerShape(11.dp)).padding(horizontal = 10.dp, vertical = 8.dp)) {
-                                Text("Modèle gratuit · sans limite de quota", fontSize = 11.sp, color = Kc.ok, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        h5Rem != null && d7Rem != null -> {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                MiniTile(Modifier.weight(1f)) { RingGauge(h5Rem, "5 h libre", h5Reset, 56.dp, remaining = true) }
-                                MiniTile(Modifier.weight(1f)) { RingGauge(d7Rem, "7 j libre", d7Reset, 56.dp, remaining = true) }
-                            }
-                        }
-                        d7Rem != null -> {
-                            MiniTile(Modifier.fillMaxWidth()) {
-                                LinearMeter(d7Rem, "Quota 7 jours restant", "$d7Rem % libre", d7Reset, remaining = true)
-                            }
-                        }
-                        h5Rem != null -> {
-                            MiniTile(Modifier.fillMaxWidth()) {
-                                LinearMeter(h5Rem, "Quota 5 heures restant", "$h5Rem % libre", h5Reset, remaining = true)
-                            }
-                        }
-                        else -> {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (s.agy || s.engine == "codex") MiniTile(Modifier.weight(1f)) { RingGauge(null, "5 h libre", "mesure…", 56.dp, remaining = true) }
-                                MiniTile(Modifier.weight(1f)) { RingGauge(null, "7 j libre", "mesure…", 56.dp, remaining = true) }
+                        Spacer(Modifier.weight(1f))
+                        val accDisp = acct.ifBlank { if (s.opencode) "Ultra" else "" }
+                        if (accDisp.isNotBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Person, null, tint = Kc.mute, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(accDisp, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
 
-                    // 3) DISCUSSION : Contexte restant (compact, fin et soigne)
-                    HorizontalDivider(color = Kc.line.copy(alpha = 0.55f), modifier = Modifier.padding(vertical = 10.dp))
+                    // 2 blocs distincts sur la meme ligne : Quota (sable) | Contexte (encadre vert)
                     val cx0 = st?.optJSONObject("ctx")
                     val used = cx0?.optLong("used") ?: s.ctxUsed
                     val win = cx0?.optLong("win") ?: s.ctxWin
                     val ctxUsedPct = if (win > 0) (100 * used / win).toInt().coerceIn(0, 100) else 0
-                    val ctxRemPct = (100 - ctxUsedPct).coerceIn(0, 100)
-                    val ctxDetail = buildList {
-                        if (win > 0) add("${used / 1000}k / ${win / 1000}k jetons utilisés (${(win - used).coerceAtLeast(0L) / 1000}k libres)")
-                        else add("Nouvelle discussion · contexte complet disponible")
-                        if (s.ramMB > 0) add("proc. ${s.ramMB} Mo")
-                    }.joinToString(" · ")
-                    SubLabel("Discussion", if (s.ramMB > 0) "${s.ramMB} Mo de mémoire" else "en veille", Kc.sonnet)
-                    MiniTile(Modifier.fillMaxWidth()) {
-                        LinearMeter(ctxRemPct, "Contexte restant", "$ctxRemPct % libre", ctxDetail, remaining = true)
+                    val ctxSub = if (win > 0) "${used / 1000}k / ${win / 1000}k" else "nouvelle"
+
+                    data class QDial(val lbl: String, val pct: Int?, val sub: String, val warn: Int = 70, val err: Int = 90)
+                    val qDials = buildList {
+                        if (s.opencode) {
+                            if (ocUsed != null) add(QDial("Mois", ocUsed, ocSub, 80, 95))
+                        } else {
+                            if (h5Used != null || ((s.agy || s.engine == "codex") && d7Used == null)) add(QDial("5 heures", h5Used, h5Reset))
+                            if (d7Used != null || h5Used == null) add(QDial("7 jours", d7Used, d7Reset))
+                        }
+                    }
+                    val hasTwoQ = qDials.size >= 2
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (qDials.isNotEmpty()) {
+                            Row(
+                                Modifier.weight(if (hasTwoQ) 1.92f else 1f).fillMaxHeight()
+                                    .clip(RoundedCornerShape(12.dp)).background(Kc.bg).border(1.dp, Kc.line, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 4.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                            ) {
+                                qDials.forEachIndexed { idx, q ->
+                                    if (idx > 0) Box(Modifier.width(1.dp).height(46.dp).background(Kc.line))
+                                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                        SemiDialGauge(q.pct, q.lbl, q.sub, width = if (hasTwoQ) 62.dp else 72.dp, warnAt = q.warn, errAt = q.err, remaining = false)
+                                    }
+                                }
+                            }
+                        }
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight()
+                                .clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.5.dp, Kc.ok.copy(alpha = 0.34f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 4.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SemiDialGauge(
+                                ctxUsedPct, "Contexte", ctxSub,
+                                width = if (hasTwoQ) 62.dp else 72.dp,
+                                warnAt = 50, errAt = 75, remaining = false,
+                                trackTint = Kc.ok.copy(alpha = 0.16f),
+                                labelColor = Kc.ok,
+                            )
+                        }
                     }
                 }
             }
+        }
+        resSheetTab?.let { t ->
+            ResourcesProcsSheet(initialTab = t, onDismiss = { resSheetTab = null }, onChanged = { scope.launch { load() } })
         }
         // ---- Carte 3 : Reglages de la session (grilles symetriques centrees, 13/12) ----
         if (s != null) Sec { H5("Réglages de la session", s.aiName, mc); SessionTune(s) }

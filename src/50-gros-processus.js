@@ -32,10 +32,10 @@ async function memScanProcs() {
   const me = process.getuid(), cpus = (os.cpus() || []).length || 1;
   const owner = new Map();
   for (const s of sessions.values()) {
-    const lbl = s.title || s.id;
-    if (s.proc && s.proc.pid) owner.set(s.proc.pid, lbl);
-    if (s.acpProc && s.acpProc.pid) owner.set(s.acpProc.pid, lbl);
-    if (s.cxLive && s.cxLive.pid) owner.set(s.cxLive.pid, lbl);
+    const info = { id: s.id, title: s.title || s.id, busy: !!(s.status === 'working' || s.status === 'starting' || s.acpBusy || s.cxBusy) };
+    if (s.proc && s.proc.pid) owner.set(s.proc.pid, info);
+    if (s.acpProc && s.acpProc.pid) owner.set(s.acpProc.pid, info);
+    if (s.cxLive && s.cxLive.pid) owner.set(s.cxLive.pid, info);
   }
   const raw = [], ppidMap = new Map();
   for (const l of out.split('\n')) {
@@ -51,7 +51,7 @@ async function memScanProcs() {
       if (owner.has(curP)) return owner.get(curP);
       curP = ppidMap.get(curP) || 0;
     }
-    return '';
+    return null;
   };
   const now = Date.now();
   const dt = procPrev.at ? (now - procPrev.at) / 1000 : 0;
@@ -83,7 +83,10 @@ async function memScanProcs() {
     r.ioKBps = ioKBps;
     r.ioTotalMB = ioTotalMB;
     r.isD = isD;
-    r.session = sessionOf(r.pid);
+    const ow = sessionOf(r.pid);
+    r.session = ow ? ow.title : '';
+    r.sessionId = ow ? ow.id : '';
+    r.sessionBusy = !!(ow && ow.busy);
     const otherUser = r.uid !== me;
     const isSys = r.pid === process.pid || r.pid === process.ppid || HOG_NOKILL.test(r.args);
     r.protect = otherUser || isSys;
