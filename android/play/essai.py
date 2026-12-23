@@ -118,7 +118,7 @@ def connexion_google():
     adb('uninstall', PKG); r = adb('install', 'essai-google.apk', timeout=180) # cle d'essai differente : pas de mise a jour possible; check('edition Google installee', 'Success' in r, r)
     sh(f'pm grant {PKG} android.permission.POST_NOTIFICATIONS'); start()
     check('bouton Google', bool(wait('Se connecter avec Google', 12)), texts()); shot('connexion_google')
-    n = nodes(); check('aucun champ de code', not [1 for _, _, _, c in n if c.endswith('EditText')] and not find('code', ns=n), texts())
+    n = nodes(); check('aucun champ de code', not [1 for _, _, _, c in n if c.endswith('EditText')] and not find('Code d', ns=n) and not find('Appairer', ns=n), texts()) # pas « code » tout court : « Codex » est dans le slogan
 
 def ecrans(tag):
     ok = tag == 'enligne'

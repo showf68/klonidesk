@@ -137,11 +137,13 @@ fun LoginScreen(activity: Activity, adding: Boolean = false, done: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Image(painterResource(R.drawable.logo), null, Modifier.size(84.dp))
-        Spacer(Modifier.height(10.dp))
-        Text("KloniDesk", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
-        Text("Pilotez vos sessions Claude, Codex et Gemini", fontSize = 13.5.sp, color = Kc.mute, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(22.dp))
+        if (!adding) { // « Ajouter une machine » : pas de logo, sinon « Annuler » sort d'un ecran 480x640 (M5S)
+            Image(painterResource(R.drawable.logo), null, Modifier.size(84.dp))
+            Spacer(Modifier.height(10.dp))
+            Text("KloniDesk", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+            Text("Pilotez vos sessions Claude, Codex et Gemini", fontSize = 13.5.sp, color = Kc.mute, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(22.dp))
+        }
 
         if (hasGoogle) {
             if (busy) CircularProgressIndicator(color = Kc.blue)
