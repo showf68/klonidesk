@@ -191,7 +191,7 @@ const fakeGoogle = http.createServer((q, r) => {
       if (b.message.token === 'perime') return { ok: false, status: 404, text: async () => '{"error":{"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}' };
       return { ok: true, status: 200, text: async () => '{}' };
     };
-    const ctx = { require, Buffer, URL, crypto, fs, path, fetch, AbortSignal, DATA_DIR: dir, CONFIG: {}, log: () => {}, writeLater: (f, d) => fs.writeFileSync(f, d), appendLater: (f, d) => fs.appendFileSync(f, d), ALLOWED: [], PUBLIC_HOST: '' };
+    const ctx = { require, Buffer, URL, crypto, fs, path, fetch, AbortSignal, DATA_DIR: dir, CONFIG: {}, log: () => {}, writeLater: (f, d) => fs.writeFileSync(f, d), appendLater: (f, d) => fs.appendFileSync(f, d), ALLOWED: [], PUBLIC_HOST: '', isChantierId: () => false };
     vm.createContext(ctx);
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', '18-notifications.js'), 'utf8') + '\n' + fs.readFileSync(path.join(ROOT, 'src', '19-appli-android.js'), 'utf8')
       + '\nappDevices.push({ id: "a", name: "bon", hash: "x" }, { id: "b", name: "vieux", hash: "y" }); this.devs = appDevices;', ctx);
@@ -241,7 +241,7 @@ const fakeGoogle = http.createServer((q, r) => {
     const ini = it({ type: 'kloni', subtype: 'init', init: { cwd, slash: ['vite', 'beau', 'compact'], terminal: ['compact'] } })[0];
     const g = (l, n) => (l.find(x => x.n === n) || {});
     assert(rsl[1] && rsl[1].k === 'slash' && g(rsl[1].list, 'vite').d === 'Confirmation rapide' && g(rsl[1].list, 'beau').d === 'Un beau skill' && g(rsl[1].list, 'compact').d, 'slash sans init : ' + JSON.stringify(rsl));
-    assert(ini.k === 'slash' && ini.list.length === 3 && g(ini.list, 'compact').t === 1 && !g(ini.list, 'vite').t, 'slash apres init : ' + JSON.stringify(ini));
+    assert(ini.k === 'slash' && ini.list.length === 4 && g(ini.list, 'side').n && g(ini.list, 'compact').t === 1 && !g(ini.list, 'vite').t, 'slash apres init : ' + JSON.stringify(ini));
   });
 
   // Codex (OpenAI) : seulement avec E2E_CODEX=1 (consomme un peu du quota Codex). Un tour avec une commande, puis la reprise du fil.

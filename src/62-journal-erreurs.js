@@ -39,7 +39,7 @@ function errOfResponse(res, code, o) {
   if (code === 409 && /^mode verrouill/.test(o && o.error || '')) return; // reglage choisi par l'utilisateur : le refus est voulu
   const ua = String(r.headers && r.headers['user-agent'] || '');
   if (code === 404 && o && o.error === 'session inconnue' && r.method === 'GET') return; // session fermee ailleurs : l'ecran le dit deja, ce n'est pas une panne
-  errNote({ src: 'serveur', where: (r.method || '') + ' ' + p, code, msg: o && (o.error && o.error.message || o.error || o.message) || '', dev: /Dalvik|KloniDesk/i.test(ua) ? 'appli ' + ((ua.match(/; ([^;)]+?)(?: Build|\))/) || [])[1] || '') : /Mozilla/.test(ua) ? 'page' : ua.slice(0, 20) });
+  errNote({ src: 'serveur', where: (r.method || '') + ' ' + p, code, msg: o && (o.error && (o.error.message || (typeof o.error === 'object' ? JSON.stringify(o.error) : o.error)) || o.message) || '', dev: /Dalvik|KloniDesk/i.test(ua) ? 'appli ' + ((ua.match(/; ([^;)]+?)(?: Build|\))/) || [])[1] || '') : /Mozilla/.test(ua) ? 'page' : ua.slice(0, 20) });
 }
 // POST /api/errlog { items: [{ at, where, code, msg, stack, n, net }], src, ver, dev }
 function errIncoming(b) { // « ResizeObserver loop » = avertissement du navigateur, rien n'est casse
