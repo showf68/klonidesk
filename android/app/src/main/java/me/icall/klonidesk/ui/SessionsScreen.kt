@@ -192,7 +192,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
     val list by Sessions.list.collectAsState()
     val online by Sessions.online.collectAsState()
     var searchMode by remember { mutableStateOf(0) } // 0 ferme, 1 anciennes sessions, 2 recherche
-    var catTab by remember { mutableStateOf(0) } // 0 = En cours, 1 = CLOK, 2 = Plus tard, 3 = Fermees
+    var catTab by remember { mutableStateOf(0) } // 0 = En cours, 1 = CLOK, 2 = Plus tard, 3 = Fermees, 4 = Chantiers (visible seulement s'il y en a)
     var clokEnabled by remember { mutableStateOf(false) }
     var clokCanStop by remember { mutableStateOf(false) }
     var clokActive by remember { mutableStateOf<List<ClokRun>>(emptyList()) }
@@ -216,9 +216,11 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
     fun keyOf(s: SessionInfo) = Sessions.keyOf(s)
     val idx = remember(order) { order.withIndex().associate { it.value to it.index } }
     val active = remember(list, pins, idx) {
-        list.filter { !it.later }.distinctBy { it.id }.sortedWith(compareByDescending<SessionInfo> { pins.contains(keyOf(it)) }.thenBy { idx[keyOf(it)] ?: -1 }.thenByDescending { it.created })
+        list.filter { it.inNow }.distinctBy { it.id }.sortedWith(compareByDescending<SessionInfo> { pins.contains(keyOf(it)) }.thenBy { idx[keyOf(it)] ?: -1 }.thenByDescending { it.created })
     }
     val later = remember(list) { list.filter { it.later }.distinctBy { it.id }.sortedByDescending { it.idleSince } }
+    val chantiers = remember(list) { chantiersInOrder(list) }
+    LaunchedEffect(chantiers.isEmpty()) { if (chantiers.isEmpty() && catTab == 4) catTab = 0 } // dernier chantier ferme : l'onglet disparait
     androidx.compose.runtime.SideEffect { Sessions.orderedActiveIds = active.map { it.id } }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -713,6 +715,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             }
             CatTabBtn(0, "En cours", if (active.isNotEmpty()) active.size.toString() else null)
             if (clokEnabled) CatTabBtn(1, "CLOK", clokBadge, liveDot = clokActive.isNotEmpty())
+            if (chantiers.isNotEmpty()) CatTabBtn(4, if (narrow) "Chant." else "Chantiers", chantiers.size.toString())
             CatTabBtn(2, if (narrow) "P. tard" else "Plus tard", if (later.isNotEmpty()) later.size.toString() else null)
             CatTabBtn(3, "Fermées")
         }
@@ -922,6 +925,12 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                     )
                 }
             }
+            4 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                item(key = "chantier_sum", contentType = "note") { ChantierSummary(chantiers) }
+                items(chantiers.filter { it.id !in pendingCloseIds }, key = { it.id }, contentType = { "chantier" }) { s ->
+                    ChantierRow(s, sel = s.id == selected, open = { open(s.id) }, onActions = { actionSession = s }, compact = narrow)
+                }
+            }
             else -> RecentLists(onDone = { id -> if (id != null) { catTab = 0; open(id) } })
         }
     }
@@ -935,9 +944,9 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
             onDismiss = { actionSession = null },
             onPin = { togglePin(s) },
             onMove = { delta -> moveSession(s, delta) },
-            onSelectBatch = if (!s.later) ({ if (s.id !in pickedIds) pickedIds.add(s.id) }) else null,
+            onSelectBatch = if (s.inNow) ({ if (s.id !in pickedIds) pickedIds.add(s.id) }) else null,
             onRename = { renameSession = s },
-            open = { id -> catTab = 0; open(id) },
+            open = { id -> catTab = if (s.chantier.isNotEmpty()) 4 else 0; open(id) },
         )
     }
     renameSession?.let { s ->
@@ -1168,6 +1177,63 @@ private fun SessionRow(s: SessionInfo, sel: Boolean, open: (String) -> Unit, pin
         }
         if (s.unread) Box(Modifier.size(7.dp).background(Kc.clay, CircleShape))
         if (pinned) Text("★", fontSize = 12.sp, color = Kc.warn, modifier = Modifier.padding(start = 4.dp))
+        IconButton(onClick = onActions, modifier = Modifier.size(if (compact) 30.dp else 34.dp)) { Icon(Icons.Default.MoreVert, "Actions", tint = Kc.mute, modifier = Modifier.size(17.dp)) }
+    }
+}
+
+/** Etat d'un chantier, comme sur la page (11b-chantiers.js) : rang (au travail, attend, a l'arret, fini), couleur, texte. */
+private fun chantierState(s: SessionInfo): Triple<Int, Color, String> = when {
+    s.quotaAt > System.currentTimeMillis() -> Triple(2, Kc.warn, "Quota · reprend " + java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.FRENCH).format(java.util.Date(s.quotaAt)))
+    s.memWait -> Triple(2, Kc.warn, "⏳ Attend la RAM du serveur")
+    s.busy -> Triple(0, Kc.work, "Travaille…")
+    s.bgN > 0 -> Triple(0, Kc.work, bgText(s))
+    s.status == "waiting" -> Triple(1, Kc.err, "T’attend")
+    s.canClose -> Triple(4, Kc.ok, "Fini")
+    else -> Triple(3, Kc.mute, "En pause")
+}
+fun chantiersInOrder(l: List<SessionInfo>): List<SessionInfo> = l.filter { !it.later && it.chantier.isNotEmpty() }.distinctBy { it.id }
+    .sortedWith(compareBy<SessionInfo> { chantierState(it).first }.thenBy { if (it.chantier == "•") "z" else it.chantier }.thenBy { it.created })
+private fun chantierDur(ms: Long): String { val m = (ms / 60000).coerceAtLeast(0); return if (m < 60) "$m min" else (m / 60).toString() + " h " + (m % 60).toString().padStart(2, '0') }
+
+/** Haut de l'onglet « Chantiers » : combien au travail, a l'arret, finis, et la barre d'avancement. */
+@Composable
+private fun ChantierSummary(l: List<SessionInfo>) {
+    val r = l.map { chantierState(it).first }
+    val work = r.count { it == 0 }; val done = r.count { it == 4 }; val stop = r.size - work - done
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("$work au travail", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.work)
+            if (stop > 0) Text("$stop à l’arrêt", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.mute)
+            Text(if (done > 1) "$done finis" else "$done fini", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.ok)
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)).background(Kc.line), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            for ((n, c) in listOf(done to Kc.ok, work to Kc.work, stop to Kc.mute.copy(alpha = 0.5f))) if (n > 0) Box(Modifier.weight(n.toFloat()).height(5.dp).background(c))
+        }
+    }
+}
+
+/** Ligne d'un chantier : numero, titre, etat, duree. 1 tap = ouvrir, appui long = menu contextuel. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChantierRow(s: SessionInfo, sel: Boolean, open: () -> Unit, onActions: () -> Unit, compact: Boolean = false) {
+    val (rank, c, label) = chantierState(s)
+    val end = if (rank == 0 || s.idleSince <= 0) System.currentTimeMillis() else s.idleSince
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = if (compact) 5.dp else 8.dp, vertical = 2.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (rank == 1) Kc.errBg else if (sel) Kc.card else Color.Transparent)
+            .then(if (sel) Modifier.border(1.dp, c.copy(alpha = 0.42f), RoundedCornerShape(12.dp)) else Modifier)
+            .combinedClickable(onClick = open, onLongClick = onActions)
+            .padding(start = if (compact) 7.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(s.chantier, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = c, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.width(30.dp).clip(RoundedCornerShape(7.dp)).background(c.copy(alpha = 0.13f)).padding(vertical = 3.dp))
+        Spacer(Modifier.width(if (compact) 7.dp else 9.dp))
+        Column(Modifier.weight(1f).padding(vertical = if (compact) 5.dp else 8.dp)) {
+            Text(s.chantierTitle, fontSize = if (compact) 13.5.sp else 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (rank == 4) Kc.mute else Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label + if (s.created > 0) " · " + chantierDur(end - s.created) else "", fontSize = if (compact) 10.5.sp else 11.sp, color = c, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         IconButton(onClick = onActions, modifier = Modifier.size(if (compact) 30.dp else 34.dp)) { Icon(Icons.Default.MoreVert, "Actions", tint = Kc.mute, modifier = Modifier.size(17.dp)) }
     }
 }

@@ -50,7 +50,15 @@ data class SessionInfo(
     val effort: String = "",
     /** nombre de messages dans le Side Chat de cette session */
     val sideN: Int = 0,
+    /** travail de fond range dans l'onglet « Chantiers » (drapeau du serveur, 23/12) : son numero (« 09 »), « • » sans numero, vide = session normale */
+    val chantier: String = "",
+    /** en file : le serveur attend de la memoire libre pour la lancer */
+    val memWait: Boolean = false,
 ) {
+    /** session a montrer dans « En cours » (ni mise de cote, ni chantier) */
+    val inNow get() = !later && chantier.isEmpty()
+    /** titre sans son numero de chantier (« GA09 Facturation » -> « Facturation ») */
+    val chantierTitle get() = title.replace(Regex("^GA\\d\\d[a-z]? +"), "")
     val busy get() = status == "working" || status == "starting"
     val folder get() = cwd.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
     val aiName get() = if (opencode) "OpenCode" else if (agy) "Google" else if (engine == "codex") "Codex" else "Claude"
@@ -68,6 +76,7 @@ data class SessionInfo(
                 account = o.optString("account"), empty = o.optBoolean("empty"), rc = o.optJSONObject("rc") != null, claudeSession = if (o.isNull("claudeSession")) "" else o.optString("claudeSession") /* 26/11 : JSON null -> optString rendait "null" : 3 sessions avec la meme cle => crash a l appui long */, napped = o.optBoolean("napped"),
                 agy = o.optBoolean("agy"), opencode = o.optBoolean("opencode"), mode = o.optString("mode"), effort = o.optString("effort"),
                 sideN = o.optInt("sideN"),
+                chantier = when (val c = o.opt("chantier")) { is String -> c; true -> "•"; else -> "" }, memWait = o.optBoolean("memWait"),
             )
         }
     }
@@ -248,7 +257,7 @@ object Sessions {
                     notifyChanges(raw, next)
                     raw = next; publish()
                     val now = System.currentTimeMillis()
-                    if (now - diskAt > 5000) { diskAt = now; NetCache.put(DISK, d); if (fg) Chats.prefetch(next.filter { !it.later }) }
+                    if (now - diskAt > 5000) { diskAt = now; NetCache.put(DISK, d); if (fg) Chats.prefetch(next.filter { it.inNow }) }
                     try { KloniWidget.render(app, next) } catch (e: Exception) { /* pas de widget pose */ }
                 }
             } catch (e: ReloginException) { relogin.value = true; Store.logout() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: OfflineException) { /* coupure reseau : l'appli le dit deja */ } catch (e: java.io.IOException) { /* flux coupe */ } catch (e: Exception) { ErrLog.note("flux des sessions", e) }
@@ -264,7 +273,7 @@ object Sessions {
             val o = old[s.id]
             if (s.busy && (o == null || !o.busy)) workSince[s.id] = now
             // notifications par Firebase (serveur) des qu'il a fait ses preuves : pas de doublon depuis le flux
-            if (first || o == null || (s.id == shown && fg) || Store.fcmLive) continue
+            if (first || o == null || (s.id == shown && fg) || Store.fcmLive || s.chantier.isNotEmpty()) continue // un chantier ne derange jamais (comme sur le serveur)
             if (s.status == "waiting" && (o.status != "waiting" || s.ask?.optString("reqId") != o.ask?.optString("reqId"))) notify(s, s.ask?.optString("text")?.ifBlank { null } ?: "${s.aiName} attend ton accord", s.ask)
             else if (o.busy && s.status == "idle") {
                 val long = now - (workSince[s.id] ?: now) > 120_000

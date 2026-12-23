@@ -133,6 +133,18 @@ def ecrans(tag):
     tap('Facture de novembre'); check(f'mail ouvert, texte visible ({tag})', bool(wait('confirmer le montant', 10)), texts()); shot(tag + '_mail'); sh('input keyevent 4')
 def ecrans_en_ligne(): ecrans('enligne')
 
+def chantiers(): # 23/12 : travaux de fond dans leur onglet, absents de « En cours »
+    start('--ez', 'sessions', 'true'); wait('Corriger le menu', 10); t = texts()
+    check('les chantiers ne sont pas dans « En cours »', 'Export des factures' not in t and 'Corriger le menu' in t, t); shot('chantiers_encours')
+    o = wait('Chant', 6); check('onglet Chantiers visible', bool(o), t)
+    if not o: return
+    tapb(o); time.sleep(1); ns = nodes(); t = texts(); shot('chantiers')
+    check('resume des chantiers', all(x in t for x in ('1 au travail', '1 à l’arrêt', '1 fini')), t)
+    y = [(find(x, True, ns) or (0, 0, 0, 0))[1] for x in ('Export des factures', 'Tarifs des appels', 'Annonces en anglais')]
+    check('au travail, puis en pause, puis fini', 0 < y[0] < y[1] < y[2], y)
+    check('la barre des 5 onglets tient sur l’ecran', all((find(x, False, ns) or (0, 0, W + 1, 0))[2] <= W for x in ('En cours', 'Chant', 'tard', 'Ferm')), t)
+    check('un chantier s’ouvre', tap('Export des factures') and bool(wait('Export des factures', 8)), texts()); sh('input keyevent 4')
+
 def serveur_detail():
     start('--es', 'open', 's1'); [page(1) for _ in range(3)]
     [sh(f'input swipe {W // 2} {int(H * .35)} {W // 2} {int(H * .85)} 250') for _ in range(4)]; time.sleep(1) # la liste garde sa position : revenir en haut
@@ -276,7 +288,7 @@ sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
 W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
-STEPS = [connexion, connexion_perdue, ecrans_en_ligne, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, hors_ligne, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs, connexion_google]
+STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, hors_ligne, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs, connexion_google]
 only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
 for s in STEPS:
     if only is None or s.__name__ in only or s is connexion: step(s)
