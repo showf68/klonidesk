@@ -443,7 +443,7 @@ info.classList.add('done-test');
   const M = R._modal || {};
   ok('Modal 7a : clic sur I/O ouvre le modal sur onglet I/O', M.mOn && M.ioTabActive && M.hasBlocked, JSON.stringify(M));
   ok('Modal 7b : bascule onglet CPU affiche ffmpeg en tete', M.cpuTabActive && M.cpuFirst === 'ffmpeg', JSON.stringify(M));
-  ok('Modal 7c : onglet RAM affiche chromium + badge Protege', M.ramFirst === 'chromium' && M.hasProt, JSON.stringify(M));
+  ok('Modal 7c : onglet RAM affiche SuperChrome + badge Protege', M.ramFirst === 'SuperChrome' && M.hasProt, JSON.stringify(M));
   ok('Modal 7d : 1er clic Tuer = Confirmer ? (0 kill), 2e clic = kill', M.armedTxt === 'Confirmer ?' && M.killsAfter1 === 0 && M.killsAfter2 === 1 && M.killPid === 32812, JSON.stringify(M));
 
   // Screenshot reel du modal si demande

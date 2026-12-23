@@ -22,6 +22,11 @@ async function memTmpFree() {
 // ---------- Modal interactif Ressources PC : 3 onglets RAM / I/O / CPU + tuer en 2 clics ----------
 const RM_LOCK_ICO = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
 const RM_REF_ICO = '<svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+const RM_TAB_ICOS = {
+  ram: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10v4M11 10v4M15 10v4M19 10v4M7 6V4M12 6V4M17 6V4M7 20v-2M12 20v-2M17 20v-2"/></svg>',
+  io: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"/><path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>',
+  cpu: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>'
+};
 const rmState = { open: false, tab: 'ram', live: true, data: null, timer: null, armPid: null, armUntil: 0, killing: new Set(), busy: false };
 
 function rmEnsureModal() {
@@ -40,8 +45,9 @@ function rmEnsureModal() {
     + '<button type="button" class="rm-ibtn" id="rm-ref" title="Actualiser maintenant">' + RM_REF_ICO + '</button>'
     + '<button type="button" class="rm-ibtn rm-x" id="rm-x" title="Fermer" aria-label="Fermer">&#10005;</button>'
     + '</div></header>'
-    + '<div class="rm-tabs" id="rm-tabs" role="tablist"></div>'
+    + '<div class="rm-rail"><div class="rm-tabs" id="rm-tabs" role="tablist"></div></div>'
     + '<div class="rm-subbar" id="rm-subbar"></div>'
+    + '<div class="rm-cols" id="rm-cols"></div>'
     + '<div class="rm-list" id="rm-list"></div>'
     + '</div>';
   document.body.appendChild(elM);
@@ -76,6 +82,16 @@ function rmFmtRate(kbps) {
   return kbps.toFixed(1).replace('.', ',') + ' Ko/s';
 }
 function rmLvl(pct, warn, bad) { return pct === null || pct === undefined ? 'none' : pct >= bad ? 'high' : pct >= warn ? 'med' : 'low'; }
+function rmFriendlyName(r) {
+  const a = String(r.args || ''), n = String(r.name || 'proc');
+  if (/kloni\.js\b/.test(a)) return 'KloniDesk';
+  if (/superchrome/i.test(a) && /chrom/i.test(n + a)) return 'SuperChrome';
+  if (/\bagy\b/.test(n) || /\/agy\b/.test(a)) return 'Antigravity';
+  if (/\bclaude\b/.test(n) || /\/claude\b/.test(a)) return 'Claude Code';
+  if (/\bcodex\b/.test(n) || /\/codex\b/.test(a)) return 'Codex';
+  if (n === 'MainThread' && /\/([^/\s]+\.(?:js|py|php))/.test(a)) return RegExp.$1;
+  return n;
+}
 
 function rmSchedule() {
   clearTimeout(rmState.timer);
@@ -135,9 +151,11 @@ function rmRender() {
   ];
   const tabsEl = elM.querySelector('#rm-tabs');
   tabsEl.innerHTML = tabs.map(t => {
-    const w = t.pct === null ? 0 : t.pct === 0 ? 0 : Math.max(3, Math.min(100, t.pct));
-    return '<button type="button" role="tab" aria-selected="' + (rmState.tab === t.k) + '" class="rm-tab' + (rmState.tab === t.k ? ' on' : '') + '" data-tab="' + t.k + '">'
-      + '<div class="rm-ttop"><span class="rm-tlbl">' + t.lbl + '</span><b class="rm-tval ' + t.c + '">' + (t.pct === null ? '…' : t.pct + '%') + '</b></div>'
+    const on = rmState.tab === t.k;
+    const w = t.pct === null ? 0 : t.pct === 0 ? 0 : Math.max(4, Math.min(100, t.pct));
+    return '<button type="button" role="tab" aria-selected="' + on + '" class="rm-tab ' + t.c + (on ? ' on' : '') + '" data-tab="' + t.k + '">'
+      + '<div class="rm-ttop"><span class="rm-tlbl">' + RM_TAB_ICOS[t.k] + '<span>' + t.lbl + '</span></span>'
+      + '<b class="rm-tval ' + t.c + '">' + (t.pct === null ? '…' : t.pct + '%') + '</b></div>'
       + '<div class="rm-tbar"><i class="' + t.c + '" style="width:' + w + '%"></i></div>'
       + '<div class="rm-tsub">' + esc(t.sub) + '</div></button>';
   }).join('');
@@ -150,20 +168,23 @@ function rmRender() {
   // Barre contextuelle par onglet
   const subEl = elM.querySelector('#rm-subbar');
   const tab = rmState.tab;
-  let infoTxt = '', actsHtml = '';
+  let infoTxt = '', actsHtml = '', colMet = 'Mémoire';
   if (tab === 'ram') {
     const sw = m.swapPct ? ' · swap ' + m.swapPct + ' %' : '';
-    infoTxt = 'Classé par mémoire occupée' + sw;
+    infoTxt = 'Processus les plus lourds en RAM' + sw;
     actsHtml = '<button type="button" class="rm-qbtn" id="rm-nap">Sessions au repos</button>'
       + '<button type="button" class="rm-qbtn" id="rm-tmp">Vider /tmp</button>';
+    colMet = 'Mémoire';
   } else if (tab === 'io') {
-    infoTxt = (d && d.hasDelta ? 'Débit disque en direct + processus bloqués (D)' : 'Calcul du débit disque en cours…') + (m.ioD ? ' · ' + m.ioD + ' en attente D' : '');
+    infoTxt = (d && d.hasDelta ? 'Activité disque en direct et processus bloqués (D)' : 'Mesure du débit disque en cours…') + (m.ioD ? ' · ' + m.ioD + ' en attente D' : '');
     actsHtml = '<button type="button" class="rm-qbtn" id="rm-tmp">Vider /tmp</button>';
+    colMet = 'Disque I/O';
   } else {
     const l1 = Number(m.load1 || 0).toFixed(1).replace('.', ',');
     const l5 = Number(m.load5 || 0).toFixed(1).replace('.', ',');
     const l15 = Number(m.load15 || 0).toFixed(1).replace('.', ',');
     infoTxt = 'Charge : ' + l1 + ' (1m) · ' + l5 + ' (5m) · ' + l15 + ' (15m)' + (d && d.hasDelta ? ' · CPU temps réel' : '');
+    colMet = 'Processeur';
   }
   subEl.innerHTML = '<span class="rm-subtxt">' + esc(infoTxt) + '</span>' + (actsHtml ? '<span class="rm-subacts">' + actsHtml + '</span>' : '');
   const bNap = subEl.querySelector('#rm-nap');
@@ -171,15 +192,23 @@ function rmRender() {
   const bTmp = subEl.querySelector('#rm-tmp');
   if (bTmp) bTmp.onclick = async () => { bTmp.disabled = true; await memTmpFree(); setTimeout(() => rmFetch(true), 1200); };
 
+  const colsEl = elM.querySelector('#rm-cols');
+  if (colsEl) colsEl.innerHTML = '<span>Processus</span><span class="rm-col-r">' + colMet + '</span><span class="rm-col-r">Action</span>';
+
   // Liste des processus
   const listEl = elM.querySelector('#rm-list');
   if (!d) {
     listEl.innerHTML = '<div class="rm-empty">Chargement des processus…</div>';
     return;
   }
-  const rows = d[tab] || [];
+  let rows = d[tab] || [];
+  // Sur CPU en mode temps reel : filtrer les lignes 0,0 % s'il y a deja des processus actifs
+  if (tab === 'cpu' && d.hasDelta) {
+    const active = rows.filter(r => (r.cpuNow || 0) >= 0.1);
+    if (active.length) rows = active;
+  }
   if (!rows.length) {
-    const emptyMsg = tab === 'io' ? 'Aucune activité disque significative pour le moment.' : tab === 'cpu' ? 'Aucun processus consommateur de CPU en ce moment.' : 'Aucun processus au-dessus de 10 Mo.';
+    const emptyMsg = tab === 'io' ? 'Aucune activité disque significative pour le moment.' : tab === 'cpu' ? 'Processeur au calme — aucun processus actif.' : 'Aucun processus au-dessus de 10 Mo.';
     listEl.innerHTML = '<div class="rm-empty">' + emptyMsg + '</div>';
     return;
   }
@@ -187,9 +216,9 @@ function rmRender() {
   if (rmState.armPid && now > rmState.armUntil) rmState.armPid = null;
   const totMB = m.totalMB || 16384;
   const maxRam = Math.max(1024, ...rows.map(r => r.mb || 0));
-  const maxIo = Math.max(100, ...rows.map(r => r.ioKBps || 0));
+  const maxIo = Math.max(50, ...rows.map(r => r.ioKBps || 0));
   const maxIoCum = Math.max(10, ...rows.map(r => r.ioTotalMB || 0));
-  const cpus = m.cpus || 4;
+  const maxCpu = Math.max(25, ...rows.map(r => typeof r.cpuNow === 'number' ? r.cpuNow : (r.cpu || 0)));
   const keepScroll = listEl.scrollTop;
 
   listEl.innerHTML = rows.map(r => {
@@ -199,7 +228,7 @@ function rmRender() {
     if (tab === 'ram') {
       mainVal = rmFmtMb(r.mb);
       subVal = Math.round(100 * r.mb / totMB) + ' % · CPU ' + Math.round(r.cpuNow || 0) + ' %';
-      barPct = Math.min(100, Math.max(3, Math.round(100 * r.mb / maxRam)));
+      barPct = Math.min(100, Math.max(4, Math.round(100 * r.mb / maxRam)));
       barCls = r.mb >= 2048 ? 'high' : r.mb >= 700 ? 'med' : 'low';
     } else if (tab === 'io') {
       if (r.isD) {
@@ -207,25 +236,26 @@ function rmRender() {
         barPct = 100; barCls = 'high';
       } else if (r.ioKBps >= 1) {
         mainVal = rmFmtRate(r.ioKBps);
-        barPct = Math.min(100, Math.max(5, Math.round(100 * r.ioKBps / maxIo)));
+        barPct = Math.min(100, Math.max(6, Math.round(100 * r.ioKBps / maxIo)));
         barCls = r.ioKBps >= 5120 ? 'high' : r.ioKBps >= 512 ? 'med' : 'low';
       } else {
         mainVal = rmFmtMb(r.ioTotalMB || 0);
-        barPct = Math.min(100, Math.max(3, Math.round(100 * (r.ioTotalMB || 0) / maxIoCum)));
-        barCls = 'low';
+        barPct = Math.min(100, Math.max(4, Math.round(100 * (r.ioTotalMB || 0) / maxIoCum)));
+        barCls = 'none';
       }
       subVal = r.ioKBps >= 1
         ? ('L ' + rmFmtRate(r.ioRKBps || 0) + ' · E ' + rmFmtRate(r.ioWKBps || 0))
-        : ('cumul ' + rmFmtMb(r.ioTotalMB || 0) + ' · RAM ' + rmFmtMb(r.mb));
+        : ('cumul disque · RAM ' + rmFmtMb(r.mb));
     } else {
       const cVal = typeof r.cpuNow === 'number' ? r.cpuNow : (r.cpu || 0);
       mainVal = (cVal >= 10 ? Math.round(cVal) : cVal.toFixed(1).replace('.', ',')) + ' %';
       subVal = 'RAM ' + rmFmtMb(r.mb) + (r.age ? ' · moy. ' + Math.round(r.cpu || 0) + ' %' : '');
-      barPct = Math.min(100, Math.max(2, Math.round(100 * cVal / (cpus * 100))));
-      barCls = cVal >= 90 ? 'high' : cVal >= 45 ? 'med' : 'low';
+      barPct = cVal <= 0 ? 0 : Math.min(100, Math.max(5, Math.round(100 * cVal / maxCpu)));
+      barCls = cVal >= 90 ? 'high' : cVal >= 45 ? 'med' : cVal >= 0.5 ? 'low' : 'none';
     }
+    const label = rmFriendlyName(r);
     const badges = (r.session ? '<span class="rm-sess" title="Session KloniDesk">' + esc(r.session.slice(0, 34)) + '</span>' : '')
-      + (r.isD ? '<span class="rm-dbadge" title="En attente disque (état D)">D · disque</span>' : '');
+      + (r.isD ? '<span class="rm-dbadge" title="En attente disque (état D)">D · bloqué</span>' : '');
     const act = r.protect
       ? '<span class="rm-prot" title="Processus système ou KloniDesk protégé">' + RM_LOCK_ICO + ' Protégé</span>'
       : dying
@@ -233,8 +263,8 @@ function rmRender() {
         : '<button type="button" class="rm-kill' + (armed ? ' armed' : '') + '" data-pid="' + r.pid + '" data-start="' + r.start + '">' + (armed ? 'Confirmer ?' : 'Tuer') + '</button>';
     return '<div class="rm-row' + (dying ? ' dying' : '') + (r.isD ? ' blocked' : '') + '">'
       + '<div class="rm-id">'
-      + '<div class="rm-top"><b class="rm-name" data-noi18n>' + esc(r.name || 'proc') + '</b>' + badges + '<span class="rm-meta">PID ' + r.pid + ' · ' + rmFmtAge(r.age) + '</span></div>'
-      + '<code class="rm-args" title="' + esc(r.args) + '">' + esc(r.args) + '</code>'
+      + '<div class="rm-top"><b class="rm-name" data-noi18n>' + esc(label) + '</b>' + badges + '<span class="rm-meta">PID ' + r.pid + ' · ' + rmFmtAge(r.age) + '</span></div>'
+      + '<div class="rm-args" title="' + esc(r.args) + '">' + esc(r.args) + '</div>'
       + '</div>'
       + '<div class="rm-met">'
       + '<b class="rm-mval ' + barCls + '">' + esc(mainVal) + '</b>'
