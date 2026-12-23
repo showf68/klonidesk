@@ -27,7 +27,7 @@ const server = http.createServer(async (req, res) => {
   // service worker (appli installable, notifications) : a la racine pour couvrir toute l'appli
   if (u.pathname === '/sw.js' && req.method === 'GET') { fs.readFile(path.join(WEB, 'sw.js'), (e, d) => { if (e) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' }); res.end(d); }); return; }
   if ((u.pathname === '/web/all.js' || u.pathname === '/web/all.css') && req.method === 'GET') { // page en 2 fichiers pre-compres (12-page-et-versions.js)
-    let bd; try { bd = pageBundle(); } catch (e) { res.writeHead(500); res.end(); log('bundle', e.message); return; }
+    let bd; try { bd = await pageBundle(); } catch (e) { res.writeHead(500); res.end(); log('bundle', e.message); return; }
     const isJs = u.pathname.endsWith('.js'), fresh = u.searchParams.get('v') === bd.ver;
     sendComp(req, res, 200, { 'Content-Type': isJs ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'Cache-Control': fresh ? 'private, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff' }, isJs ? bd.js : bd.css);
     return;
@@ -35,7 +35,7 @@ const server = http.createServer(async (req, res) => {
   if (u.pathname.startsWith('/web/mod/') && req.method === 'GET') { // modules charges a la demande (09/12)
     const mm = /^\/web\/mod\/([a-z0-9-]+)\.(js|css)$/.exec(u.pathname);
     if (!mm) { res.writeHead(404); res.end(); return; }
-    let bd; try { bd = pageBundle(); } catch (e) { res.writeHead(500); res.end(); log('bundle', e.message); return; }
+    let bd; try { bd = await pageBundle(); } catch (e) { res.writeHead(500); res.end(); log('bundle', e.message); return; }
     const mod = bd.mods && bd.mods[mm[1]], item = mod && mod[mm[2]];
     if (!item) { res.writeHead(404); res.end(); return; }
     const fresh = u.searchParams.get('v') === bd.ver;

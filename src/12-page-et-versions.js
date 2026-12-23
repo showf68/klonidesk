@@ -8,13 +8,29 @@ const TOKEN = process.argv.includes('--restart') && previous && /^[0-9a-f]{48}$/
 const WEB = path.join(__dirname, 'web');
 const PAGE = path.join(WEB, 'index.html');
 // Version de la page = empreinte de tous ses fichiers (bouton de rechargement rouge des qu'un seul change)
-// Cache court (1 s) : evite de relire ~95 fichiers du disque a chaque requete simultanee (/, all.js, all.css, /api/version)
+// 24/12 (Grand Audit 04) : l'empreinte de CHAQUE fichier est retenue tant que sa taille et ses dates n'ont pas bouge, en memoire et
+// sur le disque. Avant, 114 fichiers (2,2 Mo) etaient relus a chaque controle, et 0,8 s d'un bloc juste apres une relance (carte SD).
+const FILE_SUMS = path.join(DATA_DIR, 'cache-empreintes.json');
+let _sums = null, _sumsTimer = null;
+function fileSum(f) { // empreinte du contenu, '' si le fichier a disparu
+  if (!_sums) { _sums = new Map(); try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(FILE_SUMS, 'utf8')))) if (Array.isArray(v) && /^[0-9a-f]{40}$/.test(v[1])) _sums.set(k, v); } catch (e) { /* premier passage */ } }
+  let st; try { st = fs.statSync(f); } catch (e) { _sums.delete(f); return ''; }
+  const key = st.size + '|' + st.mtimeMs + '|' + st.ctimeMs, had = _sums.get(f);
+  if (had && had[0] === key) return had[1];
+  let sum; try { sum = crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex'); } catch (e) { return ''; }
+  if (Date.now() - st.mtimeMs > 2000) { // un fichier en cours d'ecriture n'est pas retenu : deux ecritures dans la meme milliseconde
+    _sums.set(f, [key, sum]);
+    if (!_sumsTimer) { _sumsTimer = setTimeout(() => { _sumsTimer = null; fs.writeFile(FILE_SUMS + '.tmp', JSON.stringify(Object.fromEntries(_sums)), e => { if (!e) fs.rename(FILE_SUMS + '.tmp', FILE_SUMS, () => {}); }); }, 3000); _sumsTimer.unref(); }
+  }
+  return sum;
+}
+// Cache court (1 s) : une rafale de requetes (/, all.js, all.css, /api/version) ne refait meme pas les controles de dates
 let _pageVerAt = 0, _pageVerVal = '';
 function pageVer() {
   const now = Date.now();
   if (_pageVerVal && now - _pageVerAt < 1000) return _pageVerVal;
   const h = crypto.createHash('sha1');
-  const walk = d => { let ents = []; try { ents = fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1); } catch (e) { return; } for (const e of ents) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else { h.update(e.name); try { h.update(fs.readFileSync(p)); } catch (er) { /* disparu */ } } } };
+  const walk = d => { let ents = []; try { ents = fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1); } catch (e) { return; } for (const e of ents) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else h.update(e.name + ' ' + fileSum(p) + '\n'); } };
   walk(WEB);
   _pageVerVal = h.digest('hex').slice(0, 12); _pageVerAt = now;
   return _pageVerVal;
@@ -40,13 +56,11 @@ function acceptEnc(req) {
   if (/\bgzip\b/i.test(ae)) return 'gzip';
   return '';
 }
-function precomp(buf) {
+const brotliP = require('util').promisify(zlib.brotliCompress), gzipP = require('util').promisify(zlib.gzip);
+async function precomp(buf) {
   const raw = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
-  return {
-    raw,
-    br: zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 } }),
-    gzip: zlib.gzipSync(raw, { level: 6 }),
-  };
+  const [br, gzip] = await Promise.all([brotliP(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 } }), gzipP(raw, { level: 6 })]);
+  return { raw, br, gzip };
 }
 function sendComp(req, res, code, headers, item) {
   const enc = item && item.raw.length >= 1024 ? acceptEnc(req) : '';
@@ -78,8 +92,8 @@ let _srvVerAt = 0, _srvVerVal = '';
 function serverVer() {
   const now = Date.now();
   if (_srvVerVal && now - _srvVerAt < 1000) return _srvVerVal;
-  const h = crypto.createHash('sha1'); h.update(fs.readFileSync(__filename));
-  for (const f of fs.readdirSync(path.join(__dirname, 'src')).sort()) { h.update(f); try { h.update(fs.readFileSync(path.join(__dirname, 'src', f))); } catch (e) { /* disparu */ } }
+  const h = crypto.createHash('sha1'); h.update(fileSum(__filename));
+  for (const f of fs.readdirSync(path.join(__dirname, 'src')).sort()) h.update(f + ' ' + fileSum(path.join(__dirname, 'src', f)) + '\n');
   _srvVerVal = h.digest('hex').slice(0, 12); _srvVerAt = now;
   return _srvVerVal;
 }
@@ -98,34 +112,43 @@ function buildJsBundle(files) {
   return '(function () {\n  var n = (document.currentScript && document.currentScript.nonce) || window._KLONI_NONCE || "", F = ' + JSON.stringify(files).replace(/<\/script/gi, '<\\/script') + ';\n' +
     '  for (var i = 0; i < F.length; i++) { var s = document.createElement("script"); if (n) s.nonce = n; s.textContent = F[i][1] + "\\n//# sourceURL=/web/js/" + F[i][0]; document.body.appendChild(s); }\n})();\n';
 }
-let bundleCache = { ver: '', js: null, css: null, mods: null };
+let bundleCache = { ver: '', js: null, css: null, mods: null }, bundleBusy = null;
+// Lecture et compression hors de la boucle principale (24/12) : ce paquet bloquait tout le serveur ~1 s a chaque relance.
 function pageBundle() {
   const ver = pageVer();
-  if (bundleCache.ver === ver && bundleCache.js) return bundleCache;
-  const html = fs.readFileSync(PAGE, 'utf8');
+  if (bundleCache.ver === ver && bundleCache.js) return Promise.resolve(bundleCache);
+  if (bundleBusy && bundleBusy.ver === ver) return bundleBusy.p;
+  const job = { ver, p: null };
+  job.p = pageBundleBuild(ver).then(b => { if (bundleBusy === job) bundleCache = b; return b; }).finally(() => { if (bundleBusy === job) bundleBusy = null; });
+  bundleBusy = job;
+  return job.p;
+}
+async function pageBundleBuild(ver) {
+  const rd = f => fs.promises.readFile(f, 'utf8');
+  const html = await rd(PAGE);
   const jsNames = [...html.matchAll(/<script src="\/web\/js\/([\w.-]+\.js)\?v=__PAGE_VER__"><\/script>/g)].map(m => m[1]);
   const cssNames = [...html.matchAll(/<link rel="stylesheet" href="\/web\/css\/([\w.-]+\.css)\?v=__PAGE_VER__">/g)].map(m => m[1]);
-  const files = jsNames.map(n => [n, fs.readFileSync(path.join(WEB, 'js', n), 'utf8')]);
+  const files = await Promise.all(jsNames.map(async n => [n, await rd(path.join(WEB, 'js', n))]));
   const js = buildJsBundle(files);
-  const css = compactCss(cssNames.map(n => fs.readFileSync(path.join(WEB, 'css', n), 'utf8')).join('\n'));
+  const css = compactCss((await Promise.all(cssNames.map(n => rd(path.join(WEB, 'css', n))))).join('\n'));
   const modJs = new Map(), modCss = new Map();
   for (const m of html.matchAll(/<script type="text\/kloni-lazy" data-mod="([a-z0-9-]+)" src="\/web\/js\/([\w.-]+\.js)\?v=__PAGE_VER__"><\/script>/g)) {
     if (!modJs.has(m[1])) modJs.set(m[1], []);
-    modJs.get(m[1]).push([m[2], fs.readFileSync(path.join(WEB, 'js', m[2]), 'utf8')]);
+    modJs.get(m[1]).push([m[2], await rd(path.join(WEB, 'js', m[2]))]);
   }
   for (const m of html.matchAll(/<link rel="kloni-lazy" data-mod="([a-z0-9-]+)" href="\/web\/css\/([\w.-]+\.css)\?v=__PAGE_VER__">/g)) {
     if (!modCss.has(m[1])) modCss.set(m[1], []);
-    modCss.get(m[1]).push(fs.readFileSync(path.join(WEB, 'css', m[2]), 'utf8'));
+    modCss.get(m[1]).push(await rd(path.join(WEB, 'css', m[2])));
   }
   const mods = Object.create(null);
   for (const k of new Set([...modJs.keys(), ...modCss.keys()])) {
     mods[k] = {
-      js: modJs.has(k) ? precomp(buildJsBundle(modJs.get(k))) : null,
-      css: modCss.has(k) ? precomp(compactCss(modCss.get(k).join('\n'))) : null,
+      js: modJs.has(k) ? await precomp(buildJsBundle(modJs.get(k))) : null,
+      css: modCss.has(k) ? await precomp(compactCss(modCss.get(k).join('\n'))) : null,
     };
   }
-  bundleCache = { ver, js: precomp(js), css: precomp(css), mods, jsN: jsNames.length, cssN: cssNames.length };
-  return bundleCache;
+  const [cjs, ccss] = await Promise.all([precomp(js), precomp(css)]);
+  return { ver, js: cjs, css: ccss, mods, jsN: jsNames.length, cssN: cssNames.length };
 }
 function stripLazyTags(html) {
   return html
