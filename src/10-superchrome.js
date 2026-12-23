@@ -290,14 +290,16 @@ function effortFor(model) {
   return m && EFFORTS.includes(m.effort) ? m.effort : '';
 }
 // Reflexion RELEVEE POUR UN TOUR (18/12) : certaines skills demandent une reflexion elevee (/ameliore) ; le niveau de la session
-// est monte pour ce tour seulement, puis remis a la valeur d'avant a la fin du tour (effortOnceEnd, 02-sessions.js). Claude seulement.
+// est monte pour ce tour seulement, puis remis a la valeur d'avant a la fin du tour (effortOnceEnd, 02-sessions.js).
+// Google (24/12) : `s.effortTurn`, lu par agyApplyConfig (44-comptes-google.js), efface a la fin du tour (12-codex.js) ; le reglage de la session ne bouge pas.
 const EFFORT_ONCE = [[/^\/ameliore(\s|$)/i, 'high']];
 const EFFORT_RANK = { low: 1, medium: 2, high: 3, xhigh: 4, max: 5 };
 function effortCur(s) { return s.effort === 'auto' ? '' : s.effort || effortFor(s.model || (s.init && s.init.model) || ''); }
 function effortApply(s, lvl) { if (s.proc) control(s, { subtype: 'apply_flag_settings', settings: { effortLevel: lvl || null } }, () => {}, true); }
 function effortOnceBegin(s, text) {
-  if (s.engine === 'codex' || s.effortBack !== undefined) return;
+  if ((s.engine === 'codex' && (!s.agy || s.opencode)) || s.effortBack !== undefined) return;
   const hit = EFFORT_ONCE.find(h => h[0].test(String(text || '').trim())); if (!hit) return;
+  if (s.agy) { const p = agyModelParts(s.model, s.effort); if (p.canEffort && EFFORT_RANK[p.effort] < EFFORT_RANK[hit[1]]) s.effortTurn = hit[1]; return; }
   if ((EFFORT_RANK[effortCur(s)] || 0) >= EFFORT_RANK[hit[1]] || s.effort === 'ultra') return; // deja au moins aussi eleve : rien a faire
   s.effortBack = s.effort || ''; s.effort = hit[1]; effortApply(s, hit[1]);
 }

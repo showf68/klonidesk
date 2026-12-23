@@ -211,6 +211,7 @@ function cxFinish(s, err, msg, aborted) {
   if (s.kdReplaced) return;
   if (s.cxCarry && !err && !aborted) { s.cxCarry = false; saveOpen(); }
   delete s.titleFrom; // le titre de Claude (generate_session_title) n'existe pas chez Codex : on garde le 1er message
+  delete s.effortTurn; // reflexion relevee pour ce seul tour (/ameliore sur Google)
   const res = { type: 'result', subtype: err ? 'error' : 'success', is_error: !!err, result: err ? msg : (s.cxLast || ''), terminal_reason: aborted ? 'aborted_streaming' : undefined, total_cost_usd: 0 };
   onEvent(s, res);
   cxLogEvent(s, res);

@@ -618,7 +618,7 @@ function agyEnsureStream(s, kind) {
 // Applique modele / reflexion / mode sur une session `agy acp` vivante
 async function agyApplyConfig(s) {
   if (!s.acpReady || !s.codexThread) return;
-  const parts = agyModelParts(s.model, s.effort);
+  const parts = agyModelParts(s.model, s.effortTurn || s.effort);
   const mode = agyMode(s);
   s.mode = mode; s.permissionMode = mode;
   const acpMode = AGY_MODE_MAP[mode] || 'default';
