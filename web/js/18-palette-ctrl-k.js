@@ -1,13 +1,15 @@
 'use strict';
 // ---------- Palette Ctrl+K ----------
 const norm = t => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-let palItems = [], palSel = 0, palFound = [];
-async function palSearch(q) {
-  palFound = []; toast('Recherche dans les conversations…');
-  const r = await api('/api/search?q=' + encodeURIComponent(q));
-  palFound = Array.isArray(r) ? r : [];
-  if (!palFound.length) toast('Rien trouve pour « ' + q + ' »');
-  $('#palette').classList.add('on'); renderPalette();
+let palItems = [], palSel = 0, palFound = [], palT = 0, palWait = false;
+// Contenu de toutes les discussions, cherche PENDANT la frappe (24/12 : la recherche repond en ~0,1 s, src/63-recherche.js)
+function palSearch(q) {
+  clearTimeout(palT); palFound = []; palWait = q.length >= 3; if (!palWait) return;
+  palT = setTimeout(async () => {
+    let r; try { r = await api('/api/search?q=' + encodeURIComponent(q)); } catch (e) { r = []; }
+    if (($('#palette input').value || '').trim() !== q) return;
+    palFound = Array.isArray(r) ? r : []; palWait = false; renderPalette();
+  }, 250);
 }
 function palCommands() {
   const L = [];
@@ -24,10 +26,7 @@ function palCommands() {
     L.push({ k: 'Session', t: 'Modifications de la session', run: openChanges });
     L.push({ k: 'Session', t: 'Renommer la session', run: () => $('#ttl').dispatchEvent(new MouseEvent('dblclick')) });
   }
-  // recherche dans le TEXTE de toutes les conversations (90 jours) : resultats affiches dans la palette
-  const q0 = ($('#palette input') || {}).value || '';
-  if (q0.trim().length >= 3) L.push({ k: 'Chercher', t: '« ' + q0.trim() + ' » dans toutes les conversations', keep: true, run: () => palSearch(q0.trim()) });
-  for (const r of palFound) L.push({ k: 'Trouve', t: r.title + ' — ' + r.who + ' : ' + r.snippet, run: () => openFound(r) });
+  for (const r of palFound) L.push({ k: r.open ? 'Ouverte' : 'Trouv\u00e9e', t: r.title + ' \u2014 ' + r.who + ' : ' + r.snippet, found: true, run: () => openFound(r) });
   L.push({ k: 'Outil', t: 'Accueil (modèles, comptes, stats & réglages)', run: () => typeof goHome === 'function' && goHome(false) });
   L.push({ k: 'Outil', t: 'Comptes IA & quotas', run: () => typeof openAccountsHub === 'function' && openAccountsHub() });
   L.push({ k: 'Outil', t: 'Coûts au tarif API', run: () => openCosts() });
@@ -39,12 +38,13 @@ function palCommands() {
 }
 window._openPalette = function () {
   const box = $('#palette'), inp = box.querySelector('input');
-  box.classList.add('on'); inp.value = ''; palSel = 0; renderPalette(); inp.focus();
+  box.classList.add('on'); inp.value = ''; palSel = 0; palSearch(''); renderPalette(); inp.focus();
 }
 function renderPalette() {
   const q = norm($('#palette input').value.trim());
   const all = palCommands();
-  palItems = q ? all.filter(x => x.k === 'Chercher' || x.k === 'Trouve' || norm(x.k + ' ' + x.t).includes(q)) : all.filter(x => x.k !== 'Recente');
+  const words = q.split(/\s+/), named = all.filter(x => !x.found && words.every(w => norm(x.k + ' ' + x.t).includes(w)));
+  palItems = q ? named.slice(0, 30).concat(all.filter(x => x.found)) : all.filter(x => x.k !== 'Recente'); // par nom d'abord, puis par contenu
   palItems = palItems.slice(0, 60);
   palSel = Math.min(palSel, Math.max(0, palItems.length - 1));
   const list = $('#palette .list'); list.innerHTML = '';
@@ -55,10 +55,10 @@ function renderPalette() {
     d.onclick = () => runPal(i);
     list.appendChild(d);
   });
-  if (!palItems.length) list.appendChild(el('div', 'empty', 'Rien trouve'));
+  if (palWait) list.appendChild(el('div', 'empty', 'Recherche dans les discussions\u2026')); else if (!palItems.length) list.appendChild(el('div', 'empty', 'Rien trouv\u00e9'));
 }
 function runPal(i) { const x = palItems[i]; $('#palette').classList.remove('on'); if (x) x.run(); }
-$('#palette input').addEventListener('input', () => { palSel = 0; palFound = []; renderPalette(); });
+$('#palette input').addEventListener('input', () => { palSel = 0; palSearch($('#palette input').value.trim()); renderPalette(); });
 $('#palette input').addEventListener('keydown', e => {
   if (e.key === 'ArrowDown') { palSel = Math.min(palItems.length - 1, palSel + 1); renderPalette(); e.preventDefault(); }
   else if (e.key === 'ArrowUp') { palSel = Math.max(0, palSel - 1); renderPalette(); e.preventDefault(); }

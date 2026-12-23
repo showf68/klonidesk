@@ -117,7 +117,7 @@ function renderHist() {
   sigHist = sig;
   const box = $('#hist'); box.innerHTML = '';
   const skip = new Set(liveList.map(l => l.sessionId).concat(sessions.map(s => s.claudeSession), sessions.map(s => s.codexThread)));
-  const byTitle = histList.filter(h => !skip.has(h.id) && (!q || h.title.toLowerCase().includes(q)));
+  const byTitle = histList.filter(h => !skip.has(h.id) && (!q || hasWords(h.title, q)));
   const shownIds = new Set(byTitle.map(h => h.id));
   const inside = histHits.q === q && q ? histHits.list.filter(x => (x.open || !skip.has(x.id)) && !shownIds.has(x.id)) : [];
   const list = q ? byTitle : byTitle.slice(0, histLimit);
@@ -132,14 +132,27 @@ function renderHist() {
     box.appendChild(itemEl({ title: h.title, metaHtml: '<span>' + esc(ago(h.mtime)) + ' \u00b7 ' + (h.engine ? (h.engine === 'opencode' ? 'OpenCode' : h.engine === 'agy' ? 'Google' : 'Codex') : Math.round(h.size / 1024) + ' Ko') + '</span>', dot: 'hist', onclick: () => resume(h, meta.defaultCwd) }));
   }
   if (!q && byTitle.length > histLimit) { const m = el('button', 'histmore', 'Afficher plus (' + (byTitle.length - histLimit) + ')'); m.type = 'button'; m.onclick = () => { histLimit += 40; renderHist(); }; box.appendChild(m); }
-  if (inside.length) {
-    box.appendChild(el('div', 'dsep', 'Dans le contenu'));
-    for (const x of inside) {
-      const it = itemEl({ title: x.title, metaHtml: '<span class="snip">' + (x.open ? '<b>Ouverte</b> \u00b7 ' : '') + esc(x.snippet || '') + '</span>', dot: 'hist', onclick: () => openFound(x) });
-      if (x.archive) it.classList.add('archived');
-      it.title = x.title + '\n' + (x.who || '') + ' : ' + (x.snippet || ''); box.appendChild(it);
-    }
-  }
+  if (inside.length) { box.appendChild(el('div', 'dsep', 'Dans le contenu')); for (const x of inside) box.appendChild(foundEl(x)); }
+}
+function foundEl(x) { // une discussion trouvee par son contenu
+  const it = itemEl({ title: x.title, metaHtml: '<span class="snip">' + (x.open ? '<b>Ouverte</b> \u00b7 ' : '') + esc(x.snippet || '') + '</span>', dot: 'hist', onclick: () => openFound(x) });
+  if (x.archive) it.classList.add('archived');
+  it.title = x.title + '\n' + (x.who || '') + ' : ' + (x.snippet || '');
+  return it;
+}
+// Tous les mots, dans n'importe quel ordre, accents ignores (comme la recherche du serveur)
+function hasWords(t, q) { const f = x => String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), a = f(t); return f(q).split(/\s+/).every(w => a.includes(w)); }
+// Champ de « En cours » (24/12) : sous les sessions filtrees par titre, les discussions (ouvertes ou fermees) qui CONTIENNENT ces mots
+let openHitT = 0;
+function openSearchContent() {
+  clearTimeout(openHitT);
+  const q = query(), box = $('#openfound'); if (q.length < 3) { box.innerHTML = ''; return; }
+  openHitT = setTimeout(async () => {
+    let r; try { r = await api('/api/search?q=' + encodeURIComponent(q)); } catch (e) { return; }
+    if (query() !== q || !Array.isArray(r)) return;
+    box.innerHTML = ''; const l = r.filter(x => !(x.open && sessions.some(s => s.id === x.open && !s.later && hasWords(s.title, q))));
+    box.appendChild(el('div', 'dsep', l.length ? 'Dans toutes les discussions' : 'Rien d\u2019autre dans les discussions')); for (const x of l) box.appendChild(foundEl(x));
+  }, 250);
 }
 $('#qh').addEventListener('input', () => { sigHist = ''; renderHist(); histSearchContent(); });
 $('#qh').addEventListener('keydown', e => { if (e.key === 'Enter') { const f = $('#hist .item'); if (f) f.click(); } });
@@ -200,7 +213,7 @@ document.querySelectorAll('#sidetabs .stab').forEach(t => {
     setSideTab(t.dataset.k, false);
   };
 });
-$('#q').addEventListener('input', () => renderLive());
+$('#q').addEventListener('input', () => { renderLive(); openSearchContent(); });
 $('#ql').addEventListener('input', () => { sigOpen = ''; renderLive(); });
 try {
   const savedTab = localStorage.getItem('kloni.sidetab');

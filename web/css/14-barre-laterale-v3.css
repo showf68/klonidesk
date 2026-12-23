@@ -235,7 +235,8 @@ body.dragging-sess #sidetabs .stab[data-k="later"], body.dragging-sess #sidetabs
 #histsearch input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: 12.5px var(--sans); }
 #histsearch #qhx { display: none; border: 0; background: none; color: var(--muted); padding: 0 2px; font-size: 11px; cursor: pointer; }
 #histsearch.has #qhx { display: block; }
-#hist .snip { color: var(--muted); font-style: italic; overflow: hidden; text-overflow: ellipsis; }
+#openfound:empty { display: none; }
+#hist .snip, #openfound .snip { color: var(--muted); font-style: italic; overflow: hidden; text-overflow: ellipsis; }
 #hist .histmore { display: block; width: calc(100% - 12px); margin: 6px; padding: 5px; border-radius: 8px; border: 1px dashed var(--line); background: none; color: var(--muted); font: 600 11.5px var(--sans); cursor: pointer; }
 #hist .histmore:hover { color: var(--accent); border-color: var(--accent); }
 
@@ -325,7 +326,7 @@ body.dragging-sess #sidetabs .stab[data-k="later"], body.dragging-sess #sidetabs
 #archive .archbtns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding-top: 14px; }
 #archive .archbtns button { min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; cursor: pointer; }
 #archive .archgo { border-color: var(--accent, currentColor); font-weight: 600; }
-#hist .archived { opacity: .82; }
+#hist .archived, #openfound .archived { opacity: .82; }
 
 /* Chantiers (23/12/2026) : travaux de fond, numero en pastille coloree selon l'etat */
 #sidetabs .stab[data-k="chantier"] { --bc: #d97706; }
