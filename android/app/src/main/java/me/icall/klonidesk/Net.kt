@@ -198,8 +198,8 @@ object Net {
      * Flux SSE (une ligne « data: » par evenement). Rend la main quand le flux se coupe ; l'appelant reconnecte.
      * Le serveur envoie « : ping » toutes les 20 s : sans rien pendant 70 s, on considere le flux mort.
      */
-    suspend fun sse(path: String, onData: suspend (String) -> Unit) = withContext(Dispatchers.IO) {
-        val c = open(path, "GET", 70000)
+    suspend fun sse(path: String, direct: Boolean = false, onData: suspend (String) -> Unit) = withContext(Dispatchers.IO) {
+        val c = open(path, "GET", 70000, direct)
         c.setRequestProperty("Accept", "text/event-stream")
         coroutineScope {
             // readLine() bloque : quitter l'ecran (annulation) coupe la connexion, ce qui le debloque

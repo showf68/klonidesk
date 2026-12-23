@@ -523,20 +523,49 @@ fun MailsPane(
         }
     }
 
+    val curAcctKeyRef = remember { arrayOf("") }
+    curAcctKeyRef[0] = acctKey
+
     /** la consigne (tapee, dictee, ou encore a transcrire) est lue dans le brouillon du mail : rien ne se perd si l'ecran se ferme */
     fun launchAi(id: String, to: String, subject: String = "") {
         if (launching) return
         launching = true
         val model = quickModelCatalog().firstOrNull { it.key == to }?.short ?: to
+        val boxAcctEmail = accountEmail
+        val boxAcctKey = acctKey
+        val cleanLab = curBox.defaultLabel
         aiNote = AiNote(true, false, "Ouverture de la session $model…", "")
-        Sessions.later { try { aiNote = launchMailAi(id, to, model, subject, accountEmail) } finally { launching = false } }
+        Sessions.later {
+            try {
+                val res = launchMailAi(id, to, model, subject, boxAcctEmail, cleanLab)
+                ui {
+                    aiNote = res.note
+                    if (res.cleaned && curAcctKeyRef[0] == boxAcctKey && label == res.cleanLabel) {
+                        if (openId == id) {
+                            val vis = mails.filter { !onlyUnread || it.unread }
+                            val at = vis.indexOfFirst { it.id == id }
+                            val nxt = if (at >= 0) vis.getOrNull(at + 1) else null
+                            if (wide && nxt != null) { openSubject = nxt.subject; openId = nxt.id }
+                            else openId = ""
+                        }
+                        mails = mails.filter { it.id != id }
+                    }
+                }
+            } finally {
+                ui { launching = false }
+            }
+        }
     }
 
+    val outboxOps by Outbox.ops.collectAsState()
     val q = query.trim().lowercase()
-    val shown = mails.filter {
-        (!onlyUnread || it.unread) &&
-            (!onlyUnreplied || !it.replied) &&
-            (q.isEmpty() || globalQ.isNotEmpty() || (it.from + " " + it.who + " " + it.subject + " " + it.snippet).lowercase().contains(q))
+    val shown = remember(mails, onlyUnread, onlyUnreplied, q, globalQ, outboxOps, accountEmail, label) {
+        mails.filter {
+            !Outbox.mailHidden(accountEmail, label, it.id) &&
+                (!onlyUnread || it.unread) &&
+                (!onlyUnreplied || !it.replied) &&
+                (q.isEmpty() || globalQ.isNotEmpty() || (it.from + " " + it.who + " " + it.subject + " " + it.snippet).lowercase().contains(q))
+        }
     }
     val unreadN = mails.count { it.unread }
     val unrepliedN = mails.count { !it.replied }
@@ -2122,35 +2151,68 @@ private fun AiPicker(mailId: String, subject: String, onPick: (String) -> Unit, 
 }
 
 private class AiNote(val busy: Boolean, val ok: Boolean, val text: String, val sid: String)
+private class AiLaunchResult(val note: AiNote, val cleaned: Boolean = false, val cleanLabel: String = "")
 
-private suspend fun launchMailAi(id: String, to: String, model: String, subject: String, accountEmail: String = ""): AiNote = try {
+private suspend fun launchMailAi(
+    id: String,
+    to: String,
+    model: String,
+    subject: String,
+    accountEmail: String = "",
+    cleanLabel: String = "",
+): AiLaunchResult = try {
     val key = "mailnote:$id"
     VoiceHub.settle()
     val note = Store.draft(key).trim(); val clips = Outbox.takeClips(key)
     val body = JSONObject().put("id", id).put("to", to).put("note", note)
     if (accountEmail.isNotBlank()) body.put("account", accountEmail)
+    if (Outbox.isAutoCleanLabel(cleanLabel)) body.put("_cleanLabel", cleanLabel)
     val r = Outbox.submit("/api/mail/ai", body, clips = clips, field = "note")
     Store.setDraft(key, "")
     val sid = r.optString("id")
-    if (r.optBoolean("offline")) AiNote(false, true, (if (clips.isNotEmpty() && NetState.online.value) "Dictée en cours de transcription : " else "Gardé : ") + "la session $model s'ouvrira toute seule" + (if (NetState.online.value) "" else " au retour du réseau"), "")
-    else if (sid.isEmpty()) AiNote(false, false, "⛔ Session NON ouverte : le serveur n'a rien créé", "")
-    else {
-        var seen = false
-        for (i in 0 until 20) {
-            if (Sessions.list.value.any { it.id == sid }) { seen = true; break }
-            delay(500)
+    if (r.optBoolean("offline")) {
+        // Hors ligne / dictee en cours : rien n'est encore parti, on ne touche PAS au libelle (Outbox verifiera puis nettoiera au retour)
+        AiLaunchResult(
+            AiNote(false, true, (if (clips.isNotEmpty() && NetState.online.value) "Dictée en cours de transcription : " else "Gardé : ") + "la session $model s'ouvrira toute seule" + (if (NetState.online.value) "" else " au retour du réseau"), ""),
+        )
+    } else if (sid.isEmpty()) {
+        AiLaunchResult(AiNote(false, false, "⛔ Session NON ouverte : le serveur n'a rien créé", ""))
+    } else {
+        // 1. Verifier d'abord que le fil est bien parti et reellement demarre sur le serveur avant tout retrait de libelle
+        val started = Outbox.verifyMailThreadStarted(sid)
+        if (!started) {
+            AiLaunchResult(AiNote(false, false, "⚠️ Session $model non confirmée : mail gardé", sid))
+        } else if (Outbox.isAutoCleanLabel(cleanLabel)) {
+            // 2. Fil confirme -> retirer le libelle de la boite (traiting sur y68, INBOX = archiver sur icalldev)
+            val doneWord = if (cleanLabel == "INBOX") "Archivé" else "Traité"
+            val lb = JSONObject().put("id", id).put("done", true).put("label", cleanLabel)
+            if (accountEmail.isNotBlank()) lb.put("account", accountEmail)
+            try {
+                Outbox.submit("/api/mail/label", lb)
+                AiLaunchResult(
+                    AiNote(false, true, "✓ Session $model · $doneWord" + (if (subject.isNotBlank()) " · $subject" else ""), sid),
+                    cleaned = true,
+                    cleanLabel = cleanLabel,
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                me.icall.klonidesk.ErrLog.note("mail/label après IA", e)
+                val warn = if (cleanLabel == "INBOX") "non archivé" else "label $cleanLabel gardé"
+                AiLaunchResult(AiNote(false, true, "✓ Session $model ouverte (⚠️ $warn)", sid))
+            }
+        } else {
+            AiLaunchResult(AiNote(false, true, "✓ Session $model ouverte" + (if (subject.isNotBlank()) " · $subject" else ""), sid))
         }
-        if (!seen) seen = try { Net.getJson("/api/status?id=$sid").optString("model").isNotBlank() || Sessions.list.value.any { it.id == sid } } catch (_: Exception) { false }
-        if (seen) AiNote(false, true, "✓ Session $model ouverte" + if (subject.isNotBlank()) " · $subject" else "", sid)
-        else AiNote(false, false, "⚠️ Session $model créée mais pas encore visible : vérifie dans Sessions", sid)
     }
 } catch (e: ReloginException) {
     Sessions.relogin.value = true
-    AiNote(false, false, "⛔ Session NON ouverte : reconnexion nécessaire", "")
+    AiLaunchResult(AiNote(false, false, "⛔ Session NON ouverte : reconnexion nécessaire", ""))
 } catch (e: kotlinx.coroutines.CancellationException) {
     throw e
 } catch (e: Exception) {
-    AiNote(false, false, "⛔ Session NON ouverte : " + (e.message ?: "erreur"), "")
+    me.icall.klonidesk.ErrLog.note("mail/ai", e)
+    AiLaunchResult(AiNote(false, false, "⛔ Session NON ouverte : " + (e.message ?: "erreur"), ""))
 }
 
 @Composable

@@ -132,6 +132,38 @@ def archiver_dev():
     check('le fil archive a disparu', not find('Devis pour le site vitrine', True), texts()) # le bandeau « Archivé · Devis… » reste, c'est voulu
     sh('input keyevent 4'); start('--ez', 'sessions', 'true'); page(-1); time.sleep(1); check('il ne revient pas', bool(wait('Rapport de panne', 8)) and not find('Devis pour le site'), texts()); pastille('Perso')
 
+def mail_vers_ia():
+    # 1. Temoin negatif : /api/mail/ai repond un id fantome (404 sur /api/app/events) -> le label traiting NE DOIT PAS etre retire
+    ctl('ai?m=ghost'); ctl('reset')
+    start('--ez', 'sessions', 'true'); page(-1); time.sleep(1); pastille('Perso')
+    check('mail m3 visible (Perso)', bool(wait('Nouveau numero', 10)), texts())
+    tap('Nouveau numero'); check('detail m3 ouvert', bool(wait('✦', 10)), texts())
+    tap('✦'); check('choix modele ouvert', tap('Opus', 8, True), texts())
+    r_ai = until(lambda: posts('/api/mail/ai'), 15)
+    check('mail/ai envoye (temoin negatif)', len(r_ai or []) == 1 and r_ai[0]['body'].get('id') == 'm3', r_ai)
+    check('bandeau session non confirmee', bool(wait('non confirm', 15)), texts())
+    check('aucun retrait de label si fil non confirme', not posts('/api/mail/label'), posts('/api/mail/label'))
+    sh('input keyevent 4'); time.sleep(.8)
+    check('m3 toujours dans traiting', bool(wait('Nouveau numero', 8)), texts())
+
+    # 2. Cas nominal Perso (y68) : fil confirme -> retrait automatique du label traiting
+    ctl('ai?m=ok'); ctl('reset')
+    tap('Nouveau numero'); check('detail m3 reouvert', bool(wait('✦', 10)), texts())
+    tap('✦'); check('choix Opus (Perso)', tap('Opus', 8, True), texts())
+    r_lab = until(lambda: posts('/api/mail/label'), 20)
+    check('Perso : traiting retire apres confirmation du fil', len(r_lab or []) == 1 and r_lab[0]['body'].get('id') == 'm3' and r_lab[0]['body'].get('done') is True and r_lab[0]['body'].get('label') == 'traiting', r_lab)
+    check('m3 a disparu de la liste traiting', bool(wait('Facture de novembre', 8)) and not find('Nouveau numero pour le client Exemple', True), texts()); shot('mail_ia_perso')
+
+    # 3. Cas nominal Dev : fil confirme -> archivage (retrait INBOX)
+    ctl('reset'); check('passage boite Dev', pastille('Dev'), texts())
+    check('mail d3 visible (Dev)', bool(wait('Question sur la facture', 10)), texts())
+    tap('Question sur la facture'); check('detail d3 ouvert', bool(wait('✦', 10)), texts())
+    tap('✦'); check('choix Opus (Dev)', tap('Opus', 8, True), texts())
+    r_dev = until(lambda: posts('/api/mail/label'), 20)
+    check('Dev : INBOX archive apres confirmation du fil', len(r_dev or []) == 1 and r_dev[0]['body'].get('id') == 'd3' and r_dev[0]['body'].get('done') is True and r_dev[0]['body'].get('label') == 'INBOX' and r_dev[0]['body'].get('account') == 'dev@example.com', r_dev)
+    check('d3 a disparu de Dev INBOX', bool(wait('Rapport de panne', 8)) and not find('Question sur la facture', True), texts()); shot('mail_ia_dev')
+    pastille('Perso')
+
 def panneau_rapide():
     ctl('reset'); start('--es', 'open', 's3'); time.sleep(1.5); f = field()
     y = f[1] - dp(14) if f else int(H * .85)
@@ -217,7 +249,7 @@ sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
 W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
-STEPS = [connexion, ecrans_en_ligne, serveur_detail, reset_compte, archiver_dev, panneau_rapide, touche_1er_appui, hors_ligne, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs]
+STEPS = [connexion, ecrans_en_ligne, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, hors_ligne, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs]
 only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
 for s in STEPS:
     if only is None or s.__name__ in only or s is connexion: step(s)

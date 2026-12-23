@@ -42,7 +42,7 @@ const json = (res, o) => { res.writeHead(200, { 'Content-Type': 'application/jso
 // ---- Partie VIVANTE (essai.py, 22/12) : les gestes de l'appli changent vraiment l'etat, tout est note, et le reseau se coupe a la demande ----
 //  GET /ctl/mode?m=ok|down|e500|slow   down = coupe net toutes les connexions ; slow = 6 s par reponse
 //  GET /ctl/journal                    { posts: [{ t, path, body, dup }], gets: { chemin: nombre } } ; /ctl/reset = journal vide
-const live = { mode: 'ok', posts: [], gets: {}, idem: new Map(), order: [], pins: [], moved: new Set(), grants: null, extra: {}, nNew: 0, voice: new Map() };
+const live = { mode: 'ok', aiMode: 'ok', posts: [], gets: {}, idem: new Map(), order: [], pins: [], moved: new Set(), grants: null, extra: {}, nNew: 0, voice: new Map() };
 const lists = new Set(), feeds = new Map(), socks = new Set();
 const push = (set, o) => { for (const r of set || []) try { r.write('data: ' + JSON.stringify(o) + '\n\n'); } catch (e) { /* parti */ } };
 const pushList = () => push(lists, LIST);
@@ -71,7 +71,15 @@ function act(p, b) { // un geste recu = un effet
   if (p === '/api/nap' && s) { Object.assign(s, { status: 'stopped', napped: true }); pushList(); return { ok: true }; }
   if (p === '/api/later' && s) { s.later = !!b.on; pushList(); return { ok: true }; }
   if (p === '/api/rename' && s) { s.title = b.title; pushList(); return { ok: true }; }
-  if (p === '/api/new' || p === '/api/mail/ai') { const id = 'n' + (++live.nNew); LIST.unshift(S(id, p === '/api/new' ? 'Nouvelle session' : 'Mail confié à l’IA', 'idle')); pushList(); return { ok: true, id }; }
+  if (p === '/api/new') { const id = 'n' + (++live.nNew); LIST.unshift(S(id, 'Nouvelle session', 'idle')); pushList(); return { ok: true, id }; }
+  if (p === '/api/mail/ai') {
+    if (live.aiMode === 'ghost') return { ok: true, id: 'ghost' + (++live.nNew) }; // temoin negatif : session inexistante
+    const id = 'n' + (++live.nNew);
+    if (live.aiMode === 'empty') { LIST.unshift(S(id, 'Session vide', 'idle', { empty: true })); pushList(); return { ok: true, id }; }
+    LIST.unshift(S(id, 'Mail confié à l’IA', 'working'));
+    live.extra[id] = [{ k: 'user', text: 'Mail ' + (b.id || ''), nimg: 0, ts: Date.now() }];
+    pushList(); return { ok: true, id };
+  }
   if (p === '/api/account' && b.op === 'reset') { live.grants = []; return { ok: true }; }
   if (p === '/api/app/pair-claim') return { token: 'demo-token-demo-token-demo-token-demo-token-0', server: 'Essai' };
   if (p === '/api/upload-chunk') return b.last ? { ok: true, path: '/tmp/essai/' + b.name } : { ok: true };
@@ -85,8 +93,9 @@ const srvHttp = http.createServer((q, res) => {
   const u = new URL(q.url, 'http://x');
   if (u.pathname.startsWith('/ctl/')) {
     if (u.pathname === '/ctl/mode') { live.mode = u.searchParams.get('m') || 'ok'; if (live.mode === 'down') for (const s of socks) if (s !== q.socket) s.destroy(); }
+    if (u.pathname === '/ctl/ai') live.aiMode = u.searchParams.get('m') || 'ok';
     if (u.pathname === '/ctl/reset') { live.posts = []; live.gets = {}; }
-    return json(res, { mode: live.mode, posts: live.posts, gets: live.gets, pins: live.pins, sessions: LIST.map(s => s.id) });
+    return json(res, { mode: live.mode, aiMode: live.aiMode, posts: live.posts, gets: live.gets, pins: live.pins, sessions: LIST.map(s => s.id) });
   }
   if (live.mode === 'down') return q.socket.destroy();
   if (live.mode === 'e500') { res.writeHead(502); return res.end('Bad gateway'); }
@@ -110,8 +119,8 @@ const srvHttp = http.createServer((q, res) => {
     return json(res, { label: lab, labelName: 'Boîte de réception', sys: true, labels: [{ id: 'INBOX', name: 'Boîte de réception', sys: true }, { id: 'devis', name: 'devis', sys: false }], more: false, account: 'dev@example.com', mails: DEV.filter(m => !live.moved.has('dev@example.com|' + lab + '|' + m.id)) });
   }
   if (u.pathname === '/api/list') { sse(res); lists.add(res); q.on('close', () => lists.delete(res)); res.write('data: ' + JSON.stringify(LIST) + '\n\n'); const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
-  if (u.pathname === '/api/app/events') { sse(res, u.searchParams.get('gz') === '2'); const fid = u.searchParams.get('id'); if (!feeds.has(fid)) feeds.set(fid, new Set()); feeds.get(fid).add(res); q.on('close', () => feeds.get(fid).delete(res));
-    for (const it of [{ k: 'reset', info: LIST.find(x => x.id === fid) || LIST[0] }, ...(fid === 's1' ? CHAT.slice(1, -1) : []), ...(live.extra[fid] || []), CHAT[CHAT.length - 1]]) res.write('data: ' + JSON.stringify(it) + '\n\n'); if (u.searchParams.get('peek') === '1') { feeds.get(fid).delete(res); return res.end(); } const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
+  if (u.pathname === '/api/app/events') { const fid = u.searchParams.get('id'), info = LIST.find(x => x.id === fid); if (!info) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'session inconnue' })); } sse(res, u.searchParams.get('gz') === '2'); if (!feeds.has(fid)) feeds.set(fid, new Set()); feeds.get(fid).add(res); q.on('close', () => feeds.get(fid).delete(res));
+    for (const it of [{ k: 'reset', info }, ...(fid === 's1' ? CHAT.slice(1, -1) : []), ...(live.extra[fid] || []), CHAT[CHAT.length - 1]]) res.write('data: ' + JSON.stringify(it) + '\n\n'); if (u.searchParams.get('peek') === '1') { feeds.get(fid).delete(res); return res.end(); } const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
   if (u.pathname === '/api/settings') return json(res, { quick: [{ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }, { label: '/oucaenest', text: '/oucaenest' }, { label: '/goafond', text: '/goafond' }, { label: '/ameliore', text: '/ameliore' }] });
   if (u.pathname === '/api/accounts') return json(res, { codex: { available: true, active: 'codex', list: [{ alias: 'codex', kind: 'main', plan: 'prolite', h5: null, d7: { pct: 69, resetsAt: Math.floor(now / 1000) + 4 * 86400 } }] }, active: 'principal', list: [
     { alias: 'principal', kind: 'main', email: 'demo@example.com', at: now - 60e3, sub: { plan: 'claude_max', status: 'active', renewAt: now + 14 * 86400e3 }, grants: live.grants || [{ id: 'g1', label: 'One full limit reset (demo)', left: 1, endsAt: new Date(now + 18 * 86400e3).toISOString(), usable: true, clears: ['five_hour', 'seven_day'], why: '', fable: false }], h5: { pct: 42, resetsAt: new Date(now + 2.5 * 3600e3).toISOString() }, d7: { pct: 61, resetsAt: new Date(now + 3 * 86400e3).toISOString() } },

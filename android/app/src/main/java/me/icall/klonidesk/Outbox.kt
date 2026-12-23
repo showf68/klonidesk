@@ -156,10 +156,97 @@ object Outbox {
     }
 
     // ---- depot ----
+    /** libelle retirable automatiquement apres envoi a l'IA : libelle perso (ex. traiting) ou INBOX (archiver) */
+    fun isAutoCleanLabel(label: String): Boolean = label.isNotBlank() && (label == "INBOX" || label !in setOf("STARRED", "UNREAD", "IMPORTANT"))
+
+    /**
+     * Verifie qu'un fil IA a VRAIMENT demarre sur le serveur apres /api/mail/ai :
+     * 1) existence reelle de la session `sid` (pas le faux positif de /api/status qui rend un modele par defaut),
+     * 2) message du mail bien pris en compte (`user` dans le fil, ou session non vide / en file d'attente RAM),
+     * 3) aucun echec immediat au lancement (erreur + session arretee sans reponse).
+     */
+    suspend fun verifyMailThreadStarted(sid: String, machine: String = Store.machineId): Boolean {
+        if (sid.isBlank()) return false
+        val sameMachine = machine == Store.machineId
+
+        suspend fun peekServer(): Boolean? {
+            val path = (if (machine.isNotBlank()) "/api/m/$machine" else "") +
+                "/api/app/events?peek=1&id=" + java.net.URLEncoder.encode(sid, "UTF-8") +
+                if (machine.isBlank()) "&gz=2" else ""
+            var hasReset = false
+            var notEmpty = false
+            var hasQueued = false
+            var hasUser = false
+            var hasAiOrTool = false
+            var hasErr = false
+            var status = ""
+            return try {
+                withTimeoutOrNull(12_000L) {
+                    Net.sse(path, direct = machine.isBlank()) { d ->
+                        val o = try { JSONObject(d) } catch (_: Exception) { return@sse }
+                        when (o.optString("k")) {
+                            "reset" -> {
+                                val info = o.optJSONObject("info")
+                                if (info != null && info.optString("id") == sid) {
+                                    hasReset = true
+                                    notEmpty = !info.optBoolean("empty", true)
+                                    hasQueued = (info.optJSONArray("queue")?.length() ?: 0) > 0
+                                    status = info.optString("status")
+                                }
+                            }
+                            "user" -> if (o.optString("text").isNotBlank()) hasUser = true
+                            "ai", "tool", "think" -> hasAiOrTool = true
+                            "note" -> if (o.optString("lvl") == "err") hasErr = true
+                            "replay_end" -> {
+                                val st = o.optString("status")
+                                if (st.isNotBlank()) status = st
+                            }
+                        }
+                    }
+                } ?: return null
+                val launchCrash = hasErr && !hasAiOrTool && status == "stopped"
+                hasReset && (hasUser || hasQueued || notEmpty) && !launchCrash
+            } catch (e: HttpException) {
+                if (e.code == 404) false else null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        // 1. Attendre que le fil apparaisse dans la liste en direct (ou rafraichir une photo si le flux retarde)
+        var seenInList = false
+        if (sameMachine) {
+            for (i in 0 until 12) {
+                val s = Sessions.list.value.firstOrNull { it.id == sid }
+                if (s != null && (!s.empty || s.queue.isNotEmpty())) { seenInList = true; break }
+                if (i == 4) Sessions.snapshot()
+                delay(350)
+            }
+        }
+
+        // 2. Sonde directe du fil sur le serveur : preuve reelle (session existante + message present + pas de crash)
+        for (attempt in 0 until 3) {
+            when (peekServer()) {
+                true -> return true
+                false -> return false
+                null -> delay(600)
+            }
+        }
+
+        // 3. Repli si la sonde a expire mais que le flux SSE en direct a deja confirme la session vivante et non vide
+        if (seenInList) {
+            val s = Sessions.list.value.firstOrNull { it.id == sid }
+            if (s != null && (!s.empty || s.queue.isNotEmpty()) && s.status != "stopped") return true
+        }
+        return false
+    }
+
     /** combien de temps l'ecran attend la vraie reponse avant de se contenter de « garde, partira tout seul » */
     private fun patience(path: String) = when (path) { "/api/mail/ai" -> 15_000L; "/api/new", "/api/mail/reply" -> 9_000L; "/api/clok/amp/decide" -> 8_000L; else -> 4_500L }
 
-    suspend fun submit(path: String, body0: JSONObject, direct: Boolean = false, clips: List<Clip> = emptyList(), field: String = "text", waitMs: Long = -1, delayMs: Long = 0): JSONObject {
+    suspend fun submit(path: String, body0: JSONObject, direct: Boolean = false, clips: List<Clip> = emptyList(), field: String = "text", waitMs: Long = -1, delayMs: Long = 0, machine: String? = null): JSONObject {
         val b = JSONObject(body0.toString())
         if (path == "/api/new" && !b.has("_off")) b.put("_off", "off-" + newId().take(12))
         val lane = laneOf(path, b)
@@ -170,7 +257,8 @@ object Outbox {
         if (path == "/api/order" || path == "/api/read" || path == "/api/mail/read" || path == "/api/rename" || path == "/api/later") dropWhere { it.path == path && it.lane == lane && !it.running }
         val op: Op; val def = CompletableDeferred<JSONObject>()
         synchronized(lock) {
-            op = Op(newId(), ++seq, System.currentTimeMillis(), Store.server, if (direct) "" else Store.machineId, Store.email, path, direct, b, lane, labelOf(path, b), clips, field)
+            val targetMachine = machine ?: if (direct) "" else Store.machineId
+            op = Op(newId(), ++seq, System.currentTimeMillis(), Store.server, targetMachine, Store.email, path, direct, b, lane, labelOf(path, b), clips, field)
             op.next = if (delayMs > 0) op.at + delayMs else 0L
             save(op)
             op.awaited = delayMs == 0L && clips.isEmpty() && NetState.hasNet; if (op.awaited) waiters[op.id] = def
@@ -286,6 +374,7 @@ object Outbox {
             val b = JSONObject(op.body.toString())
             if ((op.lane.startsWith("s:") || op.lane.startsWith("side:")) && b.has("id")) b.put("id", real(b.optString("id")))
             if (op.path == "/api/new") b.remove("_off")
+            if (op.path == "/api/mail/ai") b.remove("_cleanLabel")
             if (op.clips.isNotEmpty()) {
                 val t = transcribe(op); val cur = b.optString(op.field)
                 val full = if (t.isBlank()) cur else if (cur.isBlank()) t else cur.trimEnd() + (if (cur.length > 160) "\n\n" else " ") + t
@@ -314,6 +403,23 @@ object Outbox {
         // le message reste affiche « envoye » le temps que la conversation le rende
         if (shown) scope.launch { delay(6000); synchronized(lock) { list.remove(op) }; publish() }
         if (op.clips.isNotEmpty() && op.path == "/api/mail/reply") Notif.show(app, "Ta réponse dictée est prête", "Relis le brouillon dans Gmail puis envoie-le : " + op.body.optString("to"))
+        // 23/12 : mail envoye a l'IA en arriere-plan (hors ligne / dictee / lent) -> verifier d'abord que le fil a bien demarre, puis retirer le libelle de la boite (traiting / INBOX)
+        if (def == null && op.path == "/api/mail/ai") {
+            val sid = r.optString("id")
+            val cleanLab = op.body.optString("_cleanLabel")
+            val mailId = op.body.optString("id")
+            val acct = op.body.optString("account")
+            if (sid.isNotBlank() && mailId.isNotBlank() && isAutoCleanLabel(cleanLab)) {
+                scope.launch {
+                    if (verifyMailThreadStarted(sid, op.machine)) {
+                        val lb = JSONObject().put("id", mailId).put("done", true).put("label", cleanLab)
+                        if (acct.isNotBlank()) lb.put("account", acct)
+                        try { submit("/api/mail/label", lb, direct = op.direct, waitMs = 0, machine = op.machine) }
+                        catch (e: Exception) { ErrLog.note("mail/label après IA", e) }
+                    }
+                }
+            }
+        }
         publish(); pump()
     }
 
