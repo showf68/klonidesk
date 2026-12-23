@@ -1,19 +1,21 @@
 'use strict';
 // ---------- Memoire du serveur (18/11) : bandeau clair des 70 %, rouge a 85 % (nouvelles sessions en attente) ----------
+let ioBadN = 0; // mesures de suite (15 s) avec le disque charge : une rafale de quelques secondes n'est pas une panne
 let memInfo = null; // derniere mesure (panneau de droite : jauge RAM)
 function memSig(d) { return d ? d.pct + ':' + d.ioPct + ':' + d.ioD + ':' + d.load1 + ':' + d.cpuPct : ''; }
 async function memPoll() {
   let d; try { d = await api('/api/mem'); } catch (e) { return; }
   const was = memSig(memInfo); memInfo = d; window.kloniMem = d; if (was !== memSig(d)) renderInfo(); // tout de suite (19/11 : la jauge RAM arrivait en retard)
   const b = $('#membar'); if (!b || !d || !d.server) { if (b) b.style.display = 'none'; return; }
-  const ioBad = (typeof d.ioPct === 'number' && d.ioPct >= 40) || (d.ioD || 0) >= 5;
+  const ioNow = (typeof d.ioPct === 'number' && d.ioPct >= 40) || (d.ioD || 0) >= 5;
+  ioBadN = ioNow ? ioBadN + 1 : 0; const ioBad = ioBadN >= 4; // 4 mesures = 45 s au moins
   const memHi = d.pct >= d.warn || (d.swapPct >= 85 && d.pct >= 60);
   if (!memHi && !ioBad) { b.style.display = 'none'; return; }
   const hg = $('#memhogs'); if (hg && hg.dataset.open === '1') return; // liste des gros processus ouverte : ne pas la refermer
   if (!memHi && ioBad) {
     b.className = 'red';
     b.innerHTML = '<b>⛔ Disque saturé : ' + (typeof d.ioPct === 'number' ? d.ioPct + ' % I/O' : 'I/O élevé') + ' · ' + (d.ioD || 0) + ' bloqué(s)</b>'
-      + '<span>Charge ' + Number(d.load1 || 0).toFixed(1).replace('.', ',') + ' — la RAM est normale (' + d.pct + ' %), c\u2019est la carte SD qui ralentit.</span>'
+      + '<span>Charge ' + Number(d.load1 || 0).toFixed(1).replace('.', ',') + ' — la RAM est normale (' + d.pct + ' %), c\u2019est ' + (d.disk === 'sd' ? 'la carte SD' : d.disk === 'ssd' ? 'le SSD' : 'le disque') + ' qui ralentit.</span>'
       + '<button id="memhogsbtn" title="Liste les processus les plus lourds">Voir les gros processus</button>'
       + '<button id="memtmpbtn" title="Supprime les dossiers de test de /tmp (en RAM) que plus rien n utilise">Vider /tmp</button><div id="memhogs" style="flex-basis:100%"></div>';
     b.style.display = '';

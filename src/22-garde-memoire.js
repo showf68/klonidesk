@@ -57,8 +57,14 @@ function memRead() {
 let memLast = memRead(), memLevelSent = 0;
 const memWaitQ = [];
 function memFull() { return (!IS_WIN || !!process.env.KLONIDESK_MEM_TEST) && memLast.pct >= memCfg('hold'); }
+// Disque ou vit KloniDesk (23/12 : l'alerte disait « carte SD » alors que le serveur est sur un SSD)
+let diskKindC;
+function diskKind() {
+  if (diskKindC === undefined) { diskKindC = ''; try { const m = fs.readFileSync('/proc/mounts', 'utf8').match(/^(\/dev\/\S+) \/ /m); if (m) diskKindC = /mmcblk/.test(m[1]) ? 'sd' : /nvme|sd[a-z]/.test(m[1]) ? 'ssd' : ''; } catch (e) { /* inconnu */ } }
+  return diskKindC;
+}
 function memView() {
-  return Object.assign({}, memLast, { host: os.hostname(), server: !IS_WIN, warn: memCfg('warn'), hold: memCfg('hold'), waiting: memWaitQ.filter(id => sessions.has(id)).length,
+  return Object.assign({}, memLast, { host: os.hostname(), disk: diskKind(), server: !IS_WIN, warn: memCfg('warn'), hold: memCfg('hold'), waiting: memWaitQ.filter(id => sessions.has(id)).length,
     running: [...sessions.values()].filter(s => s.proc).length });
 }
 // appele par startProcess : true = ne pas lancer maintenant (la session est mise en file)
