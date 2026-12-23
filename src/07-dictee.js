@@ -87,6 +87,27 @@ function voiceStop(v) {
 // Apercu d'une image pour la bulle : l'image elle-meme si legere, sinon la miniature envoyee par la page (12/12)
 function imgPreview(im) { if (im.data.length < 600000) return 'data:' + im.type + ';base64,' + im.data; return typeof im.thumb === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(im.thumb) && im.thumb.length < 150000 ? im.thumb : null; }
 const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+// Evite de couper un bloc texte/reflexion au milieu d'un mot quand un message utilisateur est envoye en plein flux :
+// on transmet tout de suite au modele, et la bulle s'insere proprement a la fin du bloc courant (live + rejeu F5).
+function flushPendingUserEvs(s) {
+  if (!s || !s._pendingUserEvs || !s._pendingUserEvs.length) return 0;
+  const list = s._pendingUserEvs.splice(0);
+  for (const item of list) {
+    emit(s, item.ev);
+    if (item.logEv && typeof cxLogEvent === 'function') cxLogEvent(s, item.logEv);
+  }
+  return list.length;
+}
+function emitOrDeferUserEv(s, uev, withCxLog, isOpen) {
+  const logEv = withCxLog ? Object.assign({}, uev, { images: [] }) : null;
+  if (isOpen) {
+    (s._pendingUserEvs || (s._pendingUserEvs = [])).push({ ev: uev, logEv });
+    return true;
+  }
+  emit(s, uev);
+  if (logEv && typeof cxLogEvent === 'function') cxLogEvent(s, logEv);
+  return false;
+}
 function send(s, text, images) {
   effortOnceBegin(s, text); // reflexion relevee pour ce tour (skills EFFORT_ONCE, 10-superchrome.js)
   if (s.quotaTimer || s.quotaAt) { clearTimeout(s.quotaTimer); s.quotaTimer = null; s.quotaAt = 0; } // on a ecrit : la reprise automatique est annulee
@@ -98,22 +119,24 @@ function send(s, text, images) {
     const flushFn = typeof agyFlushStream === 'function' && agyFlushStream;
     const injFn = typeof agyInject === 'function' && agyInject;
     if (injFn) {
-      if (flushFn) flushFn(s); // clore proprement le texte deja streame AVANT la bulle utilisateur
+      const isOpen = !!(s.acpStream && s.acpStream.openIdx !== null);
+      if (!isOpen && flushFn && s.acpStream) flushFn(s);
       images = (images || []).filter(im => im && IMG_TYPES.includes(im.type) && typeof im.data === 'string').slice(0, 10);
       s.lastUserText = text;
       const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(imgPreview).filter(Boolean), nimg: images.length };
-      emit(s, uev); cxLogEvent(s, Object.assign({}, uev, { images: [] }));
+      emitOrDeferUserEv(s, uev, true, isOpen);
       injFn(s, text, images);
       return;
     }
   }
   // Codex (app-server turn/steer) en plein tour : injection directe sans interrompre (comme Claude Code et Google).
   if (s.engine === 'codex' && !s.opencode && !s.agy && typeof cxAppCanSteer === 'function' && cxAppCanSteer(s)) {
-    if (typeof cxAppFlushStream === 'function') cxAppFlushStream(s);
+    const isOpen = !!(s.cxStream && s.cxStream.openIdx !== null);
+    if (!isOpen && typeof cxAppFlushStream === 'function' && s.cxStream) cxAppFlushStream(s);
     images = (images || []).filter(im => im && IMG_TYPES.includes(im.type) && typeof im.data === 'string').slice(0, 10);
     s.lastUserText = text;
     const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(imgPreview).filter(Boolean), nimg: images.length };
-    emit(s, uev); cxLogEvent(s, Object.assign({}, uev, { images: [] }));
+    emitOrDeferUserEv(s, uev, true, isOpen);
     cxAppSteer(s, text, images);
     return;
   }
@@ -129,9 +152,9 @@ function send(s, text, images) {
   s.status = 'working';
   s.unread = false; s.done = false; s.canClose = false; s.reviewNote = ''; s.askGo = ''; s.askGoStore = false; s.askGoIci = false; s.askGoAmp = false; s.finChoices = []; s.finPick = ''; s.lastTurnAt = Date.now(); s.turnStart = Date.now();
   const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(imgPreview).filter(Boolean), nimg: images.length };
-  emit(s, uev);
   if (s.kdCarry) text = kdResumePrompt(s, text);
-  if (s.engine === 'codex') { cxLogEvent(s, Object.assign({}, uev, { images: [] })); cxSend(s, text, images); return; }
+  if (s.engine === 'codex') { emit(s, uev); cxLogEvent(s, Object.assign({}, uev, { images: [] })); cxSend(s, text, images); return; }
+  emitOrDeferUserEv(s, uev, false, !!s._clStreamOpen);
   const content = images.length
     ? images.map(im => ({ type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } })).concat(text ? [{ type: 'text', text }] : [])
     : text;

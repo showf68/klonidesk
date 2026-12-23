@@ -11,16 +11,22 @@ const MEMDEF = { warn: 70, hold: 85, shed: 88, resume: 80 };
 const memCfg = k => Number(SETTINGS['mem' + k[0].toUpperCase() + k.slice(1)]) || MEMDEF[k];
 let ioPrev = null;
 function ioRead() {
-  if (IS_WIN) return { ioPct: null, ioD: 0, load1: 0 };
-  let ioPct = null, ioD = 0, load1 = 0;
+  const cpus = (os.cpus() || []).length || 1;
+  if (IS_WIN) return { ioPct: null, ioD: 0, load1: 0, cpuPct: null, cpus };
+  let ioPct = null, ioD = 0, load1 = 0, cpuPct = null;
   try {
     const l = fs.readFileSync('/proc/stat', 'utf8').split('\n')[0] || '';
     const v = l.trim().split(/\s+/).slice(1).map(Number);
     if (v.length >= 5) {
       const total = v.reduce((a, b) => a + (b || 0), 0);
+      const idle = v[3] || 0;
       const wait = v[4] || 0;
-      if (ioPrev && total > ioPrev.total) ioPct = Math.round(100 * (wait - ioPrev.wait) / (total - ioPrev.total));
-      ioPrev = { total, wait };
+      if (ioPrev && total > ioPrev.total) {
+        const dTot = total - ioPrev.total;
+        ioPct = Math.round(100 * (wait - ioPrev.wait) / dTot);
+        cpuPct = Math.max(0, Math.min(100, Math.round(100 * (dTot - (idle - ioPrev.idle) - (wait - ioPrev.wait)) / dTot)));
+      }
+      ioPrev = { total, wait, idle };
     }
   } catch (e) { /* /proc/stat illisible */ }
   try {
@@ -37,21 +43,22 @@ function ioRead() {
     const l1 = parseFloat((fs.readFileSync('/proc/loadavg', 'utf8').split(' ')[0] || '0'));
     if (isFinite(l1)) load1 = Math.round(l1 * 10) / 10;
   } catch (e) { /* loadavg illisible */ }
-  return { ioPct, ioD, load1 };
+  if (cpuPct === null) cpuPct = Math.max(0, Math.min(100, Math.round((load1 / cpus) * 100)));
+  return { ioPct, ioD, load1, cpuPct, cpus };
 }
 function memRead() {
-  if (IS_WIN) { const t = os.totalmem(), f = os.freemem(); return { pct: Math.round(100 * (t - f) / t), availMB: Math.round(f / 1048576), totalMB: Math.round(t / 1048576), swapPct: 0, ioPct: null, ioD: 0, load1: 0 }; }
+  if (IS_WIN) { const t = os.totalmem(), f = os.freemem(); return { pct: Math.round(100 * (t - f) / t), availMB: Math.round(f / 1048576), totalMB: Math.round(t / 1048576), swapPct: 0, ioPct: null, ioD: 0, load1: 0, cpuPct: null, cpus: (os.cpus() || []).length || 1 }; }
   try {
     const m = {}; for (const l of fs.readFileSync('/proc/meminfo', 'utf8').split('\n')) { const x = l.match(/^(\w+):\s+(\d+)/); if (x) m[x[1]] = +x[2]; }
     const total = m.MemTotal || 1, avail = m.MemAvailable != null ? m.MemAvailable : m.MemFree;
     return Object.assign({ pct: Math.round(100 * (total - avail) / total), availMB: Math.round(avail / 1024), totalMB: Math.round(total / 1024), swapPct: m.SwapTotal ? Math.round(100 * (m.SwapTotal - m.SwapFree) / m.SwapTotal) : 0 }, ioRead());
-  } catch (e) { return { pct: 0, availMB: 0, totalMB: 0, swapPct: 0, ioPct: null, ioD: 0, load1: 0 }; }
+  } catch (e) { return { pct: 0, availMB: 0, totalMB: 0, swapPct: 0, ioPct: null, ioD: 0, load1: 0, cpuPct: null, cpus: (os.cpus() || []).length || 1 }; }
 }
 let memLast = memRead(), memLevelSent = 0;
 const memWaitQ = [];
 function memFull() { return (!IS_WIN || !!process.env.KLONIDESK_MEM_TEST) && memLast.pct >= memCfg('hold'); }
 function memView() {
-  return Object.assign({}, memLast, { server: !IS_WIN, warn: memCfg('warn'), hold: memCfg('hold'), waiting: memWaitQ.filter(id => sessions.has(id)).length,
+  return Object.assign({}, memLast, { host: os.hostname(), server: !IS_WIN, warn: memCfg('warn'), hold: memCfg('hold'), waiting: memWaitQ.filter(id => sessions.has(id)).length,
     running: [...sessions.values()].filter(s => s.proc).length });
 }
 // appele par startProcess : true = ne pas lancer maintenant (la session est mise en file)

@@ -89,53 +89,129 @@ const RC_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stro
     + '<button data-act="close" class="cl' + (closeReady(s) ? ' ready' : '') + '" title="' + (closeReady(s) ? 'Fini : tu peux fermer' : 'Fermer la session') + ' (5 s pour annuler)"><i>&#10005;</i><span>Fermer</span></button></div>';
   h += '</div>';
   if (typeof costTileHtml === 'function') h += costTileHtml(s, d, isCx); // cout de la session + part du quota (61-part-du-quota.js)
-  // Jauges (03/12, 2e passe : « remets les jauges et ameliore ») : les ANNEAUX reviennent, sur UNE ligne dans une carte :
-  // contexte de la session, memoire du serveur, limite du compte (Claude n'a plus de 5 h : la semaine seule) ; le compte en titre, cliquable.
+  // Panneau Ressources v4 (Mix V2) : bandeau PC compact (RAM | I/O | CPU) + ligne IA (fournisseur a gauche, compte a droite)
+  // puis 2 blocs distincts sur la meme ligne : Quota (demi-cercles 5h+7j ou 7j seul) | Contexte (demi-cercle encadre).
   {
     const m = typeof memInfo !== 'undefined' ? memInfo : null;
-    const rg = [];
-    let acct = '';
-    const wh = w => w && w.resetsAt ? accWhen(w.resetsAt).replace(/^reinit\. /, '') : '';
-    if (isCx && (d.opencode || (s && s.opencode))) {
+    const RES_PC_ICO = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+    const RES_USER_ICO = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1.3-3.6 4.2-5.5 7.5-5.5s6.2 1.9 7.5 5.5"/></svg>';
+    const resCls = (pct, warn, bad) => pct === null || pct === undefined ? 'none' : pct >= bad ? 'high' : pct >= warn ? 'med' : 'low';
+    const resPcCell = (lbl, pct, sub, warn, bad, tip) => {
+      const has = typeof pct === 'number' && isFinite(pct);
+      const p = has ? Math.max(0, Math.min(100, Math.round(pct))) : null;
+      const c = resCls(p, warn, bad);
+      const w = p === null ? 0 : p === 0 ? 0 : Math.max(3, p);
+      return '<div class="res-pcc" title="' + esc(tip || (lbl + ' : ' + (has ? p + ' %' : 'mesure…') + (sub ? ' (' + sub + ')' : ''))) + '">'
+        + '<div class="res-pctop"><span class="res-pclbl">' + esc(lbl) + '</span><b class="res-pcval ' + c + '">' + (has ? p + '%' : '…') + '</b></div>'
+        + '<div class="res-pcbar"><i class="' + c + '" style="width:' + w + '%"></i></div>'
+        + '<div class="res-pcsub">' + esc(sub || ' ') + '</div></div>';
+    };
+    const SEMI_LEN = Math.PI * 33;
+    const resSemiDial = (lbl, w, sub, warn, bad) => {
+      const has = !!(w && typeof w.pct === 'number' && isFinite(w.pct));
+      const p = has ? Math.max(0, Math.min(100, Math.round(w.pct))) : 0;
+      const c = !has ? 'none' : resCls(p, warn || 70, bad || 90);
+      const rs = sub !== undefined ? sub : (w && w.resetsAt ? accWhen(w.resetsAt).replace(/^reinit\. /, '') : '');
+      const vis = p > 0 ? Math.max(3, p) : 0;
+      const dash = (SEMI_LEN * vis / 100).toFixed(2);
+      const gap = (SEMI_LEN - Number(dash)).toFixed(2);
+      return '<div class="res-dial" title="' + esc(lbl + (has ? ' : ' + p + ' %' : '') + (rs ? ' · ' + rs : '')) + '">'
+        + '<svg class="res-arc" viewBox="0 0 80 46" aria-hidden="true">'
+        + '<path class="res-trk" d="M 7 41 A 33 33 0 0 1 73 41"/>'
+        + (has && p > 0 ? '<path class="res-pg ' + c + '" d="M 7 41 A 33 33 0 0 1 73 41" stroke-dasharray="' + dash + ' ' + gap + '"/>' : '')
+        + '<text class="res-num ' + c + '" x="40" y="40" text-anchor="middle">' + (has ? p + '%' : '?') + '</text>'
+        + '</svg>'
+        + '<div class="res-dlbl">' + esc(lbl) + '</div>'
+        + '<div class="res-dsub">' + esc(rs || '\u00a0') + '</div></div>';
+    };
+    // 1) Bandeau PC : RAM + I/O + CPU (load)
+    const pcCells = [];
+    const ramSub = m && m.totalMB ? ((m.totalMB - m.availMB) / 1024).toFixed(1).replace('.', ',') + ' / ' + Math.round(m.totalMB / 1024) + ' Go' : 'mesure\u2026';
+    pcCells.push(resPcCell('RAM', m && m.totalMB ? m.pct : null, ramSub, (m && m.warn) || 70, (m && m.hold) || 85));
+    if (m && typeof m.ioPct === 'number') {
+      const ioD = m.ioD || 0;
+      pcCells.push(resPcCell('I/O', m.ioPct, ioD + ' D' + (ioD === 0 && m.ioPct < 10 ? ' · calme' : ''), 15, 40, 'Attente disque (iowait) : ' + m.ioPct + ' % · ' + ioD + ' processus bloqué(s)'));
+    }
+    if (m && (typeof m.cpuPct === 'number' || (m.server && typeof m.load1 === 'number'))) {
+      const cpus = m.cpus || 1;
+      const cpuP = typeof m.cpuPct === 'number' ? m.cpuPct : Math.min(100, Math.round(((m.load1 || 0) / cpus) * 100));
+      const ld = Number(m.load1 || 0).toFixed(1).replace('.', ',');
+      pcCells.push(resPcCell('CPU', cpuP, 'load ' + ld, 65, 85, 'Processeur : ' + cpuP + ' % · charge 1 min ' + ld + ' (' + cpus + ' cœurs)'));
+    }
+    const hostTxt = m && m.host ? 'PC · ' + m.host : 'PC';
+    // 2) Fournisseur (gauche) + compte (droite) + Quotas + Contexte
+    const logos = typeof PROVIDER_LOGOS === 'object' && PROVIDER_LOGOS ? PROVIDER_LOGOS : {};
+    let provKey = '', provLbl = '', accWho = '', acctTip = '';
+    const quotaDials = [];
+    let ctxDial = '';
+    const buildCtx = () => {
       const ctx = d.ctx && d.ctx.win && d.ctx.used ? { pct: Math.round(100 * d.ctx.used / d.ctx.win) } : null;
-      if (ctx) rg.push(accRing('Contexte', ctx, Math.round(d.ctx.used / 1000) + 'k / ' + Math.round(d.ctx.win / 1000) + 'k', 50, 75));
-      else if (s) rg.push(accRing('Contexte', { pct: 0 }, 'nouvelle session', 50, 75));
+      if (ctx) return resSemiDial('Contexte', ctx, Math.round(d.ctx.used / 1000) + 'k / ' + Math.round(d.ctx.win / 1000) + 'k', 50, 75);
+      if (s) return resSemiDial('Contexte', { pct: 0 }, 'nouvelle', 50, 75);
+      return '';
+    };
+    if (isCx && (d.opencode || (s && s.opencode))) {
+      provKey = 'opencode'; provLbl = 'OpenCode';
+      ctxDial = buildCtx();
       const oc = accData && accData.opencode;
       const isOcUltra = !!(d.ocUltra || /^google-ai-plan\//i.test((s && s.model) || d.ocmodel || ''));
       if (isOcUltra && oc && oc.quota) {
         const oq = oc.quota;
         const oSub = oq.pct >= 100 && !oq.resetsAt ? 'épuisé' : undefined;
-        rg.push(accRing('Mois', oq, oSub, 80, 95));
+        quotaDials.push(resSemiDial('Mois', oq, oSub, 80, 95));
       }
-      const ocWho = (oc && oc.email) || (d.account && d.account !== 'OpenCode' ? d.account : '') || 'OpenCode';
-      acct = 'Compte OpenCode ' + ocWho + (isOcUltra ? ' · Google AI Ultra' : '');
+      accWho = (oc && oc.email) || (d.account && d.account !== 'OpenCode' ? d.account : '') || 'OpenCode';
+      acctTip = 'Compte OpenCode ' + accWho + (isOcUltra ? ' · Google AI Ultra' : '');
     } else if (isCx && d.agy) {
-      const ctx = d.ctx && d.ctx.win && d.ctx.used ? { pct: Math.round(100 * d.ctx.used / d.ctx.win) } : null;
-      if (ctx) rg.push(accRing('Contexte', ctx, Math.round(d.ctx.used / 1000) + 'k / ' + Math.round(d.ctx.win / 1000) + 'k', 50, 75));
-      else if (s) rg.push(accRing('Contexte', { pct: 0 }, 'nouvelle session', 50, 75));
-      const g = accData && accData.google, ga = g && (g.list || []).find(a => a.alias === (d.account || g.active)), fam = /claude|gpt/i.test(d.gmodel || '') ? 'cl' : 'gem', f = ga && ga[fam];
-      if (ga) { acct = 'Compte Google ' + ga.alias + ' \u00b7 ' + (fam === 'cl' ? 'Claude + GPT' : 'Gemini'); if (f && (f.h5 || !f.d7)) rg.push(accRing('5 heures', f && f.h5)); rg.push(accRing('7 jours', f && f.d7)); }
+      const g = accData && accData.google, ga = g && (g.list || []).find(a => a.alias === (d.account || g.active)), gfam = /claude|gpt/i.test(d.gmodel || '') ? 'cl' : 'gem', f = ga && ga[gfam];
+      provKey = gfam === 'cl' ? 'claude' : 'google';
+      provLbl = gfam === 'cl' ? 'Claude · Google' : 'Gemini';
+      ctxDial = buildCtx();
+      if (ga) {
+        accWho = ga.alias;
+        acctTip = 'Compte Google ' + ga.alias + ' · ' + (gfam === 'cl' ? 'Claude + GPT' : 'Gemini');
+        if (f && (f.h5 || !f.d7)) quotaDials.push(resSemiDial('5 heures', f && f.h5));
+        quotaDials.push(resSemiDial('7 jours', f && f.d7));
+      }
     } else if (isCx) {
+      provKey = 'codex'; provLbl = 'Codex';
+      ctxDial = buildCtx();
       const cx = accData && accData.codex, ca = cx && cx.list.find(a => a.alias === (d.account || cx.active));
-      if (ca) { acct = 'Compte Codex ' + ca.alias; if (ca.h5 || !ca.d7) rg.push(accRing('5 heures', ca.h5)); rg.push(accRing('7 jours', ca.d7)); }
-    } else {
-      const ctx = d.ctx && d.ctx.win && d.ctx.used ? { pct: Math.round(100 * d.ctx.used / d.ctx.win) } : null;
-      if (ctx) rg.unshift(accRing('Contexte', ctx, Math.round(d.ctx.used / 1000) + 'k / ' + Math.round(d.ctx.win / 1000) + 'k', 50, 75));
-      else if (s) rg.unshift(accRing('Contexte', { pct: 0 }, 'nouvelle session', 50, 75));
-      if (d.h5) rg.push(accRing('5 heures', d.h5));
-      if (d.d7) rg.push(accRing('7 jours', d.d7));
-      const an = d.account || (s && s.account); if (an) acct = 'Compte ' + an;
+      if (ca) {
+        accWho = ca.alias;
+        acctTip = 'Compte Codex ' + ca.alias;
+        if (ca.h5 || !ca.d7) quotaDials.push(resSemiDial('5 heures', ca.h5));
+        quotaDials.push(resSemiDial('7 jours', ca.d7));
+      }
+    } else if (s || d.account || d.d7 || d.h5 || d.ctx) {
+      provKey = 'claude'; provLbl = 'Claude';
+      ctxDial = buildCtx();
+      if (d.h5) quotaDials.push(resSemiDial('5 heures', d.h5));
+      if (d.d7) quotaDials.push(resSemiDial('7 jours', d.d7));
+      accWho = d.account || (s && s.account) || '';
+      acctTip = accWho ? 'Compte Claude ' + accWho : 'Compte Claude';
     }
-    const ramRing = m && m.totalMB ? accRing('RAM', { pct: m.pct }, ((m.totalMB - m.availMB) / 1024).toFixed(1).replace('.', ',') + ' / ' + Math.round(m.totalMB / 1024) + ' Go', m.warn || 70, m.hold || 85) : accRing('RAM', null, 'mesure\u2026');
-    const ioRing = m && typeof m.ioPct === 'number' ? accRing('I/O', { pct: m.ioPct }, (m.ioD || 0) + ' D \u00b7 load ' + Number(m.load1 || 0).toFixed(1).replace('.', ','), 15, 40) : null;
-    if (ioRing) rg.unshift(ioRing);
-    rg.unshift(ramRing); // ordre voulu (03/12) : RAM, I/O (disque), contexte, puis quota
-    // 03/12 : le compte passe a droite du titre (bonhomme + nom, clic = panneau Comptes) ; plus de lignes en dessous
-    const who = acct.replace(/^Compte (Google |Codex |OpenCode )?/, '');
     const hi = m && m.pct >= (m.warn || 70);
-    h += '<section class="gauges res"><h5>Ressources' + (hi ? ' <button class="memfree" title="Met AU REPOS les sessions inactives qui gardent un processus : elles restent dans \u00ab En cours \u00bb et repartent au prochain message">Lib\u00e9rer la RAM</button>' : '')
-      + (who ? '<span class="gacc click" id="infoacc" title="' + esc(acct + ' : quotas, changer de compte') + '"><i>\uD83D\uDC64</i><b data-noi18n>' + esc(who) + '</b></span>' : '') + '</h5>'
-      + '<div class="rings rings' + rg.length + '">' + rg.join('') + '</div></section>';
+    const hasIa = !!(provLbl || accWho || quotaDials.length || ctxDial);
+    const splitCls = quotaDials.length && ctxDial ? (quotaDials.length >= 2 ? 'res-split-3' : 'res-split-2') : 'res-split-1';
+    h += '<section class="gauges res res-v2"><h5>Ressources'
+      + (hi ? ' <button class="memfree" title="Met AU REPOS les sessions inactives qui gardent un processus : elles restent dans \u00ab En cours \u00bb et repartent au prochain message">Lib\u00e9rer la RAM</button>' : '')
+      + '<span class="res-host" data-noi18n>' + RES_PC_ICO + esc(hostTxt) + '</span></h5>'
+      + '<div class="res-pc res-pc-' + pcCells.length + '">' + pcCells.join('') + '</div>';
+    if (hasIa) {
+      h += '<div class="res-div"></div>'
+        + '<div class="res-iahd">'
+        + (provLbl ? '<span class="res-prov ' + provKey + '" data-noi18n>' + (logos[provKey] || '') + '<span>' + esc(provLbl) + '</span></span>' : '<span></span>')
+        + (accWho ? '<span class="res-acc click" id="infoacc" title="' + esc(acctTip + ' : quotas, changer de compte') + '">' + RES_USER_ICO + '<b data-noi18n>' + esc(accWho) + '</b></span>' : '')
+        + '</div>';
+      if (quotaDials.length || ctxDial) {
+        h += '<div class="res-split ' + splitCls + '">'
+          + (quotaDials.length ? '<div class="res-qblk res-q' + quotaDials.length + '">' + quotaDials.join('') + '</div>' : '')
+          + (ctxDial ? '<div class="res-cblk">' + ctxDial + '</div>' : '')
+          + '</div>';
+      }
+    }
+    h += '</section>';
   }
   // Ou on en est (fil Haiku) : le plus utile, en premier
   const rc = recapCache && recapCache.id === cur ? recapCache.data : null;

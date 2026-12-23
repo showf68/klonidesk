@@ -91,7 +91,7 @@ function cxAppBuildInput(text, images, tmpList) {
 
 function cxAppEnsureStream(s, kind, itemId) {
   let st = s.cxStream;
-  if (st && itemId && st.itemId && st.itemId !== itemId) {
+  if (st && ((itemId && st.itemId && st.itemId !== itemId) || (st.openKind && st.openKind !== kind && s._pendingUserEvs && s._pendingUserEvs.length))) {
     cxAppFlushStream(s);
     st = null;
   }
@@ -112,7 +112,7 @@ function cxAppEnsureStream(s, kind, itemId) {
 
 function cxAppFlushStream(s, finalText) {
   const st = s.cxStream;
-  if (!st) return false;
+  if (!st) { if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s); return false; }
   if (st.openIdx !== null) {
     emit(s, { type: 'stream_event', event: { type: 'content_block_stop', index: st.openIdx } }, false);
     st.openIdx = null; st.openKind = '';
@@ -123,6 +123,7 @@ function cxAppFlushStream(s, finalText) {
   if (txt && txt.trim()) { content.push({ type: 'text', text: txt }); s.cxLast = txt; }
   if (content.length) cxEmit(s, { type: 'assistant', message: { id: st.mid, role: 'assistant', model: 'codex', content } });
   s.cxStream = null;
+  if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s);
   return true;
 }
 

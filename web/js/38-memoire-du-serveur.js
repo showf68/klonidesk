@@ -1,7 +1,7 @@
 'use strict';
 // ---------- Memoire du serveur (18/11) : bandeau clair des 70 %, rouge a 85 % (nouvelles sessions en attente) ----------
 let memInfo = null; // derniere mesure (panneau de droite : jauge RAM)
-function memSig(d) { return d ? d.pct + ':' + d.ioPct + ':' + d.ioD + ':' + d.load1 : ''; }
+function memSig(d) { return d ? d.pct + ':' + d.ioPct + ':' + d.ioD + ':' + d.load1 + ':' + d.cpuPct : ''; }
 async function memPoll() {
   let d; try { d = await api('/api/mem'); } catch (e) { return; }
   const was = memSig(memInfo); memInfo = d; window.kloniMem = d; if (was !== memSig(d)) renderInfo(); // tout de suite (19/11 : la jauge RAM arrivait en retard)

@@ -206,6 +206,7 @@ function cxOnLine(s, o) {
 }
 // Fin d'un tour : meme chemin que le « result » de Claude (fil Haiku, notification, file d'attente, « tu peux fermer »)
 function cxFinish(s, err, msg, aborted) {
+  if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s);
   if (!s.agy && !s.opencode && !s.cxApp) s.proc = null; // Codex exec : processus termine ; app-server / ACP (Google / OpenCode) : le processus reste chaud entre les tours (arrete par stopIdle)
   if (s.kdReplaced) return;
   if (s.cxCarry && !err && !aborted) { s.cxCarry = false; saveOpen(); }

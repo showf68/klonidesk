@@ -563,16 +563,21 @@ function agyReq(s, method, params) {
 // Fermeture du bloc texte/reflexion streame en cours -> journalise dans s.buffer + disque (meme id => pas de doublon a l'ecran)
 function agyFlushStream(s) {
   const st = s.acpStream;
-  if (!st) return;
+  if (!st) { if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s); return; }
   if (st.openIdx !== null) { emit(s, { type: 'stream_event', event: { type: 'content_block_stop', index: st.openIdx } }, false); st.openIdx = null; st.openKind = ''; }
   const content = [];
   if (st.think && st.think.trim()) content.push({ type: 'thinking', thinking: st.think });
   if (st.text && st.text.trim()) { content.push({ type: 'text', text: st.text }); s.cxLast = st.text; }
   if (content.length) cxEmit(s, { type: 'assistant', message: { id: st.mid, role: 'assistant', model: 'google', content } });
   s.acpStream = null;
+  if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s);
 }
 function agyEnsureStream(s, kind) {
   let st = s.acpStream;
+  if (st && st.openKind && st.openKind !== kind && s._pendingUserEvs && s._pendingUserEvs.length) {
+    agyFlushStream(s);
+    st = null;
+  }
   if (!st) {
     s.acpMsgSeq = (s.acpMsgSeq || 0) + 1;
     const mid = 'gg-' + s.id + '-' + s.cxTurn + '-m' + s.acpMsgSeq;

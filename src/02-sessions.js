@@ -301,10 +301,12 @@ function wireProc(s, p) {
   });
   p.stderr.setEncoding('utf8');
   p.stderr.on('data', d => { const t = String(d).trim(); if (t) emit(s, { type: 'kloni', subtype: 'stderr', text: t.slice(0, 4000) }); });
-  p.on('error', e => { emit(s, { type: 'kloni', subtype: 'error', text: 'Lancement impossible : ' + e.message }); });
+  p.on('error', e => { s._clStreamOpen = false; if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s); emit(s, { type: 'kloni', subtype: 'error', text: 'Lancement impossible : ' + e.message }); });
   p.on('exit', (code) => {
     if (s.proc !== p) return;
     s.proc = null;
+    s._clStreamOpen = false;
+    if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s);
     s.status = 'stopped';
     s.tasks = null; // ses agents et taches de fond meurent avec lui
     for (const id of s.perms.keys()) emit(s, { type: 'kloni', subtype: 'perm_done', reqId: id, decision: 'annule' });
@@ -320,7 +322,15 @@ function onEvent(s, o) {
   if (o && o.type === 'keep_alive') return;
   lastActivity = Date.now();
   s.updated = Date.now();
-  if (o.type === 'stream_event') { emit(s, o, false); return; }
+  if (o.type === 'stream_event') {
+    if (!o.parent_tool_use_id && o.event) {
+      const et = o.event.type, cb = o.event.content_block;
+      if (et === 'content_block_start' && cb && (cb.type === 'text' || cb.type === 'thinking')) s._clStreamOpen = true;
+      else if (et === 'content_block_stop' || et === 'message_stop') s._clStreamOpen = false;
+    }
+    emit(s, o, false);
+    return;
+  }
   if (o.type === 'system' && /^task_(started|notification|updated)$/.test(o.subtype || '')) bgTask(s, o); // agents / taches de fond (27-taches-de-fond)
   if (o.type === 'system' && o.subtype === 'compact_boundary') { s.lastUsage = null; s.ctxCompacted = true; } // /compact : l'ancien % ne vaut plus
   if (o.type === 'assistant' && !o.parent_tool_use_id && o.message && o.message.usage && o.message.model !== '<synthetic>') { s.ctxCompacted = false; s.lastUsage = o.message.usage; s.lastModelId = o.message.model; }
@@ -437,7 +447,9 @@ function onEvent(s, o) {
     }
   }
   if (o.type === 'system' && (o.subtype === 'hook_started' || o.subtype === 'hook_progress')) { emit(s, o, false); return; }
+  if (o.type === 'result') { s._clStreamOpen = false; if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s); }
   emit(s, trimEvent(o));
+  if (o.type === 'assistant' && !o.parent_tool_use_id) { s._clStreamOpen = false; if (typeof flushPendingUserEvs === 'function') flushPendingUserEvs(s); }
 }
 
 function createSession({ cwd, model, mode, resume, title, id, fork = true, cost = 0, env = null, lazy = false, autoTitle, created, resumeAt = null, engine, codexThread, cxCarry, cxAccount, agy, opencode, previous, kdMixed, kdCarry }) {
