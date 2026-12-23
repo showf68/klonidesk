@@ -205,6 +205,7 @@ function onEv(o) {
           { const sf = typeof splitFileTags === 'function' ? splitFileTags(o.text) : { files: [], rest: o.text || '' }; if (sf.files.length) e.appendChild(userFileCards(sf.files)); if (sf.rest) e.appendChild(longText(sf.rest)); }
           e.dataset.prev = st.lastAsst || '';
           if (o.uuid) e.dataset.uuid = o.uuid;
+          if (o.ts) e.dataset.ts = o.ts;
           e.kText = o.text || '';
           if (o.ts) { const tm = msgTime(o.ts); if (tm) e.appendChild(tm); } // heure d'envoi a cote de la bulle (23/11)
           const rb = el('button', 'rw', '\u21B6'); rb.title = 'Revenir en arriere a ce message'; rb.onclick = ev => { ev.stopPropagation(); rewindMenu(e, rb); };

@@ -304,7 +304,6 @@ function renderQuotaCard(o) {
       if (s) s.quotaAt = 0;
       updateQuotaCards(action === 'retry' ? { resumed: true } : { canceled: true });
     }
-    if (typeof loadList === 'function') loadList();
   };
 
   const bRetry = card.querySelector('.qc-retry');

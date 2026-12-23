@@ -11,7 +11,8 @@ window._rewindMenu = function (bubble, btn) {
   m.style.left = Math.max(8, r.left) + 'px'; m.style.top = (r.bottom + 4) + 'px';
   const bFiles = el('button', '', 'Annuler les modifications de fichiers<small>Remet les fichiers comme juste avant ce message (la conversation reste)</small>');
   const bConv = el('button', '', 'Repartir d\u2019ici<small>Nouvelle copie de la conversation, arrêtée avant ce message, que vous pouvez modifier</small>');
-  m.appendChild(bFiles); m.appendChild(bConv); document.body.appendChild(m);
+  if (so.engine !== 'codex') m.appendChild(bFiles); // points de sauvegarde des fichiers : Claude Code seulement
+  m.appendChild(bConv); document.body.appendChild(m);
   bFiles.onclick = async ev => {
     ev.stopPropagation();
     const uuid = bubble.dataset.uuid;
@@ -31,7 +32,7 @@ window._rewindMenu = function (bubble, btn) {
     ev.stopPropagation(); closeMenus();
     const text = bubble.kText || '';
     const prev = bubble.dataset.prev;
-    const body = so.claudeSession && prev ? { cwd: so.cwd, resume: so.claudeSession, resumeAt: prev, model: so.model, title: so.title + ' (reprise)' } : { cwd: so.cwd, model: so.model, mode: 'bypassPermissions' };
+    const body = so.engine === 'codex' ? { forkOf: so.id, before: bubble.dataset.ts || '' } : so.claudeSession && prev ? { cwd: so.cwd, resume: so.claudeSession, resumeAt: prev, model: so.model, title: so.title + ' (reprise)' } : { cwd: so.cwd, model: so.model, mode: 'bypassPermissions' };
     const r4 = await api('/api/new', body);
     if (!r4.id) { toast('Echec : ' + (r4.error || '?')); return; }
     openSession(r4.id);

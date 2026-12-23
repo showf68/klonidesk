@@ -130,6 +130,13 @@ async function tour(sid, text) { const n = evs.length; await api('/api/send', { 
       const l = (await api('/api/slash?id=' + sc)).map(x => x.n), ini = evs.filter(e => e.subtype === 'init').pop();
       check(l.includes('goafond') && l.includes('dessin') && l.includes('compact') && !l.includes('clear') && ini && ini.init.slash.includes('goafond'), '10g. liste proposee : le projet et ce qu’agy sait faire, pas /clear', l);
       await tour(sc, '/compact'); check(evs.some(e => e.subtype === 'notice' && /résumée/.test(e.text)), '10h. /compact : un retour s’affiche');
+      const us = evs.filter(e => e.subtype === 'user' && e.text === '/longue').pop(), nf = await api('/api/new', { forkOf: sc, before: us && us.ts }); // « Repartir d'ici »
+      const lf = JSON.parse(await (async () => { const c = new AbortController(), r = await fetch('http://127.0.0.1:' + PORT + '/api/list?t=' + TOKEN, { signal: c.signal }), rd = r.body.getReader(); let b = ''; while (!b.includes('\n\n')) b += new TextDecoder().decode((await rd.read()).value); c.abort(); return b.split('\n').find(x => x.startsWith('data: ')).slice(6); })());
+      const sf = (lf.sessions || lf).find(x => x.id === nf.id); check(sf && sf.agy && /reprise/.test(sf.title) && /hydrogen/.test(sf.model), '11a. repartir d’un message : une copie, toujours sur Google', { nf, sf: sf && [sf.agy, sf.title, sf.model] });
+      const md = fs.readFileSync(path.join(DATA, 'discussions', nf.id + '.md'), 'utf8'); check(md.includes('/dessin') && !md.includes('/longue') && !md.includes('/inconnue'), '11b. la copie s’arrete juste avant ce message', md.slice(-300));
+      ac.abort(); listen(nf.id); await sleep(200); await tour(nf.id, 'autre suite'); check(/Reprise de la discussion KloniDesk/.test(der()) && /autre suite$/.test(der()), '11c. Google recoit le debut du fil', der().slice(0, 200));
+      check((await api('/api/new', { forkOf: sc, before: '2020-01-01T00:00:00.000Z' })).error, '11d. temoin : message introuvable = refus clair');
+      await api('/api/close', { id: nf.id });
       await api('/api/close', { id: sc }); ac.abort(); listen(id); await sleep(300);
     }
 

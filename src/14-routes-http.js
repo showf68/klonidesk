@@ -516,6 +516,10 @@ const server = http.createServer(async (req, res) => {
           closedEngTake(x.thread); saveOpen();
           return newDone({ id: s.id, ids: [s.id] });
         }
+        if (b.forkOf) { // 24/12 : « Repartir d'ici » dans une session Google / Codex = copie du fil arretee avant ce message (56-reprise-discussion.js)
+          const s = await kdForkBefore(sessions.get(String(b.forkOf)), String(b.before || '')); if (s.error) return json(res, 409, s);
+          return newDone({ id: s.id, ids: [s.id] });
+        }
         if (b.engine === 'opencode') { // OpenCode CLI ACP (51-opencode.js, pilote Google AI Ultra)
           if (typeof ocReady !== 'function' || !ocReady()) return json(res, 400, { error: 'OpenCode CLI non installe sur cette machine' });
           const p0 = wtPresets()[0]; if (!b.cwd && p0 && fs.existsSync(p0.cwd)) cwd = p0.cwd;

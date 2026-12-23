@@ -121,3 +121,20 @@ async function kdContinue(s, b) {
   } catch (e) { return { error: e.message }; }
   finally { s.kdSwitching = false; }
 }
+// Copie d'une discussion Google / Codex / OpenCode, arretee juste avant un message (repere par son heure exacte). Le moteur recoit le debut du fil
+// comme une reprise. Avant : la page ouvrait une session CLAUDE vide, avec un nom de modele Google.
+async function kdForkBefore(o, ts) {
+  if (!o || o.engine !== 'codex') return { error: 'Seulement pour une session Google ou Codex ouverte.' };
+  if (!/^[\dT:.Z-]{20,30}$/.test(ts)) return { error: 'Ce message n’a pas de repère : attends la fin de la réponse.' };
+  const src = path.join(CX_LOG, o.id + '.jsonl');
+  for (let i = 0; appendQ.get(src)?.busy && i < 100; i++) await new Promise(r => setTimeout(r, 20));
+  let lines = []; try { lines = (await fs.promises.readFile(src, 'utf8')).split('\n').filter(Boolean); } catch (e) { /* pas de journal */ }
+  const at = lines.findIndex(l => l.includes('"ts":"' + ts + '"') && l.includes('"subtype":"user"'));
+  if (at < 0) return { error: 'Ce message n’est plus dans le journal de la session.' };
+  const id = crypto.randomBytes(6).toString('hex'), carry = lines.slice(0, at).some(l => l.includes('"subtype":"user"'));
+  if (carry) await fs.promises.writeFile(path.join(CX_LOG, id + '.jsonl'), lines.slice(0, at).join('\n') + '\n', { mode: 0o600 });
+  const s = createSession({ id, cwd: o.cwd, model: o.model, mode: o.permissionMode || o.mode, engine: 'codex', agy: o.agy, opencode: o.opencode, cxAccount: o.cxAccount, title: (o.title + ' (reprise)').slice(0, 90), autoTitle: false, kdCarry: carry });
+  s.permissionMode = o.permissionMode || o.mode; if (o.effort) s.effort = o.effort;
+  if (carry) await kdExportDiscussion(s);
+  return s;
+}

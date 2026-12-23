@@ -35,7 +35,7 @@ async function memPoll() {
 }
 async function memFree() {
   {
-    const idle = sessions.filter(s => !s.later && s.status !== 'working' && s.status !== 'waiting' && s.engine !== 'codex' && (s.ramMB || 0) > 0);
+    const idle = sessions.filter(s => !s.later && s.status !== 'working' && s.status !== 'waiting' && (s.engine !== 'codex' || s.agy || s.opencode) && (s.ramMB || 0) > 0);
     if (!idle.length) return toast('Aucune session au repos avec un processus ouvert');
     // 23/11 : AU REPOS (elles restent dans « En cours »), plus « Plus tard » qui les sortait de la liste
     for (const s of idle) { try { await api('/api/nap', { id: s.id }); } catch (e) { /* suivante */ } }

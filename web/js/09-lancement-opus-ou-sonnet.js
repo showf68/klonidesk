@@ -638,7 +638,7 @@ function goHome(toggleBack, tab) {
   if (cur) {
     lastHomeCur = cur;
     showWelcome();
-    if (typeof renderList === 'function') renderList();
+    if (typeof renderLive === 'function') renderLive();
     return;
   }
   if (toggleBack && !tab && lastHomeCur && sessions.some(s => s.id === lastHomeCur)) {
@@ -646,7 +646,7 @@ function goHome(toggleBack, tab) {
     return;
   }
   showWelcome();
-  if (typeof renderList === 'function') renderList();
+  if (typeof renderLive === 'function') renderLive();
 }
 {
   const hb = $('#homebtn');
