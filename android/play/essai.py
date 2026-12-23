@@ -236,6 +236,13 @@ def hors_ligne():
     check('rien n’est parti pendant la coupure', not posts(), posts()); check('le bandeau compte les gestes', bool(find('rien n\'est perdu')) and bool(find('en attente, rien')), texts())
     if tap('en attente', 4): shot('horsligne_file'); sh('input keyevent 4')
 
+def coupures(): # 23/12 : mobile puis wifi perdus en 0,4 s : l'appli doit le voir A CHAQUE FOIS (1 essai sur 2 au hasard ne prouve rien : 8 coupures de suite)
+    start('--es', 'open', 's3'); time.sleep(8); d = []
+    for _ in range(8):
+        air(True); t = time.time(); b = wait('Hors ligne', 12); d.append(round(time.time() - t + 2, 1) if b else None)
+        air(False); until(lambda: not find('Hors ligne'), 25); time.sleep(3)
+    print('       delai du bandeau, en s :', d, flush=True); check('le bandeau « Hors ligne » vient a chaque coupure', all(d), d)
+
 def appli_tuee_puis_reseau():
     sh(f'am force-stop {PKG}'); time.sleep(1); start(); check('appli relancee hors ligne', bool(wait('Hors ligne', 15)), texts()); start('--ez', 'sessions', 'true'); check('liste des sessions relue sans reseau', bool(wait('Corriger le menu vocal', 12)), texts()); shot('horsligne_relance')
     check('tout est encore la apres l’arret', bool(find('en attente, rien')), texts()); air(False)
@@ -289,7 +296,7 @@ sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
 W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
-STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, hors_ligne, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs, connexion_google]
+STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, hors_ligne, coupures, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs, connexion_google]
 only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
 for s in STEPS:
     if only is None or s.__name__ in only or s is connexion: step(s)
