@@ -226,6 +226,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/conso-days') return json(res, 200, consoDays(Number(u.searchParams.get('n')) || 14));
     if (u.pathname === '/api/quick-usage') return json(res, 200, quickUsageLoad());
     if (u.pathname === '/api/mem') return json(res, 200, memView());
+    if (u.pathname === '/api/mem/procs') return json(res, 200, await memProcs());
     if (u.pathname === '/api/mem/hogs') return json(res, 200, { hogs: await memHogs() });
     if (u.pathname === '/api/adb/debug' && req.method === 'POST') { // allume/eteint le debogage du telephone a la demande (28-adb-relais.js)
       let b = {}; try { b = await readBody(req); } catch (e) { /* corps vide */ }

@@ -1,5 +1,5 @@
 'use strict';
-// ---------- Gros processus du serveur (10/12/2026) : complete le bandeau memoire (38) ----------
+// ---------- Gros processus du serveur + Modal Ressources PC (onglets RAM / I/O / CPU) ----------
 async function memHogsOpen() {
   const box = $('#memhogs'); if (!box) return;
   if (box.dataset.open === '1') { box.dataset.open = ''; box.innerHTML = ''; return; }
@@ -17,4 +17,267 @@ async function memHogsOpen() {
 async function memTmpFree() {
   try { const r = await api('/api/mem/tmp', {}); toast(r.ok ? (r.dirs.length ? r.dirs.length + ' dossier(s) de test supprimé(s) : ' + r.freedMB + ' Mo rendus' : 'Rien à vider dans /tmp') : 'Échec : ' + r.error); } catch (e) { toast('Échec'); }
   setTimeout(memPoll, 2000);
+}
+
+// ---------- Modal interactif Ressources PC : 3 onglets RAM / I/O / CPU + tuer en 2 clics ----------
+const RM_LOCK_ICO = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+const RM_REF_ICO = '<svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+const rmState = { open: false, tab: 'ram', live: true, data: null, timer: null, armPid: null, armUntil: 0, killing: new Set(), busy: false };
+
+function rmEnsureModal() {
+  let elM = $('#resmodal');
+  if (elM) return elM;
+  elM = document.createElement('div');
+  elM.id = 'resmodal';
+  elM.setAttribute('role', 'dialog');
+  elM.setAttribute('aria-modal', 'true');
+  elM.setAttribute('aria-labelledby', 'rm-ttl');
+  elM.innerHTML = '<div class="rm-card">'
+    + '<header class="rm-hd">'
+    + '<div class="rm-hd-l"><span class="rm-bar-acc"></span><b id="rm-ttl">Ressources PC</b><span class="rm-host" id="rm-host"></span></div>'
+    + '<div class="rm-hd-r">'
+    + '<button type="button" class="rm-live on" id="rm-live" title="Rafraîchissement automatique toutes les 3 s (cliquer pour mettre en pause)"><i></i><span>En direct</span></button>'
+    + '<button type="button" class="rm-ibtn" id="rm-ref" title="Actualiser maintenant">' + RM_REF_ICO + '</button>'
+    + '<button type="button" class="rm-ibtn rm-x" id="rm-x" title="Fermer" aria-label="Fermer">&#10005;</button>'
+    + '</div></header>'
+    + '<div class="rm-tabs" id="rm-tabs" role="tablist"></div>'
+    + '<div class="rm-subbar" id="rm-subbar"></div>'
+    + '<div class="rm-list" id="rm-list"></div>'
+    + '</div>';
+  document.body.appendChild(elM);
+  elM.addEventListener('mousedown', e => { if (e.target === elM) closeResModal(); });
+  elM.querySelector('#rm-x').onclick = closeResModal;
+  elM.querySelector('#rm-ref').onclick = () => rmFetch(true);
+  elM.querySelector('#rm-live').onclick = () => {
+    rmState.live = !rmState.live;
+    const b = elM.querySelector('#rm-live');
+    if (b) { b.classList.toggle('on', rmState.live); b.querySelector('span').textContent = rmState.live ? 'En direct' : 'En pause'; }
+    rmSchedule();
+  };
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && rmState.open) { e.stopPropagation(); closeResModal(); }
+  });
+  return elM;
+}
+function rmFmtAge(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  if (sec < 60) return sec + ' s';
+  if (sec < 3600) return Math.floor(sec / 60) + ' min';
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  return h < 48 ? h + ' h' + (m ? ' ' + m : '') : Math.floor(h / 24) + ' j';
+}
+function rmFmtMb(mb) {
+  if (mb >= 1024) return (mb / 1024).toFixed(1).replace('.', ',') + ' Go';
+  return Math.round(mb) + ' Mo';
+}
+function rmFmtRate(kbps) {
+  if (kbps >= 1024) return (kbps / 1024).toFixed(1).replace('.', ',') + ' Mo/s';
+  if (kbps >= 10) return Math.round(kbps) + ' Ko/s';
+  return kbps.toFixed(1).replace('.', ',') + ' Ko/s';
+}
+function rmLvl(pct, warn, bad) { return pct === null || pct === undefined ? 'none' : pct >= bad ? 'high' : pct >= warn ? 'med' : 'low'; }
+
+function rmSchedule() {
+  clearTimeout(rmState.timer);
+  rmState.timer = null;
+  if (!rmState.open || !rmState.live) return;
+  const delay = rmState.data && !rmState.data.hasDelta ? 1100 : 3000;
+  rmState.timer = setTimeout(() => rmFetch(false), delay);
+}
+async function rmFetch(manual) {
+  if (!rmState.open || rmState.busy) return;
+  rmState.busy = true;
+  const rb = $('#rm-ref'); if (rb && manual) rb.classList.add('spin');
+  try {
+    const d = await api('/api/mem/procs');
+    if (d && d.ok) {
+      rmState.data = d;
+      if (d.mem) {
+        const was = memSig(memInfo);
+        memInfo = d.mem; window.kloniMem = d.mem;
+        if (was !== memSig(d.mem) && typeof renderInfo === 'function') renderInfo();
+      }
+      rmRender();
+    }
+  } catch (e) {
+    if (!rmState.data) {
+      const list = $('#rm-list');
+      if (list) list.innerHTML = '<div class="rm-empty">Impossible de lire les processus du serveur.</div>';
+    }
+  } finally {
+    rmState.busy = false;
+    if (rb) rb.classList.remove('spin');
+    rmSchedule();
+  }
+}
+function rmRender() {
+  const elM = $('#resmodal'); if (!elM || !rmState.open) return;
+  const d = rmState.data;
+  const m = (d && d.mem) || (typeof memInfo !== 'undefined' && memInfo) || {};
+  const hostEl = elM.querySelector('#rm-host');
+  if (hostEl) {
+    const parts = [];
+    if (m.host) parts.push(m.host);
+    if (m.cpus) parts.push(m.cpus + ' cœurs');
+    if (m.totalMB) parts.push(Math.round(m.totalMB / 1024) + ' Go');
+    hostEl.textContent = parts.join(' · ');
+  }
+  const ramPct = m.totalMB ? Math.round(m.pct || 0) : null;
+  const ramSub = m.totalMB ? ((m.totalMB - m.availMB) / 1024).toFixed(1).replace('.', ',') + ' / ' + Math.round(m.totalMB / 1024) + ' Go' : 'mesure…';
+  const ioPct = typeof m.ioPct === 'number' ? Math.round(m.ioPct) : null;
+  const ioSub = (m.ioD || 0) + ' bloqué' + ((m.ioD || 0) > 1 ? 's' : '') + ' (D)';
+  const cpuPct = typeof m.cpuPct === 'number' ? Math.round(m.cpuPct) : null;
+  const cpuSub = 'load ' + Number(m.load1 || 0).toFixed(1).replace('.', ',');
+  const tabs = [
+    { k: 'ram', lbl: 'RAM', pct: ramPct, sub: ramSub, c: rmLvl(ramPct, m.warn || 70, m.hold || 85) },
+    { k: 'io', lbl: 'I/O Disque', pct: ioPct, sub: ioSub, c: rmLvl(ioPct, 15, 40) },
+    { k: 'cpu', lbl: 'CPU', pct: cpuPct, sub: cpuSub, c: rmLvl(cpuPct, 65, 85) }
+  ];
+  const tabsEl = elM.querySelector('#rm-tabs');
+  tabsEl.innerHTML = tabs.map(t => {
+    const w = t.pct === null ? 0 : t.pct === 0 ? 0 : Math.max(3, Math.min(100, t.pct));
+    return '<button type="button" role="tab" aria-selected="' + (rmState.tab === t.k) + '" class="rm-tab' + (rmState.tab === t.k ? ' on' : '') + '" data-tab="' + t.k + '">'
+      + '<div class="rm-ttop"><span class="rm-tlbl">' + t.lbl + '</span><b class="rm-tval ' + t.c + '">' + (t.pct === null ? '…' : t.pct + '%') + '</b></div>'
+      + '<div class="rm-tbar"><i class="' + t.c + '" style="width:' + w + '%"></i></div>'
+      + '<div class="rm-tsub">' + esc(t.sub) + '</div></button>';
+  }).join('');
+  tabsEl.querySelectorAll('.rm-tab').forEach(b => b.onclick = () => {
+    rmState.tab = b.dataset.tab;
+    rmState.armPid = null;
+    rmRender();
+  });
+
+  // Barre contextuelle par onglet
+  const subEl = elM.querySelector('#rm-subbar');
+  const tab = rmState.tab;
+  let infoTxt = '', actsHtml = '';
+  if (tab === 'ram') {
+    const sw = m.swapPct ? ' · swap ' + m.swapPct + ' %' : '';
+    infoTxt = 'Classé par mémoire occupée' + sw;
+    actsHtml = '<button type="button" class="rm-qbtn" id="rm-nap">Sessions au repos</button>'
+      + '<button type="button" class="rm-qbtn" id="rm-tmp">Vider /tmp</button>';
+  } else if (tab === 'io') {
+    infoTxt = (d && d.hasDelta ? 'Débit disque en direct + processus bloqués (D)' : 'Calcul du débit disque en cours…') + (m.ioD ? ' · ' + m.ioD + ' en attente D' : '');
+    actsHtml = '<button type="button" class="rm-qbtn" id="rm-tmp">Vider /tmp</button>';
+  } else {
+    const l1 = Number(m.load1 || 0).toFixed(1).replace('.', ',');
+    const l5 = Number(m.load5 || 0).toFixed(1).replace('.', ',');
+    const l15 = Number(m.load15 || 0).toFixed(1).replace('.', ',');
+    infoTxt = 'Charge : ' + l1 + ' (1m) · ' + l5 + ' (5m) · ' + l15 + ' (15m)' + (d && d.hasDelta ? ' · CPU temps réel' : '');
+  }
+  subEl.innerHTML = '<span class="rm-subtxt">' + esc(infoTxt) + '</span>' + (actsHtml ? '<span class="rm-subacts">' + actsHtml + '</span>' : '');
+  const bNap = subEl.querySelector('#rm-nap');
+  if (bNap) bNap.onclick = async () => { bNap.disabled = true; await memFree(); setTimeout(() => rmFetch(true), 1800); };
+  const bTmp = subEl.querySelector('#rm-tmp');
+  if (bTmp) bTmp.onclick = async () => { bTmp.disabled = true; await memTmpFree(); setTimeout(() => rmFetch(true), 1200); };
+
+  // Liste des processus
+  const listEl = elM.querySelector('#rm-list');
+  if (!d) {
+    listEl.innerHTML = '<div class="rm-empty">Chargement des processus…</div>';
+    return;
+  }
+  const rows = d[tab] || [];
+  if (!rows.length) {
+    const emptyMsg = tab === 'io' ? 'Aucune activité disque significative pour le moment.' : tab === 'cpu' ? 'Aucun processus consommateur de CPU en ce moment.' : 'Aucun processus au-dessus de 10 Mo.';
+    listEl.innerHTML = '<div class="rm-empty">' + emptyMsg + '</div>';
+    return;
+  }
+  const now = Date.now();
+  if (rmState.armPid && now > rmState.armUntil) rmState.armPid = null;
+  const totMB = m.totalMB || 16384;
+  const maxRam = Math.max(1024, ...rows.map(r => r.mb || 0));
+  const maxIo = Math.max(100, ...rows.map(r => r.ioKBps || 0));
+  const maxIoCum = Math.max(10, ...rows.map(r => r.ioTotalMB || 0));
+  const cpus = m.cpus || 4;
+  const keepScroll = listEl.scrollTop;
+
+  listEl.innerHTML = rows.map(r => {
+    const armed = rmState.armPid === r.pid && now <= rmState.armUntil;
+    const dying = rmState.killing.has(r.pid);
+    let mainVal = '', subVal = '', barPct = 0, barCls = 'low';
+    if (tab === 'ram') {
+      mainVal = rmFmtMb(r.mb);
+      subVal = Math.round(100 * r.mb / totMB) + ' % · CPU ' + Math.round(r.cpuNow || 0) + ' %';
+      barPct = Math.min(100, Math.max(3, Math.round(100 * r.mb / maxRam)));
+      barCls = r.mb >= 2048 ? 'high' : r.mb >= 700 ? 'med' : 'low';
+    } else if (tab === 'io') {
+      if (r.isD) {
+        mainVal = r.ioKBps >= 1 ? rmFmtRate(r.ioKBps) : 'Bloqué D';
+        barPct = 100; barCls = 'high';
+      } else if (r.ioKBps >= 1) {
+        mainVal = rmFmtRate(r.ioKBps);
+        barPct = Math.min(100, Math.max(5, Math.round(100 * r.ioKBps / maxIo)));
+        barCls = r.ioKBps >= 5120 ? 'high' : r.ioKBps >= 512 ? 'med' : 'low';
+      } else {
+        mainVal = rmFmtMb(r.ioTotalMB || 0);
+        barPct = Math.min(100, Math.max(3, Math.round(100 * (r.ioTotalMB || 0) / maxIoCum)));
+        barCls = 'low';
+      }
+      subVal = r.ioKBps >= 1
+        ? ('L ' + rmFmtRate(r.ioRKBps || 0) + ' · E ' + rmFmtRate(r.ioWKBps || 0))
+        : ('cumul ' + rmFmtMb(r.ioTotalMB || 0) + ' · RAM ' + rmFmtMb(r.mb));
+    } else {
+      const cVal = typeof r.cpuNow === 'number' ? r.cpuNow : (r.cpu || 0);
+      mainVal = (cVal >= 10 ? Math.round(cVal) : cVal.toFixed(1).replace('.', ',')) + ' %';
+      subVal = 'RAM ' + rmFmtMb(r.mb) + (r.age ? ' · moy. ' + Math.round(r.cpu || 0) + ' %' : '');
+      barPct = Math.min(100, Math.max(2, Math.round(100 * cVal / (cpus * 100))));
+      barCls = cVal >= 90 ? 'high' : cVal >= 45 ? 'med' : 'low';
+    }
+    const badges = (r.session ? '<span class="rm-sess" title="Session KloniDesk">' + esc(r.session.slice(0, 34)) + '</span>' : '')
+      + (r.isD ? '<span class="rm-dbadge" title="En attente disque (état D)">D · disque</span>' : '');
+    const act = r.protect
+      ? '<span class="rm-prot" title="Processus système ou KloniDesk protégé">' + RM_LOCK_ICO + ' Protégé</span>'
+      : dying
+        ? '<span class="rm-dying">Arrêt…</span>'
+        : '<button type="button" class="rm-kill' + (armed ? ' armed' : '') + '" data-pid="' + r.pid + '" data-start="' + r.start + '">' + (armed ? 'Confirmer ?' : 'Tuer') + '</button>';
+    return '<div class="rm-row' + (dying ? ' dying' : '') + (r.isD ? ' blocked' : '') + '">'
+      + '<div class="rm-id">'
+      + '<div class="rm-top"><b class="rm-name" data-noi18n>' + esc(r.name || 'proc') + '</b>' + badges + '<span class="rm-meta">PID ' + r.pid + ' · ' + rmFmtAge(r.age) + '</span></div>'
+      + '<code class="rm-args" title="' + esc(r.args) + '">' + esc(r.args) + '</code>'
+      + '</div>'
+      + '<div class="rm-met">'
+      + '<b class="rm-mval ' + barCls + '">' + esc(mainVal) + '</b>'
+      + '<div class="rm-mbar"><i class="' + barCls + '" style="width:' + barPct + '%"></i></div>'
+      + '<small class="rm-msub">' + esc(subVal) + '</small>'
+      + '</div>'
+      + '<div class="rm-act">' + act + '</div>'
+      + '</div>';
+  }).join('');
+  listEl.scrollTop = keepScroll;
+
+  listEl.querySelectorAll('.rm-kill').forEach(btn => btn.onclick = async () => {
+    const pid = Number(btn.dataset.pid), start = Number(btn.dataset.start);
+    if (rmState.armPid !== pid || Date.now() > rmState.armUntil) {
+      rmState.armPid = pid;
+      rmState.armUntil = Date.now() + 4500;
+      rmRender();
+      return;
+    }
+    rmState.armPid = null;
+    rmState.killing.add(pid);
+    rmRender();
+    try {
+      const k = await api('/api/mem/kill', { pid, start });
+      toast(k && k.ok ? 'Arrêt demandé : ' + (k.name || ('PID ' + pid)) + ' (' + rmFmtMb(k.mb || 0) + ')' : 'Refusé : ' + ((k && k.error) || 'échec'));
+    } catch (e) { toast('Échec de l’arrêt'); }
+    setTimeout(() => { rmState.killing.delete(pid); rmFetch(true); memPoll(); }, 1600);
+  });
+}
+function openResModal(tab) {
+  const elM = rmEnsureModal();
+  rmState.tab = ['ram', 'io', 'cpu'].includes(tab) ? tab : 'ram';
+  rmState.open = true;
+  rmState.armPid = null;
+  elM.classList.add('on');
+  rmRender();
+  rmFetch(true);
+}
+function closeResModal() {
+  rmState.open = false;
+  rmState.armPid = null;
+  clearTimeout(rmState.timer);
+  rmState.timer = null;
+  const elM = $('#resmodal');
+  if (elM) elM.classList.remove('on');
 }

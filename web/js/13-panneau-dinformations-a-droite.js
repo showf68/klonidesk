@@ -96,12 +96,12 @@ const RC_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stro
     const RES_PC_ICO = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
     const RES_USER_ICO = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1.3-3.6 4.2-5.5 7.5-5.5s6.2 1.9 7.5 5.5"/></svg>';
     const resCls = (pct, warn, bad) => pct === null || pct === undefined ? 'none' : pct >= bad ? 'high' : pct >= warn ? 'med' : 'low';
-    const resPcCell = (lbl, pct, sub, warn, bad, tip) => {
+    const resPcCell = (tabKey, lbl, pct, sub, warn, bad, tip) => {
       const has = typeof pct === 'number' && isFinite(pct);
       const p = has ? Math.max(0, Math.min(100, Math.round(pct))) : null;
       const c = resCls(p, warn, bad);
       const w = p === null ? 0 : p === 0 ? 0 : Math.max(3, p);
-      return '<div class="res-pcc" title="' + esc(tip || (lbl + ' : ' + (has ? p + ' %' : 'mesure…') + (sub ? ' (' + sub + ')' : ''))) + '">'
+      return '<div class="res-pcc click" role="button" tabindex="0" data-restab="' + tabKey + '" title="' + esc((tip || (lbl + ' : ' + (has ? p + ' %' : 'mesure…') + (sub ? ' (' + sub + ')' : ''))) + ' · Cliquer pour voir les processus') + '">'
         + '<div class="res-pctop"><span class="res-pclbl">' + esc(lbl) + '</span><b class="res-pcval ' + c + '">' + (has ? p + '%' : '…') + '</b></div>'
         + '<div class="res-pcbar"><i class="' + c + '" style="width:' + w + '%"></i></div>'
         + '<div class="res-pcsub">' + esc(sub || ' ') + '</div></div>';
@@ -127,16 +127,16 @@ const RC_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stro
     // 1) Bandeau PC : RAM + I/O + CPU (load)
     const pcCells = [];
     const ramSub = m && m.totalMB ? ((m.totalMB - m.availMB) / 1024).toFixed(1).replace('.', ',') + ' / ' + Math.round(m.totalMB / 1024) + ' Go' : 'mesure\u2026';
-    pcCells.push(resPcCell('RAM', m && m.totalMB ? m.pct : null, ramSub, (m && m.warn) || 70, (m && m.hold) || 85));
+    pcCells.push(resPcCell('ram', 'RAM', m && m.totalMB ? m.pct : null, ramSub, (m && m.warn) || 70, (m && m.hold) || 85));
     if (m && typeof m.ioPct === 'number') {
       const ioD = m.ioD || 0;
-      pcCells.push(resPcCell('I/O', m.ioPct, ioD + ' D' + (ioD === 0 && m.ioPct < 10 ? ' · calme' : ''), 15, 40, 'Attente disque (iowait) : ' + m.ioPct + ' % · ' + ioD + ' processus bloqué(s)'));
+      pcCells.push(resPcCell('io', 'I/O', m.ioPct, ioD + ' D' + (ioD === 0 && m.ioPct < 10 ? ' · calme' : ''), 15, 40, 'Attente disque (iowait) : ' + m.ioPct + ' % · ' + ioD + ' processus bloqué(s)'));
     }
     if (m && (typeof m.cpuPct === 'number' || (m.server && typeof m.load1 === 'number'))) {
       const cpus = m.cpus || 1;
       const cpuP = typeof m.cpuPct === 'number' ? m.cpuPct : Math.min(100, Math.round(((m.load1 || 0) / cpus) * 100));
       const ld = Number(m.load1 || 0).toFixed(1).replace('.', ',');
-      pcCells.push(resPcCell('CPU', cpuP, 'load ' + ld, 65, 85, 'Processeur : ' + cpuP + ' % · charge 1 min ' + ld + ' (' + cpus + ' cœurs)'));
+      pcCells.push(resPcCell('cpu', 'CPU', cpuP, 'load ' + ld, 65, 85, 'Processeur : ' + cpuP + ' % · charge 1 min ' + ld + ' (' + cpus + ' cœurs)'));
     }
     const hostTxt = m && m.host ? 'PC · ' + m.host : 'PC';
     // 2) Fournisseur (gauche) + compte (droite) + Quotas + Contexte
@@ -270,6 +270,11 @@ const RC_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stro
     else if (a === 'close') closeLater([cur], true);
   });
   const ia = $('#infoacc'); if (ia) ia.onclick = () => $('#accbtn').click();
+  box.querySelectorAll('.res-pcc[data-restab]').forEach(c => {
+    const go = () => { if (typeof openResModal === 'function') openResModal(c.dataset.restab); };
+    c.onclick = go;
+    c.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } };
+  });
   const irc = $('#inforc'); if (irc) irc.onclick = () => { const b = $('#rcbtn'); if (b) b.click(); };
   const ic = $('#infochg'); if (ic) ic.onclick = () => openChanges();
   box.querySelectorAll('.file[data-p]').forEach(f => { f.style.cursor = 'pointer'; f.onclick = () => openFilePane(f.dataset.p); }); // fichier modifie : s'ouvre ici, dans le panneau

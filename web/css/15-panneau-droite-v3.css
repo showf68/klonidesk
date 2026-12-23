@@ -152,6 +152,9 @@
 #info section.res-v2 .res-pc-1 { grid-template-columns: 1fr; }
 #info section.res-v2 .res-pc-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #info section.res-v2 .res-pcc { padding: 0 7px; position: relative; min-width: 0; }
+#info section.res-v2 .res-pcc.click { cursor: pointer; border-radius: 7px; padding: 3px 7px; margin: -3px 0; transition: background .13s; }
+#info section.res-v2 .res-pcc.click:hover, #info section.res-v2 .res-pcc.click:focus-visible { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); outline: none; }
+#info section.res-v2 .res-pcc.click:hover .res-pclbl { color: var(--text); }
 #info section.res-v2 .res-pcc + .res-pcc::before {
   content: ''; position: absolute; inset-inline-start: 0; top: 3px; bottom: 3px;
   width: 1px; background: var(--line);
@@ -363,3 +366,147 @@
 #info .iact button[data-act="nap"] i { display: grid; place-items: center; }
 #info .iact button[data-act="nap"]:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
 #info .iact button[data-act="nap"]:disabled { opacity: .48; cursor: default; }
+
+/* ---- Modal Ressources PC (onglets RAM / I/O / CPU + tuer en 2 clics) ---- */
+#resmodal {
+  position: fixed; inset: 0; z-index: 96; display: none; align-items: center; justify-content: center;
+  padding: 18px; background: rgba(15, 14, 12, .45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+}
+#resmodal.on { display: flex; }
+#resmodal .rm-card {
+  width: min(740px, 96vw); max-height: min(84vh, 720px); display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 18px; overflow: hidden;
+  box-shadow: 0 26px 76px rgba(0, 0, 0, .28), 0 4px 16px rgba(0, 0, 0, .09);
+  font-variant-numeric: tabular-nums; animation: lpin .14s ease-out;
+}
+#resmodal .rm-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 16px 12px; border-bottom: 1px solid var(--line); flex: none;
+}
+#resmodal .rm-hd-l { display: flex; align-items: center; gap: 9px; min-width: 0; }
+#resmodal .rm-bar-acc { width: 3.5px; height: 16px; border-radius: 2px; background: var(--ok); flex: none; }
+#resmodal .rm-hd-l b { font: 750 15px/1.2 var(--sans); color: var(--text); letter-spacing: -.01em; }
+#resmodal .rm-host {
+  font: 600 11px/1 var(--sans); color: var(--muted); background: var(--code-bg);
+  border: 1px solid var(--line); padding: 4px 8px; border-radius: 999px; white-space: nowrap;
+}
+#resmodal .rm-hd-r { display: flex; align-items: center; gap: 6px; flex: none; }
+#resmodal .rm-live {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--muted); border-radius: 999px; padding: 5px 10px;
+  font: 600 11px/1 var(--sans); cursor: pointer; transition: border-color .13s, color .13s;
+}
+#resmodal .rm-live i { width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--muted); }
+#resmodal .rm-live.on { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, var(--panel)); }
+#resmodal .rm-live.on i { background: var(--ok); animation: pulse 1.8s ease-in-out infinite; }
+#resmodal .rm-ibtn {
+  width: 30px; height: 30px; border: 1px solid var(--line); background: var(--bg); color: var(--muted);
+  border-radius: 9px; display: grid; place-items: center; cursor: pointer; padding: 0; font-size: 14px;
+  transition: border-color .13s, color .13s, background .13s;
+}
+#resmodal .rm-ibtn:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 28%, var(--line)); background: var(--panel); }
+#resmodal .rm-ibtn.spin svg { animation: rot .7s linear infinite; }
+
+#resmodal .rm-tabs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px;
+  padding: 12px 16px 10px; background: color-mix(in srgb, var(--side) 78%, var(--panel));
+  border-bottom: 1px solid var(--line); flex: none;
+}
+#resmodal .rm-tab {
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 65%, transparent);
+  border-radius: 12px; padding: 9px 11px; text-align: start; cursor: pointer; outline: none;
+  transition: background .13s, border-color .13s, box-shadow .13s, transform .08s;
+}
+#resmodal .rm-tab:hover { background: var(--panel); border-color: color-mix(in srgb, var(--text) 22%, var(--line)); }
+#resmodal .rm-tab.on {
+  background: var(--panel); border-color: color-mix(in srgb, var(--ok) 48%, var(--line));
+  box-shadow: 0 3px 12px rgba(0, 0, 0, .06);
+}
+#resmodal .rm-ttop { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+#resmodal .rm-tlbl { font: 700 10.5px/1 var(--sans); letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+#resmodal .rm-tab.on .rm-tlbl { color: var(--text); }
+#resmodal .rm-tval { font: 750 15px/1 var(--sans); }
+#resmodal .rm-tval.low, #resmodal .rm-mval.low { color: var(--ok); }
+#resmodal .rm-tval.med, #resmodal .rm-mval.med { color: var(--warn); }
+#resmodal .rm-tval.high, #resmodal .rm-mval.high { color: var(--err); }
+#resmodal .rm-tval.none { color: var(--muted); }
+#resmodal .rm-tbar { height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--line) 85%, transparent); overflow: hidden; margin-bottom: 5px; }
+#resmodal .rm-tbar i, #resmodal .rm-mbar i { display: block; height: 100%; border-radius: 999px; transition: width .25s ease; }
+#resmodal .rm-tbar i.low, #resmodal .rm-mbar i.low { background: var(--ok); }
+#resmodal .rm-tbar i.med, #resmodal .rm-mbar i.med { background: var(--warn); }
+#resmodal .rm-tbar i.high, #resmodal .rm-mbar i.high { background: var(--err); }
+#resmodal .rm-tbar i.none { background: var(--muted); }
+#resmodal .rm-tsub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+#resmodal .rm-subbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--bg); flex: none;
+}
+#resmodal .rm-subtxt { font-size: 11.5px; color: var(--muted); font-weight: 550; }
+#resmodal .rm-subacts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#resmodal .rm-qbtn {
+  border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  border-radius: 8px; padding: 4px 10px; font: 600 11.5px var(--sans); cursor: pointer;
+  transition: border-color .13s, color .13s;
+}
+#resmodal .rm-qbtn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+#resmodal .rm-qbtn:disabled { opacity: .5; cursor: default; }
+
+#resmodal .rm-list { flex: 1; min-height: 160px; overflow-y: auto; padding: 6px 10px 10px; }
+#resmodal .rm-empty { text-align: center; padding: 36px 16px; color: var(--muted); font-size: 13px; }
+#resmodal .rm-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 142px 92px; align-items: center; gap: 12px;
+  padding: 9px 10px; border-radius: 11px; transition: background .12s, opacity .15s;
+}
+#resmodal .rm-row + .rm-row { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+#resmodal .rm-row:hover { background: color-mix(in srgb, var(--side) 75%, var(--panel)); }
+#resmodal .rm-row.dying { opacity: .45; }
+#resmodal .rm-row.blocked { background: color-mix(in srgb, var(--err) 6%, var(--panel)); }
+#resmodal .rm-id { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+#resmodal .rm-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+#resmodal .rm-name { font: 700 12.5px/1.2 var(--sans); color: var(--text); }
+#resmodal .rm-sess {
+  font: 600 10.5px/1 var(--sans); padding: 2px 7px; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#resmodal .rm-dbadge {
+  font: 700 10px/1 var(--sans); padding: 2px 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--err) 14%, var(--panel)); color: var(--err);
+  border: 1px solid color-mix(in srgb, var(--err) 30%, transparent);
+}
+#resmodal .rm-meta { font: 500 10.5px/1 var(--mono); color: var(--muted); white-space: nowrap; }
+#resmodal .rm-args {
+  display: block; font: 11px/1.3 var(--mono); color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+#resmodal .rm-met { display: flex; flex-direction: column; gap: 3px; text-align: end; }
+#resmodal .rm-mval { font: 750 13px/1 var(--sans); }
+#resmodal .rm-mbar { height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--line) 85%, transparent); overflow: hidden; }
+#resmodal .rm-msub { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#resmodal .rm-act { display: flex; justify-content: flex-end; }
+#resmodal .rm-prot {
+  display: inline-flex; align-items: center; gap: 4px; font: 600 10.5px/1 var(--sans);
+  color: var(--muted); background: var(--code-bg); border: 1px solid var(--line);
+  padding: 5px 8px; border-radius: 8px; white-space: nowrap;
+}
+#resmodal .rm-dying { font: 600 11px var(--sans); color: var(--muted); }
+#resmodal .rm-kill {
+  border: 1px solid color-mix(in srgb, var(--err) 45%, var(--line));
+  background: color-mix(in srgb, var(--err) 6%, var(--panel)); color: var(--err);
+  border-radius: 8px; padding: 5px 12px; font: 650 11.5px/1 var(--sans); cursor: pointer;
+  white-space: nowrap; transition: background .12s, color .12s, border-color .12s, transform .08s;
+}
+#resmodal .rm-kill:hover { background: var(--err); border-color: var(--err); color: #fff; }
+#resmodal .rm-kill.armed { background: var(--err); border-color: var(--err); color: #fff; box-shadow: 0 2px 10px color-mix(in srgb, var(--err) 35%, transparent); }
+#resmodal .rm-kill:active { transform: scale(.96); }
+
+@media (max-width: 640px) {
+  #resmodal { padding: 0; }
+  #resmodal .rm-card { width: 100vw; max-height: 92dvh; border-radius: 18px 18px 0 0; margin-top: auto; }
+  #resmodal .rm-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 6px 10px; }
+  #resmodal .rm-id { grid-column: 1 / -1; }
+  #resmodal .rm-met { text-align: start; }
+  #resmodal .rm-host { display: none; }
+}

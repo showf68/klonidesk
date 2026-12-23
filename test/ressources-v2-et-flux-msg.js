@@ -5,7 +5,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 let pass = 0;
@@ -186,12 +186,52 @@ function buildServerSandbox() {
 }
 
 // =========================================================================
-// PARTIE 2 : Rendu reel du panneau Ressources Mix V2 dans Chromium (light + dark)
+// PARTIE 2 : Serveur memProcs + memKill (protection + vrai kill d'un sleep)
+// =========================================================================
+async function testServerProcs() {
+  const ctx = {
+    console, setTimeout, clearTimeout, fs, path, os: require('os'), process,
+    IS_WIN: false, SETTINGS: {}, sessions: new Map(), log: () => {},
+    execFileP: (cmd, args, opts) => new Promise(res => {
+      try { res(execFileSync(cmd, args, { encoding: 'utf8', timeout: (opts && opts.timeout) || 5000 })); }
+      catch (e) { res(null); }
+    }),
+    memLast: null,
+    memRead: () => ({ pct: 32, availMB: 11000, totalMB: 16384, swapPct: 0, ioPct: 4, ioD: 0, load1: 0.7, cpuPct: 18, cpus: 4 }),
+    memView: () => ({ pct: 32, availMB: 11000, totalMB: 16384, swapPct: 0, ioPct: 4, ioD: 0, load1: 0.7, cpuPct: 18, cpus: 4, host: 'PLUTO', warn: 70, hold: 85 })
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/50-gros-processus.js'), 'utf8'), ctx, { filename: 'src/50-gros-processus.js' });
+
+  const p1 = await ctx.memProcs();
+  ok('6a. memProcs : retourne ram, io, cpu et mem', !!(p1 && p1.ok && Array.isArray(p1.ram) && Array.isArray(p1.io) && Array.isArray(p1.cpu) && p1.mem && p1.mem.host === 'PLUTO'));
+  ok('6b. memProcs : RAM triee par decroissant', p1.ram.length >= 1 && p1.ram.every((r, i) => i === 0 || p1.ram[i - 1].mb >= r.mb));
+
+  // Protection : notre propre PID doit etre protege et refuse au kill
+  const selfStart = ctx.procStart(process.pid);
+  const kSelf = await ctx.memKill(process.pid, selfStart);
+  ok('6c. memKill : refuse de tuer le processus courant (protege)', !kSelf.ok && /protege/i.test(kSelf.error || ''), JSON.stringify(kSelf));
+
+  // Vrai processus jetable : sleep 60 -> tue proprement avec bon start, refuse avec mauvais start
+  const sleeper = spawn('sleep', ['60'], { stdio: 'ignore' });
+  await new Promise(r => setTimeout(r, 150));
+  const slStart = ctx.procStart(sleeper.pid);
+  const kWrong = await ctx.memKill(sleeper.pid, slStart + 999);
+  ok('6d. memKill : refuse un mauvais start (anti-reutilisation PID)', !kWrong.ok && /reutilise/i.test(kWrong.error || ''), JSON.stringify(kWrong));
+  const kOk = await ctx.memKill(sleeper.pid, slStart);
+  ok('6e. memKill : tue proprement un petit processus (<100 Mo) non protege', !!kOk.ok && kOk.pid === sleeper.pid, JSON.stringify(kOk));
+  await new Promise(r => { sleeper.once('exit', r); setTimeout(r, 1500); });
+  ok('6f. memKill : le processus sleep est bien termine', sleeper.exitCode !== null || sleeper.signalCode !== null);
+}
+
+// =========================================================================
+// PARTIE 3 : Rendu reel du panneau Ressources Mix V2 + Modal 3 onglets dans Chromium
 // =========================================================================
 const cssBase = fs.readFileSync(path.join(ROOT, 'web/css/01-base.css'), 'utf8');
 const cssInfo = fs.readFileSync(path.join(ROOT, 'web/css/03-panneau-dinformations-a-droite.css'), 'utf8');
 const cssV3 = fs.readFileSync(path.join(ROOT, 'web/css/15-panneau-droite-v3.css'), 'utf8');
 const jsInfo = fs.readFileSync(path.join(ROOT, 'web/js/13-panneau-dinformations-a-droite.js'), 'utf8');
+const jsHogs = fs.readFileSync(path.join(ROOT, 'web/js/39-gros-processus.js'), 'utf8');
 const jsAcc = fs.readFileSync(path.join(ROOT, 'web/js/30-comptes-claude-bouton-a.js'), 'utf8');
 
 // Extraire accWhen et PROVIDER_LOGOS de 30-comptes
@@ -229,8 +269,16 @@ const conv = $('#conv');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const prefGet = () => 'on';
 const prefSet = () => {};
-const toast = () => {};
-const api = () => Promise.resolve({});
+const toast = m => { window._toasts = (window._toasts || []).concat([m]); };
+window._killed = [];
+const api = (p, b) => {
+  if (p === '/api/mem/procs') return Promise.resolve(window._mockProcs);
+  if (p === '/api/mem/kill') { window._killed.push(b); return Promise.resolve({ ok: true, pid: b.pid, mb: 710, name: 'chromium' }); }
+  return Promise.resolve({ ok: true, dirs: [], freedMB: 0 });
+};
+const memSig = d => d ? d.pct + ':' + d.ioPct + ':' + d.ioD + ':' + d.load1 + ':' + d.cpuPct : '';
+const memPoll = () => {};
+const memFree = () => Promise.resolve();
 const famOf = () => 'sonnet';
 const bgText = () => '';
 const goLabel = () => 'GO';
@@ -241,6 +289,25 @@ ${mWhen[0]}
 ${mLogos[0]}
 function accRing() { return ''; }
 ${jsInfo}
+${jsHogs}
+
+window._mockProcs = {
+  ok: true, hasDelta: true,
+  mem: { pct: 32, availMB: 11100, totalMB: 16384, swapPct: 0, ioPct: 8, ioD: 1, load1: 1.8, load5: 2.1, load15: 1.5, cpuPct: 34, cpus: 4, host: 'PLUTO', warn: 70, hold: 85 },
+  ram: [
+    { pid: 32812, name: 'chromium', mb: 710, cpu: 23.6, cpuNow: 18.2, age: 607, stat: 'Sl', isD: false, ioKBps: 120, ioRKBps: 80, ioWKBps: 40, ioTotalMB: 95, session: '', args: '/usr/lib/chromium/chromium --type=renderer --user-data-dir=/home/klonidesk/.local/share/superchrome', start: 111, protect: false },
+    { pid: 32625, name: 'agy', mb: 360, cpu: 1.4, cpuNow: 2.1, age: 1715, stat: 'Ssl', isD: false, ioKBps: 12, ioRKBps: 10, ioWKBps: 2, ioTotalMB: 24, session: 'Refonte panneau KloniDesk', args: '/home/klonidesk/.local/bin/agy acp', start: 222, protect: false },
+    { pid: 1002, name: 'node', mb: 185, cpu: 0.9, cpuNow: 0.6, age: 42000, stat: 'Ssl', isD: false, ioKBps: 0, ioRKBps: 0, ioWKBps: 0, ioTotalMB: 14, session: '', args: '/usr/local/bin/node /home/klonidesk/dev/KLONIDESK/kloni.js', start: 333, protect: true }
+  ],
+  io: [
+    { pid: 44001, name: 'rsync', mb: 42, cpu: 14.0, cpuNow: 16.5, age: 95, stat: 'D', isD: true, ioKBps: 18400, ioRKBps: 12000, ioWKBps: 6400, ioTotalMB: 1420, session: 'Backup R2', args: 'rsync -a /home/klonidesk/models/ vast:/workspace/', start: 444, protect: false },
+    { pid: 32812, name: 'chromium', mb: 710, cpu: 23.6, cpuNow: 18.2, age: 607, stat: 'Sl', isD: false, ioKBps: 120, ioRKBps: 80, ioWKBps: 40, ioTotalMB: 95, session: '', args: '/usr/lib/chromium/chromium --type=renderer', start: 111, protect: false }
+  ],
+  cpu: [
+    { pid: 44102, name: 'ffmpeg', mb: 480, cpu: 88.2, cpuNow: 142.5, age: 190, stat: 'Rl', isD: false, ioKBps: 410, ioRKBps: 300, ioWKBps: 110, ioTotalMB: 280, session: 'Clip album photo', args: 'ffmpeg -i input.mp4 -c:v libx264 out.mp4', start: 555, protect: false },
+    { pid: 32812, name: 'chromium', mb: 710, cpu: 23.6, cpuNow: 18.2, age: 607, stat: 'Sl', isD: false, ioKBps: 120, ioRKBps: 80, ioWKBps: 40, ioTotalMB: 95, session: '', args: '/usr/lib/chromium/chromium --type=renderer', start: 111, protect: false }
+  ]
+};
 
 const now = Math.floor(Date.now() / 1000);
 const cases = [
@@ -315,42 +382,80 @@ for (const c of cases) {
   }
 }
 info.classList.add('done-test');
-$('#out').style.display = 'none';
-$('#out').textContent = JSON.stringify(results, null, 2);
+// Test clic sur I/O -> ouvre le modal sur l'onglet I/O, bascule vers CPU puis RAM, 2 clics sur Tuer
+(async () => {
+  info.classList.remove('done-test');
+  sessions = [cases[0].session]; cur = cases[0].session.id; lastStatus = cases[0].status; memInfo = cases[0].mem; accData = cases[0].acc;
+  renderInfo();
+  info.querySelector('.res-pcc[data-restab="io"]').click();
+  await new Promise(r => setTimeout(r, 40));
+  const mOn = $('#resmodal').classList.contains('on');
+  const ioTabActive = $('#rm-tabs .rm-tab.on').dataset.tab === 'io';
+  const hasBlocked = !!$('#rm-list .rm-dbadge');
+  $('#rm-tabs .rm-tab[data-tab="cpu"]').click();
+  const cpuTabActive = $('#rm-tabs .rm-tab.on').dataset.tab === 'cpu';
+  const cpuFirst = $('#rm-list .rm-name').textContent;
+  $('#rm-tabs .rm-tab[data-tab="ram"]').click();
+  const ramFirst = $('#rm-list .rm-name').textContent;
+  const hasProt = !!$('#rm-list .rm-prot');
+  // 1er clic = Confirmer ? (0 appel kill), 2e clic = appel /api/mem/kill
+  $('#rm-list .rm-kill').click();
+  const armedTxt = $('#rm-list .rm-kill.armed') ? $('#rm-list .rm-kill.armed').textContent : '';
+  const killsAfter1 = window._killed.length;
+  $('#rm-list .rm-kill.armed').click();
+  await new Promise(r => setTimeout(r, 20));
+  const killsAfter2 = window._killed.length;
+  const killPid = window._killed[0] && window._killed[0].pid;
+  // Laisser le modal ouvert sur RAM pour le screenshot si KLONI_MODAL_SHOT
+  rmState.killing.clear(); rmState.armPid = null; rmRender();
+  results._modal = { mOn, ioTabActive, hasBlocked, cpuTabActive, cpuFirst, ramFirst, hasProt, armedTxt, killsAfter1, killsAfter2, killPid };
+  info.classList.add('done-test');
+  $('#out').style.display = 'none';
+  $('#out').textContent = JSON.stringify(results, null, 2);
+})();
 </script></body></html>`;
 
-const htmlFile = path.join(tmpDir, 'test.html');
-fs.writeFileSync(htmlFile, htmlTest, 'utf8');
-const profDir = path.join(tmpDir, 'prof');
-fs.mkdirSync(profDir, { recursive: true });
-const domDump = execFileSync('/usr/bin/chromium', [
-  '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
-  '--user-data-dir=' + profDir, '--dump-dom', 'file://' + htmlFile
-], { encoding: 'utf8', timeout: 20000 });
-
-const mOut = domDump.match(/<pre id="out"[^>]*>([\s\S]*?)<\/pre>/);
-assert(mOut, 'Sortie DOM introuvable');
-const R = JSON.parse(mOut[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
-
-for (const [k, v] of Object.entries(R)) {
-  const isClaude = k.startsWith('claude_');
-  ok('UI ' + k + ' : 3 colonnes PC (RAM/I/O/CPU)', JSON.stringify(v.pcCols) === JSON.stringify(['RAM', 'I/O', 'CPU']), JSON.stringify(v));
-  ok('UI ' + k + ' : fournisseur a gauche, compte a droite', v.provLeftOfAcc, JSON.stringify(v));
-  ok('UI ' + k + ' : Quota et Contexte distincts sur la meme ligne', v.sameRowQC, JSON.stringify(v));
-  ok('UI ' + k + ' : nombre de cadrans exact', v.qDials === (isClaude ? 1 : 2) && v.cDials === 1, JSON.stringify(v));
-  ok('UI ' + k + ' : 0 debordement horizontal', !v.overflow, JSON.stringify(v));
-  if (k.endsWith('_340')) ok('UI ' + k + ' : hauteur compacte (' + v.height + ' px <= 240)', v.height <= 240, JSON.stringify(v));
-}
-
-// Screenshot reel du rendu live Mix V2 pour controle visuel
-const shotOut = process.env.KLONI_SHOT_OUT || '';
-if (shotOut) {
-  execFileSync('/usr/bin/chromium', [
+(async () => {
+  await testServerProcs();
+  const htmlFile = path.join(tmpDir, 'test.html');
+  fs.writeFileSync(htmlFile, htmlTest, 'utf8');
+  const profDir = path.join(tmpDir, 'prof');
+  fs.mkdirSync(profDir, { recursive: true });
+  const domDump = execFileSync('/usr/bin/chromium', [
     '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
-    '--user-data-dir=' + profDir, '--hide-scrollbars', '--force-device-scale-factor=2',
-    '--window-size=1090,305', '--screenshot=' + shotOut, 'file://' + htmlFile
-  ], { timeout: 20000 });
-}
+    '--user-data-dir=' + profDir, '--virtual-time-budget=1000', '--dump-dom', 'file://' + htmlFile
+  ], { encoding: 'utf8', timeout: 20000 });
 
-fs.rmSync(tmpDir, { recursive: true, force: true });
-console.log('\nTOUT EST VERT (' + pass + '/' + pass + ')');
+  const mOut = domDump.match(/<pre id="out"[^>]*>([\s\S]*?)<\/pre>/);
+  assert(mOut, 'Sortie DOM introuvable');
+  const R = JSON.parse(mOut[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
+
+  for (const [k, v] of Object.entries(R)) {
+    if (k === '_modal') continue;
+    const isClaude = k.startsWith('claude_');
+    ok('UI ' + k + ' : 3 colonnes PC (RAM/I/O/CPU)', JSON.stringify(v.pcCols) === JSON.stringify(['RAM', 'I/O', 'CPU']), JSON.stringify(v));
+    ok('UI ' + k + ' : fournisseur a gauche, compte a droite', v.provLeftOfAcc, JSON.stringify(v));
+    ok('UI ' + k + ' : Quota et Contexte distincts sur la meme ligne', v.sameRowQC, JSON.stringify(v));
+    ok('UI ' + k + ' : nombre de cadrans exact', v.qDials === (isClaude ? 1 : 2) && v.cDials === 1, JSON.stringify(v));
+    ok('UI ' + k + ' : 0 debordement horizontal', !v.overflow, JSON.stringify(v));
+    if (k.endsWith('_340')) ok('UI ' + k + ' : hauteur compacte (' + v.height + ' px <= 240)', v.height <= 240, JSON.stringify(v));
+  }
+  const M = R._modal || {};
+  ok('Modal 7a : clic sur I/O ouvre le modal sur onglet I/O', M.mOn && M.ioTabActive && M.hasBlocked, JSON.stringify(M));
+  ok('Modal 7b : bascule onglet CPU affiche ffmpeg en tete', M.cpuTabActive && M.cpuFirst === 'ffmpeg', JSON.stringify(M));
+  ok('Modal 7c : onglet RAM affiche chromium + badge Protege', M.ramFirst === 'chromium' && M.hasProt, JSON.stringify(M));
+  ok('Modal 7d : 1er clic Tuer = Confirmer ? (0 kill), 2e clic = kill', M.armedTxt === 'Confirmer ?' && M.killsAfter1 === 0 && M.killsAfter2 === 1 && M.killPid === 32812, JSON.stringify(M));
+
+  // Screenshot reel du modal si demande
+  const shotOut = process.env.KLONI_MODAL_SHOT || '';
+  if (shotOut) {
+    execFileSync('/usr/bin/chromium', [
+      '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+      '--user-data-dir=' + profDir, '--virtual-time-budget=1000', '--hide-scrollbars', '--force-device-scale-factor=2',
+      '--window-size=860,600', '--screenshot=' + shotOut, 'file://' + htmlFile
+    ], { timeout: 20000 });
+  }
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+  console.log('\nTOUT EST VERT (' + pass + '/' + pass + ')');
+})().catch(e => { console.error(e); process.exit(1); });
