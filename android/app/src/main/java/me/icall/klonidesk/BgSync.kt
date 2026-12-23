@@ -81,7 +81,7 @@ object BgSync {
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: OfflineException) { return } catch (e: Exception) { /* mails non regles sur ce serveur */ }
         // 2. sessions et conversations recentes (appli ouverte : son flux s'en occupe deja)
         if (!Sessions.online.value) Sessions.snapshot()
-        Chats.prefetchNow(Sessions.list.value.filter { !it.later })
+        Chats.prefetchNow(Sessions.list.value.filter { it.inNow })
         // 3. le reste des ecrans
         for (p in listOf("/api/accounts", "/api/order", "/api/taches", "/api/fleet", "/api/costs", "/api/clok/amp", "/api/clok/sessions", "/api/settings", "/api/meta", "/api/sante")) { if (!NetState.online.value || NetState.weak) return; warm(p) }
     }

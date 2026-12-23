@@ -513,7 +513,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     LaunchedEffect(id, chat.working) { Sessions.refreshAccounts() }
     val quotaPill = remember(info0, accounts) { computeQuotaPill(info0, accounts) }
     val otherWaiting = remember(list, id) {
-        list.filter { it.id != id && !it.later && (it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy)) }
+        list.filter { it.id != id && it.inNow && (it.status == "waiting" || (it.goLabel.isNotEmpty() && !it.busy)) }
             .sortedByDescending { it.status == "waiting" }
     }
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
@@ -1037,7 +1037,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                                 (e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter) &&
                                 (text.isNotBlank() || attach.isNotEmpty())) {
                                 send(text, chat.working && !canInject, true)
-                                val ordered = Sessions.orderedActiveIds.ifEmpty { list.filter { !it.later }.map { it.id } }
+                                val ordered = if (list.any { it.id == id && it.chantier.isNotEmpty() }) chantiersInOrder(list).map { it.id } else Sessions.orderedActiveIds.ifEmpty { list.filter { it.inNow }.map { it.id } }
                                 val pos = ordered.indexOf(id)
                                 val ring = if (pos >= 0) ordered.drop(pos + 1) + ordered.take(pos) else ordered.filter { it != id }
                                 val byId = list.associateBy { it.id }

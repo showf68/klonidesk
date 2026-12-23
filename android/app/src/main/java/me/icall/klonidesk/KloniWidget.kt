@@ -26,9 +26,9 @@ class KloniWidget : AppWidgetProvider() {
             val ids = mgr.getAppWidgetIds(ComponentName(c, KloniWidget::class.java))
             if (ids.isEmpty()) return
             val esc = { t: String -> t.replace("&", "&amp;").replace("<", "&lt;").take(38) }
-            val wait = list.filter { it.status == "waiting" }
-            val work = list.filter { it.busy }
-            val done = list.filter { !it.later && it.canClose && !it.busy && it.status != "waiting" }
+            val wait = list.filter { it.status == "waiting" && it.chantier.isEmpty() }
+            val work = list.filter { it.busy && it.chantier.isEmpty() }
+            val done = list.filter { it.inNow && it.canClose && !it.busy && it.status != "waiting" }
             val lines = (wait.map { "<font color='#B23B3B'>●</font> " + esc(it.title) } +
                 work.map { "<font color='#F59E0B'>●</font> " + esc(it.title) } +
                 done.map { "<font color='#3F8F5A'>●</font> " + esc(it.title) }).take(5)

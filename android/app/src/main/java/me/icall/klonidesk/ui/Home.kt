@@ -123,9 +123,10 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
             val liveAll = Sessions.list.value
             val curObj = liveAll.firstOrNull { it.id == curId }
             val inLater = curObj?.later == true
-            val pool = liveAll.filter { it.later == inLater }
+            val inChantier = !inLater && !curObj?.chantier.isNullOrEmpty()
+            val pool = liveAll.filter { it.later == inLater && (inLater || it.chantier.isNotEmpty() == inChantier) }
             val liveMap = pool.associateBy { it.id }
-            val ordered = if (!inLater) {
+            val ordered = if (inChantier) chantiersInOrder(pool).map { it.id } else if (!inLater) {
                 val fromUi = Sessions.orderedActiveIds.filter { it in liveMap }
                 val missing = pool.map { it.id }.filter { it !in fromUi }
                 fromUi + missing
@@ -178,7 +179,7 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
             val nowList = Sessions.list.value
             if (nowList.none { it.id == current }) {
                 if (lay == Layout.PHONE && pager.currentPage in pageOf(1)..pageOf(2)) pager.animateScrollToPage(pageOf(0))
-                else if (lay != Layout.PHONE) nowList.firstOrNull { !it.later }?.let { setCurrent(it.id) }
+                else if (lay != Layout.PHONE) nowList.firstOrNull { it.inNow }?.let { setCurrent(it.id) }
             }
         }
     }

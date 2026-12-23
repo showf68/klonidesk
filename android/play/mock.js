@@ -10,6 +10,10 @@ const LIST = [
   S('s3', 'Rapport mensuel des appels', 'idle', { canClose: true, cwd: '/home/demo/dev/SOFTWARES' }),
   S('s4', 'Nettoyage des journaux du serveur', 'idle', { model: 'sonnet', idleSince: now - 3 * 3600e3 }),
   S('s5', 'Idee : traduction des messages', 'stopped', { later: true }),
+  // 23/12 : travaux de fond de l'onglet « Chantiers » (drapeau `chantier` du serveur), jamais dans « En cours »
+  S('g2', 'GA02 Annonces en anglais', 'idle', { chantier: '02', canClose: true }),
+  S('g7', 'GA07 Tarifs des appels', 'idle', { chantier: '07' }),
+  S('g9', 'GA09 Export des factures', 'working', { chantier: '09', created: now - 95 * 60e3 }),
 ];
 const tool = (id, name, sum, out) => [{ k: 'tool', id, name, sum }, { k: 'tres', id, err: false, out: out || 'ok', more: false }];
 const CHAT = [
