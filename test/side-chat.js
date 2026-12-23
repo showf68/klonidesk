@@ -23,10 +23,12 @@ const pIdx = args.indexOf('-p');
 const prompt = pIdx >= 0 ? args[pIdx + 1] : '';
 const hasCtx = prompt.includes('SESSION PRINCIPALE :');
 const text = 'Reponse[gemini] ctx=' + (hasCtx ? 1 : 0);
-process.stdout.write(JSON.stringify({ type: 'message', role: 'assistant', delta: true, content: text.slice(0, 10) }) + '\\n');
+if (!/"command\\(\\*\\)"/.test(args[args.indexOf('--settings') + 1] || '')) { console.error('outils non coupes'); process.exit(1); }
+const step = (state, d) => process.stdout.write(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state, step_type: 'agent_response', text_delta: d } }) + '\\n');
+step('ACTIVE', text.slice(0, 10));
 setTimeout(() => {
-  process.stdout.write(JSON.stringify({ type: 'message', role: 'assistant', delta: true, content: text.slice(10) }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'result', result: text }) + '\\n');
+  step('DONE', text.slice(10));
+  process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: text } }) + '\\n');
   process.exit(0);
 }, 40);
 `, { mode: 0o755 });

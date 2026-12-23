@@ -15,8 +15,10 @@ const SIDE_SYS = 'Tu es le Side Chat de KloniDesk : un assistant rapide à côt�
   + 'Tu ne peux modifier aucun fichier ni lancer d’outil : réponds directement, clairement et de façon concise dans la langue de la question (français par défaut). '
   + 'Si un extrait cité est fourni, concentre-toi dessus. Ne prétends jamais avoir exécuté une commande ou édité un fichier.';
 
+const AGY_NO_TOOLS = JSON.stringify({ permissions: { deny: ['command(*)', 'read_file(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)', 'mcp(*)'] } });
+
 function sideHasClaude() {
-  if (typeof CLAUDE === 'undefined' || !CLAUDE) return false;
+  if (typeof CLAUDE === 'undefined' || !CLAUDE || claudeCut()) return false;
   if (typeof accActive !== 'function') return true;
   const a = accActive();
   if (!a) return !!CONFIG.claude;
@@ -253,7 +255,7 @@ function sideShutdownAll() {
   }
 }
 
-function sideBuildSpawn(modelObj, input) {
+function sideBuildSpawn(modelObj, input, sys = SIDE_SYS) {
   try { fs.mkdirSync(RECAP_CWD, { recursive: true }); } catch (e) { /* existe */ }
   if (modelObj.provider === 'google') {
     const a = typeof ggActive === 'function' ? ggActive() : null;
@@ -267,8 +269,9 @@ function sideBuildSpawn(modelObj, input) {
       ANTIGRAVITY_CSRF_TOKEN: csrf,
       ANTIGRAVITY_SERVER_CSRF_TOKEN: csrf,
     });
-    const fullPrompt = sideClip(SIDE_SYS + '\n\n' + input, 18000);
-    const args = ['-p', fullPrompt, '--sandbox', '--disable-slash-commands', '--model', sidePickGeminiSlug(a), '--print-timeout', '2m', '--output-format', 'stream-json'];
+    const fullPrompt = sideClip(sys + '\n\n' + input, 18000);
+    // 23/12 : `--sandbox` seul n'interdit RIEN (essai reel : commande lancee, fichier hors du dossier lu). Tout outil est refuse par reglage de session.
+    const args = ['-p', fullPrompt, '--sandbox', '--settings', AGY_NO_TOOLS, '--disable-slash-commands', '--model', modelObj.slug || sidePickGeminiSlug(a), '--print-timeout', '2m', '--output-format', 'stream-json'];
     return { cmd: AGY, args, env, stdinText: null, stdio: ['ignore', 'pipe', 'pipe'] };
   }
   if (modelObj.provider === 'codex') {
@@ -391,6 +394,11 @@ function sideAsk(s, opts, onEvent) {
       isError = true;
       const m = String((o.error && (o.error.message || o.error)) || o.message || '').trim();
       if (m) resultText = m;
+    } else if (o.event === 'step_update' && o.step_update && o.step_update.step_type === 'agent_response') {
+      emitDelta(o.step_update.text_delta); // vrai format de agy (1.6) : { event, step_update | result }
+    } else if (o.event === 'result' && o.result) {
+      resultText = String(o.result.response || o.result.error || '').trim();
+      if (o.result.status && o.result.status !== 'SUCCESS') isError = true;
     } else if (typeof o.response === 'string' && o.response) {
       resultText = o.response;
     }
@@ -433,7 +441,8 @@ function sideAsk(s, opts, onEvent) {
     }
     if ((isError && !st.liveText && !assistantText) || (!finalText && code && !aborted)) {
       let errMsg = (resultText || errBuf || ('erreur code ' + code)).trim().slice(0, 400);
-      if (modelObj.provider === 'claude' && /limit|quota|429|overloaded|rate/i.test(errMsg)) {
+      if (modelObj.provider === 'claude' && SUB_CUT_RE.test(errMsg)) claudeCutAt = Date.now();
+      if (modelObj.provider === 'claude' && (claudeCut() || /limit|quota|429|overloaded|rate/i.test(errMsg))) {
         const alt = sideAvailableModels().filter(m => m.provider !== 'claude').map(m => m.name);
         if (alt.length) errMsg += ' — Bascule sur ' + alt.join(' ou ') + ' en haut du Side Chat.';
       }

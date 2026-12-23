@@ -219,7 +219,7 @@ const RC_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stro
     // « But : ... Fait : ... Reste : ... » -> trois lignes etiquetees en couleur
     const parts = String(rc.ou).split(/(?=\b(?:But|Fait|Reste)\s*:)/).map(x => x.trim()).filter(Boolean);
     const lab = { But: 'goal', Fait: 'done', Reste: 'todo' };
-    h += '<section class="recap"><h5>Où on en est <span>résumé par Haiku</span></h5><div class="ou" dir="auto">' + parts.map(x => { const m = x.match(/^(But|Fait|Reste)\s*:\s*/); return m ? '<div class="ourow"><em class="' + lab[m[1]] + '">' + m[1] + '</em><span>' + esc(x.slice(m[0].length)) + '</span></div>' : '<div>' + esc(x) + '</div>'; }).join('') + '</div></section>';
+    h += '<section class="recap"><h5>Où on en est <span>résumé par ' + esc(rc.by || 'Haiku') + '</span></h5><div class="ou" dir="auto">' + parts.map(x => { const m = x.match(/^(But|Fait|Reste)\s*:\s*/); return m ? '<div class="ourow"><em class="' + lab[m[1]] + '">' + m[1] + '</em><span>' + esc(x.slice(m[0].length)) + '</span></div>' : '<div>' + esc(x) + '</div>'; }).join('') + '</div></section>';
   }
   // Etapes (chaque message de l’auteur) + outils et fichiers entre deux messages
   const steps = [], files = new Map(); let todos = null, curStep = null;

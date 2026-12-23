@@ -71,7 +71,8 @@ function ccuSmoke(bin, want) {
           if (o.subtype === 'success' && !o.is_error) return end({ ok: true });
           const msg = String(o.result || o.subtype || '');
           // Quota plein != bug de Claude Code : init + flux stream-json + API ont bien repondu avec la bonne version
-          if (/hit your.*limit|rate.?limit|quota|resets\s+\w+|overloaded/i.test(msg)) return end({ ok: true, quotaSkip: true, note: msg.slice(0, 120) });
+          // Abonnement fini : idem (10/12 : trois fausses alertes « version refusee » et trois retours en arriere pour un paiement en retard)
+          if (/hit your.*limit|rate.?limit|quota|resets\s+\w+|overloaded|use your Claude subscription|disabled Claude subscription access/i.test(msg)) return end({ ok: true, quotaSkip: true, note: msg.slice(0, 120) });
           return end({ ok: false, why: 'reponse en erreur : ' + msg.slice(0, 160) });
         }
       }

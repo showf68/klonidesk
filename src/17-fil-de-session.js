@@ -4,6 +4,7 @@
 // En arriere-plan apres chaque tour : la session n'attend pas, Claude ne voit rien (contexte intact).
 // Appel le plus leger possible : dossier vide, aucun outil, aucun MCP, aucun reglage, consigne courte
 // (mesure 17/11 : ~960 jetons en entree, ~2 s, 0,0002 $ au tarif API).
+// Abonnement Claude fini : meme resume par Gemini Helium sur l'abonnement Google, sans outil (23/12 : ~5 s, 0,002 % de la semaine Google par resume).
 const RECAP_DIR = path.join(DATA_DIR, 'recaps');
 const RECAP_CWD = path.join(DATA_DIR, 'recap-cwd');
 const RECAP_SYS = 'Tu tiens le fil d une session de travail entre ' + USER_NAME + ' et son assistant de programmation Claude. '
@@ -29,7 +30,9 @@ function recapTurn(s, userText, result) {
   const input = 'RESUME PRECEDENT :\n' + (r.ou || '(debut de session)') + '\n\nMESSAGE DE ' + USER_NAME.toUpperCase() + ' :\n' + clip(userText || '(sans texte)', 1500) + '\n\nREPONSE DE CLAUDE :\n' + clip(result, 3000);
   try { fs.mkdirSync(RECAP_CWD, { recursive: true }); } catch (e) { /* existe */ }
   const env = Object.assign({}, process.env, accEnv(accActive())); for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
-  const p = spawn(CLAUDE, ['-p', '--model', 'haiku', '--output-format', 'json', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--tools', '', '--system-prompt', RECAP_SYS],
+  const google = claudeCut() && sideHasGoogle() ? sideBuildSpawn({ provider: 'google', slug: 'gemini-helium-low' }, input, RECAP_SYS) : null;
+  const p = google && google.cmd ? spawn(google.cmd, google.args, { cwd: RECAP_CWD, windowsHide: true, env: google.env, stdio: ['pipe', 'pipe', 'ignore'] })
+    : spawn(CLAUDE, ['-p', '--model', 'haiku', '--output-format', 'json', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--tools', '', '--system-prompt', RECAP_SYS],
     { cwd: RECAP_CWD, windowsHide: true, env });
   let out = '';
   p.stdout.on('data', d => { out += d; });
@@ -42,13 +45,15 @@ function recapTurn(s, userText, result) {
   p.on('close', () => {
     clearTimeout(kill);
     try {
-      const j = JSON.parse(out), txt = String(j.result || '');
+      const last = JSON.parse(out.trim().split('\n').pop()), j = last.event === 'result' ? last.result : last, txt = String(j.result || j.response || '');
+      if (j.is_error && SUB_CUT_RE.test(txt) && !claudeCut()) { claudeCutAt = Date.now(); s.recapNext = s.recapNext || [userText, result]; return done(); }
       const o = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]);
       if (o.etape) {
         r.steps.push({ t: Date.now(), user: String(userText || '').slice(0, 400), etape: String(o.etape).slice(0, 300) });
         if (r.steps.length > 200) r.steps.splice(0, r.steps.length - 200);
         if (o.ou) r.ou = String(o.ou).slice(0, 800);
         r.cost = (r.cost || 0) + (Number(j.total_cost_usd) || 0);
+        r.by = google ? 'Gemini' : 'Haiku';
         recapSave(s);
         emit(s, { type: 'kloni', subtype: 'recap' }, false);
       }
@@ -56,5 +61,5 @@ function recapTurn(s, userText, result) {
     } catch (e) { log('fil', s.id, 'reponse illisible', out.slice(0, 200)); }
     done();
   });
-  p.stdin.end(input);
+  p.stdin.end(google ? '' : input); // Google recoit deja le texte en argument
 }

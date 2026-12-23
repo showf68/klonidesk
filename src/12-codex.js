@@ -490,6 +490,12 @@ function handoff(s, to) {
 // Sinon (ou Codex, dont le fil reste lie a son compte) : « continue » envoye tout seul a la remise a zero.
 const QUOTA_RE = /usage limit|rate.?limit|limit reached|hit your (weekly |usage |session |5.hour )?limit|weekly limit|quota|resource_exhausted|too many requests|\b429\b|exceeded.*limit|capacity.*exhausted/i; // 03/12 : weekly limit ; 09/12 : erreurs quota Google/ACP
 const QUOTA_TEXT_ONLY_RE = /^(?:⚠\uFE0F?\s*)?(?:individual quota reached|quota reached|you(?:'|’)ve hit your [^\n]{0,40}limit|usage limit|rate.?limit|limit reached|resource_exhausted|capacity.?exhausted)/i;
+// Abonnement Claude fini ou coupe (403) : pas un quota, aucune remise a zero a attendre. Essai reel du 23/12 sur un compte fini :
+// « can't use your Claude subscription » depuis Claude Code 2.1.341, « has disabled Claude subscription access » avant.
+const SUB_CUT_RE = /use your Claude subscription|disabled Claude subscription access|OAuth authentication is currently not allowed/i;
+// Dernier refus vu : pendant 6 h les petits appels internes (fil de la session, Side Chat) passent par Google, puis on reessaie Claude (reabonnement).
+let claudeCutAt = 0;
+const claudeCut = () => Date.now() - claudeCutAt < 6 * 3600e3;
 function quotaParseTextTime(txt) {
   const s = String(txt || '');
   const mTs = s.match(/\|(\d{10})\b/);
@@ -571,15 +577,18 @@ function applyPendingAccount(s) {
 function quotaGuard(s, o) {
   if (!o || s.quotaTimer) return;
   const rawTxt = String(o.result || '').trim();
-  const isQuota = o.is_error ? QUOTA_RE.test(rawTxt) : (rawTxt.length > 0 && rawTxt.length < 400 && QUOTA_TEXT_ONLY_RE.test(rawTxt));
+  const cut = !!o.is_error && SUB_CUT_RE.test(rawTxt);
+  const isQuota = cut || (o.is_error ? QUOTA_RE.test(rawTxt) : (rawTxt.length > 0 && rawTxt.length < 400 && QUOTA_TEXT_ONLY_RE.test(rawTxt)));
   if (!isQuota) return;
+  if (cut) claudeCutAt = Date.now();
   s.quotaHit = true;
   if (s.taskId && typeof taskOnQuota === 'function' && taskOnQuota(s, o)) return;
-  const at = quotaNextResetAt(s, o.result);
-  quotaArm(s, at);
+  const at = cut ? 0 : quotaNextResetAt(s, o.result);
+  if (!cut) quotaArm(s, at);
   const qEv = {
-    type: 'kloni', subtype: 'quota', at,
-    msg: String(o.result || '').replace(/\|\d{10}\b/g, '').trim().slice(0, 260),
+    type: 'kloni', subtype: 'quota', at, ...(cut ? { cut: true, recovered: true } : {}), // recovered + at 0 : la carte s'ouvre sur le choix du modele, sans compte a rebours
+    msg: cut ? 'Abonnement Claude terminé. Choisis un modèle Google pour continuer cette discussion ici (ou « Réessayer » si tu viens de te réabonner).'
+      : String(o.result || '').replace(/\|\d{10}\b/g, '').trim().slice(0, 260),
     engine: s.opencode ? 'opencode' : s.agy ? 'agy' : (s.engine || 'claude'),
     account: s.account || '',
     model: s.model || '',

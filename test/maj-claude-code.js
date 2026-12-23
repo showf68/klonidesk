@@ -30,6 +30,7 @@ esac
 read -r line
 if [ "$V" = "9.0.2" ]; then echo "boom" >&2; exit 3; fi
 echo '{"type":"system","subtype":"init","claude_code_version":"'$V'"}'
+if [ "$V" = "9.0.0" ]; then echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":403,"result":"Claude Code cannot use your Claude subscription, usually because your plan has ended"}'; sleep 5; exit 0; fi
 echo '{"type":"keep_alive"}'
 echo '{"type":"result","subtype":"success","is_error":false,"result":"OK"}'
 sleep 5
@@ -38,6 +39,10 @@ sleep 5
   // a jour
   let r = await load(home, fake, '2.1.325', logs, alerts).run(false);
   assert.strictEqual(installs().length, 0, 'a jour : rien ne doit etre installe'); assert(/a jour/.test(r.note), r.note);
+  // abonnement Claude fini (23/12) : la version est bonne, c'est le compte qui est refuse => gardee, sans alerte ni retour en arriere
+  r = await load(home, fake, '9.0.0', logs, alerts).run(false);
+  assert(r.ok && fs.readFileSync(st, 'utf8').trim() === '9.0.0' && !alerts.length && installs().length === 1, 'abonnement fini : version gardee sans alerte ' + JSON.stringify(r));
+  fs.writeFileSync(cnt, '');
   // version saine
   r = await load(home, fake, '9.0.1', logs, alerts).run(false);
   assert.strictEqual(fs.readFileSync(st, 'utf8').trim(), '9.0.1', 'saine : doit etre gardee'); assert(r.ok && r.to === '9.0.1', JSON.stringify(r));
@@ -53,7 +58,7 @@ sleep 5
   // etat relu depuis le disque (claude-update.json)
   assert(JSON.parse(fs.readFileSync(path.join(home, 'claude-update.json'), 'utf8')).bad.includes('9.0.2'), 'etat ecrit sur disque');
   fs.rmSync(home, { recursive: true, force: true });
-  console.log('partie 1 OK : a jour = rien ; saine = gardee ; cassee = retour + refusee + alerte ; refusee = plus retentee');
+  console.log('partie 1 OK : a jour = rien ; abonnement fini = gardee sans alerte ; saine = gardee ; cassee = retour + refusee + alerte ; refusee = plus retentee');
 }
 
 // Partie 3 (06/12, incident serveur) : relance du serveur entre `claude install` et l'essai. La marque « pending » ecrite sur le disque

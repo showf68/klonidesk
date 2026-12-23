@@ -78,7 +78,7 @@ function qcTickAll() {
     if (!tEl) continue;
     const activeAt = at;
     if (card.dataset.state === 'manual') {
-      tEl.textContent = '';
+      tEl.textContent = card.dataset.cut ? 'Choisis un modèle : la discussion continue ici, avec tout son historique.' : '';
       continue;
     }
     if (card.dataset.state === 'canceled') {
@@ -193,6 +193,7 @@ function qcBuildPicker(box, card) {
   const remaining = (a, group) => {
     if (current(a, group) && card.dataset.check && card.dataset.check !== 'available')
       return ({ pending: '…', blocked: 'Limité', unknown: 'À vérifier' })[card.dataset.check];
+    if (current(a, group) && card.dataset.cut) return 'Terminé';
     if (current(a, group) && card.dataset.credit && !card.dataset.check) return 'Crédits épuisés';
     return a?.pct == null ? '—' : Math.max(0, Math.min(100, Math.round(100 - a.pct))) + ' %';
   };
@@ -264,13 +265,14 @@ function renderQuotaCard(o) {
   card.dataset.account = o.account || '';
   card.dataset.model = o.model || s?.model || '';
   if (/out of credits|insufficient credits|credit balance is too low/i.test(o.msg || '')) card.dataset.credit = '1';
+  if (o.cut) card.dataset.cut = '1'; // abonnement Claude fini : rien a attendre, on choisit un autre modele
   card.dataset.at = String(activeAt || 0);
   if (o.recovered && !activeAt) card.dataset.state = 'manual';
   else if (!(activeAt > Date.now())) card.dataset.state = s && s.quotaAt ? '' : 'resumed';
   const armed = activeAt > Date.now();
-  const canArm = !startup && card.dataset.state !== 'resumed';
+  const canArm = !startup && !o.cut && card.dataset.state !== 'resumed';
   card.innerHTML = ''
-    + '<details><summary title="' + esc(o.msg || who) + '">' + (startup ? 'Échec du démarrage' : card.dataset.credit ? 'Crédits épuisés' : 'Quota atteint') + ' · ' + esc(who) + '</summary>'
+    + '<details><summary title="' + esc(o.msg || who) + '">' + (startup ? 'Échec du démarrage' : o.cut ? 'Abonnement terminé' : card.dataset.credit ? 'Crédits épuisés' : 'Quota atteint') + ' · ' + esc(who) + '</summary>'
     + '<div class="qc-waitbtns"><button type="button" class="qc-btn qc-retry">Réessayer</button>'
     + (canArm ? '<button type="button" class="qc-btn qc-snooze"' + (armed && !(s && s.later) ? '' : ' style="display:none"') + ' title="Mettre dans Plus tard (0 RAM) : se réveille et reprend toute seule au reset">En veille jusqu’au reset</button>' : '')
     + (canArm ? '<button type="button" class="qc-btn qc-arm"' + (!armed ? '' : ' style="display:none"') + ' title="Programmer une reprise automatique dès que le quota se libère">Reprendre au reset</button>' : '')
