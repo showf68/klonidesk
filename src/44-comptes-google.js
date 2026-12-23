@@ -431,8 +431,13 @@ function agyModelParts(model, effortOverride) {
   } else eff = '';
   return { base, effort: eff, canEffort: !!allowed, slug: allowed ? base + '-' + eff : base };
 }
-// Mode KloniDesk -> mode ACP d'Antigravity (en « bypassPermissions », ACP tourne en « auto » pour eviter les pauses sur Edit/commandes courantes, et KloniDesk accorde tout seul les rares permissions restantes)
-const AGY_MODE_MAP = { bypassPermissions: 'auto', acceptEdits: 'accept-edits', auto: 'auto', default: 'default', plan: 'plan' };
+// Mode KloniDesk -> mode ACP d'Antigravity. 23/12 : « tout autoriser » passait par le mode « auto » d'agy, qui IMPOSE son bac a sable
+// (disque en lecture seule hors du dossier, ssh refuse « Bad owner or permissions », git-safe impossible) : 605 commandes perdues en 8 jours.
+// Maintenant : processus lance avec --dangerously-skip-permissions (agySkip), sans bac a sable, comme Claude. Les crochets (.agents/hooks.json)
+// et les regles « deny » bloquent toujours. L'option vaut pour tout le processus : changer de mode le relance au message suivant.
+const agyMode = s => (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
+const agySkip = s => agyMode(s) === 'bypassPermissions';
+const AGY_MODE_MAP = { bypassPermissions: 'accept-edits', acceptEdits: 'accept-edits', auto: 'auto', default: 'default', plan: 'plan' };
 
 const GG_TOOLS = {
   run_command: 'Bash', write_to_file: 'Write', write_file: 'Write',
@@ -445,12 +450,27 @@ function ggToolName(name, p) {
   if (name === 'call_mcp_tool' && p.ServerName && p.ToolName) return 'mcp__' + p.ServerName + '__' + p.ToolName;
   return GG_TOOLS[name] || name || 'outil';
 }
+// Questions a choix d'agy ({question, options: ['A', 'B'], is_multi_select}) -> forme de Claude Code ({question, options: [{label}], multiSelect})
+function ggQuestions(list) {
+  return list.map(q => ({ question: String((q && q.question) || ''), multiSelect: !!(q && (q.is_multi_select || q.multiSelect)), options: ((q && q.options) || []).map(o => typeof o === 'string' ? { label: o } : { label: String((o && (o.label || o.title)) || ''), description: (o && o.description) || undefined }) }));
+}
 function ggToolInput(name, p) {
   p = p || {};
   if (name === 'run_command') return { command: String(p.CommandLine || p.command || '').slice(0, 4000) };
   if (/^(write_to_file|write_file|replace_file_content|multi_replace_file_content|edit_file|sed_file|view_file|read_file)$/.test(name)) {
-    return { file_path: String(p.Path || p.TargetFile || p.AbsolutePath || p.file_path || p.path || '') };
+    const out = { file_path: String(p.Path || p.TargetFile || p.AbsolutePath || p.file_path || p.path || '') };
+    // 23/12 : avant / apres affiches comme pour Claude (seul le nom du fichier arrivait a l'ecran)
+    const cut = v => { const t = String(v); return t.length > 20000 ? t.slice(0, 20000) + '\n[... coupe par KloniDesk ...]' : t; };
+    if (GG_TOOLS[name] === 'Edit') {
+      const list = Array.isArray(p.Edits) && p.Edits.length ? p.Edits : [p];
+      const olds = list.map(e => e && (e.Target ?? e.TargetContent)).filter(v => typeof v === 'string'), news = list.map(e => e && (e.Replacement ?? e.ReplacementContent)).filter(v => typeof v === 'string');
+      if (olds.length || news.length) { out.old_string = cut(olds.join('\n[...]\n')); out.new_string = cut(news.join('\n[...]\n')); }
+    } else if (GG_TOOLS[name] === 'Write') {
+      const c = p.Content ?? p.CodeContent ?? p.content; if (typeof c === 'string') out.content = cut(c);
+    }
+    return out;
   }
+  if (name === 'ask_question' && Array.isArray(p.questions)) return { questions: ggQuestions(p.questions) };
   if (name === 'grep_search') return { pattern: String(p.Query || p.query || ''), path: String(p.SearchPath || p.path || '') };
   if (name === 'search_web') return { query: String(p.query || p.Query || '') };
   if (name === 'call_mcp_tool') return p.Arguments || p;
@@ -552,11 +572,16 @@ function agyPromptsInFlight(s) {
   if (s.acpWait) for (const w of s.acpWait.values()) if (w.method === 'session/prompt') n++;
   return n;
 }
+// Seul session/prompt peut durer : toute autre requete sans reponse en 3 min = agy bloque (avant : « travaille… » pour toujours)
+const AGY_REQ_MS = 180000;
 function agyReq(s, method, params) {
   return new Promise((resolve, reject) => {
-    const id = ++s.acpSeq;
-    s.acpWait.set(id, { resolve, reject, method });
-    if (!agyWrite(s, { jsonrpc: '2.0', id, method, params })) { s.acpWait.delete(id); reject(new Error('agy acp ferme')); }
+    const id = ++s.acpSeq, wait = s.acpWait;
+    let tm = null;
+    const end = f => v => { clearTimeout(tm); f(v); };
+    if (method !== 'session/prompt') tm = setTimeout(() => { if (wait.delete(id)) reject(new Error('Google (agy) ne repond pas : ' + method)); }, AGY_REQ_MS);
+    wait.set(id, { resolve: end(resolve), reject: end(reject), method });
+    if (!agyWrite(s, { jsonrpc: '2.0', id, method, params })) { wait.delete(id); end(reject)(new Error('agy acp ferme')); }
   });
 }
 
@@ -597,7 +622,7 @@ function agyEnsureStream(s, kind) {
 async function agyApplyConfig(s) {
   if (!s.acpReady || !s.codexThread) return;
   const parts = agyModelParts(s.model, s.effort);
-  const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
+  const mode = agyMode(s);
   s.mode = mode; s.permissionMode = mode;
   const acpMode = AGY_MODE_MAP[mode] || 'default';
   try {
@@ -639,11 +664,42 @@ function agyControl(s, changes) {
   if (s.acpReady) agyApplyConfig(s).catch(() => {});
 }
 
+// Question native d'agy (`elicitation/create`, 23/12) : formulaire q1, q1_other, q2... -> questions de la page et de l'appli, puis retour.
+// `answers` = { texte de la question : 'choix 1, choix 2, texte libre' } ; un choix repart par son numero (const), le reste dans qN_other.
+function agyFormQuestions(props) {
+  return Object.keys(props || {}).filter(k => !/_other$/.test(k)).map(k => {
+    const p = props[k] || {}, multi = p.type === 'array', opts = (multi ? (p.items || {}).anyOf : p.oneOf) || [];
+    return { question: String(p.title || p.description || k), multiSelect: multi, options: opts.map(o => ({ label: String(o.title || o.const), description: o.description || undefined })) };
+  });
+}
+function agyFormContent(props, answers) {
+  const out = {};
+  for (const k of Object.keys(props || {}).filter(x => !/_other$/.test(x))) {
+    const p = props[k] || {}, multi = p.type === 'array', opts = ((multi ? (p.items || {}).anyOf : p.oneOf) || []).map(o => ({ v: o.const, t: String(o.title || o.const) }));
+    let rest = String((answers || {})[String(p.title || p.description || k)] || '').trim();
+    const picks = [];
+    for (;;) { // libelle le plus long d'abord : un libelle peut contenir une virgule
+      const o = opts.filter(x => !picks.includes(x.v) && (rest === x.t || rest.startsWith(x.t + ', '))).sort((a, b) => b.t.length - a.t.length)[0];
+      if (!o || (!multi && picks.length)) break;
+      picks.push(o.v); rest = rest.slice(o.t.length).replace(/^, /, '');
+    }
+    if (picks.length) out[k] = multi ? picks : picks[0];
+    if (rest) { if (props[k + '_other']) out[k + '_other'] = rest; else if (!opts.length) out[k] = rest; }
+  }
+  return out;
+}
+
 // Reponse utilisateur a une demande de permission ACP (appelee par answerPerm dans 07-dictee.js)
 function agyAnswerPerm(s, reqId, decision, message, answers) {
   const r = s.perms.get(reqId);
   if (!r || !r._acpId) return false;
   s.perms.delete(reqId);
+  if (r._acpForm) {
+    agyWrite(s, { jsonrpc: '2.0', id: r._acpId, result: decision === 'deny' ? { action: 'decline' } : { action: 'accept', content: agyFormContent(r._acpForm, answers) } });
+    if (!s.perms.size) { s.status = 'working'; broadcastList(); }
+    emit(s, { type: 'kloni', subtype: 'perm_done', reqId, decision, answers: answers || null });
+    return true;
+  }
   const opts = r._acpOpts || [];
   let pick = null;
   if (decision === 'deny') pick = opts.find(x => x.kind === 'reject_once' || x.kind === 'reject_always') || opts[opts.length - 1];
@@ -691,7 +747,7 @@ function agyOnAcp(s, o) {
   if (o.method === 'session/request_permission' && o.params) {
     const tc = o.params.toolCall || {}, rawName = tc.name || 'outil', rawIn = tc.rawInput || tc.args || {};
     const name = ggToolName(rawName, rawIn), input = ggToolInput(rawName, rawIn);
-    const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
+    const mode = agyMode(s);
     const opts = Array.isArray(o.params.options) ? o.params.options : [];
     if (mode === 'bypassPermissions' && name !== 'AskUserQuestion') {
       const allow = opts.find(x => x.kind === 'allow_once') || opts[0];
@@ -707,6 +763,18 @@ function agyOnAcp(s, o) {
     if (typeof pushOnWaiting === 'function') pushOnWaiting(s, name === 'AskUserQuestion' ? 'Google te pose une question' : 'Google attend ton accord');
     s.unread = true;
     emit(s, { type: 'kloni', subtype: 'perm', reqId, req: { tool_name: name, input, description: tc.title || '' } });
+    return;
+  }
+  // Question a choix : carte dans la page et dans l'appli, le tour attend la reponse (comme AskUserQuestion de Claude)
+  if (o.method === 'elicitation/create' && o.params) {
+    const props = (o.params.requestedSchema || {}).properties || {}, questions = agyFormQuestions(props);
+    if (!questions.length) { agyWrite(s, { jsonrpc: '2.0', id: o.id, result: { action: 'cancel' } }); return; }
+    agyFlushStream(s);
+    const reqId = 'acp-' + Date.now() + '-' + String(o.id);
+    s.perms.set(reqId, { tool_name: 'AskUserQuestion', input: { questions }, tool_use_id: o.params.toolCallId, _acpId: o.id, _acpForm: props });
+    s.status = 'waiting'; s.unread = true;
+    if (typeof pushOnWaiting === 'function') pushOnWaiting(s, 'Google te pose une question');
+    emit(s, { type: 'kloni', subtype: 'perm', reqId, req: { tool_name: 'AskUserQuestion', input: { questions }, tool_use_id: o.params.toolCallId } });
     return;
   }
   // Mises a jour de session en streaming
@@ -761,6 +829,7 @@ function agyOnAcp(s, o) {
   }
   if (o.id !== undefined && o.method) {
     log('google acp req non geree', s.id, o.method, JSON.stringify(o.params || {}).slice(0, 300));
+    agyWrite(s, { jsonrpc: '2.0', id: o.id, error: { code: -32601, message: 'Non pris en charge par KloniDesk : ' + o.method } }); // sans reponse, agy attendait pour toujours
   }
 }
 
@@ -792,6 +861,7 @@ function agyWireProc(s, p) {
   });
   const onDone = code => {
     if (ended) return; ended = true;
+    if (p._kdDropped) return; // remplace expres (changement de mode, demarrage rate) : le tour en cours appartient au suivant
     agyClearCancelTimer(s);
     if (parts.length) { feedLine(parts.length === 1 ? parts[0] : parts.join('')); parts = []; }
     if (s.acpProc === p) { s.acpProc = null; s.acpReady = false; }
@@ -818,10 +888,21 @@ function agyWireProc(s, p) {
 }
 
 // Demarre (ou reutilise) le processus `agy acp` de la session (par le relais quand actif : survit aux relances du serveur)
+function agyDropProc(s) {
+  const p = s.acpProc; if (!p) return Promise.resolve();
+  p._kdDropped = true; s.acpProc = null; s.acpReady = false; if (s.proc === p) s.proc = null; if (s.cxLive === p) s.cxLive = null;
+  return new Promise(resolve => {
+    const t1 = setTimeout(() => killTree(p), 2500), t2 = setTimeout(resolve, 5000);
+    p.on('exit', () => { clearTimeout(t1); clearTimeout(t2); resolve(); });
+    try { p.stdin.end(); } catch (e) { killTree(p); }
+  });
+}
 async function agyEnsureAcp(s, acc) {
-  if (s.acpProc && s.acpReady && s.codexThread) return;
+  if (s.acpProc && s.acpReady && s.codexThread && !!s.acpSkip === agySkip(s)) return;
   if (s.acpStarting) return s.acpStarting;
   s.acpStarting = (async () => {
+    if (s.acpProc) await agyDropProc(s); // autre mode : meme discussion, nouveau processus
+    const skip = agySkip(s);
     const home = ggHome(acc);
     await agyRamInitAsync(acc.id);
     try {
@@ -840,36 +921,43 @@ async function agyEnsureAcp(s, acc) {
       const ggCache = path.join(os.tmpdir(), 'kloni-ram', 'gg-cache-' + acc.id);
       try { fs.mkdirSync(ggCache, { recursive: true }); ggEnv.XDG_CACHE_HOME = ggCache; } catch (e) { /* best effort */ }
     }
+    if (!IS_WIN) Object.assign(ggEnv, { BASH_ENV: path.join(__dirname, 'tools', 'agy-bash-env.sh'), KD_REAL_HOME: HOME, KD_GG_HOME: home, SHLVL: process.env.SHLVL > 1 ? process.env.SHLVL : '1' }); // les commandes retrouvent le vrai HOME (SHLVL : un bash de 1er niveau branche sur une socket ignore BASH_ENV)
     if (typeof extOn === 'function' && extOn()) extAgyPrepare(home, s, ggEnv);
     const { acpServers, initMcp } = agyMcpConfig(home, s);
+    const acpArgs = skip ? ['acp', '--dangerously-skip-permissions'] : ['acp'];
     const p = typeof relayOn === 'function' && relayOn()
-      ? relaySpawn(s, AGY, ['acp'], ggEnv)
-      : spawn(AGY, ['acp'], { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: ggEnv, stdio: ['pipe', 'pipe', 'pipe'] });
-    s.proc = p; s.acpProc = p; s.acpReady = false; s.acpSeq = 0; s.acpWait = new Map();
+      ? relaySpawn(s, AGY, acpArgs, ggEnv)
+      : spawn(AGY, acpArgs, { cwd: s.cwd, windowsHide: true, detached: !IS_WIN, env: ggEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    s.proc = p; s.acpProc = p; s.acpSkip = skip; s.acpReady = false; s.acpSeq = 0; s.acpWait = new Map();
     s.acpAppliedModel = ''; s.acpAppliedEffort = ''; s.acpAppliedMode = '';
     agyWireProc(s, p);
-    await agyReq(s, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
+    await agyReq(s, 'initialize', { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} } } });
     const sysMeta = { antigravity: { systemPrompt: { append: agySystemPrompt(s) } } };
     let res;
     if (s.codexThread) {
+      const resume = () => agyReq(s, 'session/resume', { sessionId: s.codexThread, cwd: s.cwd, mcpServers: acpServers, _meta: sysMeta });
       try {
-        res = await agyReq(s, 'session/resume', { sessionId: s.codexThread, cwd: s.cwd, mcpServers: acpServers, _meta: sysMeta });
+        res = await resume().catch(async e => { if (s.acpProc !== p) throw e; log('google acp resume, 2e essai', s.id, e.message); await new Promise(r => setTimeout(r, 1500)); return resume(); });
       } catch (e) {
+        if (s.acpProc !== p) throw e; // agy est mort : l'erreur s'affiche, le fil reste intact pour le prochain message
         log('google acp resume echec, nouvelle session', s.id, e.message);
         res = await agyReq(s, 'session/new', { cwd: s.cwd, mcpServers: acpServers, _meta: sysMeta });
+        s.acpLost = true; // fil illisible chez Google : agySend redonne la discussion (avant le 23/12 elle etait perdue sans un mot)
       }
     } else {
       res = await agyReq(s, 'session/new', { cwd: s.cwd, mcpServers: acpServers, _meta: sysMeta });
     }
     if (res && res.sessionId && s.codexThread !== res.sessionId) { s.codexThread = res.sessionId; saveOpen(); }
     s.acpReady = true;
-    const mode = (typeof lockBypass === 'function' && lockBypass()) ? 'bypassPermissions' : (s.mode || 'bypassPermissions');
+    const mode = agyMode(s);
     s.mode = mode; s.permissionMode = mode;
     s.init = { model: s.model, permissionMode: mode, mcp: initMcp, slash: (s.init && s.init.slash) || [], cwd: s.cwd };
     emit(s, { type: 'kloni', subtype: 'init', init: s.init }, true);
     await agyApplyConfig(s);
   })();
-  try { await s.acpStarting; } finally { s.acpStarting = null; }
+  try { await s.acpStarting; }
+  catch (e) { if (s.acpProc && !s.acpReady) agyDropProc(s); throw e; } // demarrage rate : ne pas laisser un agy orphelin
+  finally { s.acpStarting = null; }
 }
 
 function agyClearCancelTimer(s) {
@@ -942,6 +1030,13 @@ async function agySend(s, text, images) {
     await agyEnsureAcp(s, acc);
     await agyApplyConfig(s);
     s.cxLive = s.acpProc;
+    if (s.acpLost) {
+      s.acpLost = false;
+      if (!s.kdCarry) {
+        try { await kdExportDiscussion(s); text = kdResumePrompt(s, text); emit(s, { type: 'kloni', subtype: 'notice', text: 'Google n’a pas pu rouvrir son fil : la discussion lui est redonnée.' }); }
+        catch (e) { log('google acp reprise du fil', s.id, e.message); }
+      }
+    }
     const prompt = [];
     for (const im of images || []) {
       if (im && im.data && im.type) prompt.push({ type: 'image', data: im.data, mimeType: im.type });

@@ -57,7 +57,7 @@ function makeSess(ctx) {
     id: 's1', cwd: os.tmpdir(), agy: true, engine: 'codex', model: 'gemini-4-hydrogen-low', effort: 'low', mode: 'bypassPermissions',
     status: 'working', codexThread: 'thr-1', cxAccount: 'g1', account: 'g1',
     acpProc: proc, proc, cxLive: proc, acpReady: true, acpSeq: 1000, acpWait: new Map(),
-    acpAppliedModel: 'gemini-4-hydrogen', acpAppliedEffort: 'low', acpAppliedMode: 'auto',
+    acpAppliedModel: 'gemini-4-hydrogen', acpAppliedEffort: 'low', acpAppliedMode: 'accept-edits', acpSkip: true, // processus deja lance dans le bon mode
     acpBusy: true, cxEnded: false, cxAborted: false, cxLast: '', cxTurn: 1,
     perms: new Map(), queue: [],
   };
