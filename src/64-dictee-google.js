@@ -79,7 +79,9 @@ function gdStream(lang, pace, onText) { // pace : pause entre deux morceaux de 0
   const isFile = pace > 0;
   let over = false, sid = '', t0 = 0, seq = 0, q = [], pumping = false, ending = false, ended = false, roll = false, evicted = '', said = '', req = null, guard = null, finish;
   const S = { file: !!isFile, last: Date.now(), heard: false, done: new Promise(r => { finish = r; }) };
-  const fin = err => { if (over) return; over = true; clearTimeout(guard); if (gd.cur === S) gd.cur = null; if (req) req.destroy(); gdTouch(); finish({ err: evicted || err || '', roll: roll || !ending, evicted: !!evicted }); };
+  const fin = err => { if (over) return; over = true; clearTimeout(guard); if (gd.cur === S) gd.cur = null; if (req) req.destroy();
+    if (err && !sid && gd.p && !GD_PRIS.test(err)) gdKill(); else gdTouch(); // jamais ouvert : un agy coince ne resterait pas coince, le prochain essai repart d'un neuf
+    finish({ err: evicted || err || '', roll: roll || !ending, evicted: !!evicted }); };
   // fin jamais confirmee par Google : en direct on garde ce qui est ecrit, un enregistrement est a refaire (texte peut-etre tronque)
   const wait8 = () => { clearTimeout(guard); guard = setTimeout(() => fin(isFile ? 'Google n’a pas confirmé la fin' : ''), 8000); };
   const pump = async () => {

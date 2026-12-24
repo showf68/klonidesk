@@ -42,7 +42,7 @@ const srv = http.createServer((req, res) => { const c = []; req.on('data', d => 
     if (mode() === 'rogne') { send(l.res, { transcription: { text: long } }); send(l.res, { transcription: { text: 'dix-sept dix-huit et la fin.', isFinal: true } }); } else send(l.res, { transcription: { text: 'flux' + n + ' haiku fini?Oui', isFinal: true } }); send(l.res, { complete: {} }); l.res.end(); live = null; }
   res.end('{}');
 }); });
-srv.listen(0, '127.0.0.1', () => fs.writeFileSync(lf, 'Language server listening on random port at ' + srv.address().port + ' for HTTP'));
+fs.writeFileSync(D + '/pid', String(process.pid)); srv.listen(0, '127.0.0.1', () => fs.writeFileSync(lf, 'Language server listening on random port at ' + srv.address().port + ' for HTTP'));
 process.stdin.on('data', () => {}); process.stdin.on('end', () => process.exit(0));
 `, { mode: 0o755 });
 
@@ -72,6 +72,7 @@ const parle = async (n, lang, fort) => {
   await post('/api/voice/stop', { vid: st.j.vid }); const t0 = Date.now(), text = await Promise.race([E.end, sleep(16000)]);
   return { list: E.list, text, ms: Date.now() - t0, eng: E.list.filter(x => x.type === 'engine').map(x => x.engine).join('>'), err: E.list.filter(x => x.type === 'error').map(x => x.text) };
 };
+const pidAgy = () => { try { return Number(fs.readFileSync(F('pid'), 'utf8')); } catch (e) { return 0; } };
 const vivant = pid => { try { process.kill(pid, 0); return true; } catch (e) { return false; } };
 
 (async () => {
@@ -124,19 +125,20 @@ const vivant = pid => { try { process.kill(pid, 0); return true; } catch (e) { r
 
     await post('/api/settings', { dictEngine: 'google' }); mode('refus'); raz(); r = await parle(5, 'fr');
     check(r.eng === 'google>claude' && r.text === 'texte direct ICALL' && claudeBytes === 32000 && !r.err.length, 'Google refuse : Claude ecrit tout le son', r);
-    claude = 'refus'; await post('/api/settings', { dictEngine: 'google' }); r = await parle(3, 'fr');
+    const p1 = pidAgy(); claude = 'refus'; await post('/api/settings', { dictEngine: 'google' }); r = await parle(3, 'fr');
     check(r.text === '' && r.err.length === 1, 'les deux en panne : un seul message, et la dictee se termine', r);
 
     const up = async name => (await post('/api/upload-chunk', { up: 'a' + crypto.randomBytes(8).toString('hex'), off: 0, total: 64000, name, data: Buffer.alloc(64000, 1).toString('base64'), last: true })).j.path;
     const f = await up('dictee-un.pcm'); let v = await post('/api/voice/file', { path: f });
     check(v.s === 503 && fs.existsSync(f), 'enregistrement, les deux en panne : erreur, audio garde', v);
     mode('ok'); await post('/api/settings', { dictEngine: 'google' }); v = await post('/api/voice/file', { path: f });
+    check(p1 && pidAgy() !== p1 && !vivant(p1), 'agy qui n’ouvre pas : remplace par un neuf, l’ancien est arrete', [p1, pidAgy()]);
     check(v.j.text === 'flux' + (v.j.text.match(/\d+/) || [])[0] + ' ICALL fini? Oui' && !fs.existsSync(f), 'enregistrement transcrit par Google, puis efface', v);
     claude = 'ok'; mode('refus'); v = await post('/api/voice/file', { path: await up('dictee-deux.pcm') });
     check(v.j.text === 'texte direct ICALL', 'enregistrement : Google refuse, Claude transcrit', v);
     mode('sansfin'); await post('/api/settings', { dictEngine: 'google' }); v = await post('/api/voice/file', { path: await up('dictee-trois.pcm') });
     check(v.j.text === 'texte direct ICALL', 'enregistrement : fin non confirmee par Google = panne, Claude refait tout', v);
-    const pid = gg().pid || JSON.parse(fs.readFileSync(F('vu.json'), 'utf8')).pid; check(vivant(pid), 'temoin : agy reste pret entre deux dictees');
+    mode('ok'); await parle(3, 'fr'); await post('/api/settings', { dictEngine: 'google' }); await parle(3, 'fr'); const pid = pidAgy(); check(vivant(pid), 'temoin : agy reste pret entre deux dictees');
     await new Promise(x => { srv.on('exit', x); srv.kill('SIGKILL'); }); srv = null; await sleep(1200); check(!vivant(pid), 'serveur coupe net : agy s’arrete aussi');
   } catch (e) { ko++; console.error('ERREUR', e); }
   if (srv) srv.kill(); stt.close();
