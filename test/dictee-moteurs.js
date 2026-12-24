@@ -35,8 +35,10 @@ const srv = http.createServer((req, res) => { const c = []; req.on('data', d => 
   const b = JSON.parse(raw || '{}'); res.setHeader('Content-Type', 'application/json');
   if (!live || b.sessionId !== live.id) { res.writeHead(404); return res.end('{}'); }
   if (m === 'SendAudioChunk') { const k = Buffer.from(b.data, 'base64').length; if (b.sequenceNumber !== ++live.seq) V.seq = false; live.bytes += k; V.bytes += k; save();
+    if (mode() === 'pauses') { const p = ['Une phrase', 'Une phrase finie.', 'Puis la', 'Puis la deuxieme.', 'Enfin'][live.seq - 1] || 'Enfin'; send(live.res, { transcription: live.seq === 2 || live.seq === 4 ? { text: p, isFinal: true } : { text: p } }); return res.end('{}'); }
     send(live.res, { transcription: { text: 'flux' + n + ' haiku' } }); if (mode() === 'court' && live.bytes >= 32000 && !live.bye) { live.bye = true; send(live.res, { goAway: { timeLeftMs: '5000' } }); }
     if (mode() === 'casse' && live.bytes >= 32000) { fs.writeFileSync(D + '/mode', 'ok'); send(live.res, { error: { code: 'unavailable', message: 'The service is currently unavailable.' } }); live.res.end(); live = null; } }
+  if (m === 'EndAudioSession' && mode() === 'pauses') { const l = live; send(l.res, { transcription: { text: 'Enfin sur Clônidèsque.', isFinal: true } }); send(l.res, { complete: {} }); l.res.end(); live = null; return res.end('{}'); }
   if (m === 'EndAudioSession' && mode() === 'sansfin') return res.end('{}');
   if (m === 'EndAudioSession' && mode() === 'lent') { const l = live; setTimeout(() => { send(l.res, { transcription: { text: 'flux' + n + ' haiku fini?Oui', isFinal: true } }); send(l.res, { complete: {} }); l.res.end(); live = null; }, 1500); return res.end('{}'); }
   if (m === 'EndAudioSession') { const l = live, long = 'un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize dix-sept dix-huit';
@@ -112,6 +114,10 @@ const vivant = pid => { try { process.kill(pid, 0); return true; } catch (e) { r
 
     raz(); mode('rogne'); r = await parle(3, 'fr');
     check(/^un deux trois .* dix-sept dix-huit et la fin\.$/.test(r.text), 'texte final ampute par Google : rien de ce qui etait ecrit ne disparait', r.text);
+
+    raz(); mode('pauses'); r = await parle(6, 'fr'); const vus = r.list.filter(x => typeof x.text === 'string').map(x => x.text);
+    check(r.text === 'Une phrase finie. Puis la deuxieme. Enfin sur KloniDesk.', 'pauses : Google repart de zero a chaque phrase, les phrases deja dites restent', r.text);
+    check(vus.length > 4 && vus.every((x, i) => !i || x.length >= vus[i - 1].length), 'pauses : le texte a l’ecran ne recule jamais', vus);
 
     mode('ok'); raz(); const a = await post('/api/voice/start', { lang: 'fr' }), Ea = events(a.j.vid); let on = true;
     const souffle = (async () => { while (on) { await post('/api/voice/chunk', { vid: a.j.vid, data: Buffer.alloc(3200, 1).toString('base64') }); await sleep(100); } })();

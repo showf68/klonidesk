@@ -26,7 +26,11 @@ function dictVocab() {
 // « haiku » = presque toujours ICALL dans la bouche de l'utilisateur, SAUF quand il parle du modele Claude Haiku (modele, Claude, Sonnet, Opus,
 // un numero de version derriere) : la, on ne touche a rien (12/12 : « je dis Haiku, tu ecris ICALL »).
 const HAIKU_MODELE_AVANT = /(mod[eè]le|model|claude|sonnet|opus|anthropic|tier|petit|rapide)\s+(?:de\s+|d'|du\s+|le\s+|the\s+)?(?:\S+\s+)?$/i;
+// Google ne prend aucun vocabulaire (champs context et preCursorText essayes le 24/12, sans effet) et ecrit KloniDesk comme il l'entend :
+// « Clonie Desk », « Clounidesk », « Clônidèsque », « lonidesques ». Aucun mot francais, anglais ou allemand n'a cette forme.
+const KLONI_ENTENDU = /(^|[^\p{L}\p{N}])[ckg]?l[oôuû]+n+[iîy]e?[ -]?d[eèé]s[ckq]\p{L}*/giu;
 function dictFix(t, fixes) {
+  t = t.replace(KLONI_ENTENDU, '$1KloniDesk');
   for (const k of Object.keys(fixes)) {
     if (!k.trim()) continue;
     const re = new RegExp('(^|[^\\p{L}\\p{N}])' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'giu');

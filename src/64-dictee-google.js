@@ -60,6 +60,8 @@ function gdRpc(m, o) {
 const gdTidy = t => String(t || '').replace(/(\p{Ll}{2}[.?!…])(?=\p{Lu}\p{Ll})/gu, '$1 ').replace(/\s+/g, ' ').trim();
 // Le texte FINAL de Google est une relecture : il retire les hesitations, mais aussi parfois des phrases entieres dites deux fois (mesure du 24/12 :
 // 935 lettres deja ecrites, 219 a la fin). Un final qui perd plus du quart ne remplace pas ce qui est ecrit : on n'en prend que les derniers mots.
+// ⛔ Google ecrit PHRASE PAR PHRASE : a chaque pause il envoie un `isFinal`, puis repart d'un texte VIDE pour la phrase suivante (trames brutes du 24/12 :
+// 53 lettres, isFinal, puis 8). Une phrase finie est donc mise de cote (`kept`) ; sinon chaque pause effacait tout ce qui etait deja dicte.
 function gdMerge(old, neu, final) {
   if (!final || old.length < 80 || neu.length >= old.length * 0.75) return neu;
   const w = old.split(' ');
@@ -77,7 +79,7 @@ function gdWhy(e) {
 // UN flux Google. push(son) ; end() ; done -> { err, roll } (roll = Google ferme avant nous : en rouvrir un) ; left() = son pas encore envoye
 function gdStream(lang, pace, onText) { // pace : pause entre deux morceaux de 0,2 s d'un ENREGISTREMENT (0 = dictee en direct)
   const isFile = pace > 0;
-  let over = false, sid = '', t0 = 0, seq = 0, q = [], pumping = false, ending = false, ended = false, roll = false, evicted = '', said = '', req = null, guard = null, finish;
+  let over = false, sid = '', t0 = 0, seq = 0, q = [], pumping = false, ending = false, ended = false, roll = false, evicted = '', said = '', kept = '', req = null, guard = null, finish;
   const S = { file: !!isFile, last: Date.now(), heard: false, done: new Promise(r => { finish = r; }) };
   const fin = err => { if (over) return; over = true; clearTimeout(guard); if (gd.cur === S) gd.cur = null; if (req) req.destroy();
     if (err && !sid && gd.p && !GD_PRIS.test(err)) gdKill(); else gdTouch(); // jamais ouvert : un agy coince ne resterait pas coince, le prochain essai repart d'un neuf
@@ -105,7 +107,8 @@ function gdStream(lang, pace, onText) { // pace : pause entre deux morceaux de 0
   S.left = () => q.splice(0);
   const frame = o => {
     if (o.ready) { sid = o.ready.sessionId || ''; t0 = Date.now(); if (ending) clearTimeout(guard); pump(); return; }
-    if (o.transcription) { S.heard = true; said = gdMerge(said, gdTidy(o.transcription.text), !!o.transcription.isFinal); onText(said); if (ended) wait8(); return; }
+    if (o.transcription) { S.heard = true; const fini = !!o.transcription.isFinal; said = gdMerge(said, gdTidy(o.transcription.text), fini);
+      const tout = (kept + ' ' + said).trim(); if (fini) { kept = tout; said = ''; } onText(tout); if (ended) wait8(); return; }
     if (o.goAway) { roll = true; ending = true; pump(); return; } // Google annonce la fin de CE flux : on le termine proprement, l'appelant en rouvre un
     if (o.complete) return fin('');
   };
