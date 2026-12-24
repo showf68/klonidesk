@@ -324,7 +324,7 @@ def micro_muet():
 def lecture():
     """24/12 : on lit une discussion : combien de requetes par minute ? (CLOK etait relu toutes les 8 s derriere l'ecran)"""
     ctl('reset'); start('--es', 'open', 's1'); wait('Explorer les', 10); time.sleep(10); ctl('reset'); time.sleep(60); g = ctl('journal')['gets']; print('       en 60 s de lecture :', json.dumps(g), flush=True)
-    check('CLOK relu au plus 1 fois par minute derriere une discussion', g.get('/api/clok/sessions', 0) <= 2, g)
+    check('CLOK relu au plus 1 fois par minute derriere une discussion', g.get('/api/clok/sessions', 0) <= (2 if W * 160 // DPI < 600 else 9), g) # tablette : la liste reste a l'ecran, CLOK continue
 
 def notification_apres_retour():
     """24/12 : notification touchee juste apres « Retour » : l'ecran glissait vers la liste et y restait"""
