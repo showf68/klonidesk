@@ -516,7 +516,9 @@ fun ClokLiveScreen(
         Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
     }
 
-    LaunchedEffect(run.id, tick) {
+    val away = rememberAway()
+    LaunchedEffect(run.id, tick, away) {
+        if (away) return@LaunchedEffect
         val encoded = java.net.URLEncoder.encode(run.id, "UTF-8")
         var attempt = 0
         while (true) {

@@ -103,6 +103,9 @@ object Sessions {
     val relogin = MutableStateFlow(false)
     /** Session affichee a l'ecran en ce moment : pas de notification pour elle */
     @Volatile var shown: String? = null
+    /** 24/12 : session ouverte depuis la recherche : (session, mots cherches, valable jusqu'a). La discussion s'ouvre SUR le passage, comme sur le site. */
+    @Volatile var found: Triple<String, String, Long>? = null
+    fun markFound(id: String, q: String) { found = Triple(id, q, System.currentTimeMillis() + 30_000) }
     /** 05/12 : l'appli est visible (MainActivity onStart/onStop) : une discussion « ouverte » mais appli en arriere-plan doit quand meme notifier */
     private val _fg = MutableStateFlow(false)
     val fgFlow: StateFlow<Boolean> = _fg

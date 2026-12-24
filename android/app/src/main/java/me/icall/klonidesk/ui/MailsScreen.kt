@@ -465,7 +465,7 @@ fun MailsPane(
         if (!active) return@LaunchedEffect
         while (true) {
             load()
-            delay(120000)
+            delay(120000); me.icall.klonidesk.Sessions.awaitFg()
         }
     }
     // 21/12 : prechargement silencieux des premiers fils (noimg=1 = ZERO image distante, ZERO traceur d'ouverture) -> ouverture en 0 ms !

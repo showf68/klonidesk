@@ -13,6 +13,7 @@ const LIST = [
   // 23/12 : travaux de fond de l'onglet « Chantiers » (drapeau `chantier` du serveur), jamais dans « En cours »
   // 24/12 : session Google (Gemini par `agy`), la seule que l'utilisateur a quand son abonnement Claude est fini
   S('gg1', 'Devis du site vitrine', 'idle', { engine: 'codex', agy: true, model: 'gemini-4-neon-high', account: 'gmail-a' }),
+  S('gg2', 'Longue discussion de cuisine', 'idle', { engine: 'codex', agy: true, model: 'gemini-4-neon-high', account: 'gmail-a', later: true }),
   S('g2', 'GA02 Annonces en anglais', 'idle', { chantier: '02', canClose: true }),
   S('g7', 'GA07 Tarifs des appels', 'idle', { chantier: '07' }),
   S('g9', 'GA09 Export des factures', 'working', { chantier: '09', created: now - 95 * 60e3 }),
@@ -38,6 +39,9 @@ const CHAT = [
 ];
 const GG_TS = [now - 40 * 60e3 + 123, now - 12 * 60e3 + 45];
 const GG = [{ k: 'user', text: 'Prepare un devis pour trois pages', nimg: 0, ts: GG_TS[0] }, { k: 'ai', key: 'g1', text: 'Devis pret : 3 pages, 1 200 euros.' }, { k: 'user', text: 'Ajoute une page contact', nimg: 0, ts: GG_TS[1] }, { k: 'ai', key: 'g2', text: 'Page contact ajoutee, total 1 450 euros.' }];
+// 60 messages, les mots cherches seulement au 9e (et dans une commande de la fin, qui ne doit pas attirer)
+const LONG = Array.from({ length: 60 }, (_, i) => i % 2 ? { k: 'ai', key: 'L' + i, text: 'Reponse ' + i + (i === 9 ? ' : ajoute le Cérfeuil frais a la fin, hors du feu.' : ' : remue doucement pendant dix minutes, puis goute et rectifie.') } : { k: 'user', text: 'Question ' + i, nimg: 0, ts: now - (60 - i) * 60e3 });
+LONG.push({ k: 'tool', id: 'Lt', name: 'Bash', sum: 'grep cerfeuil frais recettes.txt' });
 const sse = (res, gz) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', ...(gz ? { 'X-Kloni-Gz': '1' } : {}) });
   if (!gz) return;
@@ -48,7 +52,8 @@ const sse = (res, gz) => {
 };
 const json = (res, o) => { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
 // ---- Partie VIVANTE (essai.py, 22/12) : les gestes de l'appli changent vraiment l'etat, tout est note, et le reseau se coupe a la demande ----
-//  GET /ctl/mode?m=ok|down|e500|slow   down = coupe net toutes les connexions ; slow = 6 s par reponse
+//  GET /ctl/mode?m=ok|down|e500|slow|trou   down = coupe net toutes les connexions ; slow = 6 s par reponse
+//      trou = tunnel, ascenseur : rien n'est coupe, le serveur recoit et execute, mais plus rien ne revient (ni reponse ni battement)
 //  GET /ctl/cmd                        une commande a autoriser arrive ; journal.flux = flux ouverts par l'appli en ce moment
 //  GET /ctl/journal                    { posts: [{ t, path, body, dup }], gets: { chemin: nombre } } ; /ctl/reset = journal vide
 const live = { mode: 'ok', aiMode: 'ok', posts: [], gets: {}, idem: new Map(), order: [], pins: [], moved: new Set(), grants: null, cmd: null, extra: {}, nNew: 0, voice: new Map() };
@@ -109,13 +114,15 @@ const jsonMails = (res, o) => json(res, Object.assign(o, { mails: o.mails.filter
 const srvHttp = http.createServer((q, res) => {
   const u = new URL(q.url, 'http://x');
   if (u.pathname.startsWith('/ctl/')) {
-    if (u.pathname === '/ctl/mode') { live.mode = u.searchParams.get('m') || 'ok'; if (live.mode === 'down') for (const s of socks) if (s !== q.socket) s.destroy(); }
+    if (u.pathname === '/ctl/mode') { live.mode = u.searchParams.get('m') || 'ok'; if (live.mode !== 'trou') for (const s of socks) if (s.muet) s.destroy();
+      for (const s of socks) if (s !== q.socket) { if (live.mode === 'down') s.destroy(); if (live.mode === 'trou') { s.muet = true; s.write = () => true; } } }
     if (u.pathname === '/ctl/ai') live.aiMode = u.searchParams.get('m') || 'ok';
     if (u.pathname === '/ctl/reset') { live.posts = []; live.gets = {}; }
     if (u.pathname === '/ctl/cmd') { live.cmd = { id: 'c' + Date.now(), why: 'Vider le dossier des essais', cmd: 'rm -rf ~/essais/tmp', cwd: '/', at: Date.now(), state: 'pending', stitle: 'Devis du site vitrine', danger: true }; push(pends, { cmd: [live.cmd.id] }); }
     return json(res, { mode: live.mode, aiMode: live.aiMode, posts: live.posts, gets: live.gets, pins: live.pins, sessions: LIST.map(s => s.id), flux: { pend: pends.size, liste: lists.size, fils: [...feeds].filter(([, f]) => f.size).map(([id]) => id) }, gg1: LIST.find(s => s.id === 'gg1') });
   }
   if (live.mode === 'down') return q.socket.destroy();
+  if (live.mode === 'trou') { q.socket.muet = true; q.socket.write = () => true; }
   if (live.mode === 'e500') { res.writeHead(502); return res.end('Bad gateway'); }
   if (live.mode === 'slow' && !q.slowed) { q.slowed = true; return setTimeout(() => srvHttp.emit('request', q, res), 6000); }
   if (q.method === 'POST') {
@@ -144,7 +151,8 @@ const srvHttp = http.createServer((q, res) => {
   }
   if (u.pathname === '/api/list') { sse(res); lists.add(res); q.on('close', () => lists.delete(res)); res.write('data: ' + JSON.stringify(LIST) + '\n\n'); const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
   if (u.pathname === '/api/app/events') { const fid = u.searchParams.get('id'), info = LIST.find(x => x.id === fid); if (!info) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'session inconnue' })); } sse(res, u.searchParams.get('gz') === '2'); if (!feeds.has(fid)) feeds.set(fid, new Set()); feeds.get(fid).add(res); q.on('close', () => feeds.get(fid).delete(res));
-    for (const it of [{ k: 'reset', info }, ...(fid === 's1' ? CHAT.slice(1, -1) : fid === 'gg1' ? GG : []), ...(live.extra[fid] || []), { k: 'replay_end', status: info.status }]) res.write('data: ' + JSON.stringify(it) + '\n\n'); if (u.searchParams.get('peek') === '1') { feeds.get(fid).delete(res); return res.end(); } const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
+    for (const it of [{ k: 'reset', info }, ...(fid === 's1' ? CHAT.slice(1, -1) : fid === 'gg1' ? GG : fid === 'gg2' ? LONG : []), ...(live.extra[fid] || []), { k: 'replay_end', status: info.status }]) res.write('data: ' + JSON.stringify(it) + '\n\n'); if (u.searchParams.get('peek') === '1') { feeds.get(fid).delete(res); return res.end(); } const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
+  if (u.pathname === '/api/search') return json(res, /cerfeuil/i.test(u.searchParams.get('q')) ? [{ id: 'x1', open: 'gg2', title: 'Longue discussion de cuisine', who: 'Google', snippet: 'ajoute le Cérfeuil frais a la fin', mtime: now - 50 * 60e3, engine: 'agy' }] : []);
   if (u.pathname === '/api/pend') { sse(res); pends.add(res); q.on('close', () => pends.delete(res)); res.write('data: ' + JSON.stringify({ pin: [], cmd: live.cmd ? [live.cmd.id] : [] }) + '\n\n'); const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
   if (u.pathname === '/api/cmdok/pending') return json(res, { list: live.cmd ? [live.cmd] : [] });
   if (u.pathname === '/api/settings') return json(res, { quick: [{ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }, { label: '/oucaenest', text: '/oucaenest' }, { label: '/goafond', text: '/goafond' }, { label: '/ameliore', text: '/ameliore' }] });
@@ -187,5 +195,5 @@ const srvHttp = http.createServer((q, res) => {
   if (u.pathname === '/api/recap') return json(res, { ou: 'But : reparer la touche etoile du menu 4. Fait : cause trouvee (touche lue trop tard). Reste : deployer et verifier par un appel.', steps: [{ etape: 'Question sur le menu 4 : cause trouvee dans la lecture de la touche' }, { etape: 'Correction proposee, deploiement en attente de ton accord' }] });
   json(res, { ok: true });
 });
-srvHttp.on('connection', s => { socks.add(s); s.on('close', () => socks.delete(s)); });
+srvHttp.on('connection', s => { socks.add(s); s.on('error', () => {}); s.on('close', () => socks.delete(s)); });
 srvHttp.listen(8787, () => console.log('mock 8787'));

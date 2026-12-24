@@ -117,7 +117,8 @@ fun SuperChromeScreen(back: () -> Unit) {
             tabs.firstOrNull { it.first == tab }?.let { if (url.isEmpty()) url = it.third }
         } catch (e: Exception) { up = false }
     }
-    LaunchedEffect(Unit) { while (true) { loadTabs(); delay(4000) } }
+    LaunchedEffect(Unit) { while (true) { loadTabs(); delay(4000); me.icall.klonidesk.Sessions.awaitFg() } }
+    val away = rememberAway() // les images du navigateur distant continuaient d'arriver ecran eteint
     val cfgW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
     val pageW = scPageW(cfgW)
     val pageH = if (view.width > 0) (pageW * view.height / view.width).coerceIn(300, 1600) else 700
@@ -127,8 +128,9 @@ fun SuperChromeScreen(back: () -> Unit) {
     LaunchedEffect(tab, view, pageW) { if (tab != null && view.width > 0) try { Net.post("/api/sc/input", JSONObject().put("tab", tab).put("kind", "size").put("w", pageW).put("h", pageH)) } catch (e: Exception) { } }
     DisposableEffect(Unit) { onDispose { val t = tab; if (t != null) scope.launch { try { Net.post("/api/sc/input", JSONObject().put("tab", t).put("kind", "unsize")) } catch (e: Exception) { } } } }
     // flux d'images : relu en continu, reconnecte apres coupure ou changement d'orientation
-    LaunchedEffect(tab, streamKey, pageW) {
+    LaunchedEffect(tab, streamKey, pageW, away) {
         val t = tab ?: return@LaunchedEffect
+        if (away) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             while (isActive) {
                 try {

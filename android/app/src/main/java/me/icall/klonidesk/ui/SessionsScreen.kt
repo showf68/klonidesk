@@ -1527,7 +1527,7 @@ private fun SearchDialog(autoFocus: Boolean = true, onDone: (String?) -> Unit) {
                     // 24/12 : une session deja ouverte s'affiche (avant : une copie s'ouvrait a cote) ; un journal efface se lit (avant : session cassee)
                     val live = x.optString("open").takeIf { o -> o.isNotEmpty() && opened.any { it.id == o } }
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(12.dp)).clickable(enabled = !opening) {
-                        if (live != null) { onDone(live); return@clickable }
+                        if (live != null) { Sessions.markFound(live, q.trim()); onDone(live); return@clickable }
                         opening = true
                         scope.launch {
                             try {
@@ -1535,7 +1535,7 @@ private fun SearchDialog(autoFocus: Boolean = true, onDone: (String?) -> Unit) {
                                 val body = if (eng.isNotEmpty()) JSONObject().put("resumeEngine", x.optString("id")).put("title", x.optString("title"))
                                 else JSONObject().put("cwd", x.optString("cwd")).put("resume", x.optString("id")).put("title", x.optString("title"))
                                 val n = Net.post("/api/new", body)
-                                onDone(n.optString("id"))
+                                Sessions.markFound(n.optString("id"), q.trim()); onDone(n.optString("id"))
                             } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                             opening = false
                         }

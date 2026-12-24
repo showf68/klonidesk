@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -253,4 +254,12 @@ private fun OutboxSheet(ops: List<Op>, online: Boolean, openSession: (String) ->
             }
         }
     }
+}
+
+/** 24/12 : vrai quand l'appli a quitte l'ecran depuis 1 minute. A mettre en cle d'un LaunchedEffect qui tient un flux : il se ferme dans la poche, se rouvre au retour. */
+@Composable
+fun rememberAway(): Boolean {
+    var away by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { me.icall.klonidesk.Sessions.fgFlow.collectLatest { shown -> if (!shown) { kotlinx.coroutines.delay(60_000); away = true } else away = false } }
+    return away
 }

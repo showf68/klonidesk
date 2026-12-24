@@ -1005,14 +1005,14 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
             val cx = m?.optJSONArray("codexModels")
             val sol = if (cx != null) (0 until cx.length()).map { cx.getJSONObject(it).optString("slug") }.firstOrNull { it.endsWith("-sol") } else null
             val opts = buildList {
-                if (s.engine == "codex") add(HandoffOpt("Claude", "Opus", Kc.opus) {
+                if (s.engine == "codex") add(HandoffOpt("Claude", "Opus · nouvelle", Kc.opus) {
                     scope.launch { try { Sessions.op("/api/handoff", s.id, JSONObject().put("to", "opus")); Toast.makeText(ctx, "Nouvelle discussion sur Claude Opus (voir les sessions)", Toast.LENGTH_LONG).show() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
                 })
                 if (m?.optBoolean("opencode") == true && !s.opencode) add(HandoffOpt("OpenCode", "Neon", Color(0xFF8A5CC2)) { handoff("opencode", "google-ai-plan/gemini-4-neon", "OpenCode Neon") })
                 if (m?.optBoolean("google") == true && !s.agy) add(HandoffOpt("Gemini", "Neon", Kc.gNeon) { handoff("agy", "gemini-4-neon-high", "Gemini Neon") })
                 if (sol != null && (s.engine != "codex" || s.agy || s.opencode)) add(HandoffOpt("OpenAI", "Sol", Kc.codex) { handoff("codex", sol, "OpenAI Sol") })
             }
-            if (opts.isNotEmpty()) SubCard("Continuer avec un autre moteur", "même discussion") {
+            if (opts.isNotEmpty()) SubCard("Continuer avec un autre moteur", if (opts.size > 1 || s.engine != "codex") "même discussion" else "") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (row in opts.chunked(2)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

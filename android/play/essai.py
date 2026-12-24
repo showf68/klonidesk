@@ -74,7 +74,13 @@ def pastille(boite): # bouton de droite dans la barre de recherche : il porte le
     if b: tapb(b)
     return bool(wait(boite, 6, True))
 def start(*a): sh(f'am start -n {ACT} ' + ' '.join(a)); time.sleep(3)
-def air(on): sh('cmd connectivity airplane-mode ' + ('enable' if on else 'disable')); time.sleep(2 if on else 1)
+def air(on): # Android dans un conteneur : le mode avion n'y coupe pas le cable virtuel, c'est alors le faux serveur qui coupe tout
+    global sans_avion
+    sh('cmd connectivity airplane-mode ' + ('enable' if on else 'disable')); time.sleep(2 if on else 1)
+    if on and sans_avion is None:
+        sans_avion = 'CONNECTED' in sh("dumpsys connectivity | grep -m1 'NetworkAgentInfo{'"); print('       mode avion', 'sans effet ici : coupure par le serveur' if sans_avion else 'reel', flush=True)
+    if sans_avion: ctl('mode?m=' + ('down' if on else 'ok'))
+sans_avion = None
 def crashed():
     l = sh("logcat -d -b crash | grep -A25 'FATAL EXCEPTION' | head -60"); return l if PKG in l else ''
 def alive(where): c = crashed(); check('pas de plantage : ' + where, not c, c); sh('logcat -b crash -c')
@@ -154,6 +160,36 @@ def poche():
     check('en poche : discussion et demandes fermees', j['flux']['pend'] == 0 and not j['flux']['fils'], j['flux']); check('en poche : au plus 3 requetes en 45 s', sum(j['gets'].values()) <= 3, j['gets'])
     ctl('cmd'); start(); check('au retour : la demande arrivee entre-temps est la', bool(wait('Commande à autoriser', 12)), texts()); tap('Refuser', 5, True)
     check('au retour : la discussion se rouvre', bool(until(lambda: 'gg1' in ctl('journal')['flux']['fils'], 12)) and bool(wait('Page contact', 10)), (ctl('journal')['flux'], texts()))
+
+def frappe(b): # 6 lettres : temps des images, en ms
+    tapb(b); time.sleep(1); sh(f'dumpsys gfxinfo {PKG} reset')
+    for c in 'abcdef': sh('input text ' + c)
+    g = sh(f'dumpsys gfxinfo {PKG}'); v = [re.search(k + r' percentile: (\d+)ms', g) for k in ('50th', '90th')]; return [int(m.group(1)) if m else 0 for m in v]
+def gros_collage():
+    """24/12 : 60 000 caracteres : une pastille dans la saisie, la frappe reste fluide, tout part une seule fois ; pareil avec un vrai « coller »"""
+    ctl('reset'); txt = ' '.join(f'ligne{i:05d}' for i in range(5400)) + ' FIN77'; open('/tmp/essai_colle.sh', 'w').write(f"am start -n {ACT} -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '{txt}'")
+    start('--es', 'open', 'gg1'); wait('Page contact', 10); b = field(); check('saisie la', bool(b), texts()[:200]); vide = frappe(b) if b else [0, 0]; sh('input keyevent 123 ' + '67 ' * 6)
+    adb('push', '/tmp/essai_colle.sh', '/data/local/tmp/c.sh'); sh('sh /data/local/tmp/c.sh'); check('le collage est une pastille', bool(wait('ligne00000', 10)) and 'car.' in texts(), texts()[:300]); shot('gros_collage')
+    b = field(); plein = frappe(b) if b else [9999, 9999]; print('       images en ms (moitie, 90 %) : saisie vide', vide, ', avec 60 000 car.', plein, flush=True)
+    check('la frappe reste aussi fluide que saisie vide', 0 < plein[1] <= max(100, 2 * vide[1]), (vide, plein))
+    time.sleep(1.5); sh(f'am force-stop {PKG}'); time.sleep(1); start('--es', 'open', 'gg1'); check('appli tuee : le collage est toujours la', bool(wait('ligne00000', 12)), texts()[:300])
+    def parti(n):
+        s = find('Envoyer'); check('bouton Envoyer la', bool(s), texts()[:200]); s and tapb(s); r = until(lambda: posts('/api/send'), 20); x = (r or [{}])[0].get('body', {}).get('text', '')
+        check(n, len(r or []) == 1 and 'ligne00000' in x and 'FIN77' in x and 'abcdef' in x and len(x) > 59000, (len(r or []), len(x), x[-60:])); return x
+    parti('tout est parti, une fois'); time.sleep(1); check('la saisie est vide apres l’envoi', not find('Retirer le collage'), texts()[:300])
+    m = wait('ligne00000', 10); check('long message replie dans la discussion', bool(m), texts()[:300])
+    if not m: return
+    x, y = (m[0] + m[2]) // 2, (m[1] + m[3]) // 2; sh(f'input swipe {x} {y} {x} {y} 900'); time.sleep(.8); ctl('reset') # appui long = copier
+    b = field(); tapb(b); time.sleep(1); sh('input keyevent 279'); check('vrai « coller » : une pastille aussi', bool(wait('Retirer le collage', 8)), texts()[:300]); shot('gros_collage_colle')
+    b = wait('car.', 5); b and tapb(b); check('apercu du collage', bool(wait('Garder', 5, True)), texts()[:300]); shot('gros_collage_apercu'); tap('Garder', 5, True); tap('Retirer le collage', 5); check('retirer enleve la pastille', not find('Retirer le collage'), texts()[:300])
+
+def recherche():
+    """24/12 : un resultat de recherche s'ouvre SUR le passage, dans une discussion de 60 messages"""
+    ctl('reset'); start('--ez', 'sessions', 'true'); wait('Corriger le menu', 10); b = find('Chercher') or find('Recherche'); check('bouton de recherche', bool(b), texts()[:300])
+    if not b: return
+    tapb(b); time.sleep(1.2); f = field(); f and tapb(f); time.sleep(.5); typ('cerfeuil frais'); check('resultat trouve', bool(wait('rfeuil frais a la fin', 12)), texts()[:300]); shot('recherche')
+    tap('Longue discussion de cuisine', 5); b = wait('hors du feu', 12); check('ouverte sur le passage', bool(b) and H * .08 < b[1] < H * .85, (b, texts()[:300])); shot('recherche_passage')
+    time.sleep(3); check('elle y reste', bool(find('hors du feu')), texts()[:300])
 
 def connexion_google():
     """Edition avec Google : le bouton Google seul, aucun champ a remplir."""
@@ -322,6 +358,22 @@ def serveur_injoignable():
     ctl('mode?m=slow'); ctl('reset'); check('message sur reseau lent', ecrire('reseau lent'), texts()); r = until(lambda: posts('/api/send'), 40); time.sleep(8); r = posts('/api/send'); ctl('mode?m=ok')
     check('reseau lent : une seule execution', len([x for x in r if not x['dup']]) == 1, r); shot('reseau_lent')
 
+def trou():
+    """24/12 : tunnel, ascenseur : le reseau est « la » mais rien ne revient ; le serveur a deja execute. Rien de perdu, rien en double."""
+    ctl('reset'); start('--es', 'open', 'gg1'); wait('Page contact', 12); time.sleep(2); ctl('mode?m=trou'); t0 = time.time(); check('message ecrit dans le tunnel', ecrire('dans le tunnel'), texts())
+    check('il reste affiche', bool(find('dans le tunnel')), texts()); shot('trou'); b = wait('Hors ligne', 60); print('       bandeau apres', round(time.time() - t0), 's', flush=True); check('l’appli finit par dire « Hors ligne »', bool(b), texts()); shot('trou_bandeau')
+    ctl('mode?m=ok'); r = until(lambda: len(posts('/api/send')) > 1 and posts('/api/send'), 60); time.sleep(8); r = posts('/api/send'); print('       envois recus :', [(x['body'].get('text'), 'double ignore' if x['dup'] else 'execute') for x in r], flush=True)
+    check('execute une seule fois', [x['body'].get('text') for x in r if not x['dup']] == ['dans le tunnel'], r); check('plus rien en attente', bool(until(lambda: not find('en attente, rien') and not find('Hors ligne'), 30)), texts())
+
+def mesures():
+    """demarrage a froid, memoire, images pendant un defilement"""
+    ctl('reset'); start('--ez', 'sessions', 'true'); wait('Corriger le menu', 10); v = []
+    for _ in range(5): sh(f'am force-stop {PKG}'); time.sleep(1.5); m = re.search(r'TotalTime: (\d+)', sh(f'am start -W -n {ACT} --es open gg2')); v.append(int(m.group(1)) if m else 0); time.sleep(2)
+    v.sort(); print('       demarrage a froid, ms :', v, flush=True); check('demarrage sous 3 s', 0 < v[2] < 3000, v); wait('Message', 5); sh(f'dumpsys gfxinfo {PKG} reset')
+    for i in range(8): a, z = (.35, .75) if i < 5 else (.75, .35); sh(f'input swipe {W // 2} {int(H * a)} {W // 2} {int(H * z)} 200')
+    g = sh(f'dumpsys gfxinfo {PKG}'); print('       defilement :', ', '.join(re.findall(r'(?:Janky frames|Total frames rendered|50th percentile|90th percentile): [^\n]+', g)[:4]), flush=True)
+    m = re.search(r'TOTAL PSS:\s+(\d+)', sh(f'dumpsys meminfo {PKG}')); print('       memoire :', int(m.group(1)) // 1024 if m else '?', 'Mo', flush=True)
+
 def arriere_plan():
     sh('input keyevent 3'); time.sleep(2); ctl('reset'); g = sh(f'cmd jobscheduler run -f {PKG} 7302')
     r = until(lambda: ctl('journal')['gets'].get('/api/mails', 0) >= 2, 45); j = ctl('journal')['gets']
@@ -336,7 +388,7 @@ sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
 W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
-STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, hors_ligne, coupures, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, arriere_plan, journal_erreurs, connexion_google]
+STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, gros_collage, recherche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, hors_ligne, coupures, appli_tuee_puis_reseau, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, trou, mesures, arriere_plan, journal_erreurs, connexion_google]
 only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
 for s in STEPS:
     if only is None or s.__name__ in only or s is connexion: step(s)

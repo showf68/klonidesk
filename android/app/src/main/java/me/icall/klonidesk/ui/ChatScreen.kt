@@ -263,6 +263,10 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     var text by remember(id) { mutableStateOf(Store.draft(id)) }
     val quick = remember { mutableStateListOf<Pair<String, String>>() }
     val attach = remember(id) { mutableStateListOf<Attach>() }
+    // 24/12 : un gros collage (2 000 car. et plus) devient une pastille, comme sur le site : a 60 000 car., chaque lettre tapee ensuite figeait l'appli pres d'une seconde
+    val pasted = remember(id) { mutableStateListOf<String>().apply { addAll(Store.pastes(id)) } }
+    fun setPasted(l: List<String>) { if (l != pasted.toList()) { pasted.clear(); pasted.addAll(l); Store.setPastes(id, l) } }
+    fun withPasted(t: String) = (listOf(t.trim()) + pasted).filter { it.isNotBlank() }.joinToString("\n\n")
     var annotateIdx by remember(id) { mutableStateOf(-1) }
     var sending by remember { mutableStateOf(false) }
     val size = Store.textSizeState.intValue
@@ -313,7 +317,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             if (!shown) { kotlinx.coroutines.delay(60_000); chat.stop(); paused = true } else if (paused) { paused = false; chat.start() }
         }
     }
-    LaunchedEffect(shared) { if (shared != null) { text = if (text.isBlank()) shared else text + "\n" + shared; onShared() } }
+    LaunchedEffect(shared) { if (shared != null) { if (shared.length >= PASTE_FOLD) setPasted(pasted + shared) else text = if (text.isBlank()) shared else text + "\n" + shared; onShared() } }
     LaunchedEffect(Unit) {
         fun take(o: JSONObject?) {
             val a = o?.optJSONArray("quick")
@@ -341,6 +345,25 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             // 08/12 : 2e calage apres mesure des blocs Markdown/cartes pour arriver pile tout en bas (plus de bouton ↓ a l'ouverture)
             if (n > 0) { kotlinx.coroutines.delay(80); if (!lazy.isScrollInProgress) lazy.scrollToItem(n - 1, 1_000_000) }
         }
+    }
+    // 24/12 : ouverte depuis la recherche : on arrive SUR le dernier message ecrit qui contient les mots (jamais le detail d'une commande), teinte 5 s
+    var hitKey by remember(id) { mutableStateOf("") }
+    LaunchedEffect(id, ready, chat.replaying, display.size) {
+        val f = Sessions.found ?: return@LaunchedEffect
+        if (f.first != id || !ready || chat.replaying) return@LaunchedEffect
+        if (System.currentTimeMillis() > f.third) { Sessions.found = null; return@LaunchedEffect }
+        kotlinx.coroutines.delay(200) // apres le calage en bas
+        val words = plain(f.second).split(' ').filter { it.isNotEmpty() }
+        fun body(r: Row0) = when (val m = (r as? Row0.One)?.it) { is Item.User -> m.text; is Item.Ai -> m.text; else -> "" }
+        val i = display.indexOfLast { r -> val t = plain(body(r)); t.isNotEmpty() && words.all { it in t } }
+        if (i < 0) { if (display.any { (it as? Row0.One)?.it is Item.More }) chat.loadAll() else Sessions.found = null; return@LaunchedEffect } // le debut n'etait pas charge : une fois
+        Sessions.found = null; hitKey = display[i].key; scope.launch { kotlinx.coroutines.delay(5000); hitKey = "" }
+        val at = i + if (!chat.online && chat.failed && !chat.closed && netOn) 1 else 0
+        lazy.scrollToItem(at, 0)
+        kotlinx.coroutines.delay(60) // message plus haut que l'ecran : descendre jusqu'aux mots
+        val h = lazy.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }?.size ?: 0; val vh = lazy.layoutInfo.viewportEndOffset
+        val t = plain(body(display[i])); val part = t.indexOf(words.maxByOrNull { it.length } ?: "").coerceAtLeast(0).toFloat() / t.length.coerceAtLeast(1)
+        lazy.scrollToItem(at, (h * part).toInt() - vh / 3)
     }
     LaunchedEffect(n, chat.items.lastOrNull()) { if (ready && !chat.replaying && atEnd && n > 0) lazy.scrollToItem(n - 1, 1_000_000) }
 
@@ -457,7 +480,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
     val kbd = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     fun send(t: String, queue: Boolean, fromInput: Boolean = false) {
-        val v = t.trim(); val imgs = if (fromInput) attach.map { it.b64 } else emptyList()
+        val v = if (fromInput) withPasted(t) else t.trim(); val imgs = if (fromInput) attach.map { it.b64 } else emptyList()
         if (v.isEmpty() && imgs.isEmpty() && !(fromInput && clipsHere)) return
         if (imgs.isEmpty() && Regex("^/side(?:\\s+[\\s\\S]*)?$", RegexOption.IGNORE_CASE).matches(v)) {
             val ask = v.replaceFirst(Regex("^/side\\s*", RegexOption.IGNORE_CASE), "").trim()
@@ -471,8 +494,8 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         // 05/12 : « j'appuie sur envoyer, le clavier se ferme tout de suite » (un appui sur la saisie le rouvre)
         if (fromInput) { focusMgr.clearFocus(); kbd?.hide() }
         val prevText = if (fromInput) text else ""
-        val prevAttach = if (fromInput) attach.toList() else emptyList()
-        if (fromInput) { if (v.isNotEmpty()) Store.addSentPrompt(v); histPos = -1; text = ""; Store.setDraft(id, ""); attach.clear() }
+        val prevAttach = if (fromInput) attach.toList() else emptyList(); val prevPasted = if (fromInput) pasted.toList() else emptyList()
+        if (fromInput) { if (v.isNotEmpty()) Store.addSentPrompt(v); histPos = -1; text = ""; Store.setDraft(id, ""); attach.clear(); setPasted(emptyList()) }
         // 08/12 + 14/12 : echo instantane 0 ms quand le message part tout de suite (Claude, Google et Codex app-server turn/steer ; seul OpenCode passe par /api/queue now)
         val clips = if (fromInput) Outbox.takeClips(id) else emptyList() // dictees de cette session encore a transcrire : elles partent avec le message
         val localKey = if (!realQueue && !(chat.working && isOc) && clips.isEmpty() && me.icall.klonidesk.NetState.hasNet && !Outbox.isLocal(id)) chat.echoUser(v, imgs.size) else ""
@@ -485,7 +508,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
                 if (localKey.isNotEmpty()) chat.removeLocal(localKey)
-                if (fromInput) { text = if (text.isBlank()) prevText else prevText + "\n\n" + text; Store.setDraft(id, text); attach.addAll(prevAttach) }
+                if (fromInput) { text = if (text.isBlank()) prevText else prevText + "\n\n" + text; Store.setDraft(id, text); attach.addAll(prevAttach); setPasted(prevPasted + pasted) }
                 me.icall.klonidesk.toastErr(ctx, e, "Message pas parti : ")
             }
         }
@@ -497,20 +520,20 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         }
         // 14/12 : Codex app-server (turn/steer) et Claude injectent directement ; seul OpenCode interrompt proprement puis lance la file
         if (chat.working && isOc) {
-            val v = text.trim(); val imgs = attach.map { it.b64 }
+            val v = withPasted(text); val imgs = attach.map { it.b64 }
             if (v.isEmpty() && imgs.isEmpty() && !clipsHere) return
             focusMgr.clearFocus(); kbd?.hide()
             val clips = Outbox.takeClips(id)
-            val prevText = text; val prevAttach = attach.toList()
+            val prevText = text; val prevAttach = attach.toList(); val prevPasted = pasted.toList()
             if (v.isNotEmpty()) Store.addSentPrompt(v)
-            histPos = -1; text = ""; Store.setDraft(id, ""); attach.clear()
+            histPos = -1; text = ""; Store.setDraft(id, ""); attach.clear(); setPasted(emptyList())
             sending = true
             scope.launch {
                 try {
                     chat.send(v, true, imgs, clips)
                     Sessions.op("/api/queue", id, JSONObject().put("op", "now"))
                 } catch (e: Exception) {
-                    text = prevText; Store.setDraft(id, prevText); attach.addAll(prevAttach)
+                    text = prevText; Store.setDraft(id, prevText); attach.addAll(prevAttach); setPasted(prevPasted + pasted)
                     me.icall.klonidesk.toastErr(ctx, e, "Message pas parti : ")
                 }
                 sending = false
@@ -644,7 +667,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                         is Row0.Media -> "media"
                         is Row0.One -> r.it::class.simpleName
                     }
-                }) { r ->
+                }) { r -> Box(if (hitKey == r.key) Modifier.fillMaxWidth().background(Kc.claySoft, RoundedCornerShape(12.dp)) else Modifier) {
                     when (r) {
                         is Row0.Tools -> ToolGroup(r.list, id)
                         is Row0.Media -> MediaBlock(r.imgs, r.files)
@@ -672,7 +695,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                             is Item.Quota -> QuotaCard(it, id, accounts, onReloadAcc, onSnoozed = back)
                         }
                     }
-                }
+                } }
                 if (chat.working && !chat.replaying && !chat.closed) item(key = "work") {
                     // 03/12 : depuis combien de temps (orange 1 min, rouge 3 min) et, apres 90 s, « peut-etre bloque ? » avec Interrompre
                     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -837,6 +860,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 }
             }
         }
+        if (pasted.isNotEmpty()) PastedRow(pasted, { setPasted(it) }) { text = if (text.isBlank()) it else text.trimEnd() + "\n\n" + it; Store.setDraft(id, text) }
         if (annotateIdx in attach.indices) {
             val target = attach[annotateIdx]
             val srcBmp = remember(target) {
@@ -927,7 +951,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         //     en cours de tour = 2 boutons File + Direct ; en dictee = bouton Stop integre, plus de bandeau au-dessus ni de ligne en dessous) ---
         val activeInput = inputFocused || text.isNotEmpty() || dictating
         val needDualSend = chat.working && !canInject
-        val hasContent = text.isNotBlank() || attach.isNotEmpty() || clipsHere
+        val hasContent = text.isNotBlank() || attach.isNotEmpty() || pasted.isNotEmpty() || clipsHere
         // 17/12 + 21/12 : clavier physique :
         //  - MILIEU (DPAD_CENTER) = envoyer la dictee ou le texte ecrit
         //  - HAUT (DPAD_UP) = si dictee -> couper et envoyer ; si texte deja ecrit (meme au clavier virtuel) -> envoyer comme Entree ; sinon -> demarrer la dictee
@@ -1034,7 +1058,10 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             if (tfv.text != text) tfv = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
             androidx.compose.foundation.text.BasicTextField(
                 value = tfv,
-                onValueChange = { tfv = it; if (it.text != text) { histPos = -1; text = it.text; Store.setDraft(id, it.text); VoiceHub.syncManualEdit(id, it.text) } },
+                onValueChange = { v ->
+                    val cut = if (v.text.length - text.length >= PASTE_FOLD) foldPaste(text, v.text) else null
+                    val it = if (cut == null) v else { setPasted(pasted + cut.second); androidx.compose.ui.text.input.TextFieldValue(cut.first, androidx.compose.ui.text.TextRange(minOf(v.selection.start, cut.first.length))) }
+                    tfv = it; if (it.text != text) { histPos = -1; text = it.text; Store.setDraft(id, it.text); VoiceHub.syncManualEdit(id, it.text) } },
                 modifier = Modifier.weight(1f)
                     .align(if (multiline) Alignment.Top else Alignment.CenterVertically)
                     .heightIn(min = 42.dp, max = if (dictating) 220.dp else 160.dp)
@@ -1044,7 +1071,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                         if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) {
                             if (e.isCtrlPressed &&
                                 (e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter) &&
-                                (text.isNotBlank() || attach.isNotEmpty())) {
+                                (text.isNotBlank() || attach.isNotEmpty() || pasted.isNotEmpty())) {
                                 send(text, chat.working && !canInject, true)
                                 val ordered = if (list.any { it.id == id && it.chantier.isNotEmpty() }) chantiersInOrder(list).map { it.id } else Sessions.orderedActiveIds.ifEmpty { list.filter { it.inNow }.map { it.id } }
                                 val pos = ordered.indexOf(id)
@@ -1337,6 +1364,42 @@ private fun UserBubble(it: Item.User, size: Int, sid: String, forkable: Boolean,
     }
 }
 
+private const val PASTE_FOLD = 2000
+private val ACCENTS = Regex("\\p{M}+")
+/** minuscules, sans accents, espaces simples : meme regle que la recherche du serveur */
+internal fun plain(t: String): String = ACCENTS.replace(java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD), "").lowercase().replace('\u00a0', ' ').replace('\n', ' ')
+/** Le morceau ajoute d'un coup entre deux etats de la saisie : (ce qui reste dans la saisie, le collage) */
+internal fun foldPaste(old: String, new: String): Pair<String, String> {
+    val p = old.commonPrefixWith(new).length
+    val s = old.substring(p).commonSuffixWith(new.substring(p)).length
+    return (new.substring(0, p) + new.substring(new.length - s)) to new.substring(p, new.length - s)
+}
+
+/** Collages replies : une pastille chacun ; appui = apercu, retirer, ou remettre dans la saisie pour le corriger */
+@Composable
+private fun PastedRow(l: List<String>, set: (List<String>) -> Unit, unfold: (String) -> Unit) {
+    var open by remember { mutableIntStateOf(-1) }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        l.forEachIndexed { i, t ->
+            val head = remember(t) { t.take(200).replace(Regex("\\s+"), " ").trim().take(14) }
+            val n = remember(t) { String.format(java.util.Locale.FRANCE, "%,d", t.length) }
+            Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.claySoft).border(1.dp, Kc.clay.copy(alpha = 0.45f), RoundedCornerShape(999.dp)).clickable { open = i }.padding(start = 11.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("📋 \u2068$head…\u2069", fontSize = 12.5.sp, color = Kc.ink, maxLines = 1)
+                Text("  $n car.", fontSize = 11.5.sp, color = Kc.mute, maxLines = 1)
+                Box(Modifier.size(32.dp).clip(CircleShape).clickable { set(l.filterIndexed { k, _ -> k != i }) }, contentAlignment = Alignment.Center) { Icon(Icons.Default.Close, "Retirer le collage", tint = Kc.mute, modifier = Modifier.size(15.dp)) }
+            }
+        }
+    }
+    val t = l.getOrNull(open) ?: return
+    AlertDialog(onDismissRequest = { open = -1 }, containerColor = Kc.card, title = { Text("Texte collé", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Kc.ink) },
+        text = { Text(if (t.length > 3000) t.take(3000) + "…" else t, fontSize = 13.sp, lineHeight = 18.sp, color = Kc.ink, style = androidx.compose.ui.text.TextStyle(textDirection = dirOf(t)), modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onClick = { open = -1 }) { Text("Garder", color = Kc.clay, fontWeight = FontWeight.Bold) } },
+        dismissButton = { Row {
+            TextButton(onClick = { val k = open; open = -1; set(l.filterIndexed { i, _ -> i != k }) }) { Text("Retirer", color = Kc.err) }
+            TextButton(onClick = { val k = open; open = -1; set(l.filterIndexed { i, _ -> i != k }); unfold(t) }) { Text("Modifier", color = Kc.mute) }
+        } })
+}
+
 /** 24/12 : « ↶ repartir d'ici » (Google, Codex, OpenCode), comme le menu de la page : copie arretee avant ce message, son texte pret a corriger dans la saisie */
 @Composable
 private fun ForkLink(m: Item.User, sid: String, openSession: (String) -> Unit) {
@@ -1345,9 +1408,9 @@ private fun ForkLink(m: Item.User, sid: String, openSession: (String) -> Unit) {
     var ask by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     Text(if (busy) "copie…" else "↶ repartir d'ici", fontSize = 10.5.sp, color = Kc.mute, modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(999.dp)).clickable(enabled = !busy) { ask = true }.padding(horizontal = 6.dp, vertical = 2.dp))
-    if (ask) AlertDialog(onDismissRequest = { ask = false }, text = { Text("Ouvrir une copie de la discussion, arrêtée juste avant ce message ? Son texte sera remis dans la saisie pour le corriger. La discussion d'origine ne change pas.", fontSize = 14.sp) },
+    if (ask) AlertDialog(onDismissRequest = { ask = false }, containerColor = Kc.card, text = { Text("Ouvrir une copie de la discussion, arrêtée juste avant ce message ? Son texte sera remis dans la saisie pour le corriger. La discussion d'origine ne change pas.", fontSize = 14.sp) },
         confirmButton = { TextButton(onClick = { ask = false; busy = true; scope.launch {
-            try { val n = Sessions.forkBefore(sid, m.ts); if (n.isNotBlank()) { me.icall.klonidesk.Store.setDraft(n, m.text); openSession(n) } } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+            try { val n = Sessions.forkBefore(sid, m.ts); if (n.isNotBlank()) { if (m.text.length >= 8000) me.icall.klonidesk.Store.setPastes(n, listOf(m.text)) else me.icall.klonidesk.Store.setDraft(n, m.text); openSession(n) } } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
             busy = false
         } }) { Text("Repartir d'ici") } },
         dismissButton = { TextButton(onClick = { ask = false }) { Text("Annuler") } })

@@ -6,10 +6,11 @@ import android.content.SharedPreferences
 /** Reglages de l'appli (prives a l'appli, sauvegarde Android coupee : allowBackup=false). */
 object Store {
     private lateinit var p: SharedPreferences
+    private lateinit var gros: SharedPreferences // les collages dans LEUR fichier : Android recrit un fichier de reglages en entier a chaque lettre du brouillon
     /** dossier des conversations gardees sur le telephone (ouverture instantanee d'une session deja vue, 23/11) */
     var chatDir: java.io.File? = null
     fun init(c: Context) {
-        p = c.getSharedPreferences("kloni", Context.MODE_PRIVATE); if (chatDir == null) chatDir = java.io.File(c.filesDir, "chats").apply { mkdirs() }
+        p = c.getSharedPreferences("kloni", Context.MODE_PRIVATE); gros = c.getSharedPreferences("collages", Context.MODE_PRIVATE); if (chatDir == null) chatDir = java.io.File(c.filesDir, "chats").apply { mkdirs() }
         textSizeState.intValue = p.getInt("textSize", 14)
         // 1.57 : les versions 1.45 a 1.56 ne connaissaient pas les machines reliees ; on repart du serveur lui-meme, pas d'un vieux choix oublie
         if (!p.getBoolean("machinesV157", false)) p.edit().remove("machineId").remove("machineName").putBoolean("machinesV157", true).apply()
@@ -36,7 +37,7 @@ object Store {
     } catch (e: Exception) { emptyList() }
     fun addSentPrompt(text: String) {
         val clean = text.trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty() || clean.length > 20_000) return // un collage geant reste lisible dans la discussion ; ici il alourdirait chaque reglage enregistre
         val next = (sentPromptsState.value.filter { it != clean } + clean).takeLast(100)
         sentPromptsState.value = next
         p.edit().putString("sentPrompts", org.json.JSONArray(next).toString()).apply()
@@ -182,6 +183,9 @@ object Store {
     /** Brouillon par session (comme la page) */
     fun draft(id: String): String = p.getString("draft.$id", "") ?: ""
     fun setDraft(id: String, v: String) { if (v.isEmpty()) p.edit().remove("draft.$id").apply() else p.edit().putString("draft.$id", v).apply() }
+    /** Collages replies de la saisie (24/12) : gardes a part du brouillon, jamais reecrits a chaque lettre */
+    fun pastes(id: String): List<String> = try { val a = org.json.JSONArray(gros.getString(id, "[]")); List(a.length()) { a.getString(it) } } catch (e: Exception) { emptyList() }
+    fun setPastes(id: String, l: List<String>) { if (l.isEmpty()) gros.edit().remove(id).apply() else gros.edit().putString(id, org.json.JSONArray(l).toString()).apply() }
 
     /** Dernier message Firebase recu (0 = jamais : la veille reste le canal des notifications) */
     var fcmAt: Long
