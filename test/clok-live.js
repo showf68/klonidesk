@@ -113,6 +113,16 @@ function makeSandbox(envLogsDir, extraCfg) {
   check('CLOK sur Claude : jamais affiche Codex', e3('20261221T190600Z-cla003') === 'claude/claude-opus-5-6' && e3('20261221T190700Z-cla004') === 'claude/' && /^codex/.test(e3('20261221T190500Z-act001')), l3.map(x => [x.id, x.engine, x.model]));
   fs.rmSync(tCl, { recursive: true }); fs.rmSync(tNu, { recursive: true });
 
+  // 2quater. CLOK sur Antigravity : le journal ecrit « (ANTIGRAVITY main model=gemini-4-neon-medium) » (24/12 : s'affichait « Claude »)
+  const tAg = path.join(ticks, '20261221T190800Z-agy005');
+  fs.mkdirSync(tAg, { recursive: true });
+  fs.writeFileSync(path.join(tAg, 'meta.json'), JSON.stringify({ started_at: new Date().toISOString(), thread_id: 'c' }));
+  fs.writeFileSync(path.join(tAg, 'stream.jsonl'), JSON.stringify({ type: 'text', text: 'ok' }) + '\n');
+  fs.appendFileSync(path.join(tmp, 'orchestrator.log'), '[2026-12-21T19:08:01Z] [INFO] spawn LLM (ANTIGRAVITY main model=gemini-4-neon-medium) tick=20261221T190800Z-agy005 thread=c\n');
+  const l4 = (await sb.clokListAsync(true)).active, e4 = id => { const x = l4.find(y => y.id === 'tick:' + id) || {}; return x.engine + '/' + x.model; };
+  check('CLOK sur Antigravity : affiche google/gemini-4-neon-medium, jamais Claude', e4('20261221T190800Z-agy005') === 'google/gemini-4-neon-medium', l4.map(x => [x.id, x.engine, x.model]));
+  fs.rmSync(tAg, { recursive: true });
+
   // 3. Flux SSE lecture seule + clok_header
   const chunks = [];
   const req = new EventEmitter();

@@ -244,13 +244,16 @@ function clokLiveModelsFromLog(root) {
   const logFile = path.join(root, 'orchestrator.log');
   const txt = clokReadTailSync(logFile, 48 * 1024).text;
   if (!txt) return map;
-  const re = /spawn LLM\s*\(\s*([A-Z]+)(?:\s+([^\s/)]+)(?:\/[^\s)]+)?)?\s*\)\s+tick=([A-Za-z0-9_-]{8,64})/g;
+  const re = /spawn LLM\s*\(\s*([A-Z]+)(?:\s+([^)]+?))?\s*\)\s+tick=([A-Za-z0-9_-]{8,64})/g;
   let m;
   while ((m = re.exec(txt)) !== null) {
     const rawEng = m[1].toLowerCase();
     const eng = rawEng === 'anthropic' || rawEng === 'claude' ? 'claude'
       : (rawEng === 'gemini' || rawEng === 'google' || rawEng === 'antigravity') ? 'google' : 'codex';
-    map.set(m[3], { engine: eng, model: m[2] || '' });
+    const detail = (m[2] || '').trim();
+    const mm = detail.match(/\bmodel=([^\s/)]+)/i);
+    const model = mm ? mm[1] : (detail ? detail.split('/')[0] : '');
+    map.set(m[3], { engine: eng, model });
   }
   return map;
 }
