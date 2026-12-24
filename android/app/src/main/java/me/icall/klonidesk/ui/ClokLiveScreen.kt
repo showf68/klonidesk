@@ -224,47 +224,9 @@ private fun extractToolResultText(c: JSONObject): String {
     return raw.toString().take(2500)
 }
 
-/** Choisit Sonnet ou Helium avec le plus de quota libre (aligne sur 76-clok-live.js). */
-suspend fun clokPickModel(bestFromServer: ClokBestLaunch?): ClokBestLaunch {
-    if (bestFromServer != null && bestFromServer.model.isNotBlank()) return bestFromServer
-    try {
-        val acc = Net.getJson("/api/accounts")
-        data class Cand(val launch: ClokBestLaunch, val room: Boolean, val load: Int)
-        val cands = mutableListOf<Cand>()
-        val list = acc.optJSONArray("list")
-        if (list != null) {
-            for (i in 0 until list.length()) {
-                val a = list.getJSONObject(i)
-                if (a.optBoolean("pending") || a.optString("kind") == "routerlab" || a.optBoolean("askFirst")) continue
-                val p5 = a.optJSONObject("h5")?.let { if (it.isNull("pct")) null else it.optInt("pct") }
-                val p7 = a.optJSONObject("d7")?.let { if (it.isNull("pct")) null else it.optInt("pct") }
-                val room = (p5 == null || p5 < 90) && (p7 == null || p7 < 95)
-                val load = maxOf(p5 ?: 50, p7 ?: 50)
-                cands.add(Cand(ClokBestLaunch("", "sonnet", a.optString("alias"), "Sonnet", load), room, load))
-            }
-        }
-        val gg = acc.optJSONObject("google")
-        if (gg != null && gg.optBoolean("available")) {
-            val gl = gg.optJSONArray("list")
-            if (gl != null) {
-                for (i in 0 until gl.length()) {
-                    val g = gl.getJSONObject(i)
-                    val ge = g.optString("error")
-                    if (g.optBoolean("pending") || g.optBoolean("askFirst") || ge.contains("non éligible", true) || ge.contains("connexion expirée", true)) continue
-                    val gem = g.optJSONObject("gem")
-                    val p5 = gem?.optJSONObject("h5")?.let { if (it.isNull("pct")) null else it.optInt("pct") }
-                    val p7 = gem?.optJSONObject("d7")?.let { if (it.isNull("pct")) null else it.optInt("pct") }
-                    val room = (p5 == null || p5 < 90) && (p7 == null || p7 < 95)
-                    val load = maxOf(p5 ?: 50, p7 ?: 50)
-                    cands.add(Cand(ClokBestLaunch("agy", "gemini-helium-medium", g.optString("alias"), "Helium", load), room, load))
-                }
-            }
-        }
-        cands.sortWith(compareByDescending<Cand> { it.room }.thenBy { it.load })
-        if (cands.isNotEmpty()) return cands.first().launch
-    } catch (_: Exception) { }
-    return ClokBestLaunch("", "sonnet", "", "Sonnet", null)
-}
+/** Modele d'une decision AMP : choisi par le serveur (clokPickAmpLaunch : Claude d'abord, Google en secours) ; sans reponse, Sonnet sur le compte actif. */
+fun clokPickModel(bestFromServer: ClokBestLaunch?): ClokBestLaunch =
+    if (bestFromServer != null && bestFromServer.model.isNotBlank()) bestFromServer else ClokBestLaunch("", "sonnet", "", "Sonnet", null)
 
 /**
  * 1 clic sur un AMP : cree la session KloniDesk AVANT de fermer l'AMP en silent_close,
