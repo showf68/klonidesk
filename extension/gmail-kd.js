@@ -222,9 +222,7 @@
               const bodyCell = rows[rows.length - 1];
               let body = '';
               if (bodyCell) {
-                const clone = bodyCell.cloneNode(true);
-                clone.querySelectorAll('.gmail_quote, .gmail_attr, blockquote, script, style').forEach(x => x.remove());
-                body = cleanQuotes(clone.textContent || '');
+                body = cleanQuotes(nodePlainText(bodyCell)); // et non textContent : les lignes et les listes se collaient (« fausse.Merci »)
               }
               if (body) blocks.push((name || email) + (email ? ' <' + email + '>' : '') + '\n' + body);
             }

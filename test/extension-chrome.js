@@ -22,7 +22,8 @@ for (const d of ['A']) { g(path.join(GIT, d), 'config', 'user.email', 't@t'); g(
 fs.writeFileSync(path.join(GIT, 'A', 'manifest.json'), '{"version": "0.0.1"}'); g(path.join(GIT, 'A'), 'add', '.'); g(path.join(GIT, 'A'), 'commit', '-q', '-m', 'v1'); g(path.join(GIT, 'A'), 'push', '-q', 'origin', 'HEAD');
 g(GIT, 'clone', '-q', 'o.git', 'B'); g(path.join(GIT, 'B'), 'config', 'user.email', 't@t'); g(path.join(GIT, 'B'), 'config', 'user.name', 't');
 fs.writeFileSync(path.join(GIT, 'B', 'manifest.json'), '{"version": "0.0.2"}'); g(path.join(GIT, 'B'), 'commit', '-q', '-am', 'v9'); g(path.join(GIT, 'B'), 'push', '-q', 'origin', 'HEAD');
-fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ extDir: path.join(GIT, 'A') }));
+// codex : jamais lance ici (sessions sans processus), mais /api/new le refuse s'il n'est pas installe (machines de tests)
+fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ extDir: path.join(GIT, 'A'), codex: process.execPath }));
 const PORT = 45000 + Math.floor(Math.random() * 900), CDP = 9400 + Math.floor(Math.random() * 400), WEBP = 46000 + Math.floor(Math.random() * 900);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let TOKEN = '', fails = 0, passes = 0;

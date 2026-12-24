@@ -66,8 +66,25 @@ chrome.debugger.onEvent.addListener((src, method, p) => {
       for (const [k, r] of st.net) if (originOf(r.url) !== o && Date.now() - r.at > 15000) st.net.delete(k);
     }
     st.origin = o || st.origin;
-  }
+  } else if (method === 'Page.javascriptDialogOpening') {
+    // alert / confirm / prompt / « quitter la page ? » : la page est GELEE tant que personne ne repond (tout outil attendait 45 s).
+    // On ne repond que si un outil vient d'agir : sinon c'est l'utilisateur qui travaille dans l'onglet, la question est pour lui.
+    st.dlg = { type: p.type, message: String(p.message || '').slice(0, 300) };
+    if (st.busy || Date.now() - Math.max(st.lastUse || 0, st.lastTool || 0) < 5000) answerDialog(src.tabId, st);
+  } else if (method === 'Page.javascriptDialogClosed') st.dlg = null;
 });
+async function answerDialog(tabId, st) {
+  const d = st.dlg; if (!d) return; st.dlg = null;
+  const yes = d.type === 'alert' || d.type === 'beforeunload'; // une question n'est JAMAIS acceptee a la place de l'utilisateur
+  try { await chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept: yes }); } catch (e) { return; }
+  if (d.type === 'beforeunload') return;
+  pushCapped(st.said || (st.said = []), d.type === 'alert' ? 'Message de la page : « ' + d.message + ' »'
+    : 'La page a demande : « ' + d.message + ' » ; repondu NON par prudence. Si l\'utilisateur veut vraiment cette action : javascript_tool « window.' + d.type + ' = () => ' + (d.type === 'prompt' ? '"la reponse"' : 'true') + ' », puis refais le geste.', 5);
+}
+// Onglets ouverts par un geste (lien target=_blank, window.open) : annonces a la session. Mesure 24/12 : Chrome les met DEVANT (l'onglet que
+// l'utilisateur regardait disparait) et donne pour « ouvreur » l'onglet regarde, pas celui du clic ; seul le GROUPE dit de qui il vient.
+const born = [];
+chrome.tabs.onCreated.addListener(t => { pushCapped(born, { id: t.id, opener: t.openerTabId, at: Date.now() }, 50); });
 chrome.debugger.onDetach.addListener(src => { const st = dbg.get(src.tabId); if (st) st.attached = false; });
 chrome.tabs.onRemoved.addListener(tabId => { dbg.delete(tabId); });
 
@@ -187,12 +204,18 @@ async function waitLoad(tabId, ms) {
 }
 
 // ---------- page : agent injecte ----------
+const AGENT_MS = 25000;
 async function agent(tabId, op, args) {
   await tabOf(tabId);
   let r;
   let v;
-  try { r = await chrome.scripting.executeScript({ target: { tabId }, func: pageAgent, args: [op, args || {}], world: 'ISOLATED' }); v = r && r[0] && r[0].result; }
-  catch (e) {
+  { const st = dbg.get(tabId); if (st && st.dlg) await answerDialog(tabId, st); }
+  try {
+    let to; const late = new Promise((_, rej) => { to = setTimeout(() => rej(new ToolError('La page ne repond pas depuis ' + AGENT_MS / 1000 + ' s (calcul en cours, ou boite de dialogue ouverte) : reessaie, ou recharge-la avec navigate.')), op === 'setFiles' || op === 'dropFiles' ? 80000 : AGENT_MS); });
+    try { r = await Promise.race([chrome.scripting.executeScript({ target: { tabId }, func: pageAgent, args: [op, args || {}], world: 'ISOLATED' }), late]); } finally { clearTimeout(to); }
+    v = r && r[0] && r[0].result;
+  } catch (e) {
+    if (e instanceof ToolError) throw e;
     // Mesure 06/12 (PC-C) : une page ouverte depuis une adresse data: (about:blank ecrit par l'extension) herite de l'ORIGINE de
     // l'extension => « Cannot access contents of url chrome-extension://... ». Le protocole DevTools, lui, peut y executer l'agent.
     let ev;
@@ -208,6 +231,25 @@ async function agent(tabId, op, args) {
 
 // ---------- capture ----------
 function b64OfBuf(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+// Onglet en arriere-plan : Chrome n'y affiche plus rien, et Page.captureScreenshot attend une image qui ne vient parfois jamais (mesure
+// 24/12 : une capture sur deux bloquee en vraie fenetre, jusqu'a 15 s sur les Chrome de l'utilisateur, la suivante en 60 ms ; 400 captures
+// reelles : 3,3 s en mediane). Un flux d'image minuscule ouvert PENDANT le geste fait produire les images : 50 ms a chaque fois.
+async function withFrames(tabId, fn) {
+  const st = await attach(tabId);
+  st.cast = (st.cast || 0) + 1;
+  if (st.cast === 1) { try { await cdp(tabId, 'Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16, everyNthFrame: 1000 }, 3000); } catch (e) { /* page speciale : comme avant */ } }
+  try { return await fn(); }
+  finally { if (--st.cast === 0 && st.attached) chrome.debugger.sendCommand({ tabId }, 'Page.stopScreencast').catch(() => {}); }
+}
+const SHOT_LATE_MS = 1500;
+function snap(tabId, params) {
+  return withFrames(tabId, async () => {
+    const one = () => cdp(tabId, 'Page.captureScreenshot', params, 15000);
+    const p1 = one(); let to;
+    const r = await Promise.race([p1, new Promise(ok => { to = setTimeout(() => ok(null), SHOT_LATE_MS); })]); clearTimeout(to);
+    return r || Promise.any([p1, one()]).catch(e => { throw (e.errors && e.errors[0]) || e; }); // la 2e demande debloque la 1re
+  });
+}
 async function capture(tabId, region, scale) {
   const m = await cdp(tabId, 'Page.getLayoutMetrics', {}, 8000);
   const vv = m.cssVisualViewport || m.visualViewport;
@@ -220,15 +262,16 @@ async function capture(tabId, region, scale) {
     if (x1 - x0 < 2 || y1 - y0 < 2) fail('region vide ou hors de la fenetre (' + vw + 'x' + vh + ')');
     rx = x0; ry = y0; rw = x1 - x0; rh = y1 - y0;
   }
+  const shot = { format: 'jpeg', quality: 85, clip: { x: vv.pageX + rx, y: vv.pageY + ry, width: rw, height: rh, scale: 1 }, captureBeyondViewport: false };
   let r;
-  try { r = await cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 85, clip: { x: vv.pageX + rx, y: vv.pageY + ry, width: rw, height: rh, scale: 1 }, captureBeyondViewport: false }, 15000); }
+  try { r = await snap(tabId, shot); }
   catch (e) {
     // fenetre cachee / reduite : Chrome ne dessine plus la page. On la montre SANS lui donner le clavier, puis on reessaie.
     const t = await tabOf(tabId);
     try { const w = await chrome.windows.get(t.windowId); if (w.state === 'minimized') await chrome.windows.update(t.windowId, { state: 'normal', focused: false }); } catch (e2) { /* rien */ }
     // fenetre a part : on peut montrer l'onglet ; dans la fenetre de l'utilisateur, JAMAIS lui changer l'onglet qu'il regarde
     if (!t.active && (await placement()) === 'window') await chrome.tabs.update(tabId, { active: true });
-    r = await cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 85, clip: { x: vv.pageX + rx, y: vv.pageY + ry, width: rw, height: rh, scale: 1 }, captureBeyondViewport: false }, 15000);
+    r = await snap(tabId, shot);
   }
   // taille rendue : cadre CSS (1 px image = 1 px CSS) borne a MAX_EDGE ; zoom = agrandi jusqu'a 4x pour voir les details
   let k = region ? Math.min(4, MAX_EDGE / Math.max(rw, rh)) : Math.min(1, MAX_EDGE / Math.max(rw, rh));
@@ -313,6 +356,18 @@ async function key(tabId, combo) {
   await cdp(tabId, 'Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base), 10000);
 }
 
+// Liste deroulante faite maison (div / bouton role=combobox) : l'ouvrir par un vrai clic, attendre ses choix, cliquer le bon
+async function pickFromList(tabId, ref, value) {
+  let o = await agent(tabId, 'option', { ref, value });
+  if (o.x == null) {
+    const p = await agent(tabId, 'point', { ref }); await click(tabId, p.x, p.y, 'left', 1, 0);
+    for (let i = 0; i < 12 && o.x == null; i++) { await sleep(200); o = await agent(tabId, 'option', { ref, value }); }
+  }
+  if (o.x == null) fail(o.n ? 'Choix « ' + value + ' » absent de cette liste (elle est ouverte). Choix visibles : ' + o.seen + (o.n > 40 ? '… Tape au clavier pour filtrer.' : '') : 'Liste faite maison : ouverte par un clic, mais aucun choix reconnu. Prends une capture et clique le choix.');
+  await click(tabId, o.x, o.y, 'left', 1, 0); await sleep(200);
+  return { text: 'Choisi « ' + o.name + ' » dans ' + ref + (o.cov ? ' (⚠️ choix recouvert par ' + o.cov + ' : verifie)' : '') };
+}
+
 // ---------- l'outil computer ----------
 async function computer(inp, ctx) {
   const tabId = inp.tabId; await tabOf(tabId);
@@ -328,7 +383,7 @@ async function computer(inp, ctx) {
       return { content: [txt(note), { type: 'image', data: c.data, mimeType: 'image/jpeg' }], shot: true };
     }
     case 'left_click': case 'right_click': case 'double_click': case 'triple_click': {
-      const [x, y] = await pointFor(tabId, inp, a);
+      const [x, y, pt] = await pointFor(tabId, inp, a);
       const t0 = Date.now(), mode = inp._clickMode || 'race';
       if (mode === 'nofocus') { try { await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false }); } catch (e) { /* rien */ } }
       if (mode === 'js') await agent(tabId, 'jsClick', { x, y, count: a === 'double_click' ? 2 : a === 'triple_click' ? 3 : 1, button: a === 'right_click' ? 2 : 0 });
@@ -336,7 +391,8 @@ async function computer(inp, ctx) {
       if (mode === 'nofocus') { try { await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true }); } catch (e) { /* rien */ } }
       ctx.ms = Date.now() - t0;
       ctx.frame = { kind: 'click', x, y, label: a.replace('_', ' ') };
-      return { content: [txt((a === 'left_click' ? 'Clic' : a === 'right_click' ? 'Clic droit' : a === 'double_click' ? 'Double-clic' : 'Triple-clic') + ' en (' + Math.round(x) + ', ' + Math.round(y) + ')' + (inp.ref ? ' sur ' + inp.ref : '') + (inp._clickMode ? ' [' + inp._clickMode + ' ' + ctx.ms + ' ms]' : ''))] };
+      return { content: [txt((a === 'left_click' ? 'Clic' : a === 'right_click' ? 'Clic droit' : a === 'double_click' ? 'Double-clic' : 'Triple-clic') + ' en (' + Math.round(x) + ', ' + Math.round(y) + ')' + (inp.ref ? ' sur ' + inp.ref : '') + (inp._clickMode ? ' [' + inp._clickMode + ' ' + ctx.ms + ' ms]' : '')
+        + (pt && pt.cov ? '\n⚠️ Element RECOUVERT : c\'est ' + pt.cov + ' qui a recu le clic. Ferme ou deplace ce qui le cache, puis recommence.' : pt && pt.warn ? '\n⚠️ ' + pt.warn : ''))] };
     }
     case 'hover': {
       const [x, y] = await pointFor(tabId, inp, 'hover');
@@ -377,11 +433,15 @@ async function computer(inp, ctx) {
       if (inp.coordinate || inp.ref) [x, y] = await pointFor(tabId, inp, 'scroll');
       else { const i = await agent(tabId, 'info'); x = Math.round(i.w / 2); y = Math.round(i.h / 2); }
       const n = Math.max(1, Math.min(10, Number(inp.scroll_amount) || 3)) * 100;
-      await mouse(tabId, 'mouseWheel', x, y, { deltaX: dir === 'left' ? -n : dir === 'right' ? n : 0, deltaY: dir === 'up' ? -n : dir === 'down' ? n : 0, modifiers: mods });
-      await sleep(250);
-      const i = await agent(tabId, 'info').catch(() => null);
+      await agent(tabId, 'scrollMark', { x, y }).catch(() => null);
+      let d = null;
+      await withFrames(tabId, async () => {
+        await mouse(tabId, 'mouseWheel', x, y, { deltaX: dir === 'left' ? -n : dir === 'right' ? n : 0, deltaY: dir === 'up' ? -n : dir === 'down' ? n : 0, modifiers: mods });
+        await sleep(300); // defilement anime
+        d = await agent(tabId, 'scrollDelta').catch(() => null);
+      });
       ctx.frame = { kind: 'scroll', label: 'defile ' + dir };
-      return { content: [txt('Defile ' + dir + ' en (' + x + ', ' + y + ')' + (i ? ' ; position ' + Math.round(i.sx) + ',' + Math.round(i.sy) : ''))] };
+      return { content: [txt('Defile ' + dir + ' en (' + x + ', ' + y + ')' + (d ? ' : ' + d.text : ''))] };
     }
     case 'scroll_to': {
       if (!inp.ref) fail('scroll_to demande ref');
@@ -422,7 +482,31 @@ function readNet(st, inp) {
 
 // ---------- point d'entree : un appel d'outil venu de KloniDesk ----------
 // cmd = { tool, input, sid, stitle } -> { content: [...] } ; erreur = ToolError (message clair pour le modele)
+// Enveloppe : ce que la page a dit (boites de dialogue) et les onglets qu'elle a ouverts s'ajoutent a la reponse de l'outil
 export async function runTool(cmd) {
+  const id = cmd.input && cmd.input.tabId, gestes = /^(computer|javascript_tool|form_input)$/.test(cmd.tool) && Number.isInteger(id), t0 = Date.now();
+  let front = null, grp = -1;
+  if (gestes) { const tb = await chrome.tabs.get(id).catch(() => null); if (tb) grp = tb.groupId; if (tb && !tb.active) front = (await chrome.tabs.query({ active: true, windowId: tb.windowId }))[0] || null; }
+  const st0 = dbg.get(id); if (st0) st0.busy = (st0.busy || 0) + 1;
+  const extras = async () => {
+    const st = dbg.get(id), out = [];
+    if (st0) st0.busy--;
+    if (st) { st.lastTool = Date.now(); if (st.said && st.said.length) out.push(...st.said.splice(0).map(x => '⚠️ ' + x)); }
+    if (gestes) for (const b of born.filter(x => x.at >= t0)) {
+      const n = await chrome.tabs.get(b.id).catch(() => null); if (!n || !(b.opener === id || (grp !== -1 && n.groupId === grp))) continue;
+      born.splice(born.indexOf(b), 1);
+      if (front && n.active && n.windowId === front.windowId) await chrome.tabs.update(front.id, { active: true }).catch(() => {}); // l'onglet que l'utilisateur regarde ne change pas
+      out.push('Nouvel onglet ' + n.id + ' ouvert par ce geste : ' + (n.pendingUrl || n.url || '').slice(0, 200) + ' (travaille dedans avec ce tabId)');
+    }
+    return out.length ? '\n' + out.join('\n') : '';
+  };
+  let r;
+  try { r = await runOne(cmd); } catch (e) { const x = await extras(); if (x && e instanceof ToolError) e.message += x; throw e; }
+  const x = await extras();
+  if (x) { const c = (r.content || []).find(y => y.type === 'text'); if (c) c.text += x; else (r.content || (r.content = [])).push(txt(x.trim())); }
+  return r;
+}
+async function runOne(cmd) {
   const inp = cmd.input || {}, sid = String(cmd.sid || 'default'), ctx = {};
   if (typeof inp.tabId === 'number' && !/^(tabs_close_mcp|close_group|show_tab|navigate)$/.test(cmd.tool)) { const tb = await chrome.tabs.get(inp.tabId).catch(() => null); const h = tb && blockedHost(tb.url || tb.pendingUrl || ''); if (h) refuseBlocked(h); }
   switch (cmd.tool) {
@@ -525,12 +609,25 @@ export async function runTool(cmd) {
     }
     case 'read_page': { const r = await agent(inp.tabId, 'read', inp); return { content: [txt(r.text)] }; }
     case 'find': { if (!inp.query) fail('query manquante'); const r = await agent(inp.tabId, 'find', { query: inp.query }); return { content: [txt(r.text)] }; }
-    case 'form_input': { if (!inp.ref) fail('ref manquante'); const r = await agent(inp.tabId, 'formInput', { ref: inp.ref, value: inp.value }); ctx.frame = { kind: 'type', label: 'formulaire' }; return { content: [txt(r.text)], ctx }; }
+    case 'form_input': { if (!inp.ref) fail('ref manquante'); let r = await agent(inp.tabId, 'formInput', { ref: inp.ref, value: inp.value }); if (r.list) r = await pickFromList(inp.tabId, inp.ref, inp.value); ctx.frame = { kind: 'type', label: 'formulaire' }; return { content: [txt(r.text)], ctx }; }
     case 'get_page_text': { const r = await agent(inp.tabId, 'text'); return { content: [txt(r.text)] }; }
     case 'javascript_tool': {
       if (typeof inp.text !== 'string' || !inp.text.trim()) fail('text (le code) manquant');
       await tabOf(inp.tabId);
-      const r = await cdp(inp.tabId, 'Runtime.evaluate', { expression: inp.text, replMode: true, awaitPromise: true, returnByValue: true, userGesture: true, allowUnsafeEvalBlockedByCSP: true, timeout: 30000 }, 35000);
+      const run = code => cdp(inp.tabId, 'Runtime.evaluate', { expression: code, replMode: true, awaitPromise: true, returnByValue: true, userGesture: true, allowUnsafeEvalBlockedByCSP: true, timeout: 30000 }, 35000);
+      let r;
+      try {
+        r = await run(inp.text);
+        // nom deja pris par la page (let m, top...) : refuse AVANT d'executer la moindre ligne (ni pile, ni promesse) => meme code dans un bloc, ou ses noms sont a lui
+        const x = r.exceptionDetails;
+        if (x && !x.stackTrace && x.exception && x.exception.className === 'SyntaxError' && /^SyntaxError: Identifier '[^']+' has already been declared\s*$/.test(x.exception.description || '')) r = await run('{\n' + inp.text + '\n}');
+      } catch (e) {
+        if (/pas de reponse en/.test(e.message)) fail('Le script n\'a pas fini en 35 s ; il CONTINUE peut-etre dans la page. Coupe les attentes en plusieurs appels (computer wait entre deux).');
+        if (!/navigated or closed|context was destroyed|Cannot find context|Promise was collected/i.test(e.message)) throw e;
+        const t = await waitLoad(inp.tabId, 15000); if (!t) fail('L\'onglet s\'est ferme pendant le script.');
+        { const h = blockedHost(t.url || ''); if (h) { await chrome.tabs.update(inp.tabId, { url: 'about:blank' }).catch(() => {}); refuseBlocked(h + ', atteint par le script'); } }
+        return { content: [txt('La page a change pendant le script (il s\'est arrete la, sans valeur a rendre).\nOnglet ' + inp.tabId + ' : ' + t.url + (t.title ? '\nTitre : ' + t.title : ''))], ctx };
+      }
       if (r.exceptionDetails) { const d = r.exceptionDetails; fail('Erreur JavaScript : ' + ((d.exception && d.exception.description) || d.text || 'exception')); }
       const v = r.result || {};
       let out;

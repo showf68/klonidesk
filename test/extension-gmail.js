@@ -267,6 +267,11 @@ async function cdpClient(wsUrl) {
         return;
       }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      if (/[?&]view=pt/.test(req.url)) { // vue impression de Gmail : un tableau par message, le corps dans la derniere ligne
+        const m = (n, a, b) => '<table class="message" width="100%"><tbody><tr><td><font size="-1"><b>' + n + ' </b>&lt;' + a + '&gt;</font></td><td align="right"><font size="-1">24 decembre 2026 a 09:12</font></td></tr><tr><td colspan="2"><font size="-1"><div>A : user@example.com</div></font></td></tr><tr><td colspan="2"><table><tbody><tr><td><div style="overflow:hidden"><font size="-1">' + b + '</font></div></td></tr></tbody></table></td></tr></tbody></table>';
+        return res.end('<html><body>' + m('Client', 'c@example.com', '<style>.x{color:red}</style><div dir="ltr">Bonjour,<br>la facture 118 est fausse.<div>Merci<br></div><ul><li>ligne une</li><li>ligne deux</li></ul></div>')
+          + m('Bureau', 'b@example.com', 'On regarde.<div class="gmail_quote"><div class="gmail_attr">Le 24/12, Client a ecrit :</div><blockquote>Bonjour cite</blockquote></div>') + '</body></html>');
+      }
       res.end(makeGmailPage(mods.body));
     });
     await new Promise(ok => web.listen(WEBP, '127.0.0.1', ok));
@@ -394,6 +399,8 @@ async function cdpClient(wsUrl) {
     const withText = ctrlRes.launches.filter(x => x.text);
     check(ctrlRes.launches[0] && ctrlRes.launches[0].accountEmail === 'user@example.com', 'activeAccountEmail ignore client@tiers.com dans l objet -> user@example.com', JSON.stringify(ctrlRes.launches[0]));
     check(ctrlRes.launches[0] && ctrlRes.launches[0].text === '' && withText.length === 1 && withText[0].modelKey === 'sonnet' && withText[0].note === 'Note depuis panneau', 'chemin rapide text="" puis repli needText avec note', JSON.stringify(ctrlRes.launches));
+    const got = (withText[0] || {}).text || '';
+    check(/Bonjour,\nla facture 118 est fausse\.\nMerci\nligne une\nligne deux/.test(got) && !/color:red|cite/.test(got) && /On regarde\./.test(got), 'fil repris de la vue impression : les lignes restent separees, ni style ni citation', JSON.stringify(got));
     check(/Envoyé à KDC \(Sonnet\)/.test(ctrlRes.toastTxt) && ctrlRes.hasOpen, 'toast succes + bouton Ouvrir affiches', ctrlRes.toastTxt);
 
     // Clic normal -> relance avec le nouveau modele memorise (Sonnet)

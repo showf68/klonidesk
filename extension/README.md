@@ -11,7 +11,8 @@ Chrome de l'utilisateur. Memes outils que Claude in Chrome (memes noms, memes pa
 
 Identifiant fixe de l'extension : `dfllllblmaaialjfpidgemjfajjmihdo` (cle publique dans `manifest.json`).
 Mise a jour : quand le serveur KloniDesk a une version plus recente sur son disque, l'extension se recharge d'elle-meme
-(une fois le dossier de ce PC a jour par `git pull` du depot EXTENSIONS).
+(le KloniDesk de ce PC avance tout seul le depot KLONIDESK toutes les 15 min). Une extension restee a une vieille version = Chrome
+lit encore l'ancien dossier `EXTENSIONS\klonidesk-chrome` : refaire l'etape 2 avec `KLONIDESK\extension` (meme identifiant, rien a relier).
 Cote serveur : `src/47-extension-chrome.js` (il lit la version dans `extension/` de ce depot).
 
 Remplace, pour KloniDesk, l'essai `../pilote/` (relais Native Messaging Windows : local au PC seulement, outils `pilote_*`).
@@ -23,9 +24,12 @@ Remplace, pour KloniDesk, l'essai `../pilote/` (relais Native Messaging Windows 
   « Kloni · <session> » par session, dans une fenetre a part qui ne vole pas le clavier.
 - `page-agent.js` : injecte dans la page pour `read_page`, `find`, `form_input`, `get_page_text`, fichiers (reperes `ref_N`).
 - Bouton de l'extension : etat des liaisons, **Pause** (plus aucun pilotage), Reconnecter, Oublier un serveur.
-- Bandeau « KloniDesk Chrome a commence a deboguer ce navigateur » : normal pendant le pilotage ; il part 10 min apres la
+- Bandeau « KloniDesk Chrome a commence a deboguer ce navigateur » : normal pendant le pilotage ; il part 2 min apres la
   derniere action. Cliquer « Annuler » coupe seulement l'onglet en cours (il se rebranche a la prochaine action).
 
 ## Tester
-- (depuis le depot KLONIDESK) `node test/extension-chrome.js` : gratuit, 51 controles (chaque outil + effet verifie dans la page + temoins d'echec).
+- (depuis le depot KLONIDESK) `node test/extension-chrome.js` : gratuit, 134 controles (chaque outil + effet verifie dans la page + temoins d'echec).
+- `node test/extension-fiabilite.js` : gratuit, une minute, SANS serveur : les pannes relevees dans les vraies sessions (captures d'un onglet
+  en arriere-plan, clic recouvert, page redessinee, boites de dialogue, listes faites maison...). A jouer aussi en vraie fenetre :
+  `xvfb-run -a node test/extension-fiabilite.js --fenetre` ; temoin : `KLONI_EXT_DIR=<ancienne extension>` doit echouer.
 - `node test/extension-moteurs.js` : petit cout (~0,01 $), Claude + Codex + Google lances par KloniDesk lisent une page.
