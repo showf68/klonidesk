@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -92,7 +91,8 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
         Layout.WIDE -> when (i) { 0 -> -1; 1 -> 1; 2 -> 3; else -> 4 }
     }
     val count = when (lay) { Layout.PHONE -> 6; Layout.MID -> 5; Layout.WIDE -> 4 }
-    val pager = androidx.compose.runtime.key(lay) { rememberPagerState(initialPage = pageOf(startPage)) { count } }
+    // 24/12 : part TOUJOURS de startPage (gardee par MainActivity quand l'ecran est recree). Avec rememberPagerState, Android rendait la page d'avant la rotation
+    val pager = remember(lay) { androidx.compose.foundation.pager.PagerState(currentPage = pageOf(startPage)) { count } }
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val focusMgr = LocalFocusManager.current
@@ -106,7 +106,9 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
     val pageHas = remember { BooleanArray(6) }; val pageAllow = remember { BooleanArray(6) } // ouvert le temps de la demande : sinon « Retour » s'arreterait d'abord sur cette place invisible
     fun focusPage(p: Int) { if (byKeys() && !pageHas[p]) { pageAllow[p] = true; runCatching { pageFocus[p].requestFocus() }; pageAllow[p] = false } } // page pas encore dessinee : la regle « page posee » le refera
     var pinChatUntil by remember { mutableLongStateOf(0L) }
-    fun holdChat() { if (lay == Layout.PHONE && byKeys()) { pinChatUntil = System.currentTimeMillis() + 800L; focusPage(pageOf(1)) } }
+    fun holdChat(ms: Long = 800L) { if (lay == Layout.PHONE && byKeys()) { pinChatUntil = System.currentTimeMillis() + ms; focusPage(pageOf(1)) } }
+    val winFocus = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused // retour dans l'appli, ecran recree : Android redonne le focus au premier bouton
+    LaunchedEffect(winFocus) { if (winFocus) { if (current != null && pager.settledPage == pageOf(1)) holdChat(1500L) else focusPage(pager.settledPage) } }
     LaunchedEffect(pager.settledPage, current) { if (current != null && lay == Layout.PHONE && pager.settledPage == pageOf(1)) holdChat() else focusPage(pager.settledPage) }
     fun go(p: Int) = scope.launch { if (p == 1) holdChat() else pinChatUntil = 0L; pager.animateScrollToPage(pageOf(p)) }
     // 21/12 : surveillance globale sante serveur (RAM critique / I/O disque sature) -> bandeau discret partout
@@ -123,7 +125,6 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
         }
     }
     // 13/12 : retenir la page courante sur settledPage ; 21/12 : PromptNav mis a jour IMMEDIATEMENT sur currentPage + anti-rebond focus sur changement de session
-    var reported by remember { androidx.compose.runtime.mutableIntStateOf(startPage) }
     LaunchedEffect(pager.currentPage) {
         if (lay == Layout.PHONE && System.currentTimeMillis() < pinChatUntil && pager.currentPage != pageOf(1)) {
             pager.scrollToPage(pageOf(1))
@@ -171,16 +172,17 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
         }
     }
     // tablette ou telephone couche : liste et discussion sont sur la MEME page ; garder celle qu'on lisait, pour la retrouver en redressant
-    LaunchedEffect(pager.settledPage, lay) { val l = if (pageOf(startPage) == pager.settledPage) startPage else logicalOf(pager.settledPage); reported = l; onPageChange(l) }
+    LaunchedEffect(pager.settledPage, lay) { val l = if (pageOf(startPage) == pager.settledPage) startPage else logicalOf(pager.settledPage); onPageChange(l) }
     // 12/12 : ordre « page n » du pilotage a distance (-1 mails, 0 sessions, 1 discussion, 2 infos, 3 accueil)
     val rPage by me.icall.klonidesk.RemoteCtl.page.collectAsState()
     androidx.compose.runtime.LaunchedEffect(rPage) { if (rPage != -99) { go(rPage); me.icall.klonidesk.RemoteCtl.page.value = -99 } }
-    LaunchedEffect(startPage, lay) { if (startPage != reported && pager.currentPage != pageOf(startPage)) { reported = startPage; pager.scrollToPage(pageOf(startPage)) } }
+    // INTERDIT (24/12) : ne jamais remettre ici « startPage change => faire defiler » : la page posee ecrit startPage, qui refaisait defiler, sans fin
+    // (liste et discussion alternaient 2 fois par seconde apres une rotation). Tout ordre venu de l'exterieur passe par nav, tout geste par go().
     // 24/12 : notification touchee pendant que l'ecran glisse (juste apres « Retour ») : la page demandee gagne sur le glissement en cours
     LaunchedEffect(nav) {
         if (nav.first == 0L || nav.first == navSeen) return@LaunchedEffect // une fois : revenir des Reglages ne rejoue pas
         if (nav.second == 1) holdChat()
-        navSeen = nav.first; reported = nav.second; pager.scrollToPage(pageOf(nav.second))
+        navSeen = nav.first; pager.scrollToPage(pageOf(nav.second))
     }
     // 12/12 : retour = panneau de gauche ; 2e appui en moins de 0,6 s = fermer l'appli (tout a gauche : un petit mot le dit)
     var activeClok by remember { mutableStateOf<Triple<ClokRun, Boolean, ClokBestLaunch?>?>(null) }
