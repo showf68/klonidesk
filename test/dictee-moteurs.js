@@ -87,7 +87,7 @@ const vivant = pid => { try { process.kill(pid, 0); return true; } catch (e) { r
     const s0 = (await (await fetch('http://127.0.0.1:' + PORT + '/api/settings', { headers: { 'X-Kloni-Token': TOKEN } })).json());
     check(s0.dictEngine === 'claude' && s0.dict.claude === true && s0.dict.google === 'essai', 'reglage par defaut : Claude, les deux disponibles', s0.dict);
     let r = await parle(5, 'fr');
-    check(r.text === 'texte direct ICALL' && r.eng === 'claude' && claudeBytes === 32000 && gg().flux === 0, 'Claude marche : lui seul ecrit, comme avant', r);
+    check(r.ms < 1500 && r.text === 'texte direct ICALL' && r.eng === 'claude' && claudeBytes === 32000 && gg().flux === 0, 'Claude marche : lui seul ecrit, comme avant', r);
 
     raz(); claude = 'refus'; r = await parle(10, 'he');
     check(r.eng === 'claude>google' && r.text === 'flux1 ICALL fini? Oui' && !r.err.length, 'Claude refuse : Google ecrit, sans message d’erreur', r);
@@ -112,7 +112,9 @@ const vivant = pid => { try { process.kill(pid, 0); return true; } catch (e) { r
     await sleep(600); r = await parle(4, 'fr'); on = false; await souffle; await post('/api/voice/stop', { vid: a.j.vid }); const ta = await Ea.end;
     check(r.eng === 'google>claude' && r.text === 'texte direct ICALL' && /fini\? Oui$/.test(ta), 'deux dictees a la fois : la 2e passe par Claude, la 1re continue', [r.eng, r.text, ta]);
 
-    await post('/api/settings', { dictEngine: 'google' }); raz(); const z = await post('/api/voice/start', { lang: 'fr' });
+    r = await parle(3, 'fr'); check(r.eng === 'google', 'Google occupe n’est pas Google en panne : la dictee d’apres y retourne', r);
+
+    raz(); const z = await post('/api/voice/start', { lang: 'fr' });
     await post('/api/voice/chunk', { vid: z.j.vid, data: Buffer.alloc(6400, 1).toString('base64') }); await sleep(4600); r = await parle(4, 'fr');
     check(r.eng === 'google' && /fini\? Oui$/.test(r.text) && !r.err.length, 'onglet ferme en pleine dictee : la suivante prend la place chez Google', r);
 

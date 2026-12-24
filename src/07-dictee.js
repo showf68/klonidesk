@@ -57,7 +57,8 @@ function voiceStart(lang) {
 }
 function voiceNext(v, err) {
   if (v.closed) return;
-  if (v.engine && err) { dictBad[v.engine] = Date.now(); log('dictee', v.id, v.engine, 'en panne :', err); }
+  if (v.engine && err) { if (!GD_PRIS.test(err)) dictBad[v.engine] = Date.now(); // occupe n'est pas en panne
+    log('dictee', v.id, v.engine, 'en panne :', err); }
   const from = v.engine, eng = v.all && v.plan.shift(); // du texte est deja ecrit : pas de reprise au milieu, la page rouvre une dictee
   if (!eng) { if (err) v.send({ type: 'error', text: err }); return voiceEnd(v); }
   v.engine = eng;
@@ -85,7 +86,7 @@ function voiceClaude(v) {
   ws.onmessage = m => {
     let o; try { o = JSON.parse(String(m.data)); } catch (e) { return; }
     if (o.type === 'TranscriptText' || o.type === 'TranscriptInterim') { v.text = o.data || ''; v.say(); }
-    else if (o.type === 'TranscriptEndpoint') { if (v.text) v.done = (v.done ? v.done + ' ' : '') + v.text; v.text = ''; v.say(true); if (v.ending) setTimeout(() => { try { ws.close(); } catch (e) { /* ferme */ } }, 120); }
+    else if (o.type === 'TranscriptEndpoint') { if (v.text) v.done = (v.done ? v.done + ' ' : '') + v.text; v.text = ''; v.say(true); if (v.ending) setTimeout(() => voiceShutClaude(v), 120); }
     else if (o.type === 'TranscriptError' || o.type === 'error') { err = o.description || o.message || o.error_code || 'erreur'; if (v.all && v.plan.length) { try { ws.close(); } catch (e) { /* ferme */ } } else v.send({ type: 'error', text: err }); }
   };
   ws.onerror = e => { const why = (e && (e.message || (e.error && e.error.message))) || ''; log('dictee', v.id, 'erreur ws', why); err = err || 'Connexion au service vocal impossible'; if (!(v.all && v.plan.length)) v.send({ type: 'error', text: err }); };
@@ -114,8 +115,10 @@ function voiceStop(v) {
   }, 220); // les derniers morceaux de voix encore en route
   v.cap = setTimeout(() => { if (v.engine === 'google') voiceEnd(v); }, 14000);
 }
+// la fermeture demandee met jusqu'a 2 s a etre confirmee par le service : on n'attend pas pour rendre le texte (24/12)
+function voiceShutClaude(v) { try { v.ws.close(); } catch (e) { /* ferme */ } setTimeout(() => { if (v.engine === 'claude') voiceEnd(v); }, 250); }
 function voiceStopClaude(v) {
-  const ws = v.ws, shut = () => { try { ws.close(); } catch (e) { /* ferme */ } };
+  const ws = v.ws, shut = () => voiceShutClaude(v);
   const fin = () => {
     try { ws.send(JSON.stringify({ type: 'CloseStream' })); } catch (e) { /* ferme */ }
     // 12/12 : on attend le TranscriptEndpoint (les derniers mots arrivent APRES CloseStream). Rien de provisoire en attente = 1,2 s suffisent ;
