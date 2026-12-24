@@ -496,12 +496,18 @@ const QUOTA_TEXT_ONLY_RE = /^(?:⚠\uFE0F?\s*)?(?:individual quota reached|quota
 const SUB_CUT_RE = /use your Claude subscription|disabled Claude subscription access|OAuth authentication is currently not allowed/i;
 // Dernier refus vu : pendant 6 h les petits appels internes (fil de la session, Side Chat) passent par Google, puis on reessaie Claude (reabonnement).
 const CUT_FILE = path.join(DATA_DIR, 'claude-fini.json');
-let claudeCutAt = 0; try { claudeCutAt = Number(JSON.parse(fs.readFileSync(CUT_FILE, 'utf8')).at) || 0; } catch (e) { /* jamais refuse */ }
-const claudeCut = () => Date.now() - claudeCutAt < 6 * 3600e3;
-function claudeCutSet(at) { if (claudeCutAt === at) return; claudeCutAt = at; fs.promises.writeFile(CUT_FILE, JSON.stringify({ at }), { mode: 0o600 }).catch(e => log('abonnement claude', e.message)); }
+// Un refus par COMPTE : le secours RouterLab ou un 2e abonnement qui repond ne dit rien de celui qui est coupe (et inversement).
+let claudeCuts = {}; try { claudeCuts = JSON.parse(fs.readFileSync(CUT_FILE, 'utf8')).comptes || {}; } catch (e) { /* jamais refuse */ }
+const claudeCutAt = alias => Number(claudeCuts[alias || (accActive() || {}).alias || '']) || 0; // sans alias : le compte actif, celui des nouvelles sessions
+const claudeCut = alias => Date.now() - claudeCutAt(alias) < 6 * 3600e3;
+function claudeCutSet(at, alias) {
+  if (claudeCutAt(alias) === at) return;
+  const k = alias || (accActive() || {}).alias || ''; if (at) claudeCuts[k] = at; else delete claudeCuts[k];
+  fs.promises.writeFile(CUT_FILE, JSON.stringify({ comptes: claudeCuts }), { mode: 0o600 }).catch(e => log('abonnement claude', e.message));
+}
 // Session ouverte SANS que quelqu'un ait choisi Claude (bouton d'action, reprise d'un resume, appli) : Google tant que Claude refuse. Une reponse
 // Claude reussie remet tout comme avant ; un clic sur Opus ou Sonnet reste Opus ou Sonnet.
-const claudeOver = () => claudeCutAt > 0 && Date.now() - claudeCutAt < 7 * 86400e3 && sideHasGoogle();
+const claudeOver = () => Date.now() - claudeCutAt() < 7 * 86400e3 && sideHasGoogle();
 function quotaParseTextTime(txt) {
   const s = String(txt || '');
   const mTs = s.match(/\|(\d{10})\b/);
@@ -585,8 +591,8 @@ function quotaGuard(s, o) {
   const rawTxt = String(o.result || '').trim();
   const cut = !!o.is_error && SUB_CUT_RE.test(rawTxt);
   const isQuota = cut || (o.is_error ? QUOTA_RE.test(rawTxt) : (rawTxt.length > 0 && rawTxt.length < 400 && QUOTA_TEXT_ONLY_RE.test(rawTxt)));
-  if (!isQuota) { if (claudeCutAt && !o.is_error && (s.engine || 'claude') === 'claude') claudeCutSet(0); return; }
-  if (cut) claudeCutSet(Date.now());
+  if (!isQuota) { if (!o.is_error && (s.engine || 'claude') === 'claude') claudeCutSet(0, s.account); return; }
+  if (cut) claudeCutSet(Date.now(), s.account);
   s.quotaHit = true;
   if (s.taskId && typeof taskOnQuota === 'function' && taskOnQuota(s, o)) return;
   const at = cut ? 0 : quotaNextResetAt(s, o.result);

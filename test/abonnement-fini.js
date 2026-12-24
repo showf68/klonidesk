@@ -65,7 +65,7 @@ const cartes = s => s.buffer.filter(e => e.type === 'kloni' && e.subtype === 'qu
   fs.writeFileSync(FC, '#!/bin/bash\ncat >/dev/null; echo claude >> ' + jr + "\ncat <<'X'\n" + JSON.stringify(refus(NEUF)) + '\nX\nexit 1\n', { mode: 0o755 });
   fs.writeFileSync(FG, '#!/usr/bin/env node\nconst a = process.argv; require("fs").appendFileSync(' + JSON.stringify(jr) + ', "google " + a[a.indexOf("--model") + 1] + (a.join(" ").includes("command(*)") ? " verrou" : "") + "\\n");\n'
     + 'console.log(JSON.stringify({ event: "init" })); console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: JSON.stringify({ etape: "essai -> fait", ou: "But : x" }) } }));\n', { mode: 0o755 });
-  require('vm').runInThisContext('CLAUDE = ' + JSON.stringify(FC) + '; AGY = ' + JSON.stringify(FG) + '; ggActive = () => GG.list[0]; claudeCutAt = 0;');
+  require('vm').runInThisContext('CLAUDE = ' + JSON.stringify(FC) + '; AGY = ' + JSON.stringify(FG) + '; ggActive = () => GG.list[0]; claudeCutSet(0);');
   const s5 = createSession({ cwd: tmp, title: 'fil', model: 'sonnet', mode: 'default' });
   const attend = async n => { for (let i = 0; i < 80 && recapGet(s5).steps.length < n; i++) await new Promise(k => setTimeout(k, 50)); };
   recapTurn(s5, 'demande', 'reponse'); await attend(1);
@@ -78,10 +78,18 @@ const cartes = s => s.buffer.filter(e => e.type === 'kloni' && e.subtype === 'qu
   while (!server.listening) await new Promise(k => setTimeout(k, 20));
   const neuve = async b => { const r = await fetch('http://127.0.0.1:' + server.address().port + '/api/new', { method: 'POST', headers: { 'X-Kloni-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(x => x.json()); assert(r.id, r.error); return sessions.get(r.id); };
   await new Promise(k => setTimeout(k, 100));
-  assert(JSON.parse(fs.readFileSync(path.join(tmp, 'claude-fini.json'), 'utf8')).at > 0, 'la coupure survit a une relance du serveur');
+  assert(JSON.parse(fs.readFileSync(path.join(tmp, 'claude-fini.json'), 'utf8')).comptes.cl > 0, 'la coupure survit a une relance du serveur');
   assert((await neuve({})).agy, 'sans choix : Google'); assert((await neuve({ preset: 'sonnet', auto: 1 })).agy, 'bouton d action : Google');
   assert(!(await neuve({ preset: 'sonnet' })).agy, 'clic sur Sonnet : Sonnet'); assert.equal((await neuve({})).model, 'gemini-4-neon-high');
-  quotaGuard(s5, { type: 'result', is_error: false, result: 'Bonjour, voici la suite.' });
+  // un AUTRE compte Claude (secours paye a l'usage) qui repond ne remet pas l'abonnement coupe en service ; un autre abonnement refuse ne coupe pas celui qui marche
+  require('vm').runInThisContext("ACC.list.push({ alias: 'secours', kind: 'routerlab', id: 'r' }, { alias: 'cl2', kind: 'login', id: 'c2' });");
+  const autre = createSession({ cwd: tmp, title: 'secours', model: 'sonnet', mode: 'default' }); autre.account = 'secours';
+  quotaGuard(autre, { type: 'result', is_error: false, result: 'Bonjour.' });
+  assert((await neuve({})).agy, 'le secours repond : le compte actif reste coupe');
+  s5.account = 'cl'; quotaGuard(s5, { type: 'result', is_error: false, result: 'Bonjour, voici la suite.' });
+  assert(!(await neuve({})).agy, 'le compte actif repond : Claude');
+  autre.account = 'cl2'; quotaGuard(autre, refus(NEUF));
+  assert(!(await neuve({})).agy, 'un autre abonnement coupe : le compte actif garde Claude');
   assert(!(await neuve({})).agy && !(await neuve({ preset: 'sonnet', auto: 1 })).agy, 'Claude repond de nouveau : tout revient comme avant');
   console.log('OK nouvelle session par defaut : Google pendant la coupure, Claude apres reabonnement');
 })().then(() => finish(0), e => { console.error(e); finish(1); });

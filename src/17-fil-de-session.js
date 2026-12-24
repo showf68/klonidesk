@@ -29,8 +29,8 @@ function recapTurn(s, userText, result) {
   const r = recapGet(s);
   const input = 'RESUME PRECEDENT :\n' + (r.ou || '(debut de session)') + '\n\nMESSAGE DE ' + USER_NAME.toUpperCase() + ' :\n' + clip(userText || '(sans texte)', 1500) + '\n\nREPONSE DE CLAUDE :\n' + clip(result, 3000);
   try { fs.mkdirSync(RECAP_CWD, { recursive: true }); } catch (e) { /* existe */ }
-  const env = Object.assign({}, process.env, accEnv(accActive())); for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
-  const google = claudeCut() && sideHasGoogle() ? sideBuildSpawn({ provider: 'google', slug: 'gemini-helium-low' }, input, RECAP_SYS) : null;
+  const acc = accActive(), qui = (acc || {}).alias, env = Object.assign({}, process.env, accEnv(acc)); for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
+  const google = claudeCut(qui) && sideHasGoogle() ? sideBuildSpawn({ provider: 'google', slug: 'gemini-helium-low' }, input, RECAP_SYS) : null;
   const p = google && google.cmd ? spawn(google.cmd, google.args, { cwd: RECAP_CWD, windowsHide: true, env: google.env, stdio: ['pipe', 'pipe', 'ignore'] })
     : spawn(CLAUDE, ['-p', '--model', 'haiku', '--output-format', 'json', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--tools', '', '--system-prompt', RECAP_SYS],
     { cwd: RECAP_CWD, windowsHide: true, env });
@@ -46,10 +46,10 @@ function recapTurn(s, userText, result) {
     clearTimeout(kill);
     try {
       const last = JSON.parse(out.trim().split('\n').pop()), j = last.event === 'result' ? last.result : last, txt = String(j.result || j.response || '');
-      if (j.is_error && SUB_CUT_RE.test(txt) && !claudeCut()) { claudeCutSet(Date.now()); s.recapNext = s.recapNext || [userText, result]; return done(); }
+      if (j.is_error && SUB_CUT_RE.test(txt) && !claudeCut(qui)) { claudeCutSet(Date.now(), qui); s.recapNext = s.recapNext || [userText, result]; return done(); }
       const o = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]);
       if (o.etape) {
-        if (!google && claudeCutAt) claudeCutSet(0); // Claude repond de nouveau (reabonnement)
+        if (!google) claudeCutSet(0, qui); // Claude repond de nouveau (reabonnement)
         r.steps.push({ t: Date.now(), user: String(userText || '').slice(0, 400), etape: String(o.etape).slice(0, 300) });
         if (r.steps.length > 200) r.steps.splice(0, r.steps.length - 200);
         if (o.ou) r.ou = String(o.ou).slice(0, 800);
