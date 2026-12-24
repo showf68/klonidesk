@@ -38,6 +38,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,7 +98,17 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
     val focusMgr = LocalFocusManager.current
     val list by Sessions.list.collectAsState()
     val serverMem by Sessions.serverMem.collectAsState()
-    fun go(p: Int) = scope.launch { pager.animateScrollToPage(pageOf(p)) }
+    // 24/12 (telephones a touches) : changer de session enleve l'element qui avait le focus ; Android le redonne au premier bouton de la liste, et le pager
+    // ramene l'ecran dessus. Effacer le focus ne sert a rien (il revient aussitot sur la liste) : chaque page a SA place de focus, et le focus suit la page.
+    val keys = androidx.compose.ui.platform.LocalInputModeManager.current
+    fun byKeys() = keys.inputMode == androidx.compose.ui.input.InputMode.Keyboard
+    val pageFocus = remember { List(6) { androidx.compose.ui.focus.FocusRequester() } }
+    val pageHas = remember { BooleanArray(6) }; val pageAllow = remember { BooleanArray(6) } // ouvert le temps de la demande : sinon « Retour » s'arreterait d'abord sur cette place invisible
+    fun focusPage(p: Int) { if (byKeys() && !pageHas[p]) { pageAllow[p] = true; runCatching { pageFocus[p].requestFocus() }; pageAllow[p] = false } } // page pas encore dessinee : la regle « page posee » le refera
+    var pinChatUntil by remember { mutableLongStateOf(0L) }
+    fun holdChat() { if (lay == Layout.PHONE && byKeys()) { pinChatUntil = System.currentTimeMillis() + 800L; focusPage(pageOf(1)) } }
+    LaunchedEffect(pager.settledPage, current) { if (current != null && lay == Layout.PHONE && pager.settledPage == pageOf(1)) holdChat() else focusPage(pager.settledPage) }
+    fun go(p: Int) = scope.launch { if (p == 1) holdChat() else pinChatUntil = 0L; pager.animateScrollToPage(pageOf(p)) }
     // 21/12 : surveillance globale sante serveur (RAM critique / I/O disque sature) -> bandeau discret partout
     var memSnoozeUntil by remember { mutableLongStateOf(0L) }
     var reloadArm by remember { mutableStateOf(false) }
@@ -110,7 +124,6 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
     }
     // 13/12 : retenir la page courante sur settledPage ; 21/12 : PromptNav mis a jour IMMEDIATEMENT sur currentPage + anti-rebond focus sur changement de session
     var reported by remember { androidx.compose.runtime.mutableIntStateOf(startPage) }
-    var pinChatUntil by remember { mutableLongStateOf(0L) }
     LaunchedEffect(pager.currentPage) {
         if (lay == Layout.PHONE && System.currentTimeMillis() < pinChatUntil && pager.currentPage != pageOf(1)) {
             pager.scrollToPage(pageOf(1))
@@ -165,8 +178,7 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
     // 24/12 : notification touchee pendant que l'ecran glisse (juste apres « Retour ») : la page demandee gagne sur le glissement en cours
     LaunchedEffect(nav) {
         if (nav.first == 0L || nav.first == navSeen) return@LaunchedEffect // une fois : revenir des Reglages ne rejoue pas
-        // telephone a touches (F21) : la discussion remplacee avait le focus, il saute sur la liste et ramene l'ecran dessus
-        focusMgr.clearFocus(force = true); if (nav.second == 1) pinChatUntil = System.currentTimeMillis() + 800L
+        if (nav.second == 1) holdChat()
         navSeen = nav.first; reported = nav.second; pager.scrollToPage(pageOf(nav.second))
     }
     // 12/12 : retour = panneau de gauche ; 2e appui en moins de 0,6 s = fermer l'appli (tout a gauche : un petit mot le dit)
@@ -174,6 +186,7 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
     var lastBack by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     BackHandler(enabled = true) {
         if (activeClok != null) { activeClok = null; return@BackHandler }
+        pinChatUntil = 0L
         val now = System.currentTimeMillis()
         if (pager.currentPage < pageOf(0)) { lastBack = 0L; scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }; return@BackHandler }
         if (now - lastBack < 600L) { (ctx as? android.app.Activity)?.finish(); return@BackHandler }
@@ -317,11 +330,11 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
         }
     Box(Modifier.weight(1f).fillMaxWidth()) {
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
-            when (lay) {
+            Box(Modifier.fillMaxSize().focusRequester(pageFocus[page]).onFocusChanged { pageHas[page] = it.hasFocus }.focusProperties { canFocus = pageAllow[page] }.focusTarget()) { when (lay) {
                 Layout.PHONE -> when (page) { 0 -> Mails(); 1 -> Sess(); 2 -> Chat(); 3 -> Info(); 4 -> Home2(); else -> Fleet() }
                 Layout.MID -> when (page) { 0 -> Mails(); 1 -> Tablet(270, false); 2 -> Info(); 3 -> Home2(); else -> Fleet() }
                 Layout.WIDE -> when (page) { 0 -> Mails(); 1 -> Tablet(280, true); 2 -> Home2(); else -> Fleet() }
-            }
+            } }
         }
         // commande a autoriser / phrase d'un coffre demandees par le serveur (26/11, Approvals.kt)
         Approvals()

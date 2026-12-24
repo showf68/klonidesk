@@ -329,10 +329,29 @@ def lecture():
 
 def notification_apres_retour():
     """24/12 : notification touchee juste apres « Retour » : l'ecran glissait vers la liste et y restait"""
-    ctl('reset'); start('--es', 'open', 's1'); wait('Explorer les', 10); d = []
+    ctl('reset'); start('--es', 'open', 's1'); wait('Explorer les', 10); sh(f'input tap {W // 2} {int(H * .3)}'); notif14('au doigt')
+def notif14(n):
+    d = []
     for a in (0, .1, .15, .2, .25, .3, .35, .4, .45, .5, .55, .6, .7, .8): # la fin du glissement tombe vers 0,3 a 0,5 s : c'est la que ca cassait encore une fois sur 15
         sh(f'am start -n {ACT} --es open s1'); time.sleep(2); sh(f'input keyevent 4 & sleep {a}; am start -n {ACT} --es open gg1'); time.sleep(2.5); b = field(); d.append(bool(b) and bool(find('Devis du site vitrine')))
-    check('la session s’ouvre a chaque fois', all(d), d)
+    check(f'la session s’ouvre a chaque fois ({n})', all(d), d)
+
+def touches():
+    """24/12 (F21, M5S) : telephone utilise aux touches : le « focus » sautait sur la liste et ramenait l'ecran dessus a chaque changement de session"""
+    def vu(t, n): # titre de la discussion en tete, encore la 2 s plus tard
+        time.sleep(2); ns = nodes(); check(n, bool(find(t, ns=ns)) and not find('Nouveau', ns=ns), ' | '.join(a or b for a, b, _, _ in ns)[:300])
+    def cible(): # element qui a le focus
+        x = adb('exec-out', 'uiautomator', 'dump', '/dev/tty', out=True).decode('utf8', 'replace'); m = re.search(r'<node[^>]*focused="true"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x); return list(map(int, m.groups())) if m else None
+    ctl('reset'); start('--ez', 'sessions', 'true'); wait('Corriger le menu', 10); ok = False
+    for _ in range(30):
+        sh('input keyevent 61'); time.sleep(.25); f = cible(); b = find('Devis du site vitrine', True)
+        if f and b and f[1] <= b[1] and b[3] <= f[3] and f[2] - f[0] > W * .5: ok = True; break
+    check('la touche « suivant » descend dans la liste', ok, (f, b)); shot('touches_liste')
+    if ok: sh('input keyevent 66'); vu('Devis du site vitrine', 'touche OK : la session s’ouvre et reste ouverte'); shot('touches_ouverte')
+    start('--es', 'open', 's1'); vu('Corriger le menu', 'autre session demandee : elle s’ouvre et reste ouverte')
+    sh('input keyevent 4'); time.sleep(1.5); check('un seul « Retour » ramene a la liste', bool(find('Nouveau')), texts()[:200]); time.sleep(1.5); check('la liste reste', bool(find('Nouveau')), texts()[:200])
+    start('--es', 'open', 's1'); sh('input keyevent 61 61'); time.sleep(.5); sh('input keyevent 4'); time.sleep(1.5); check('« Retour » avec le focus sur un bouton : un seul suffit', bool(find('Nouveau')), texts()[:200])
+    sh('input keyevent 61'); notif14('aux touches')
 
 def ecrire(t):
     b = field(); tapb(b); time.sleep(.6); typ(t); ns = nodes(); s = find('Envoyer', ns=ns)
@@ -430,7 +449,7 @@ sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
 W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
-STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, clavier, gros_collage, recherche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, lecture, notification_apres_retour, micro_muet, hors_ligne, appli_tuee_puis_reseau, coupures, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, trou, mesures, arriere_plan, journal_erreurs, connexion_google]
+STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, clavier, gros_collage, recherche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, touches, lecture, notification_apres_retour, micro_muet, hors_ligne, appli_tuee_puis_reseau, coupures, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, trou, mesures, arriere_plan, journal_erreurs, connexion_google]
 only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
 for s in STEPS:
     if only is None or s.__name__ in only or s is connexion: step(s)
