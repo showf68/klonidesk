@@ -366,6 +366,17 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         lazy.scrollToItem(at, (h * part).toInt() - vh / 3)
     }
     LaunchedEffect(n, chat.items.lastOrNull()) { if (ready && !chat.replaying && atEnd && n > 0) lazy.scrollToItem(n - 1, 1_000_000) }
+    // 24/12 : bandeau du reseau, clavier, pastille d'un collage : la zone de lecture retrecit ; si on etait tout en bas, on y reste (la derniere bulle etait coupee)
+    LaunchedEffect(id) {
+        var wasEnd = false; var h = 0
+        androidx.compose.runtime.snapshotFlow { lazy.layoutInfo.viewportSize.height to !lazy.canScrollForward }.collect { (vh, end) ->
+            val last = lazy.layoutInfo.totalItemsCount - 1
+            if (vh < h && wasEnd && !end && last >= 0) lazy.scrollToItem(last, 1_000_000) else wasEnd = end
+            h = vh
+        }
+    }
+    // un message qui passe « en attente » vient d'etre ecrit ici : toujours montre en entier
+    LaunchedEffect(pend.size) { if (ready && pend.isNotEmpty()) { kotlinx.coroutines.delay(60); val last = lazy.layoutInfo.totalItemsCount - 1; if (last >= 0 && !lazy.isScrollInProgress) lazy.scrollToItem(last, 1_000_000) } }
 
     // Dictee persistante (13/12, VoiceHub) : continue meme en changeant d'ecran ou de session (comme sur le site)
     val dictMine = VoiceHub.activeSid == id
@@ -720,7 +731,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                         }
                     }
                 }
-                items(pend, key = { "op-" + it.id }) { o -> PendBubble(o, size, openSession) }
+                items(pend, key = { "op-" + it.id }) { o -> PendBubble(o, o.look, size, openSession) }
             }
             if (ready && !atEnd && n > 0) Box(
                 Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 8.dp).size(34.dp).clip(CircleShape)
@@ -860,6 +871,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 }
             }
         }
+        if (dictMine && VoiceHub.deaf.isNotEmpty()) DeafRow(VoiceHub.deaf)
         if (pasted.isNotEmpty()) PastedRow(pasted, { setPasted(it) }) { text = if (text.isBlank()) it else text.trimEnd() + "\n\n" + it; Store.setDraft(id, text) }
         if (annotateIdx in attach.indices) {
             val target = attach[annotateIdx]
@@ -1947,11 +1959,11 @@ private fun QuotaCard(q: Item.Quota, sessionId: String, accounts: JSONObject?, r
 
 /** Message garde sur le telephone, pas encore arrive au serveur : meme place que les autres, avec son etat. Un refus ne l'efface jamais. */
 @Composable
-private fun PendBubble(o: Op, size: Int, openSession: (String) -> Unit) {
+private fun PendBubble(o: Op, look: String, size: Int, openSession: (String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val txt = o.body.optString("text")
-    val c = if (o.failed) Kc.err else Kc.mute
+    val c = if (look.startsWith("true")) Kc.err else Kc.mute // lire `look` ici : Compose ignore un parametre dont le corps ne se sert pas
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         Column(
             Modifier.padding(start = 36.dp).clip(RoundedCornerShape(14.dp)).background(if (o.failed) Kc.errBg else Kc.user.copy(alpha = 0.6f))

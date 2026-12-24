@@ -59,6 +59,8 @@ class MainActivity : ComponentActivity() {
     private var logged by mutableStateOf(false)
     private var current by mutableStateOf<String?>(null)
     private var page by mutableIntStateOf(1)
+    /** +1 a chaque ouverture demandee de l'exterieur (notification, widget, partage) : `page` seul ne change pas si l'ecran etait deja en train de glisser */
+    private var nav by mutableIntStateOf(0)
     private var clokTarget by mutableStateOf<Triple<me.icall.klonidesk.ui.ClokRun, Boolean, me.icall.klonidesk.ui.ClokBestLaunch?>?>(null)
     private var pendingAmpToken by mutableStateOf<String?>(null)
     /** Texte ou image partages vers l'appli : deposes dans la saisie de la session ouverte */
@@ -111,7 +113,7 @@ class MainActivity : ComponentActivity() {
                 else {
                     BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
                     when (screen) {
-                        Screen.Home -> Home(current, page, setCurrent = { current = it; Store.last = it; page = 1 }, onPageChange = { page = it }, shared, sharedImage, onShared = { shared = null; sharedImage = null; sharedFile = null }, sharedFile = sharedFile,
+                        Screen.Home -> Home(current, page, nav = nav, setCurrent = { current = it; Store.last = it; page = 1 }, onPageChange = { page = it }, shared, sharedImage, onShared = { shared = null; sharedImage = null; sharedFile = null }, sharedFile = sharedFile,
                             settings = { screen = Screen.Settings }, superchrome = { screen = Screen.SuperChrome }, costs = { screen = Screen.Costs }, tasks = { screen = Screen.Tasks },
                             openClok = { run, canStop, best -> clokTarget = Triple(run, canStop, best); screen = Screen.ClokLive },
                             pendingAmpToken = pendingAmpToken, onAmpHandled = { pendingAmpToken = null })
@@ -238,8 +240,8 @@ class MainActivity : ComponentActivity() {
             screen = Screen.Home
             page = 0
         }
-        i?.getStringExtra("open")?.let { current = it; Store.last = it; screen = Screen.Home; page = if (i.getBooleanExtra("info", false)) 2 else 1 }
-        if (i?.getBooleanExtra("sessions", false) == true) { screen = Screen.Home; page = 0 }
+        i?.getStringExtra("open")?.let { current = it; Store.last = it; screen = Screen.Home; page = if (i.getBooleanExtra("info", false)) 2 else 1; nav++ }
+        if (i?.getBooleanExtra("sessions", false) == true) { screen = Screen.Home; page = 0; nav++ }
         if (i?.getBooleanExtra("settings", false) == true) screen = Screen.Settings
         if (i?.getBooleanExtra("tasks", false) == true) screen = Screen.Tasks
         if (i?.getBooleanExtra("superchrome", false) == true) screen = Screen.SuperChrome
@@ -269,7 +271,7 @@ class MainActivity : ComponentActivity() {
                 val mt = i.type ?: contentResolver.getType(u) ?: ""
                 if (mt.startsWith("image/") && !mt.contains("svg")) sharedImage = u else sharedFile = u
             }
-            if (current != null) { screen = Screen.Home; page = 1 }
+            if (current != null) { screen = Screen.Home; page = 1; nav++ }
         }
     }
 }

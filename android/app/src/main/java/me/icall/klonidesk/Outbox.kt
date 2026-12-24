@@ -51,6 +51,8 @@ class Op(
         .put("direct", direct).put("body", body).put("lane", lane).put("label", label).put("clips", JSONArray(clips.map { it.json() })).put("field", field)
         .put("failed", failed).put("err", err).put("unsure", unsure).put("tries", tries).put("next", next)
     val sid: String get() = if (lane.startsWith("s:")) lane.substring(2) else ""
+    /** a passer aux composants qui dessinent un envoi : l'objet est le meme quand son etat change, ils ne se redessineraient pas */
+    val look: String get() = "$failed|$running|$sentAt|$unsure|$err|" + clips.joinToString { it.text.orEmpty() }
     companion object {
         fun of(o: JSONObject): Op {
             val c = o.optJSONArray("clips") ?: JSONArray()
@@ -72,7 +74,8 @@ class Op(
 object Outbox {
     const val DRAFT = "draft" // transcription a deposer dans un champ, rien a envoyer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private lateinit var app: Context
+    internal lateinit var app: Context
+        private set
     private lateinit var dir: File
     lateinit var audioDir: File
         private set
@@ -127,7 +130,12 @@ object Outbox {
         FileOutputStream(tmp).use { it.write(op.json().toString().toByteArray()); it.fd.sync() } // vraiment sur le disque avant de dire « garde »
         if (!tmp.renameTo(f)) throw java.io.IOException("écriture impossible sur le téléphone")
     }
-    private fun publish() { _ops.value = synchronized(lock) { list.toList() }; Sessions.overlayChanged() }
+    /**
+     * ⛔ 24/12 : une liste ordinaire des MEMES envois est « egale » a la precedente, et un StateFlow ne previent personne quand la valeur est egale :
+     * « en attente », « pas parti », « envoye » n'arrivaient jamais a l'ecran (reseau faible : le message disparaissait 40 s). Ici, egal = le meme objet.
+     */
+    private class Snap(l: List<Op>) : List<Op> by l
+    private fun publish() { _ops.value = Snap(synchronized(lock) { list.toList() }); Sessions.overlayChanged() }
 
     // ---- identifiants ----
     fun isLocal(id: String?) = id != null && id.startsWith("off-")

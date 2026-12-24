@@ -71,7 +71,7 @@ fun layoutOf(): Layout { val w = androidx.compose.ui.platform.LocalConfiguration
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageChange: (Int) -> Unit = {}, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, sharedFile: Uri? = null, openClok: (ClokRun, Boolean, ClokBestLaunch?) -> Unit = { _, _, _ -> }, pendingAmpToken: String? = null, onAmpHandled: () -> Unit = {}) {
+fun Home(current: String?, startPage: Int, nav: Int = 0, setCurrent: (String) -> Unit, onPageChange: (Int) -> Unit = {}, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, sharedFile: Uri? = null, openClok: (ClokRun, Boolean, ClokBestLaunch?) -> Unit = { _, _, _ -> }, pendingAmpToken: String? = null, onAmpHandled: () -> Unit = {}) {
     val lay = layoutOf()
     // panneaux logiques : -1 mails (avec bascule de boite en haut), 0 sessions, 1 conversation, 2 infos, 3 accueil, 4 serveurs
     fun pageOf(p: Int): Int = when (lay) {
@@ -159,6 +159,8 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
     val rPage by me.icall.klonidesk.RemoteCtl.page.collectAsState()
     androidx.compose.runtime.LaunchedEffect(rPage) { if (rPage != -99) { go(rPage); me.icall.klonidesk.RemoteCtl.page.value = -99 } }
     LaunchedEffect(startPage, lay) { if (startPage != reported && pager.currentPage != pageOf(startPage)) { reported = startPage; pager.scrollToPage(pageOf(startPage)) } }
+    // 24/12 : notification touchee pendant que l'ecran glisse (juste apres « Retour ») : la page demandee gagne sur le glissement en cours
+    LaunchedEffect(nav) { if (nav > 0) { reported = startPage; pager.scrollToPage(pageOf(startPage)) } }
     // 12/12 : retour = panneau de gauche ; 2e appui en moins de 0,6 s = fermer l'appli (tout a gauche : un petit mot le dit)
     var activeClok by remember { mutableStateOf<Triple<ClokRun, Boolean, ClokBestLaunch?>?>(null) }
     var lastBack by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
@@ -316,7 +318,10 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
         // commande a autoriser / phrase d'un coffre demandees par le serveur (26/11, Approvals.kt)
         Approvals()
         // Retour de dictee globale (erreurs / envoi depuis un autre ecran, 13/12)
-        LaunchedEffect(VoiceHub.errorEvent) { VoiceHub.errorEvent?.let { me.icall.klonidesk.ErrLog.note("dictée", it.second); android.widget.Toast.makeText(ctx, "Dictée : " + it.second, android.widget.Toast.LENGTH_LONG).show() } }
+        LaunchedEffect(VoiceHub.errorEvent) { VoiceHub.errorEvent?.let { me.icall.klonidesk.ErrLog.note("dictée", it.second + if (it.second.startsWith("rien entendu")) " " + VoiceHub.lastTake else ""); android.widget.Toast.makeText(ctx, "Dictée : " + it.second, android.widget.Toast.LENGTH_LONG).show() } }
+        // on parle souvent sans regarder l'ecran : une vibration des que le micro ne livre rien
+        val hv = androidx.compose.ui.platform.LocalView.current
+        LaunchedEffect(VoiceHub.deaf.isEmpty()) { if (VoiceHub.deaf.isNotEmpty()) hv.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
         LaunchedEffect(VoiceHub.sentEvent) { VoiceHub.sentEvent?.let { android.widget.Toast.makeText(ctx, it.second, android.widget.Toast.LENGTH_SHORT).show() } }
         // Bandeau flottant de dictee persistante (13/12, comme #dictfab sur le site) : visible quand on dicte hors de la session d'origine
         val dSid = VoiceHub.activeSid
@@ -338,7 +343,8 @@ fun Home(current: String?, startPage: Int, setCurrent: (String) -> Unit, onPageC
                         fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     val prev = VoiceHub.liveText.trim().takeLast(52)
-                    if (prev.isNotBlank()) Text(prev, fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (VoiceHub.deaf.isNotEmpty()) Text("Je n'entends rien : " + VoiceHub.deaf, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.warn, maxLines = 2)
+                    else if (prev.isNotBlank()) Text(prev, fontSize = 11.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text("Retour", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.bg).border(1.dp, Kc.line, RoundedCornerShape(999.dp))

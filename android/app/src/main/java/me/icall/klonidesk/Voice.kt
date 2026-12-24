@@ -1,7 +1,9 @@
 package me.icall.klonidesk
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.util.Base64
@@ -65,6 +67,26 @@ object VoiceHub {
     var offline by mutableStateOf(false)
         private set
 
+    /** le micro ne livre rien (24/12, M5S : 3 dictees de suite, 14, 7 et 9 s, parlees dans le vide) : dit tout de suite, plus a la fin */
+    var deaf by mutableStateOf("")
+        private set
+    /** pour le journal d'erreurs : duree et niveau de la derniere prise */
+    @Volatile var lastTake = ""
+        private set
+    // Mesure du 24/12 : le service comprend une voix au pic de 20 (sur 32767). 500 jetait donc, hors ligne, des enregistrements parfaitement lisibles.
+    private const val LOW = 500; private const val EMPTY = 40; private const val ZERO = 3
+    private fun whyDeaf(rec: AudioRecord): String {
+        val am = Outbox.app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        return when {
+            am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION || am.mode == AudioManager.MODE_RINGTONE -> "un appel tient le micro"
+            am.isMicrophoneMute -> "le micro est coupé"
+            // Android ne refuse pas le micro a une appli qu'il fait taire : il lui livre des zeros
+            android.os.Build.VERSION.SDK_INT >= 29 && try { rec.activeRecordingConfiguration?.isClientSilenced == true } catch (e: Exception) { false } -> "une autre appli tient le micro"
+            else -> "aucun son du micro"
+        }
+    }
+    private fun nothing(t: Take) { lastTake = "[" + t.ms / 1000 + " s, niveau " + t.peak + "]"; errorEvent = System.currentTimeMillis() to (if (t.deaf.isEmpty()) "rien entendu" else "rien entendu, " + t.deaf) }
+
     const val DRAFT_SID = "__draft__"
     val isDraftDictating: Boolean get() = dictating && activeSid == DRAFT_SID
     /** champ vise par la dictee de brouillon (« mailnote:<id> », « reply:<id> »...) */
@@ -91,6 +113,9 @@ object VoiceHub {
         @Volatile var clip = false
         @Volatile var bytes = 0L
         @Volatile var peak = 0
+        /** duree enregistree au dernier vrai son, et raison du silence */
+        @Volatile var heardAt = 0L
+        @Volatile var deaf = ""
         @Volatile var typed = false
         val ms: Long get() = bytes / 32
         val field: String get() = if (sid == DRAFT_SID) key else sid
@@ -109,7 +134,7 @@ object VoiceHub {
     private fun clock(ms: Long): String { val s = ms / 1000; return "${s / 60}:" + (s % 60).toString().padStart(2, '0') }
 
     private fun put(t: Take, text: String) { if (t.sid == DRAFT_SID) { if (t.key.isNotBlank()) Store.setDraft(t.key, text); t.sink?.invoke(text) } else Store.setDraft(t.sid, text) }
-    private fun idle(t: Take) { if (cur === t) { dictating = false; finishing = false; stateText = ""; activeSid = null; offline = false; cur = null } }
+    private fun idle(t: Take) { if (cur === t) { dictating = false; finishing = false; stateText = ""; activeSid = null; offline = false; deaf = ""; cur = null } }
 
     /** Si l'utilisateur edite manuellement la saisie pendant la dictee sur la meme session : arrete la dictee en gardant son texte (20/12). */
     fun syncManualEdit(sid: String, newText: String) {
@@ -165,7 +190,8 @@ object VoiceHub {
                         if (n > 0) {
                             bad = 0
                             out.write(buf, 0, n); t.bytes += n
-                            var i = 0; while (i + 1 < n) { val v = Math.abs(((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF)).toShort().toInt()); if (v > t.peak) t.peak = v; i += 32 }
+                            var i = 0; var top = 0; while (i + 1 < n) { val v = Math.abs(((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF)).toShort().toInt()); if (v > top) top = v; i += 32 }
+                            if (top > t.peak) t.peak = top; if (top > ZERO) t.heardAt = t.bytes / 32
                             if (!t.clip) q.trySend(buf.copyOf(n))
                         } else if (n < 0 && ++bad > 20) { t.running = false; break }
                     }
@@ -244,7 +270,12 @@ object VoiceHub {
             }
 
             while (t.running) {
-                if (t.clip) ui { if (cur === t && t.running) { offline = true; stateText = "J'enregistre " + clock(t.ms) + " · texte plus tard" } }
+                val why = if (t.ms - t.heardAt >= 1500) whyDeaf(recRef) else ""
+                if (why.isNotEmpty() || t.deaf.isNotEmpty()) {
+                    val back = why.isEmpty(); t.deaf = why
+                    ui { if (cur === t && t.running) { deaf = why; stateText = if (back) "Écoute…" else "Je n'entends rien" } }
+                }
+                if (t.clip) ui { if (cur === t && t.running) { offline = true; if (why.isEmpty()) stateText = "J'enregistre " + clock(t.ms) + " · texte plus tard" } }
                 delay(if (t.clip) 500 else 150)
             }
 
@@ -272,13 +303,13 @@ object VoiceHub {
             if (t.cancelled) { erase(t); ui { idle(t) }; return }
 
             val text = if (t.clip) "" else joinText(t.accum, fin.orEmpty())
-            val mute = t.peak < 500 || t.ms < 500
+            val mute = t.peak < LOW || t.ms < 500; val empty = t.peak < EMPTY || t.ms < 500
             if (!t.clip && joinText("", text) == joinText("", t.base)) {
                 // rien reconnu : silence = on oublie ; de la voix = une 2e chance par l'enregistrement
-                if (mute || t.ms < 1500) { erase(t); ui { idle(t); finalTick++; errorEvent = System.currentTimeMillis() to "rien entendu" }; return }
+                if (mute || t.ms < 1500) { erase(t); ui { idle(t); finalTick++; nothing(t) }; return }
                 t.clip = true
             }
-            if (t.clip && mute) { erase(t); ui { if (!t.typed) { liveText = t.base; put(t, t.base) }; idle(t); finalTick++; errorEvent = System.currentTimeMillis() to "rien entendu" }; return }
+            if (t.clip && empty) { erase(t); ui { if (!t.typed) { liveText = t.base; put(t, t.base) }; idle(t); finalTick++; nothing(t) }; return }
             if (t.clip) toOutbox(t, pcm) else {
                 ui {
                     if (cur === t) liveText = text
@@ -292,7 +323,7 @@ object VoiceHub {
             try { rec?.release() } catch (x: Exception) { }
             t.running = false; q.close(); sender?.cancel(); live?.cancel(); pump?.cancel()
             // une panne en route ne jette pas ce qui a deja ete dit
-            if (!t.cancelled && t.peak >= 500 && pcm.length() > 32000) try { toOutbox(t, pcm); return } catch (x: Exception) { }
+            if (!t.cancelled && t.peak >= EMPTY && pcm.length() > 32000) try { toOutbox(t, pcm); return } catch (x: Exception) { }
             ui { idle(t); if (!t.cancelled) errorEvent = System.currentTimeMillis() to (e.message ?: "dictée impossible") }
         }
     }

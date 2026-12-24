@@ -1,0 +1,3 @@
+# 24/12 : le code de l'appli compile a l'avance (sinon Android l'interprete au demarrage a froid, jusqu'a la nuit de charge suivante)
+HSPLme/icall/klonidesk/**->**(**)**
+Lme/icall/klonidesk/**;

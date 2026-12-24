@@ -138,18 +138,28 @@ fun DictState(f: DictField) {
     }
 }
 
+/** 24/12 : le micro ne livre aucun son : une ligne a part, l'indication dans la saisie est cachee des qu'un brouillon y est ecrit */
+@Composable
+fun DeafRow(why: String) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(Kc.warn.copy(alpha = 0.13f)).border(1.dp, Kc.warn.copy(alpha = 0.45f), RoundedCornerShape(12.dp)).padding(horizontal = 11.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+) {
+    Icon(Icons.Default.Mic, null, tint = Kc.warn, modifier = Modifier.size(16.dp))
+    Text("Je n'entends rien : $why", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, maxLines = 2)
+}
+
 /** dictees de ce champ faites sans reseau : leur texte viendra tout seul */
 @Composable
 fun PendingClips(key: String, modifier: Modifier = Modifier) {
     val ops by Outbox.ops.collectAsState()
     val mine = Outbox.draftClips(ops, key)
     if (mine.isEmpty()) return
-    Column(modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) { for (o in mine) ClipRow(o) }
+    Column(modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) { for (o in mine) ClipRow(o, o.look) }
 }
 
 @Composable
-private fun ClipRow(o: Op) {
-    val c = if (o.failed) Kc.err else Kc.warn
+private fun ClipRow(o: Op, look: String) {
+    val c = if (look.startsWith("true")) Kc.err else Kc.warn
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.copy(alpha = 0.10f)).border(1.dp, c.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).padding(start = 10.dp, end = 3.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
