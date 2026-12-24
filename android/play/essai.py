@@ -186,7 +186,7 @@ def couche():
         start('--es', 'open', 'gg1'); time.sleep(2); b = field(); check('couche : saisie visible sans clavier', bool(b), texts()[:200])
         if b:
             tapb(b); time.sleep(2); typ('bonjour'); ns = nodes(); f = [b for _, _, b, c in ns if c.endswith('EditText')]; e = find('Envoyer', ns=ns)
-            check('couche : saisie et bouton Envoyer visibles, clavier ouvert', bool(f and e) and f[-1][3] <= W * .75 and f[-1][3] - f[-1][1] >= dp(16), (f, e)); shot('couche'); sh('input keyevent ' + '67 ' * 7)
+            check('couche : saisie et bouton Envoyer visibles, clavier ouvert', bool(f and e) and f[-1][3] <= W * .75 and f[-1][3] - f[-1][1] >= dp(16), (f, e)); shot('couche'); sh('input keyevent ' + '67 ' * 7); time.sleep(1); sh(f'input tap {int(H * .7)} {int(W * .28)}'); time.sleep(1) # ecrire par « input text » = clavier physique : un appui au doigt remet le mode tactile (aux touches : voir rapport GRAND AUDIT 04)
     finally: sh(f'wm size {W}x{H}'); time.sleep(3)
     shot('redresse'); check('redresse : la discussion est toujours la', bool(field()) and not find('Nouveau'), texts()[:200])
     d = []
