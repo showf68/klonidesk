@@ -155,19 +155,22 @@ function makeSandbox(envLogsDir, extraCfg) {
     clokAmpListCmd: process.execPath + ' ' + ampScript,
     clokAmpPostUrl: 'http://127.0.0.1:' + port + '/decision',
   });
-  sbAmp.taskAccountsForSpec = spec => spec.key === 'helium'
-    ? [{ account: 'gg1', room: true, load: 12 }]
-    : [{ account: 'cl1', room: true, load: 68 }];
+  const claudeAccs = [{ account: 'cl-coupe', room: true, load: 20 }, { account: 'cl2', room: true, load: 40 }, { account: 'cl1', room: true, load: 88 }];
+  let accs = claudeAccs, cuts = {};
+  sbAmp.taskAccountsForSpec = spec => spec.key === 'helium' ? [{ account: 'gg1', room: true, load: 12 }] : accs;
+  sbAmp.accActive = () => ({ alias: 'cl1' });
+  sbAmp.claudeCutAt = alias => cuts[alias] || 0;
   const ampList = await sbAmp.clokAmpListAsync(true);
-  check('AMP list lit les decisions en attente + choisit Helium si plus de quota libre',
-    ampList.ok && ampList.enabled && ampList.canSubmit && ampList.pending.length === 1 && ampList.pending[0].id === 42
-    && ampList.bestLaunch && ampList.bestLaunch.model === 'gemini-helium-medium' && ampList.bestLaunch.engine === 'agy' && ampList.bestLaunch.account === 'gg1', ampList);
-  sbAmp.taskAccountsForSpec = spec => spec.key === 'helium'
-    ? [{ account: 'gg1', room: true, load: 80 }]
-    : [{ account: 'cl1', room: true, load: 15 }];
-  const ampList2 = await sbAmp.clokAmpListAsync(true);
-  check('AMP choisit Sonnet quand Sonnet a plus de quota libre',
-    ampList2.bestLaunch && ampList2.bestLaunch.model === 'sonnet' && ampList2.bestLaunch.engine === '' && ampList2.bestLaunch.account === 'cl1', ampList2.bestLaunch);
+  check('AMP list lit les decisions en attente', ampList.ok && ampList.enabled && ampList.canSubmit && ampList.pending.length === 1 && ampList.pending[0].id === 42, ampList);
+  const pickIs = (name, model, account) => { const b = sbAmp.clokPickAmpLaunch(); check(name, b && b.model === model && b.account === account && b.engine === (model === 'sonnet' ? '' : 'agy'), b); };
+  check('AMP list porte ce choix', ampList.bestLaunch && ampList.bestLaunch.model === 'sonnet' && ampList.bestLaunch.account === 'cl1', ampList.bestLaunch);
+  pickIs('AMP : Claude par defaut, compte actif, meme si Google est plus libre', 'sonnet', 'cl1');
+  accs = claudeAccs.map(a => a.account === 'cl1' ? Object.assign({}, a, { room: false }) : a); cuts = { 'cl-coupe': Date.now() - 3600e3 };
+  pickIs('AMP : compte actif plein -> autre compte Claude, jamais celui dont l’abonnement est refuse', 'sonnet', 'cl2');
+  accs = [claudeAccs[0], { account: 'cl1', room: false, load: 97 }];
+  pickIs('AMP : aucun compte Claude ne peut repondre -> Google en secours', 'gemini-helium-medium', 'gg1');
+  cuts = { 'cl-coupe': Date.now() - 8 * 86400e3 };
+  pickIs('AMP : refus de plus de 7 jours -> le compte est reessaye', 'sonnet', 'cl-coupe');
   const badDec = await sbAmp.clokAmpDecide({ token: '../bad', choice: 'go_dev' });
   check('AMP decide rejette token invalide', badDec.ok === false && badDec.code === 400, badDec);
   const dec = await sbAmp.clokAmpDecide({ token: '11111111-2222-4333-8444-555555555555', choice: 'go_dev', comment: 'ok fonce' });

@@ -644,31 +644,29 @@ function clokSplitCmd(cmdStr) {
   return args;
 }
 
+// Decision AMP ouverte en discussion : Claude par defaut (24/12, demande de Yossef Haim), sur le compte actif s'il a de la marge, sinon
+// sur un autre compte Claude. Google seulement quand aucun compte Claude ne peut repondre. Un abonnement refuse depuis moins de 7 jours
+// est ecarte : sa jauge figee montre encore de la place.
 function clokPickAmpLaunch() {
   if (typeof taskAccountsForSpec !== 'function') return null;
-  const specs = [
-    { key: 'sonnet', engine: 'claude', model: 'sonnet', fam: '', label: 'Sonnet' },
-    { key: 'helium', engine: 'agy', model: 'gemini-helium-medium', fam: 'gem', label: 'Helium' },
-  ];
-  const cands = [];
-  for (const spec of specs) {
-    let accs = [];
-    try { accs = taskAccountsForSpec(spec) || []; } catch (e) { accs = []; }
-    if (accs.length) {
-      const best = accs[0];
-      cands.push({
-        engine: spec.engine === 'agy' ? 'agy' : '',
-        model: spec.model,
-        account: best.account || '',
-        label: spec.label,
-        room: !!best.room,
-        load: typeof best.load === 'number' ? best.load : 50,
-      });
-    }
-  }
-  if (!cands.length) return null;
-  cands.sort((a, b) => (Number(b.room) - Number(a.room)) || (a.load - b.load));
-  return cands[0];
+  const accs = spec => { try { return taskAccountsForSpec(spec) || []; } catch (e) { return []; } };
+  const cut = a => typeof claudeCutAt === 'function' && Date.now() - claudeCutAt(a.account) < 7 * 86400e3;
+  const active = typeof accActive === 'function' ? (accActive() || {}).alias : '';
+  const claude = accs({ key: 'sonnet', engine: 'claude', model: 'sonnet', fam: '' }).filter(a => !cut(a))
+    .sort((a, b) => Number(b.account === active) - Number(a.account === active));
+  const google = accs({ key: 'helium', engine: 'agy', model: 'gemini-helium-medium', fam: 'gem' });
+  const c = claude.find(a => a.room), g = google.find(a => a.room);
+  const best = c || g || claude[0] || google[0];
+  if (!best) return null;
+  const isClaude = claude.includes(best);
+  return {
+    engine: isClaude ? '' : 'agy',
+    model: isClaude ? 'sonnet' : 'gemini-helium-medium',
+    account: best.account || '',
+    label: isClaude ? 'Sonnet' : 'Helium',
+    room: !!best.room,
+    load: typeof best.load === 'number' ? best.load : 50,
+  };
 }
 
 async function clokAmpListAsync(fresh) {

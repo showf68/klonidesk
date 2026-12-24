@@ -260,6 +260,7 @@ const past = sec => Math.round(Date.now() / 1000) - sec;
 // 12. Reglage Parametres : settingsView + settingsApply (valide et invalide)
 {
   const e = makeEnv({});
+  e.ctx.dictEngine = () => 'claude'; e.ctx.dictView = () => ({}); // settingsView les lit (64-dictee-google.js)
   check('12a. settingsView expose taskChain par defaut', e.ctx.settingsView().taskChain.join(',') === 'neon,sonnet-g,sonnet');
   const errOk = e.ctx.settingsApply({ taskChain: ['sonnet-g', 'neon', 'sonnet', 'neon'] });
   check('12b. settingsApply accepte et dedoublonne taskChain', errOk === null && e.ctx.settingsView().taskChain.join(',') === 'sonnet-g,neon,sonnet', { errOk, v: e.ctx.settingsView().taskChain });

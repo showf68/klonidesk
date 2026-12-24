@@ -454,38 +454,16 @@ async function clokTakeOver(item, stopFirst) {
   }, 150);
 }
 
-// Choisit automatiquement Sonnet (Claude) ou Helium (Google) selon celui qui a le PLUS de quota libre.
+// Modele d'une decision AMP : le serveur choisit (clokPickAmpLaunch, src/59-clok-live.js : Claude d'abord, Google en secours).
+// Sans reponse du serveur : Sonnet sur le compte Claude actif.
 async function clokPickAmpModel() {
   if (clokAmpData && clokAmpData.bestLaunch && clokAmpData.bestLaunch.model) return clokAmpData.bestLaunch;
-  try {
-    const acc = await api('/api/accounts');
-    const cands = [];
-    const pct = w => (w && typeof w.pct === 'number') ? w.pct : null;
-    for (const a of ((acc && acc.list) || [])) {
-      if (a.pending || a.kind === 'routerlab' || a.askFirst) continue;
-      const p5 = pct(a.h5), p7 = pct(a.d7);
-      const room = (p5 === null || p5 < 90) && (p7 === null || p7 < 95);
-      cands.push({ engine: '', model: 'sonnet', account: a.alias || '', label: 'Sonnet', room, load: Math.max(p5 !== null ? p5 : 50, p7 !== null ? p7 : 50) });
-    }
-    if (acc && acc.google && acc.google.available) {
-      for (const g of (acc.google.list || [])) {
-        if (g.pending || g.askFirst || /non éligible|connexion expirée/i.test(g.error || '')) continue;
-        const p5 = pct(g.gem && g.gem.h5), p7 = pct(g.gem && g.gem.d7);
-        const room = (p5 === null || p5 < 90) && (p7 === null || p7 < 95);
-        cands.push({ engine: 'agy', model: 'gemini-helium-medium', account: g.alias || '', label: 'Helium', room, load: Math.max(p5 !== null ? p5 : 50, p7 !== null ? p7 : 50) });
-      }
-    }
-    if (cands.length) {
-      cands.sort((a, b) => (Number(b.room) - Number(a.room)) || (a.load - b.load));
-      return cands[0];
-    }
-  } catch (e) { /* repli sonnet */ }
   return { engine: '', model: 'sonnet', account: '', label: 'Sonnet', load: null };
 }
 
 // ---------- Ouverture directe d'une vraie discussion KloniDesk a partir d'un AMP ----------
 // 1 clic : ferme TOUJOURS l'AMP en silent_close (CLOK ne touche plus au fil), ouvre un vrai chat
-// KloniDesk dans « En cours » sur Sonnet ou Helium (celui qui a le plus de quota libre),
+// KloniDesk dans « En cours » sur Claude (Google en secours si aucun compte Claude ne peut repondre),
 // et envoie le contexte complet pour que l'IA explique clairement la situation et conseille avant toute action.
 async function clokAmpStartChat(d) {
   if (!d || !d.token || clokAmpOpening.has(d.token)) return false;
@@ -493,7 +471,7 @@ async function clokAmpStartChat(d) {
   clokAmpDockSig = ''; clokSig = '';
   renderAmpDock(); renderClokList();
   try {
-    // 1. Choisir Sonnet ou Helium et creer la session AVANT de fermer l'AMP (zero perte d'AMP si /api/new echoue)
+    // 1. Choisir le modele et creer la session AVANT de fermer l'AMP (zero perte d'AMP si /api/new echoue)
     const pick = await clokPickAmpModel();
     const newReq = Object.assign(
       { cwd: (typeof meta !== 'undefined' && meta.defaultCwd) || '', title: d.subject || ('Décision CLOK #' + d.id) },
