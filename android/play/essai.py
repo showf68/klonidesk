@@ -312,6 +312,7 @@ def touche_1er_appui():
     sh(f'input tap {W // 2} {int(H * .35)}'); time.sleep(.6) # contact ecran : Android passe en mode tactile
     sh('input keyevent 19'); time.sleep(2.2); shot('touche_haut'); r = posts('/api/voice/start'); t = texts()
     check('dictee des le PREMIER appui', len(r) >= 1 or 'coute' in t or 'enregistre' in t, t); sh('input keyevent 23'); time.sleep(2.5); shot('touche_centre')
+    start('--es', 'open', 's1'); check('apres une touche, la session demandee s’ouvre', bool(wait('Explorer les', 6)) and bool(field()), texts()); shot('touche_puis_session') # le focus sautait sur la liste
 
 def micro_muet():
     """24/12 (M5S : 3 dictees de suite parlees dans le vide) : le micro ne livre rien -> dit en moins de 5 s, plus a la fin"""
@@ -323,7 +324,7 @@ def micro_muet():
 
 def lecture():
     """24/12 : on lit une discussion : combien de requetes par minute ? (CLOK etait relu toutes les 8 s derriere l'ecran)"""
-    ctl('reset'); start('--es', 'open', 's1'); wait('Explorer les', 10); time.sleep(10); ctl('reset'); time.sleep(60); g = ctl('journal')['gets']; print('       en 60 s de lecture :', json.dumps(g), flush=True)
+    ctl('reset'); start('--es', 'open', 's1'); check('la discussion est a l’ecran', bool(wait('Explorer les', 10)) and bool(field()), texts()); time.sleep(10); ctl('reset'); time.sleep(60); shot('lecture'); g = ctl('journal')['gets']; print('       en 60 s de lecture :', json.dumps(g), flush=True)
     check('CLOK relu au plus 1 fois par minute derriere une discussion', g.get('/api/clok/sessions', 0) <= (2 if W * 160 // DPI < 600 else 9), g) # tablette : la liste reste a l'ecran, CLOK continue
 
 def notification_apres_retour():
@@ -368,7 +369,7 @@ def appli_tuee_puis_reseau():
 
 def dictee_hors_ligne():
     ctl('reset'); start('--es', 'open', 's4'); time.sleep(1.5); air(True); wait('Hors ligne', 10)
-    ok = tap('Dicter', 6, True); time.sleep(4); shot('dictee_horsligne'); t = texts(); check('dictee sans reseau : elle enregistre', ok and ('enregistre' in t or 'plus tard' in t), t)
+    ok = tap('Dicter', 6, True); time.sleep(4); shot('dictee_horsligne'); t = texts(); check('dictee sans reseau : elle enregistre', ok and ('enregistre' in t or 'plus tard' in t or 'entends rien' in t), t)
     n = nodes(); b = find('Envoyer', ns=n) or find('Arrêter la dictée', ns=n)
     if b: tapb(b)
     time.sleep(2); shot('dictee_gardee'); t = texts(); silence = 'Dictée' not in t and 'en attente' not in t

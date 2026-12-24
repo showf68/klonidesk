@@ -163,7 +163,12 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
     androidx.compose.runtime.LaunchedEffect(rPage) { if (rPage != -99) { go(rPage); me.icall.klonidesk.RemoteCtl.page.value = -99 } }
     LaunchedEffect(startPage, lay) { if (startPage != reported && pager.currentPage != pageOf(startPage)) { reported = startPage; pager.scrollToPage(pageOf(startPage)) } }
     // 24/12 : notification touchee pendant que l'ecran glisse (juste apres « Retour ») : la page demandee gagne sur le glissement en cours
-    LaunchedEffect(nav) { if (nav.first != 0L && nav.first != navSeen) { navSeen = nav.first; reported = nav.second; pager.scrollToPage(pageOf(nav.second)) } } // une fois : revenir des Reglages ne rejoue pas
+    LaunchedEffect(nav) {
+        if (nav.first == 0L || nav.first == navSeen) return@LaunchedEffect // une fois : revenir des Reglages ne rejoue pas
+        // telephone a touches (F21) : la discussion remplacee avait le focus, il saute sur la liste et ramene l'ecran dessus
+        focusMgr.clearFocus(force = true); if (nav.second == 1) pinChatUntil = System.currentTimeMillis() + 800L
+        navSeen = nav.first; reported = nav.second; pager.scrollToPage(pageOf(nav.second))
+    }
     // 12/12 : retour = panneau de gauche ; 2e appui en moins de 0,6 s = fermer l'appli (tout a gauche : un petit mot le dit)
     var activeClok by remember { mutableStateOf<Triple<ClokRun, Boolean, ClokBestLaunch?>?>(null) }
     var lastBack by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
