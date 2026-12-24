@@ -646,7 +646,7 @@ function clokSplitCmd(cmdStr) {
 
 // Decision AMP ouverte en discussion : Claude par defaut (24/12, demande de Yossef Haim), sur le compte actif s'il a de la marge, sinon
 // sur un autre compte Claude. Google seulement quand aucun compte Claude ne peut repondre. Un abonnement refuse depuis moins de 7 jours
-// est ecarte : sa jauge figee montre encore de la place.
+// est ecarte : sa jauge figee montre encore de la place. Claude sert jusqu'a 98 % : la marge des taches (90 % sur 5 h) envoyait l'AMP sur Google trop tot.
 function clokPickAmpLaunch() {
   if (typeof taskAccountsForSpec !== 'function') return null;
   const accs = spec => { try { return taskAccountsForSpec(spec) || []; } catch (e) { return []; } };
@@ -655,7 +655,8 @@ function clokPickAmpLaunch() {
   const claude = accs({ key: 'sonnet', engine: 'claude', model: 'sonnet', fam: '' }).filter(a => !cut(a))
     .sort((a, b) => Number(b.account === active) - Number(a.account === active));
   const google = accs({ key: 'helium', engine: 'agy', model: 'gemini-helium-medium', fam: 'gem' });
-  const c = claude.find(a => a.room), g = google.find(a => a.room);
+  const cooled = a => typeof taskIsCooled === 'function' && taskIsCooled(a.poolKey);
+  const c = claude.find(a => a.room || (a.load < 98 && !cooled(a))), g = google.find(a => a.room);
   const best = c || g || claude[0] || google[0];
   if (!best) return null;
   const isClaude = claude.includes(best);

@@ -165,9 +165,14 @@ function makeSandbox(envLogsDir, extraCfg) {
   const pickIs = (name, model, account) => { const b = sbAmp.clokPickAmpLaunch(); check(name, b && b.model === model && b.account === account && b.engine === (model === 'sonnet' ? '' : 'agy'), b); };
   check('AMP list porte ce choix', ampList.bestLaunch && ampList.bestLaunch.model === 'sonnet' && ampList.bestLaunch.account === 'cl1', ampList.bestLaunch);
   pickIs('AMP : Claude par defaut, compte actif, meme si Google est plus libre', 'sonnet', 'cl1');
-  accs = claudeAccs.map(a => a.account === 'cl1' ? Object.assign({}, a, { room: false }) : a); cuts = { 'cl-coupe': Date.now() - 3600e3 };
+  accs = claudeAccs.map(a => a.account === 'cl1' ? Object.assign({}, a, { room: false, load: 100 }) : a); cuts = { 'cl-coupe': Date.now() - 3600e3 };
   pickIs('AMP : compte actif plein -> autre compte Claude, jamais celui dont l’abonnement est refuse', 'sonnet', 'cl2');
-  accs = [claudeAccs[0], { account: 'cl1', room: false, load: 97 }];
+  accs = [claudeAccs[0], { account: 'cl1', room: false, load: 94 }];
+  pickIs('AMP : compte Claude a 94 % (deja « plein » pour les taches) -> reste sur Claude', 'sonnet', 'cl1');
+  sbAmp.taskIsCooled = () => true;
+  pickIs('AMP : compte Claude qui vient de refuser -> Google en secours', 'gemini-helium-medium', 'gg1');
+  delete sbAmp.taskIsCooled;
+  accs = [claudeAccs[0], { account: 'cl1', room: false, load: 100 }];
   pickIs('AMP : aucun compte Claude ne peut repondre -> Google en secours', 'gemini-helium-medium', 'gg1');
   cuts = { 'cl-coupe': Date.now() - 8 * 86400e3 };
   pickIs('AMP : refus de plus de 7 jours -> le compte est reessaye', 'sonnet', 'cl-coupe');
