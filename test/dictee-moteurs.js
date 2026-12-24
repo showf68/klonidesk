@@ -58,17 +58,17 @@ stt.on('upgrade', (req, sock) => {
     for (;;) { if (buf.length < 6) return; let n = buf[1] & 127, o = 2; if (n === 126) { n = buf.readUInt16BE(2); o = 4; } else if (n === 127) { n = Number(buf.readBigUInt64BE(2)); o = 10; } if (buf.length < o + 4 + n) return;
       const op = buf[0] & 15, mask = buf.subarray(o, o + 4), pl = Buffer.from(buf.subarray(o + 4, o + 4 + n)); for (let i = 0; i < n; i++) pl[i] ^= mask[i & 3]; buf = buf.subarray(o + 4 + n);
       if (op === 8) { sock.end(Buffer.from([0x88, 0])); return; }
-      if (op === 2) claudeBytes += n; else if (op === 1 && pl.includes('CloseStream')) { send({ type: 'TranscriptText', data: 'texte direct haiku' }); send({ type: 'TranscriptEndpoint' }); send({ type: 'TranscriptStreamEnd' }); } } });
+      if (op === 2) claudeBytes += n; else if (op === 1 && pl.includes('CloseStream')) { if (claude === 'vide') { send({ type: 'TranscriptEndpoint' }); send({ type: 'TranscriptStreamEnd' }); continue; } send({ type: 'TranscriptText', data: 'texte direct haiku' }); send({ type: 'TranscriptEndpoint' }); send({ type: 'TranscriptStreamEnd' }); } } });
 });
 
 const PORT = 46900 + Math.floor(Math.random() * 90);
 const post = async (p, b) => { const r = await fetch('http://127.0.0.1:' + PORT + p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kloni-Token': TOKEN }, body: JSON.stringify(b) }); return { s: r.status, j: await r.json().catch(() => null) }; };
 const events = vid => { const E = { list: [], end: null }; E.end = new Promise(done => http.get({ port: PORT, path: '/api/voice/events?vid=' + vid, headers: { 'X-Kloni-Token': TOKEN } }, res => { let t = ''; res.on('data', d => { t += d; let i; while ((i = t.indexOf('\n\n')) >= 0) { const l = t.slice(0, i); t = t.slice(i + 2); if (l.startsWith('data: ')) { const o = JSON.parse(l.slice(6)); E.list.push(o); if (o.type === 'end') { res.destroy(); done(o.text); } } } }); res.on('close', () => done(null)); })); return E; };
 // parle `n` morceaux de 0,2 s puis coupe le micro ; rend tout ce que la page aurait recu
-const parle = async (n, lang) => {
+const parle = async (n, lang, fort) => {
   const st = await post('/api/voice/start', { lang }); if (!st.j.vid) return { start: st, list: [], text: null };
   const E = events(st.j.vid);
-  for (let i = 0; i < n; i++) { await post('/api/voice/chunk', { vid: st.j.vid, data: Buffer.alloc(6400, 1).toString('base64') }); await sleep(20); }
+  for (let i = 0; i < n; i++) { await post('/api/voice/chunk', { vid: st.j.vid, data: Buffer.alloc(6400, fort ? 32 : 1).toString('base64') }); await sleep(20); }
   await post('/api/voice/stop', { vid: st.j.vid }); const t0 = Date.now(), text = await Promise.race([E.end, sleep(16000)]);
   return { list: E.list, text, ms: Date.now() - t0, eng: E.list.filter(x => x.type === 'engine').map(x => x.engine).join('>'), err: E.list.filter(x => x.type === 'error').map(x => x.text) };
 };
@@ -89,8 +89,12 @@ const vivant = pid => { try { process.kill(pid, 0); return true; } catch (e) { r
     let r = await parle(5, 'fr');
     check(r.ms < 1500 && r.text === 'texte direct ICALL' && r.eng === 'claude' && claudeBytes === 32000 && gg().flux === 0, 'Claude marche : lui seul ecrit, comme avant', r);
 
+    raz(); claude = 'vide'; r = await parle(10, 'fr', true);
+    check(r.eng === 'claude>google' && /fini\? Oui$/.test(r.text) && gg().bytes === 64000 && !r.err.length, 'Claude se tait alors qu’on a parle : Google reprend le son', r);
+    raz(); r = await parle(10, 'fr'); check(r.eng === 'claude' && r.text === '' && gg().flux === 0, 'temoin : un vrai silence ne reveille pas l’autre moteur', r);
+
     raz(); claude = 'refus'; r = await parle(10, 'he');
-    check(r.eng === 'claude>google' && r.text === 'flux1 ICALL fini? Oui' && !r.err.length, 'Claude refuse : Google ecrit, sans message d’erreur', r);
+    check(r.eng === 'claude>google' && /^flux\d+ ICALL fini\? Oui$/.test(r.text) && !r.err.length, 'Claude refuse : Google ecrit, sans message d’erreur', r);
     check(gg().bytes === 64000 && gg().seq && gg().lang === 'he', 'reprise : tout le son depuis le debut, dans l’ordre, meme langue', gg());
     raz(); r = await parle(3, 'fr');
     check(r.eng === 'google' && claudeN === 0 && r.ms < 2500, 'dictee suivante : droit sur Google, sans repasser par la panne', r);

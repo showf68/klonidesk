@@ -8,6 +8,7 @@
 // ⛔ Google n'accepte qu'UN flux a la fois par compte. Un flux coupe sans EndAudioSession reste compte environ 5 min : toujours finir proprement.
 const GD_RPC = '/exa.language_server_pb.LanguageServerService/', GD_BPS = 32000, GD_IDLE = 30 * 60000, GD_CUT = 180000, GD_CUT_MAX = 205000;
 const gd = { p: null, port: 0, csrf: '', alias: '', boot: null, idle: null, cur: null };
+const DICT_VIDE = 'aucun mot écrit';
 const GD_PRIS = /déjà en cours|occupée|laissée à une autre/;
 const gdQuiet = b => { let m = 0; for (let i = 0; i + 1 < b.length; i += 16) { const x = Math.abs(b.readInt16LE(i)); if (x > m) m = x; } return m < 400; };
 const gdSleep = ms => new Promise(r => setTimeout(r, ms));

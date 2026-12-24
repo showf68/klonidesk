@@ -108,17 +108,18 @@ function sttStream(buf, speed, lang, vocab) {
 }
 // moteur choisi d'abord, l'autre s'il ne rend rien de fiable (64)
 async function sttPiece(buf, lang, vocab) {
-  let r = { text: '', code: 0, err: 'Aucun moteur de dictée : connectez un compte Google ou Claude' };
+  let r = { text: '', code: 0, err: 'Aucun moteur de dictée : connectez un compte Google ou Claude' }, vide = null;
   for (const eng of dictPlan()) {
     if (eng === 'google') r = await gdFile(buf, lang);
     else {
       r = await sttStream(buf, 20, lang, vocab);
       if (r.code !== 1000 || (!r.text && buf.length > STT_BPS * 2)) { const r2 = await sttStream(buf, 5, lang, vocab); if (r2.code === 1000 || r2.text.length > r.text.length) r = r2; }
     }
-    if (r.code === 1000) return r;
-    log('dictee fichier', eng, 'en panne :', r.err || 'code ' + r.code);
+    if (r.code === 1000 && (r.text || buf.length < STT_BPS * 2 || gdQuiet(buf))) return r;
+    if (r.code === 1000) vide = r; // du son mais aucun mot : l'autre moteur verifie
+    log('dictee fichier', eng, r.code === 1000 ? 'rien ecrit' : 'en panne : ' + (r.err || 'code ' + r.code));
   }
-  return r;
+  return vide || r;
 }
 async function voiceFile(b) {
   const root = path.join(DATA_DIR, 'uploads') + path.sep, file = path.resolve(String(b.path || ''));

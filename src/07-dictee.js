@@ -57,7 +57,7 @@ function voiceStart(lang) {
 }
 function voiceNext(v, err) {
   if (v.closed) return;
-  if (v.engine && err) { if (!GD_PRIS.test(err)) dictBad[v.engine] = Date.now(); // occupe n'est pas en panne
+  if (v.engine && err) { if (!GD_PRIS.test(err) && err !== DICT_VIDE) dictBad[v.engine] = Date.now(); // occupe n'est pas en panne
     log('dictee', v.id, v.engine, 'en panne :', err); }
   const from = v.engine, eng = v.all && v.plan.shift(); // du texte est deja ecrit : pas de reprise au milieu, la page rouvre une dictee
   if (!eng) { if (err) v.send({ type: 'error', text: err }); return voiceEnd(v); }
@@ -66,7 +66,12 @@ function voiceNext(v, err) {
   if (eng === 'claude') { v.pending = v.all.slice(); voiceClaude(v); }
   else { v.wait = v.all.slice(); gdLive(v).then(e => voiceNext2(v, e), e => voiceNext2(v, e.message)); }
 }
-function voiceNext2(v, err) { if (err) voiceNext(v, err); else voiceEnd(v); }
+function voiceNext2(v, err) { if (err) voiceNext(v, err); else voiceFin(v); }
+// Fin normale mais AUCUN mot alors qu'on a parle (1,5 s et plus, pas du silence) : l'autre moteur reprend le son. Un service peut se taire au lieu de refuser.
+function voiceFin(v) {
+  if (!v.closed && v.all && v.plan.length && v.allN > 48000 && v.all.some(b => !gdQuiet(b))) return voiceNext(v, DICT_VIDE);
+  voiceEnd(v);
+}
 function voiceEnd(v) {
   if (v.closed) return;
   v.closed = true; clearInterval(v.keep); clearInterval(v.mute); clearTimeout(v.max); clearTimeout(v.cap);
@@ -92,9 +97,10 @@ function voiceClaude(v) {
   ws.onerror = e => { const why = (e && (e.message || (e.error && e.error.message))) || ''; log('dictee', v.id, 'erreur ws', why); err = err || 'Connexion au service vocal impossible'; if (!(v.all && v.plan.length)) v.send({ type: 'error', text: err }); };
   ws.onclose = e => {
     clearInterval(v.keep); v.why = 'code ' + (e && e.code);
-    if (err && v.all && v.plan.length) return voiceNext(v, err);
+    if (err && v.engine === 'claude' && v.all && v.plan.length) return voiceNext(v, err);
+    if (v.engine !== 'claude') return; // l'autre moteur a deja repris
     if (err) dictBad.claude = Date.now();
-    voiceEnd(v);
+    voiceFin(v);
   };
   v.keep = setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'KeepAlive' })); }, 8000);
   if (v.ending) voiceStopClaude(v); // reprise apres Google, micro deja coupe
@@ -116,7 +122,7 @@ function voiceStop(v) {
   v.cap = setTimeout(() => { if (v.engine === 'google') voiceEnd(v); }, 14000);
 }
 // la fermeture demandee met jusqu'a 2 s a etre confirmee par le service : on n'attend pas pour rendre le texte (24/12)
-function voiceShutClaude(v) { try { v.ws.close(); } catch (e) { /* ferme */ } setTimeout(() => { if (v.engine === 'claude') voiceEnd(v); }, 250); }
+function voiceShutClaude(v) { try { v.ws.close(); } catch (e) { /* ferme */ } setTimeout(() => { if (v.engine === 'claude') voiceFin(v); }, 250); }
 function voiceStopClaude(v) {
   const ws = v.ws, shut = () => voiceShutClaude(v);
   const fin = () => {
