@@ -188,7 +188,7 @@ fun ModelBadge(m: String, agy: Boolean = false) {
 
 /** Panneau de gauche (barre laterale de la page) : 4 onglets (En cours + dock AMP · CLOK · Plus tard · Fermees), appui long = menu contextuel tactile, lancer, SUPERCHROME. */
 @Composable
-fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, toMails: (() -> Unit)? = null, toHome: (() -> Unit)? = null, toServers: (() -> Unit)? = null, openClok: (ClokRun, Boolean, ClokBestLaunch?) -> Unit = { _, _, _ -> }, pendingAmpToken: String? = null, onAmpHandled: () -> Unit = {}) {
+fun SessionsPane(selected: String?, shown: Boolean = true, open: (String) -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, toMails: (() -> Unit)? = null, toHome: (() -> Unit)? = null, toServers: (() -> Unit)? = null, openClok: (ClokRun, Boolean, ClokBestLaunch?) -> Unit = { _, _, _ -> }, pendingAmpToken: String? = null, onAmpHandled: () -> Unit = {}) {
     val list by Sessions.list.collectAsState()
     val online by Sessions.online.collectAsState()
     var searchMode by remember { mutableStateOf(0) } // 0 ferme, 1 anciennes sessions, 2 recherche
@@ -258,9 +258,9 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
         bridged = me.icall.klonidesk.Servers.fetchBridged()
     }
 
-    LaunchedEffect(catTab, clokTick) {
+    LaunchedEffect(catTab, clokTick, shown) { // 24/12 : la liste reste dessinee derriere la discussion : relue toutes les 8 s pour personne
         while (true) {
-            if (Sessions.fg) {
+            Sessions.awaitFg(); run {
                 try {
                     val cs = Net.getJson("/api/clok/sessions")
                     clokEnabled = cs.optBoolean("enabled")
@@ -282,7 +282,7 @@ fun SessionsPane(selected: String?, open: (String) -> Unit, settings: () -> Unit
                 } catch (_: Exception) { }
             }
             val fast = catTab == 1 || clokActive.isNotEmpty()
-            kotlinx.coroutines.delay(if (fast) 8_000L else 20_000L)
+            kotlinx.coroutines.delay(if (!shown) 60_000L else if (fast) 8_000L else 20_000L)
         }
     }
 

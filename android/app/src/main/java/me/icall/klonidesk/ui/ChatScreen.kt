@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Schedule
@@ -106,6 +107,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -365,13 +367,16 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         val t = plain(body(display[i])); val part = t.indexOf(words.maxByOrNull { it.length } ?: "").coerceAtLeast(0).toFloat() / t.length.coerceAtLeast(1)
         lazy.scrollToItem(at, (h * part).toInt() - vh / 3)
     }
-    LaunchedEffect(n, chat.items.lastOrNull()) { if (ready && !chat.replaying && atEnd && n > 0) lazy.scrollToItem(n - 1, 1_000_000) }
+    // 24/12 (480x640) : apres MON envoi le clavier se ferme, l'en-tete revient et « travaille… » s'ajoute : on reste tout en bas pendant 2,5 s, sauf si je fais defiler
+    val follow = remember(id) { longArrayOf(0L) }
+    fun following() = System.currentTimeMillis() < follow[0]
+    LaunchedEffect(n, chat.items.lastOrNull()) { if (ready && !chat.replaying && (atEnd || following()) && n > 0) lazy.scrollToItem(n - 1, 1_000_000) }
     // 24/12 : bandeau du reseau, clavier, pastille d'un collage : la zone de lecture retrecit ; si on etait tout en bas, on y reste (la derniere bulle etait coupee)
     LaunchedEffect(id) {
         var wasEnd = false; var h = 0
         androidx.compose.runtime.snapshotFlow { lazy.layoutInfo.viewportSize.height to !lazy.canScrollForward }.collect { (vh, end) ->
             val last = lazy.layoutInfo.totalItemsCount - 1
-            if (vh < h && wasEnd && !end && last >= 0) lazy.scrollToItem(last, 1_000_000) else wasEnd = end
+            if ((vh < h && wasEnd || following()) && !end && last >= 0 && !lazy.isScrollInProgress) lazy.scrollToItem(last, 1_000_000) else wasEnd = end
             h = vh
         }
     }
@@ -504,6 +509,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         val realQueue = queue && !canInject
         // 05/12 : « j'appuie sur envoyer, le clavier se ferme tout de suite » (un appui sur la saisie le rouvre)
         if (fromInput) { focusMgr.clearFocus(); kbd?.hide() }
+        follow[0] = System.currentTimeMillis() + 2500
         val prevText = if (fromInput) text else ""
         val prevAttach = if (fromInput) attach.toList() else emptyList(); val prevPasted = if (fromInput) pasted.toList() else emptyList()
         if (fromInput) { if (v.isNotEmpty()) Store.addSentPrompt(v); histPos = -1; text = ""; Store.setDraft(id, ""); attach.clear(); setPasted(emptyList()) }
@@ -565,8 +571,13 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
     var quickTrayOpen by remember(id) { mutableStateOf(false) }
     BackHandler(enabled = isPhone && quickTrayOpen) { quickTrayOpen = false }
     val tint = androidx.compose.ui.graphics.lerp(Kc.bg, modelColor(info0?.model ?: ""), 0.045f) // comme body[data-model] #main
-    Box(Modifier.fillMaxSize().background(tint).imePadding()) {
+    // 24/12 (ecran 480x640 du F21, ou telephone couche, clavier ouvert : la saisie passait SOUS le clavier, on ecrivait sans rien voir et sans bouton Envoyer) :
+    // la saisie est mesuree d'abord, le reste se partage ce qui reste ; 0 = minuscule (une ligne d'en-tete, aucun accessoire), 1 = court, 2 = assez de place
+    var room by remember { mutableIntStateOf(2) }
+    val dens = androidx.compose.ui.platform.LocalDensity.current
+    Box(Modifier.fillMaxSize().background(tint).imePadding().onSizeChanged { z -> val h = with(dens) { z.height.toDp() }; room = if (h < 230.dp) 0 else if (h < 420.dp) 1 else 2 }) {
     Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).fillMaxWidth().clipToBounds()) { // tout sauf la saisie
         // --- barre du haut compacte (petit ecran M5S) : ligne 1 = menu + titre + actions ; ligne 2 pleine largeur = modele + statut + quota disponible ---
         Column(Modifier.fillMaxWidth().background(Kc.card)) {
             Row(Modifier.fillMaxWidth().padding(start = 2.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -605,7 +616,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                     Icon(Icons.Default.Info, "Infos", tint = Kc.mute, modifier = Modifier.size(19.dp))
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (room > 0) Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (info0 != null) {
                     Box(Modifier.clip(RoundedCornerShape(6.dp)).clickable { tune = true }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -741,10 +752,10 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             ) { Icon(Icons.Default.KeyboardArrowDown, "En bas", tint = Kc.clay, modifier = Modifier.size(20.dp)) }
         }
         // --- agents au travail en direct (pastilles + fiche AgentViewSheet, AgentsView.kt) ---
-        AgentBar(chat.agents) { openAgentId = it.id }
+        if (room > 0) AgentBar(chat.agents) { openAgentId = it.id }
         // --- file d'attente ---
         val q = info0?.queue ?: emptyList()
-        if (q.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.clay.copy(alpha = 0.4f), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 6.dp)) {
+        if (room > 0 && q.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(Kc.card).border(1.dp, Kc.clay.copy(alpha = 0.4f), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spinner(11, Kc.clay); Spacer(Modifier.width(6.dp))
                 Text("${q.size} message${if (q.size > 1) "s" else ""} en attente de la fin du tour", fontSize = 11.sp, color = Kc.mute, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -781,7 +792,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             if (!chat.working && !chat.replaying && !hasGo && !hasChoices) detectNumberedChoices(chat.items) else emptyList()
         }
         val hasClose = chat.canClose && !chat.working && (info0?.bgN ?: 0) == 0
-        if (hasGo || hasChoices || numChoices.isNotEmpty() || hasClose) {
+        if (room > 0 && (hasGo || hasChoices || numChoices.isNotEmpty() || hasClose)) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (hasGo) Text(chat.goLabel.ifBlank { "GO" }, fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.height(31.dp).clip(RoundedCornerShape(999.dp)).background(Kc.ok).clickable { val t = chat.goText; chat.clearFin(); send(t, false) }.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -808,7 +819,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             }
         }
         // --- commandes rapides : sur tablette = 2 lignes permanentes ; sur telephone/petit ecran = poignee discrete a tirer vers le haut (tiroir ~1/3 de l'ecran) ---
-        if (isPhone || display.isNotEmpty() && quick.isNotEmpty()) {
+        if (room > 0 && (isPhone || display.isNotEmpty() && quick.isNotEmpty())) {
             if (isPhone) {
                 var drag by remember { mutableStateOf(0f) }
                 Box(Modifier.fillMaxWidth().height(18.dp)
@@ -912,7 +923,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
         // --- commandes « / » (25/11, « taper un skill avec slash et ca autocomplete ») : liste sous les doigts des le « / »,
         // debut du nom d'abord, puis debut d'un mot, n'importe ou, la description ; un appui pose « /nom » dans la saisie
         val slashHits = remember(text, chat.slash) { slashMatches(text, chat.slash) }
-        if (slashHits.isNotEmpty()) androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp).padding(horizontal = 10.dp, vertical = 2.dp)
+        if (slashHits.isNotEmpty()) androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = if (room < 2) 130.dp else 260.dp).padding(horizontal = 10.dp, vertical = 2.dp)
             .shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(Kc.card).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(16.dp))) {
             items(slashHits.size, key = { slashHits[it].n }) { i ->
                 val c = slashHits[i]
@@ -926,7 +937,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
             }
         }
         // --- barre de rappel d'anciens prompts (13/12 : visible au focus ou en cours de navigation Vol +/- / fleches) ---
-        if (!dictating && historyList.isNotEmpty() && (inputFocused || histPos >= 0)) {
+        if (room > 0 && !dictating && historyList.isNotEmpty() && (inputFocused || histPos >= 0)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (histPos >= 0) {
                     val idxFromNewest = historyList.size - histPos
@@ -959,6 +970,8 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                 }
             }
         }
+        }
+        if (chat.closed) return@Column
         // --- saisie (14/12 : optimisee petit ecran M5S — 1 ligne = boutons gauche/droite ; >= 2 lignes = tous les boutons a droite, 0 marge blanche a gauche ;
         //     en cours de tour = 2 boutons File + Direct ; en dictee = bouton Stop integre, plus de bandeau au-dessus ni de ligne en dessous) ---
         val activeInput = inputFocused || text.isNotEmpty() || dictating
@@ -1076,7 +1089,7 @@ fun ChatScreen(id: String, shared: String?, sharedImage: Uri?, onShared: () -> U
                     tfv = it; if (it.text != text) { histPos = -1; text = it.text; Store.setDraft(id, it.text); VoiceHub.syncManualEdit(id, it.text) } },
                 modifier = Modifier.weight(1f)
                     .align(if (multiline) Alignment.Top else Alignment.CenterVertically)
-                    .heightIn(min = 42.dp, max = if (dictating) 220.dp else 160.dp)
+                    .heightIn(min = 42.dp, max = if (room == 0) 84.dp else if (dictating) 220.dp else 160.dp)
                     .padding(start = if (multiline) 12.dp else 2.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
                     .onFocusChanged { inputFocused = it.isFocused }
                     .onPreviewKeyEvent { e ->

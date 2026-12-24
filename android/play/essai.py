@@ -165,6 +165,19 @@ def frappe(b): # 6 lettres : temps des images, en ms
     tapb(b); time.sleep(1); sh(f'dumpsys gfxinfo {PKG} reset')
     for c in 'abcdef': sh('input text ' + c)
     g = sh(f'dumpsys gfxinfo {PKG}'); v = [re.search(k + r' percentile: (\d+)ms', g) for k in ('50th', '90th')]; return [int(m.group(1)) if m else 0 for m in v]
+def clavier():
+    """24/12 (480x640, le F21) : clavier ouvert, la saisie passait dessous : on ecrivait sans rien voir et sans bouton Envoyer. Chaque champ doit rester au-dessus du clavier"""
+    def haut(): # haut du clavier, en pixels (0 = pas de clavier a l'ecran)
+        if 'mInputShown=true' not in sh('dumpsys input_method'): return 0
+        r = re.search(r'touchable region=SkRegion\(\(\d+,(\d+),', sh('dumpsys window InputMethod')); return int(r.group(1)) if r else 0
+    def dernier(): f = [b for _, _, b, c in nodes() if c.endswith('EditText')]; return f[-1] if f else None
+    def libre(n, marge=0):
+        time.sleep(1); h = haut(); b = dernier(); check(f'{n} : champ visible au-dessus du clavier', bool(b) and (h == 0 or b[3] <= h + 4) and b[3] - b[1] >= dp(16), (b, 'clavier a', h)); shot('clavier_' + n.replace(' ', '_')); return h
+    start('--es', 'open', 'gg1'); wait('Page contact', 10); b = field(); b and tapb(b); libre('discussion'); typ('bonjour'); check('discussion : bouton Envoyer visible', bool(find('Envoyer')), texts()[:300])
+    typ(' voici un message de plusieurs lignes pour voir si la saisie grandit sans pousser les boutons hors de cet ecran'); check('discussion, texte long : bouton Envoyer visible', bool(find('Envoyer')), texts()[:300]); libre('texte long')
+    sh('input keyevent 123 ' + '67 ' * 130); typ('/'); time.sleep(.8); libre('liste des commandes'); sh('input keyevent 67 4'); time.sleep(.8)
+    if tap('Side Chat', 5): time.sleep(1); b = dernier(); b and tapb(b); time.sleep(.6); typ('question'); libre('Side Chat'); check('Side Chat : bouton Envoyer visible', bool(find('Envoyer')), texts()[:300]); sh('input keyevent 4 4'); time.sleep(.6)
+
 def gros_collage():
     """24/12 : 60 000 caracteres : une pastille dans la saisie, la frappe reste fluide, tout part une seule fois ; pareil avec un vrai « coller »"""
     ctl('reset'); txt = ' '.join(f'ligne{i:05d}' for i in range(5400)) + ' FIN77'; open('/tmp/essai_colle.sh', 'w').write(f"am start -n {ACT} -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '{txt}'")
@@ -177,9 +190,12 @@ def gros_collage():
         s = find('Envoyer'); check('bouton Envoyer la', bool(s), texts()[:200]); s and tapb(s); r = until(lambda: posts('/api/send'), 20); x = (r or [{}])[0].get('body', {}).get('text', '')
         check(n, len(r or []) == 1 and 'ligne00000' in x and 'FIN77' in x and 'abcdef' in x and len(x) > 59000, (len(r or []), len(x), x[-60:])); return x
     parti('tout est parti, une fois'); time.sleep(1); check('la saisie est vide apres l’envoi', not find('Retirer le collage'), texts()[:300])
-    m = wait('ligne00000', 10); check('long message replie dans la discussion', bool(m), texts()[:300])
+    m = wait('ligne00000', 10); check('long message replie dans la discussion', bool(m), texts()[:300]); check('apres l’envoi, la discussion est tout en bas', not find('En bas', True), texts()[:300])
     if not m: return
-    x, y = (m[0] + m[2]) // 2, (m[1] + m[3]) // 2; sh(f'input swipe {x} {y} {x} {y} 900'); time.sleep(.8); ctl('reset') # appui long = copier
+    ns = nodes(); u = [b for t, _, b, _ in ns if t.startswith('abcdef') and b[3] - b[1] > dp(12)]; c = [b for _, d, b, _ in ns if d == 'Copier'] # petit ecran : la reponse (longue aussi) a pu pousser mon message hors de l'ecran
+    if u: x, y = (u[0][0] + u[0][2]) // 2, (u[0][1] + u[0][3]) // 2; sh(f'input swipe {x} {y} {x} {y} 900')
+    elif c: tapb(c[-1])
+    print('       copie depuis', 'mon message' if u else 'la reponse', flush=True); time.sleep(8); ctl('reset') # appui long = copier ; Android 13 pose 6 s une vignette « copie » en bas, sur la saisie des petits ecrans
     b = field(); tapb(b); time.sleep(1); sh('input keyevent 279'); check('vrai « coller » : une pastille aussi', bool(wait('Retirer le collage', 8)), texts()[:300]); shot('gros_collage_colle')
     b = wait('car.', 5); b and tapb(b); check('apercu du collage', bool(wait('Garder', 5, True)), texts()[:300]); shot('gros_collage_apercu'); tap('Garder', 5, True); tap('Retirer le collage', 5); check('retirer enleve la pastille', not find('Retirer le collage'), texts()[:300])
 
@@ -201,7 +217,8 @@ def connexion_google():
 def ecrans(tag):
     ok = tag == 'enligne'
     start('--es', 'open', 's1'); check(f'conversation lisible ({tag})', bool(wait('Explorer les', 10)), texts()); shot(tag + '_conversation')
-    page(1); time.sleep(1.5); shot(tag + '_infos')
+    if W * 160 // DPI < 900: page(1); time.sleep(1.5) # tablette large : les infos sont deja a cote de la conversation
+    shot(tag + '_infos')
     page(1); check(f'accueil : resets affiches ({tag})', bool(wait('reset disponible' if ok else 'Accueil', 10)), texts()); shot(tag + '_accueil')
     page(1); check(f'serveurs : verdict ({tag})', bool(wait('ne répond pas', 10)), texts()); shot(tag + '_serveurs')
     sh(f'input swipe {W // 2} {int(H * .8)} {W // 2} {int(H * .25)} 300'); time.sleep(.8); shot(tag + '_serveurs_bas')
@@ -298,11 +315,16 @@ def touche_1er_appui():
 
 def micro_muet():
     """24/12 (M5S : 3 dictees de suite parlees dans le vide) : le micro ne livre rien -> dit en moins de 5 s, plus a la fin"""
-    ctl('reset'); start('--es', 'open', 's4'); time.sleep(1.5); check('bouton Dicter', tap('Dicter', 6, True), texts()); t0 = time.time(); b = wait("Je n'entends rien", 6); shot('micro_muet'); t = texts()
+    ctl('reset'); ctl('muet'); start('--es', 'open', 's4'); time.sleep(1.5); check('bouton Dicter', tap('Dicter', 6, True), texts()); t0 = time.time(); b = wait("Je n'entends rien", 6); shot('micro_muet'); t = texts()
     if not b and 'coute' in t: print('NOTE   le micro de ce telephone simule donne du bruit : rien a signaler'); sh('input keyevent 4'); return
-    check('micro sans aucun son : dit tout de suite', bool(b), (round(time.time() - t0, 1), t)); time.sleep(2); tap('Arrêter la dictée', 4, True); time.sleep(2)
+    check('micro sans aucun son : dit tout de suite', bool(b), (round(time.time() - t0, 1), t)); time.sleep(2); tap('Arrêter la dictée', 4); time.sleep(9)
     sh(f'am force-stop {PKG}'); time.sleep(1); start('--es', 'open', 's1') # une dictee laissee ouverte fausserait la suite
     r = until(lambda: posts('/api/errlog'), 45); check('le journal garde la duree, le niveau et la raison', bool(r) and 'niveau 0' in json.dumps(r[0]['body'], ensure_ascii=False), r)
+
+def lecture():
+    """24/12 : on lit une discussion : combien de requetes par minute ? (CLOK etait relu toutes les 8 s derriere l'ecran)"""
+    ctl('reset'); start('--es', 'open', 's1'); wait('Explorer les', 10); time.sleep(10); ctl('reset'); time.sleep(60); g = ctl('journal')['gets']; print('       en 60 s de lecture :', json.dumps(g), flush=True)
+    check('CLOK relu au plus 1 fois par minute derriere une discussion', g.get('/api/clok/sessions', 0) <= 2, g)
 
 def notification_apres_retour():
     """24/12 : notification touchee juste apres « Retour » : l'ecran glissait vers la liste et y restait"""
@@ -378,7 +400,7 @@ def trou():
     ctl('reset'); start('--es', 'open', 'gg1'); wait('Page contact', 12); time.sleep(2); ctl('mode?m=trou'); t0 = time.time(); b = field(); tapb(b); time.sleep(.6); typ('dans le tunnel'); s = find('Envoyer'); check('message ecrit dans le tunnel', bool(s)); s and tapb(s)
     vu = [] # photos rapprochees : le message ne doit jamais disparaitre de l'ecran (bulle normale, puis « Gardé »)
     for i in range(7): time.sleep(.6); shot(f'trou{i}'); vu.append((round(time.time() - t0, 1), bool(find('dans le tunnel'))))
-    entier = find('Copier', True) and find('Écrire', False); print('       visible ?', vu, ', bas de la bulle visible :', bool(entier), flush=True); check('la bulle en attente est montree en entier', bool(entier) and find('Copier', True)[3] <= find('Écrire', False)[1], (find('Copier', True), find('Écrire', False))); check('il reste affiche', all(v for _, v in vu), vu); b = wait('Hors ligne', 60); print('       bandeau apres', round(time.time() - t0), 's', flush=True); check('l’appli finit par dire « Hors ligne »', bool(b), texts()); shot('trou_bandeau')
+    x = find('✕', True); s = field(); print('       visible ?', vu, flush=True); check('il reste affiche', all(v for _, v in vu), vu); check('la bulle en attente est montree en entier', bool(x and s) and x[3] <= s[1], (x, s)); b = wait('Hors ligne', 60); print('       bandeau apres', round(time.time() - t0), 's', flush=True); check('l’appli finit par dire « Hors ligne »', bool(b), texts()); shot('trou_bandeau')
     ctl('mode?m=ok'); r = until(lambda: len(posts('/api/send')) > 1 and posts('/api/send'), 60); time.sleep(8); r = posts('/api/send'); print('       envois recus :', [(x['body'].get('text'), 'double ignore' if x['dup'] else 'execute') for x in r], flush=True)
     check('execute une seule fois', [x['body'].get('text') for x in r if not x['dup']] == ['dans le tunnel'], r); check('plus rien en attente', bool(until(lambda: not find('en attente, rien') and not find('Hors ligne'), 30)), texts())
 
@@ -407,7 +429,7 @@ sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
 W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
-STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, gros_collage, recherche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, notification_apres_retour, micro_muet, hors_ligne, appli_tuee_puis_reseau, coupures, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, trou, mesures, arriere_plan, journal_erreurs, connexion_google]
+STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, clavier, gros_collage, recherche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, lecture, notification_apres_retour, micro_muet, hors_ligne, appli_tuee_puis_reseau, coupures, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, trou, mesures, arriere_plan, journal_erreurs, connexion_google]
 only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
 for s in STEPS:
     if only is None or s.__name__ in only or s is connexion: step(s)

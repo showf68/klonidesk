@@ -51,6 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -312,13 +314,18 @@ internal fun SideChatOverlay(
         if (total > 0) listState.scrollToItem(total - 1)
     }
 
+    // 24/12 : comme dans la discussion, la saisie est mesuree d'abord (480x640, clavier ouvert : elle etait ecrasee sous l'en-tete)
+    var tiny by remember { mutableStateOf(false) }
+    val dens = androidx.compose.ui.platform.LocalDensity.current
     Box(
         Modifier
             .fillMaxSize()
             .zIndex(30f)
             .background(Kc.bg)
+            .onSizeChanged { z -> tiny = with(dens) { z.height.toDp() } < 230.dp }
     ) {
         Column(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxWidth().clipToBounds()) { // tout sauf la saisie
             // En-tete Side Chat (2 lignes compactes pour accueillir 2 a 4 fournisseurs sur petit ecran)
             Column(
                 Modifier
@@ -377,7 +384,7 @@ internal fun SideChatOverlay(
                     }
                 }
                 // Selecteur de modele dynamique (Haiku / Sonnet / Gemini / Codex)
-                Row(
+                if (!tiny) Row(
                     Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
@@ -595,6 +602,7 @@ internal fun SideChatOverlay(
                 }
             }
 
+            }
             // Zone de saisie Side Chat + micro dictee
             Box(Modifier.fillMaxWidth().height(1.dp).background(Kc.line))
             Row(

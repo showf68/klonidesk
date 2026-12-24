@@ -107,7 +107,7 @@ function act(p, b) { // un geste recu = un effet
   if (p === '/api/upload-chunk') return b.last ? { ok: true, path: '/tmp/essai/' + b.name } : { ok: true };
   if (p === '/api/voice/file') return { ok: true, text: 'phrase dictée sans réseau' };
   if (p === '/api/voice/start') { const vid = 'v' + Date.now(); live.voice.set(vid, new Set()); return { vid }; }
-  if (p === '/api/voice/stop') { push(live.voice.get(b.vid), { type: 'end', text: 'phrase dictée en direct' }); return { ok: true }; }
+  if (p === '/api/voice/stop') { push(live.voice.get(b.vid), { type: 'end', text: live.muet ? '' : 'phrase dictée en direct' }); return { ok: true }; }
   return { ok: true };
 }
 const jsonMails = (res, o) => json(res, Object.assign(o, { mails: o.mails.filter(m => !live.moved.has('|' + o.label + '|' + m.id) && !live.moved.has(o.account + '|' + o.label + '|' + m.id)) }));
@@ -117,7 +117,8 @@ const srvHttp = http.createServer((q, res) => {
     if (u.pathname === '/ctl/mode') { live.mode = u.searchParams.get('m') || 'ok'; if (live.mode !== 'trou') for (const s of socks) if (s.muet) s.destroy();
       for (const s of socks) if (s !== q.socket) { if (live.mode === 'down') s.destroy(); if (live.mode === 'trou') { s.muet = true; s.write = () => true; } } }
     if (u.pathname === '/ctl/ai') live.aiMode = u.searchParams.get('m') || 'ok';
-    if (u.pathname === '/ctl/reset') { live.posts = []; live.gets = {}; }
+    if (u.pathname === '/ctl/reset') { live.posts = []; live.gets = {}; live.muet = false; }
+    if (u.pathname === '/ctl/muet') live.muet = true; // la dictee ne comprend rien (micro sans son), jusqu'au prochain /ctl/reset
     if (u.pathname === '/ctl/cmd') { live.cmd = { id: 'c' + Date.now(), why: 'Vider le dossier des essais', cmd: 'rm -rf ~/essais/tmp', cwd: '/', at: Date.now(), state: 'pending', stitle: 'Devis du site vitrine', danger: true }; push(pends, { cmd: [live.cmd.id] }); }
     return json(res, { mode: live.mode, aiMode: live.aiMode, posts: live.posts, gets: live.gets, pins: live.pins, sessions: LIST.map(s => s.id), flux: { pend: pends.size, liste: lists.size, fils: [...feeds].filter(([, f]) => f.size).map(([id]) => id) }, gg1: LIST.find(s => s.id === 'gg1') });
   }
@@ -143,7 +144,7 @@ const srvHttp = http.createServer((q, res) => {
   if (u.pathname === '/api/order') return json(res, { order: live.order, pins: live.pins });
   if (u.pathname === '/api/fleet') return json(res, { ok: true, at: Date.now(), summary: {}, servers: FLEET });
   if (u.pathname === '/api/app/me') return json(res, { email: 'demo@example.com', host: 'Essai', peers: [] });
-  if (u.pathname === '/api/voice/events') { sse(res); const set = live.voice.get(u.searchParams.get('vid')); if (set) { set.add(res); setTimeout(() => push([res], { type: 'text', text: 'phrase dictée' }), 700); } return; }
+  if (u.pathname === '/api/voice/events') { sse(res); const set = live.voice.get(u.searchParams.get('vid')); if (set) { set.add(res); if (!live.muet) setTimeout(() => push([res], { type: 'text', text: 'phrase dictée' }), 700); } return; }
   if (u.pathname === '/api/mail/boxes') return json(res, { boxes: [{ email: 'demo@example.com', label: 'traiting', name: 'Perso' }, { email: 'dev@example.com', label: 'INBOX', name: 'Dev' }] });
   if (u.pathname === '/api/mails' && u.searchParams.get('account') === 'dev@example.com') {
     const lab = u.searchParams.get('label') || 'INBOX';
