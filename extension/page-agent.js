@@ -10,7 +10,35 @@ export function pageAgent(op, a) {
     if (!r) { r = 'ref_' + (++K.n); K.ofEl.set(el, r); K.byRef.set(r, new WeakRef(el)); }
     return r;
   };
-  const elOf = ref => { const w = K.byRef.get(String(ref || '')); const el = w && w.deref(); return el && el.isConnected ? el : null; };
+  // Repere mort : la page a redessine le meme element (React, rafraichissement automatique...). On ne le retrouve que s'il n'y a AUCUN
+  // doute : meme adresse, meme titre, meme entourage, element unique AVANT et unique MAINTENANT. Sinon refus, comme avant : un
+  // « Supprimer » qui reste seul apres la disparition de l'autre ne doit jamais prendre sa place.
+  if (!K.sig) K.sig = new Map();
+  const elOf = ref => {
+    ref = String(ref || '');
+    const w = K.byRef.get(ref), el = w && w.deref();
+    if (el && el.isConnected) return el;
+    const g = K.sig.get(ref);
+    if (!g || !g.uniq || g.url !== location.href || g.title !== titre()) return null;
+    let found = null, n = 0;
+    walk(document.body || document.documentElement, { depth: 400 }, (x, role) => { if (x.tagName === g.tag && role === g.role && sigKey(x, role, nameOf(x, role)) === g.key) { found = x; n++; } return true; });
+    if (n !== 1 || around(found) !== g.ctx) return null;
+    K.byRef.set(ref, new WeakRef(found)); if (!K.ofEl.has(found)) K.ofEl.set(found, ref);
+    return found;
+  };
+  const titre = () => document.title.replace(/\d+/g, '#'); // « Boite de reception (3) » : un compteur qui bouge n'est pas une autre page
+  const sigKey = (el, role, name) => [el.tagName, role, name, el.id || '', el.getAttribute('name') || '', el.getAttribute('placeholder') || '', role === 'link' ? el.getAttribute('href') || '' : ''].join('\u0001');
+  const around = el => { const c = el.closest('dialog,[role=dialog],[role=alertdialog],tr,li,form,article'); return c ? c.textContent.replace(/\s+/g, ' ').trim().slice(0, 300) : ''; };
+  // apres un parcours COMPLET : signature des reperes rendus (given = [element, role, nom], counts = signature -> nombre dans la page)
+  const remember = (given, counts, full) => {
+    const cache = new Map();
+    for (const [el, role, name] of given) {
+      const key = sigKey(el, role, name), c = el.closest('dialog,[role=dialog],[role=alertdialog],tr,li,form,article');
+      if (c && !cache.has(c)) cache.set(c, around(el));
+      K.sig.set(refOf(el), { tag: el.tagName, role, key, uniq: full && counts.get(key) === 1, ctx: c ? cache.get(c) : '', url: location.href, title: titre() });
+    }
+    if (K.sig.size > 5000) for (const k of [...K.sig.keys()].slice(0, K.sig.size - 5000)) { K.sig.delete(k); const w = K.byRef.get(k); if (!w || !w.deref()) K.byRef.delete(k); }
+  };
   const clip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
   const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
@@ -91,10 +119,12 @@ export function pageAgent(op, a) {
   const frameDoc = f => { try { return f.contentDocument; } catch (e) { return null; } };
 
   // ---------- read / find : un seul parcours ----------
+  // profondeur = niveaux AFFICHES (24/12) : compter chaque <div> coupait en silence les pages modernes (un bouton sous 15 balises
+  // vides n'etait jamais montre). opts.cut dit ce qui n'a pas ete lu ('profondeur' | 'taille').
   const walk = (root, opts, visit) => {
     let count = 0;
-    const rec = (el, depth, indent) => {
-      if (++count > 40000) return;
+    const rec = (el, depth, indent, raw) => {
+      if (++count > 40000) { opts.cut = 'taille'; return; }
       if (el.nodeType !== 1) return;
       const tag = el.tagName;
       if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'HEAD' || tag === 'META' || tag === 'LINK') return;
@@ -104,12 +134,13 @@ export function pageAgent(op, a) {
       const role = roleOf(el);
       const inter = isInteractive(el, role);
       const keep = visit(el, role, inter, depth, indent);
-      if (depth >= opts.depth) return;
+      const deeper = keep ? depth + 1 : depth;
+      if (deeper > opts.depth || raw >= 600) { if (el.children.length) opts.cut = opts.cut || 'profondeur'; return; }
       const next = keep ? indent + 1 : indent;
-      if (tag === 'IFRAME' || tag === 'FRAME') { const d = frameDoc(el); if (d && d.body) rec(d.body, depth + 1, next); return; }
-      for (const c of kids(el)) rec(c, depth + 1, next);
+      if (tag === 'IFRAME' || tag === 'FRAME') { const d = frameDoc(el); if (d && d.body) rec(d.body, deeper, next, raw + 1); return; }
+      for (const c of kids(el)) rec(c, deeper, next, raw + 1);
     };
-    rec(root, 0, 0);
+    rec(root, 0, 0, 0);
     return count;
   };
 
@@ -119,9 +150,10 @@ export function pageAgent(op, a) {
     const max = Math.max(1000, Math.min(500000, Number(a.max_chars) || 50000));
     let root = document.body || document.documentElement;
     if (a.ref_id) { root = elOf(a.ref_id); if (!root) return { error: 'Repere ' + a.ref_id + ' introuvable (page changee ?) : relis la page avec read_page.' }; }
-    const lines = [];
-    walk(root, { depth }, (el, role, inter, d, indent) => {
+    const lines = [], given = [], counts = new Map(), o = { depth };
+    walk(root, o, (el, role, inter, d, indent) => {
       const name = nameOf(el, role);
+      { const k = sigKey(el, role, name); counts.set(k, (counts.get(k) || 0) + 1); }
       let show;
       if (filter === 'interactive') show = inter || (role === 'iframe');
       else {
@@ -132,11 +164,14 @@ export function pageAgent(op, a) {
       }
       if (!show) return false;
       const at = attrsOf(el, role);
+      if (inter) given.push([el, role, name]);
       lines.push('  '.repeat(filter === 'interactive' ? 0 : indent) + '- ' + role + (name ? ' "' + name.replace(/"/g, '\\"') + '"' : '') + ' [' + refOf(el) + ']' + (at.length ? ' ' + at.join(' ') : ''));
       return true;
     });
+    remember(given, counts, !a.ref_id && !o.cut);
     let out = lines.join('\n');
     const full = out.length;
+    if (o.cut) out += '\n[… ' + (o.cut === 'taille' ? 'page enorme : seuls les 40 000 premiers elements ont ete lus' : 'lu jusqu\'a la profondeur ' + depth) + '. Pour la suite : ref_id d\'une partie de la page' + (o.cut === 'taille' ? '' : ', ou depth plus grand') + ', ou find.]';
     if (full > max) { const cut = out.lastIndexOf('\n', max); out = out.slice(0, cut > 0 ? cut : max) + '\n[… tronque : ' + full + ' caracteres au total. Augmente max_chars, ou utilise depth / ref_id pour viser une partie de la page.]'; }
     const vw = innerWidth, vh = innerHeight;
     return { text: 'Page : ' + document.title + '\nURL : ' + location.href + '\nFenetre : ' + vw + 'x' + vh + ' (defilement ' + Math.round(scrollX) + ',' + Math.round(scrollY) + ' sur ' + document.documentElement.scrollWidth + 'x' + document.documentElement.scrollHeight + ')\n\n' + (out || '(aucun element' + (filter === 'interactive' ? ' interactif' : '') + ')') };
@@ -150,9 +185,10 @@ export function pageAgent(op, a) {
       heading: /\b(title|titre|heading|header)\b/, img: /\b(image|img|logo|icon|icone|photo)\b/, file: /\b(upload|fichier|file|televerser|joindre)\b/ };
     const SYN = { login: ['sign in', 'log in', 'connexion', 'se connecter', 'connect'], search: ['recherche', 'rechercher', 'chercher', 'find'], submit: ['envoyer', 'valider', 'send', 'ok'],
       close: ['fermer', 'x', 'dismiss'], next: ['suivant', 'continuer', 'continue'], cart: ['panier', 'basket'], menu: ['navigation', 'hamburger'] };
-    const cands = [];
-    walk(document.body || document.documentElement, { depth: 60 }, (el, role, inter) => {
+    const cands = [], counts = new Map(), o = { depth: 400 };
+    walk(document.body || document.documentElement, o, (el, role, inter) => {
       const name = nameOf(el, role);
+      { const k = sigKey(el, role, name); counts.set(k, (counts.get(k) || 0) + 1); }
       if (!inter && !name && role !== 'file') return false;
       if (!inter && role === 'generic') return false;
       const hay = norm([name, el.getAttribute('placeholder'), el.getAttribute('aria-label'), el.getAttribute('title'), el.id, el.getAttribute('name'), typeof el.className === 'string' ? el.className : '', el.getAttribute('type'), el.getAttribute('alt'), role === 'link' ? el.getAttribute('href') : ''].filter(Boolean).join(' | '));
@@ -171,7 +207,10 @@ export function pageAgent(op, a) {
     cands.sort((x, y) => y.sc - x.sc);
     const best = cands.filter(c => c.sc >= Math.max(1.5, (cands[0] ? cands[0].sc : 0) * 0.35));
     const top = best.slice(0, 20);
-    if (!top.length) return { text: 'Aucun element ne correspond a « ' + a.query + ' ». Essaie read_page (filter: interactive) ou une capture.' };
+    remember(top.map(c => [c.el, c.role, c.name]), counts, !o.cut);
+    // cadres d'autres sites : leur contenu n'est pas lisible d'ici ; le dire evite de chercher en vain
+    const etrangers = () => { const f = [...document.querySelectorAll('iframe')].filter(x => { const r = x.getBoundingClientRect(); return r.width > 200 && r.height > 80 && !frameDoc(x); }).slice(0, 4); return f.length ? '\n[Cadre(s) d\'un autre site, non lisibles ici : ' + f.map(x => { const r = x.getBoundingClientRect(); return clip(x.src, 80) + ' en ' + Math.round(r.left) + ',' + Math.round(r.top) + ' (' + Math.round(r.width) + 'x' + Math.round(r.height) + ')'; }).join(' ; ') + ' : capture + clic par coordonnees]' : ''; };
+    if (!top.length) return { text: 'Aucun element ne correspond a « ' + a.query + ' ». Essaie read_page (filter: interactive) ou une capture.' + etrangers() };
     const lines = top.map(c => {
       const r = c.el.getBoundingClientRect();
       const vis = r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
@@ -188,19 +227,77 @@ export function pageAgent(op, a) {
     while (w && w.frameElement) { const fr = w.frameElement.getBoundingClientRect(), cs = w.frameElement.ownerDocument.defaultView.getComputedStyle(w.frameElement); x += fr.left + parseFloat(cs.borderLeftWidth || 0) + parseFloat(cs.paddingLeft || 0); y += fr.top + parseFloat(cs.borderTopWidth || 0) + parseFloat(cs.paddingTop || 0); w = w.parent; }
     return { x: Math.round(x), y: Math.round(y), w: Math.round(r.width), h: Math.round(r.height) };
   };
+  // Element touche en (x, y) de la fenetre principale, a travers le shadow DOM et les cadres du meme site
+  const hitAt = (x, y) => {
+    let e = document.elementFromPoint(x, y), n = 0;
+    while (e && n++ < 30) {
+      if (e.shadowRoot) { const i = e.shadowRoot.elementFromPoint(x, y); if (i && i !== e) { e = i; continue; } }
+      if (e.tagName === 'IFRAME' || e.tagName === 'FRAME') {
+        const fd = frameDoc(e); if (!fd) return e;
+        const r = e.getBoundingClientRect(), cs = e.ownerDocument.defaultView.getComputedStyle(e);
+        x -= r.left + parseFloat(cs.borderLeftWidth || 0) + parseFloat(cs.paddingLeft || 0); y -= r.top + parseFloat(cs.borderTopWidth || 0) + parseFloat(cs.paddingTop || 0);
+        const i = fd.elementFromPoint(x, y); if (!i) return e; e = i; continue;
+      }
+      break;
+    }
+    return e;
+  };
+  const inside = (hit, el) => { for (let x = hit; x; x = x.parentNode || x.host) if (x === el) return true; return false; };
+  // Le clic en (x, y) atteint-il el ? (lui-meme, un de ses enfants, son libelle, ou un parent s'il laisse passer la souris)
+  const reaches = (hit, el) => {
+    if (!hit) return false;
+    if (inside(hit, el)) return true;
+    const lab = hit.closest && hit.closest('label'); if (lab && lab.control && (lab.control === el || inside(lab.control, el))) return true;
+    return inside(el, hit) && el.ownerDocument.defaultView.getComputedStyle(el).pointerEvents === 'none';
+  };
+  // Meilleur point a cliquer : le centre, sinon une autre partie visible (lien coupe sur deux lignes, coin cache par un entete)
+  const aim = el => {
+    const c = centerOf(el); if (c.w === 0 && c.h === 0) return c;
+    const b = el.getBoundingClientRect(), dx = c.x - (b.left + b.width / 2), dy = c.y - (b.top + b.height / 2);
+    const pts = [[c.x, c.y]];
+    for (const r of [...el.getClientRects()].filter(r => r.width > 1 && r.height > 1).sort((p, q) => q.width * q.height - p.width * p.height).slice(0, 3))
+      for (const [fx, fy] of [[.5, .5], [.2, .5], [.8, .5], [.5, .2], [.5, .8]]) pts.push([Math.round(r.left + r.width * fx + dx), Math.round(r.top + r.height * fy + dy)]);
+    let first = null;
+    for (const [x, y] of pts) {
+      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+      const hit = hitAt(x, y); if (reaches(hit, el)) return Object.assign(c, { x, y, ok: true });
+      if (!first && hit) first = { x, y, hit };
+    }
+    if (!first) return c;
+    c.x = first.x; c.y = first.y;
+    if (!inside(el, first.hit)) c.cov = (first.hit.tagName || '').toLowerCase() + (textOf(first.hit) ? ' « ' + clip(textOf(first.hit), 80) + ' »' : first.hit.id ? ' #' + first.hit.id : '');
+    return c;
+  };
   if (op === 'point' || op === 'scrollTo') {
     const el = elOf(a.ref); if (!el) return { error: 'Repere ' + a.ref + ' introuvable (page changee ?) : relis la page avec read_page ou find.' };
-    let r = el.getBoundingClientRect();
-    const inView = r.top >= 0 && r.left >= 0 && r.bottom <= el.ownerDocument.defaultView.innerHeight && r.right <= el.ownerDocument.defaultView.innerWidth;
-    if (op === 'scrollTo' || !inView) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-    const c = centerOf(el);
+    let c = op === 'point' ? aim(el) : {};
+    if (!c.ok) { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); c = aim(el); }
     if (c.w === 0 && c.h === 0) return Object.assign(c, { warn: 'element sans taille (invisible ?)' });
     return c;
   }
+  // Defilement : positions avant / apres, pour dire CE qui a bouge (page, panneau) ou que rien n'a bouge
+  if (op === 'scrollMark' || op === 'scrollDelta') {
+    if (op === 'scrollMark') {
+      const hit = hitAt(a.x, a.y), l = [];
+      for (let x = hit; x; x = x.parentNode || x.host || (x.nodeType === 9 && x.defaultView && x.defaultView.frameElement)) if (x.nodeType === 1 && (x.scrollHeight > x.clientHeight + 1 || x.scrollWidth > x.clientWidth + 1)) l.push([x, x.scrollTop, x.scrollLeft]);
+      K.scr = { l, autre: !!(hit && hit.tagName === 'IFRAME' && !frameDoc(hit)) };
+      return { ok: 1 };
+    }
+    const m = K.scr || { l: [] }; K.scr = null;
+    for (const [x, t, g] of m.l) {
+      const dy = Math.round(x.scrollTop - t), dx = Math.round(x.scrollLeft - g); if (!dx && !dy) continue;
+      const page = x === document.scrollingElement;
+      return { text: (page ? 'la page' : 'le panneau « ' + clip(x.getAttribute('aria-label') || x.id || x.tagName.toLowerCase(), 40) + ' »') + ' a bouge de ' + (dy || dx) + ' px ; position ' + Math.round(x.scrollTop) + ' sur ' + Math.max(0, x.scrollHeight - x.clientHeight) };
+    }
+    return { text: m.autre ? 'cadre d\'un autre site : verifie par une capture' : '⚠️ rien n\'a bouge (deja au bout, ou rien a faire defiler a cet endroit)' };
+  }
 
   if (op === 'formInput') {
-    const el = elOf(a.ref); if (!el) return { error: 'Repere ' + a.ref + ' introuvable : relis la page avec read_page ou find.' };
+    let el = elOf(a.ref); if (!el) return { error: 'Repere ' + a.ref + ' introuvable : relis la page avec read_page ou find.' };
     const v = a.value;
+    // repere pose sur l'enveloppe : le seul champ visible dedans est celui qu'on veut
+    const field = x => /^(INPUT|TEXTAREA|SELECT)$/.test(x.tagName) || x.isContentEditable || /^(checkbox|switch|radio)$/.test(x.getAttribute('role') || '');
+    if (!field(el)) { const f = [...el.querySelectorAll('input:not([type=hidden]),textarea,select,[contenteditable=""],[contenteditable=true]')].filter(x => !hidden(x)); if (f.length === 1) el = f[0]; }
     if (el.tagName === 'INPUT' && el.type === 'hidden') return { error: 'Champ cache : form_input ne les modifie pas.' };
     if (el.tagName === 'INPUT' && (el.type === 'password' || /one-time-code/i.test(el.getAttribute('autocomplete') || ''))) return { error: 'Refuse : champ mot de passe ou code a usage unique. Seul l\'utilisateur le saisit (il est prevenu) : attends qu\'il ait fini.' };
     const fire = (t) => el.dispatchEvent(new Event(t, { bubbles: true }));
@@ -225,7 +322,7 @@ export function pageAgent(op, a) {
       const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
       setter.call(el, String(v)); fire('input'); fire('change');
-      return { text: 'Rempli ' + a.ref + ' : ' + (el.type === 'password' ? '••••' : clip(el.value, 200)) };
+      return { text: 'Rempli ' + a.ref + ' : ' + (el.type === 'password' ? '••••' : clip(el.value, 200)) + (/^(list|both)$/.test(el.getAttribute('aria-autocomplete') || '') ? ' (champ a suggestions : choisis maintenant la proposition, avec find)' : '') };
     }
     if (el.isContentEditable) {
       el.focus();
@@ -233,16 +330,40 @@ export function pageAgent(op, a) {
       el.ownerDocument.execCommand('insertText', false, String(v));
       return { text: 'Rempli ' + a.ref + ' (zone modifiable) : ' + clip(el.innerText, 200) };
     }
+    // liste deroulante faite maison : tools.js l'ouvre par un vrai clic, puis cherche le choix (op 'option')
+    if (/^(combobox|listbox)$/.test(el.getAttribute('role') || '') || /^(listbox|menu|true)$/.test(el.getAttribute('aria-haspopup') || '') || el.hasAttribute('aria-expanded') || /select|dropdown|combo/i.test(typeof el.className === 'string' ? el.className : '')) return { list: true };
     return { error: 'Element ' + a.ref + ' (' + el.tagName.toLowerCase() + ') : pas un champ de formulaire. Clique dessus (computer) ou tape au clavier.' };
+  }
+  // Choix visible d'une liste maison : point a cliquer, ou la liste des choix vus
+  if (op === 'option') {
+    const el = elOf(a.ref), want = norm(String(a.value)).trim();
+    const own = el && (el.getAttribute('aria-controls') || el.getAttribute('aria-owns')), box = own && el.ownerDocument.getElementById(own.split(/\s+/)[0]);
+    const SEL = '[role=option],[role=menuitem],[role=menuitemradio],[role=treeitem]', seen = x => { const r = x.getBoundingClientRect(); return r.width > 1 && r.height > 1 && !hidden(x) && (!x.checkVisibility || x.checkVisibility()); };
+    const docs = [document, ...[...document.querySelectorAll('iframe')].map(frameDoc).filter(Boolean)];
+    let opts = []; for (const root of [box, el, ...docs]) { if (!root) continue; opts = [...root.querySelectorAll(SEL)].filter(seen); if (!opts.length && box === root) opts = [...root.querySelectorAll('li')].filter(seen); if (opts.length) break; }
+    const t = x => norm(x.innerText || x.textContent).replace(/\s+/g, ' ').trim();
+    const near = opts.filter(x => t(x).includes(want));
+    const hit = opts.find(x => t(x) === want || norm(x.getAttribute('data-value') || '') === want) || (near.length === 1 ? near[0] : null);
+    if (!hit) return { n: opts.length, seen: opts.slice(0, 40).map(x => '"' + clip(x.innerText || x.textContent, 40) + '"').join(', ') };
+    let c = aim(hit); if (!c.ok) { hit.scrollIntoView({ block: 'nearest', behavior: 'instant' }); c = aim(hit); }
+    return Object.assign(c, { n: opts.length, name: clip(hit.innerText || hit.textContent, 80) });
   }
 
   if (op === 'text') {
-    const pick = document.querySelector('article') || document.querySelector('main, [role=main]') || document.body;
-    let t = pick ? pick.innerText : document.documentElement.innerText;
-    if (pick !== document.body && document.body && t.length < 400) t = document.body.innerText;
-    t = String(t || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    // L'article s'il est SEUL et porte l'essentiel ; sinon la zone principale ; sinon toute la page. (Avant le 24/12 : le PREMIER article,
+    // donc un fil, une liste de messages ou de produits n'etait lu qu'au premier, sans le dire.)
+    const inner = x => String((x && x.innerText) || '').trim();
+    const arts = document.querySelectorAll('article'), all = inner(document.body || document.documentElement);
+    let t = all;
+    for (const x of [arts.length === 1 ? arts[0] : null, document.querySelector('main, [role=main]')]) { const y = inner(x); if (y.length >= 400 && y.length >= all.length * 0.35) { t = y; break; } }
+    // cadres du meme site (banques, administrations) : leur texte ne fait pas partie de innerText
+    const autres = [];
+    const cadres = (d, n) => { for (const f of d.querySelectorAll('iframe, frame')) { const r = f.getBoundingClientRect(); if (r.width < 50 || r.height < 30) continue; const fd = frameDoc(f); if (!fd) { if (r.width > 200 && r.height > 80) autres.push(clip(f.src, 80)); continue; } const y = inner(fd.body); if (y) t += '\n\n[cadre ' + clip(f.title || f.name || f.src, 60) + ']\n' + y; if (n < 3) cadres(fd, n + 1); } };
+    cadres(document, 0);
+    t = t.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     const max = 100000, full = t.length;
     if (full > max) t = t.slice(0, max) + '\n[… tronque : ' + full + ' caracteres]';
+    if (autres.length) t += '\n\n[Cadre(s) d\'un autre site, non lus : ' + autres.slice(0, 5).join(' ; ') + ']';
     return { text: 'Titre : ' + document.title + '\nURL : ' + location.href + '\n\n' + (t || '(page sans texte)') };
   }
 
