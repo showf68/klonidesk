@@ -170,7 +170,8 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
             }
         }
     }
-    LaunchedEffect(pager.settledPage, lay) { val l = logicalOf(pager.settledPage); reported = l; onPageChange(l) }
+    // tablette ou telephone couche : liste et discussion sont sur la MEME page ; garder celle qu'on lisait, pour la retrouver en redressant
+    LaunchedEffect(pager.settledPage, lay) { val l = if (pageOf(startPage) == pager.settledPage) startPage else logicalOf(pager.settledPage); reported = l; onPageChange(l) }
     // 12/12 : ordre « page n » du pilotage a distance (-1 mails, 0 sessions, 1 discussion, 2 infos, 3 accueil)
     val rPage by me.icall.klonidesk.RemoteCtl.page.collectAsState()
     androidx.compose.runtime.LaunchedEffect(rPage) { if (rPage != -99) { go(rPage); me.icall.klonidesk.RemoteCtl.page.value = -99 } }

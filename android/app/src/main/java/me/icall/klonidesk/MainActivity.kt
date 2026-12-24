@@ -91,7 +91,13 @@ class MainActivity : ComponentActivity() {
         if (logged && Store.lock) { locked = true; askUnlock() }
         current = Store.last
         if (current == null) page = 0
-        handle(intent)
+        // 24/12 : ecran tourne, theme change, appli videe de la memoire puis rouverte : Android rappelle onCreate avec la demande d'ORIGINE.
+        // La refaire renvoyait le mail a l'IA (2e session) et ramenait a l'ancienne discussion : on reprend la page et l'ecran, rien d'autre
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) handle(intent)
+        else if (savedInstanceState != null) {
+            if (current != null) page = savedInstanceState.getInt("kd_page", page)
+            screen = listOf(Screen.Settings, Screen.Tasks, Screen.Costs).firstOrNull { it.name == savedInstanceState.getString("kd_screen") } ?: Screen.Home
+        }
         if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
             KloniTheme {
@@ -143,6 +149,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); try { getSystemService(android.app.NotificationManager::class.java).cancel(7011) } catch (e: Exception) { }; RemoteCtl.resumed(this) }
     override fun onPause() { RemoteCtl.paused(this); super.onPause() }
     override fun onStop() { Sessions.fg = false; if (!asking) leftAt = System.currentTimeMillis(); Sessions.release(); super.onStop() }
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putInt("kd_page", page); outState.putString("kd_screen", screen.name) }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
 
     private fun isImeVisible(): Boolean = try {

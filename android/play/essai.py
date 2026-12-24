@@ -188,6 +188,21 @@ def couche():
             tapb(b); time.sleep(2); typ('bonjour'); ns = nodes(); f = [b for _, _, b, c in ns if c.endswith('EditText')]; e = find('Envoyer', ns=ns)
             check('couche : saisie et bouton Envoyer visibles, clavier ouvert', bool(f and e) and f[-1][3] <= W * .75 and f[-1][3] - f[-1][1] >= dp(16), (f, e)); shot('couche'); sh('input keyevent ' + '67 ' * 7)
     finally: sh(f'wm size {W}x{H}'); time.sleep(3)
+    shot('redresse'); check('redresse : la discussion est toujours la', bool(field()) and not find('Nouveau'), texts()[:200])
+    d = []
+    for x in ('s1', 'gg1', 's3', 'gg1'): start('--es', 'open', x); time.sleep(1); d.append((x, bool(field()) and not find('Nouveau')))
+    check('redresse : la session demandee s’ouvre', all(v for _, v in d), d); shot('redresse_ouvre')
+
+def ecran_recree():
+    """24/12 : ecran tourne, theme change, appli videe de la memoire : Android recree l'ecran avec la demande d'ORIGINE ; elle etait refaite (mail envoye 2 fois a l'IA, retour a l'ancienne session)"""
+    def tourne(): sh(f'wm size {H}x{W}'); time.sleep(4); sh(f'wm size {W}x{H}'); time.sleep(5)
+    ctl('reset'); sh(f'am force-stop {PKG}'); time.sleep(1); start('--ez', 'newMail', 'true', '--es', 'android.intent.extra.TEXT', 'mail_pour_l_IA')
+    until(lambda: posts('/api/send'), 15); sh(f'am start -n {ACT}'); time.sleep(3); tourne(); time.sleep(3); n = [x['body'].get('text') for x in posts('/api/send')]
+    check('mail confie a l’IA : envoye une seule fois apres rotation', n == ['mail_pour_l_IA'], n); check('une seule session creee', len(posts('/api/new')) == 1, len(posts('/api/new')))
+    sh(f'am force-stop {PKG}'); time.sleep(1); start('--es', 'open', 's1'); wait('Explorer les', 12); start('--es', 'open', 'gg1'); wait('Page contact', 10); tourne()
+    check('rotation : la session en cours reste a l’ecran', bool(wait('Page contact', 8)) and bool(field()) and not find('Nouveau'), texts()[:250]); shot('recree')
+    start('--ez', 'sessions', 'true'); time.sleep(1); tourne(); check('rotation : la liste reste la liste', bool(wait('Nouveau', 6)), texts()[:250])
+    sh('input keyevent 3'); time.sleep(1); ctl('reset'); sh(f'am kill {PKG}'); time.sleep(1); start(); time.sleep(3); check('appli videe de la memoire : elle rouvre la liste', bool(find('Nouveau')), texts()[:250])
 
 def gros_collage():
     """24/12 : 60 000 caracteres : une pastille dans la saisie, la frappe reste fluide, tout part une seule fois ; pareil avec un vrai « coller »"""
@@ -460,7 +475,7 @@ sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
 W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
-STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, clavier, couche, gros_collage, recherche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, touches, lecture, notification_apres_retour, micro_muet, hors_ligne, appli_tuee_puis_reseau, coupures, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, trou, mesures, arriere_plan, journal_erreurs, connexion_google]
+STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, clavier, couche, ecran_recree, gros_collage, recherche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, touches, lecture, notification_apres_retour, micro_muet, hors_ligne, appli_tuee_puis_reseau, coupures, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, trou, mesures, arriere_plan, journal_erreurs, connexion_google]
 only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
 for s in STEPS:
     if only is None or s.__name__ in only or s is connexion: step(s)
