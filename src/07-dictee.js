@@ -87,6 +87,9 @@ function voiceStop(v) {
 // Apercu d'une image pour la bulle : l'image elle-meme si legere, sinon la miniature envoyee par la page (12/12)
 function imgPreview(im) { if (im.data.length < 600000) return 'data:' + im.type + ';base64,' + im.data; return typeof im.thumb === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(im.thumb) && im.thumb.length < 150000 ? im.thumb : null; }
 const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+// Le type annonce vient du NOM du fichier : un PNG nomme .jpg (captures, WhatsApp) faisait refuser tout le message par Google (« image header format does not match »). On lit l'image elle-meme.
+const imgReal = d => d.startsWith('iVBORw0KGgo') ? 'image/png' : d.startsWith('/9j/') ? 'image/jpeg' : d.startsWith('R0lGOD') ? 'image/gif' : d.startsWith('UklGR') ? 'image/webp' : '';
+const imgClean = images => (images || []).filter(im => im && typeof im.data === 'string').map(im => { const t = imgReal(im.data); return t && t !== im.type ? Object.assign({}, im, { type: t }) : im; }).filter(im => IMG_TYPES.includes(im.type)).slice(0, 10);
 // Evite de couper un bloc texte/reflexion au milieu d'un mot quand un message utilisateur est envoye en plein flux :
 // on transmet tout de suite au modele, et la bulle s'insere proprement a la fin du bloc courant (live + rejeu F5).
 function flushPendingUserEvs(s) {
@@ -121,7 +124,7 @@ function send(s, text, images) {
     if (injFn) {
       const isOpen = !!(s.acpStream && s.acpStream.openIdx !== null);
       if (!isOpen && flushFn && s.acpStream) flushFn(s);
-      images = (images || []).filter(im => im && IMG_TYPES.includes(im.type) && typeof im.data === 'string').slice(0, 10);
+      images = imgClean(images);
       s.lastUserText = text;
       const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(imgPreview).filter(Boolean), nimg: images.length };
       emitOrDeferUserEv(s, uev, true, isOpen);
@@ -133,7 +136,7 @@ function send(s, text, images) {
   if (s.engine === 'codex' && !s.opencode && !s.agy && typeof cxAppCanSteer === 'function' && cxAppCanSteer(s)) {
     const isOpen = !!(s.cxStream && s.cxStream.openIdx !== null);
     if (!isOpen && typeof cxAppFlushStream === 'function' && s.cxStream) cxAppFlushStream(s);
-    images = (images || []).filter(im => im && IMG_TYPES.includes(im.type) && typeof im.data === 'string').slice(0, 10);
+    images = imgClean(images);
     s.lastUserText = text;
     const uev = { type: 'kloni', subtype: 'user', ts: new Date().toISOString(), text, images: images.map(imgPreview).filter(Boolean), nimg: images.length };
     emitOrDeferUserEv(s, uev, true, isOpen);
@@ -147,7 +150,7 @@ function send(s, text, images) {
   s.napped = false; // pause auto levee par un message (15-arret-et-taches.js napIdle)
   if (!s.proc) { startProcess(s); if (!s.proc && s.engine !== 'codex') { memDefer(s, text, images); return; } } // RAM pleine : le message attend
   s.lastUserText = text; // pour le fil de la session
-  images = (images || []).filter(im => im && IMG_TYPES.includes(im.type) && typeof im.data === 'string').slice(0, 10);
+  images = imgClean(images);
   if (s.autoTitle) { s.autoTitle = false; s.title = (text || '(image)').replace(/\s+/g, ' ').slice(0, 60); s.titleFrom = (text || '').slice(0, 1500); }
   if (s.later) { s.later = false; s.laterAt = 0; }
   s.pending = true;

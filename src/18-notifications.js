@@ -67,6 +67,15 @@ function pushOnDone(s, startedAt, canClose, askGo) {
   const g = askGo && typeof finView === 'function' ? finView(s).go : null; // 24/12 : le bouton GO de la notification envoie la meme chose que celui de l'ecran (/goafond), plus un simple « go »
   fcmSend(Object.assign({ kind: 'done' }, g ? { go: g.text, goLabel: g.label } : {}, m));
 }
+// 24/12 : un tour arrete par une ERREUR ne prevenait personne (29 fois en 8 jours, tous moteurs) : telephone en poche, on croit que ca travaille encore.
+// Rien si l'utilisateur a arrete lui-meme, si la reprise est deja programmee (quota) ou si le tour vient de partir sous ses yeux.
+function pushOnStop(s, o, startedAt) {
+  if (o.terminal_reason && /^aborted/.test(o.terminal_reason) || s.cxAborted || s.quotaTimer || s.status === 'working') return;
+  if (s.clients.size && startedAt && Date.now() - startedAt < 30000) return;
+  const m = { title: s.title.slice(0, 60), body: SUB_CUT_RE.test(String(o.result || '')) ? 'Abonnement Claude terminé : ouvre pour continuer sur Google' : 'Arrêtée sur une erreur : ' + String(o.result || 'raison inconnue').replace(/\s+/g, ' ').trim().slice(0, 90), id: s.id, tag: 'kloni-' + s.id };
+  if (pushSubs.length) pushSend(m);
+  fcmSend(Object.assign({ kind: 'done' }, m));
+}
 
 // ---------- Appli Android : Firebase Cloud Messaging (API HTTP v1, sans paquet) ----------
 // Le telephone n'a plus besoin de garder une connexion ouverte : Google reveille l'appli, qui affiche la notification

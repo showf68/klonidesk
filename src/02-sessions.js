@@ -439,6 +439,7 @@ function onEvent(s, o) {
     s.done = !o.is_error;
     s.lastError = o.is_error ? String(o.result || 'erreur').slice(0, 300) : '';
     quotaGuard(s, o);
+    if (o.is_error) pushOnStop(s, o, s.turnStart); // apres quotaGuard : une reprise deja programmee ne previent pas
     if (s.kdCarry && !o.is_error && !s.quotaAt && !o.terminal_reason) { s.kdCarry = false; saveOpen(); }
     if (s.switchPending && !o.is_error) applyPendingAccount(s); // compte choisi PENDANT le tour : pris maintenant (12-codex.js)
     if (s.later) setTimeout(() => stopIdle(s), 800);
