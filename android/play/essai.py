@@ -178,6 +178,17 @@ def clavier():
     sh('input keyevent 123 ' + '67 ' * 130); typ('/'); time.sleep(.8); libre('liste des commandes'); sh('input keyevent 67 4'); time.sleep(.8)
     if tap('Side Chat', 5): time.sleep(1); b = dernier(); b and tapb(b); time.sleep(.6); typ('question'); libre('Side Chat'); check('Side Chat : bouton Envoyer visible', bool(find('Envoyer')), texts()[:300]); sh('input keyevent 4 4'); time.sleep(.6)
 
+def couche():
+    """24/12 : telephone couche, clavier ouvert : la saisie et le bouton Envoyer restent visibles"""
+    if W > H: return
+    sh(f'wm size {H}x{W}'); time.sleep(3)
+    try:
+        start('--es', 'open', 'gg1'); time.sleep(2); b = field(); check('couche : saisie visible sans clavier', bool(b), texts()[:200])
+        if b:
+            tapb(b); time.sleep(2); typ('bonjour'); ns = nodes(); f = [b for _, _, b, c in ns if c.endswith('EditText')]; e = find('Envoyer', ns=ns)
+            check('couche : saisie et bouton Envoyer visibles, clavier ouvert', bool(f and e) and f[-1][3] <= W * .75 and f[-1][3] - f[-1][1] >= dp(16), (f, e)); shot('couche'); sh('input keyevent ' + '67 ' * 7)
+    finally: sh(f'wm size {W}x{H}'); time.sleep(3)
+
 def gros_collage():
     """24/12 : 60 000 caracteres : une pastille dans la saisie, la frappe reste fluide, tout part une seule fois ; pareil avec un vrai « coller »"""
     ctl('reset'); txt = ' '.join(f'ligne{i:05d}' for i in range(5400)) + ' FIN77'; open('/tmp/essai_colle.sh', 'w').write(f"am start -n {ACT} -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '{txt}'")
@@ -449,7 +460,7 @@ sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
 W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
-STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, clavier, gros_collage, recherche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, touches, lecture, notification_apres_retour, micro_muet, hors_ligne, appli_tuee_puis_reseau, coupures, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, trou, mesures, arriere_plan, journal_erreurs, connexion_google]
+STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, clavier, couche, gros_collage, recherche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, touches, lecture, notification_apres_retour, micro_muet, hors_ligne, appli_tuee_puis_reseau, coupures, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, trou, mesures, arriere_plan, journal_erreurs, connexion_google]
 only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
 for s in STEPS:
     if only is None or s.__name__ in only or s is connexion: step(s)
