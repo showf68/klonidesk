@@ -106,6 +106,20 @@ function sttStream(buf, speed, lang, vocab) {
     ws.onclose = e => finish(e && e.code);
   });
 }
+// moteur choisi d'abord, l'autre s'il ne rend rien de fiable (64)
+async function sttPiece(buf, lang, vocab) {
+  let r = { text: '', code: 0, err: 'Aucun moteur de dictée : connectez un compte Google ou Claude' };
+  for (const eng of dictPlan()) {
+    if (eng === 'google') r = await gdFile(buf, lang);
+    else {
+      r = await sttStream(buf, 20, lang, vocab);
+      if (r.code !== 1000 || (!r.text && buf.length > STT_BPS * 2)) { const r2 = await sttStream(buf, 5, lang, vocab); if (r2.code === 1000 || r2.text.length > r.text.length) r = r2; }
+    }
+    if (r.code === 1000) return r;
+    log('dictee fichier', eng, 'en panne :', r.err || 'code ' + r.code);
+  }
+  return r;
+}
 async function voiceFile(b) {
   const root = path.join(DATA_DIR, 'uploads') + path.sep, file = path.resolve(String(b.path || ''));
   if (!file.startsWith(root) || !/^dictee-[\w.-]+\.(aac|pcm)$/.test(path.basename(file))) throw Object.assign(new Error('fichier de dictée invalide'), { code: 400 });
@@ -114,8 +128,7 @@ async function voiceFile(b) {
   const pcm = await sttDecode(file), cuts = sttCuts(pcm), parts = [];
   for (let i = 0; i + 1 < cuts.length; i++) {
     const buf = pcm.subarray(cuts[i], cuts[i + 1]);
-    let r = await sttStream(buf, 20, lang, vocab);
-    if (r.code !== 1000 || (!r.text && buf.length > STT_BPS * 2)) { const r2 = await sttStream(buf, 5, lang, vocab); if (r2.code === 1000 || r2.text.length > r.text.length) r = r2; }
+    const r = await sttPiece(buf, lang, vocab);
     // une tranche en echec = TOUT en echec : l'appli garde l'audio et reessaie, jamais un texte troue
     if (r.code !== 1000) throw Object.assign(new Error('transcription impossible : ' + (r.err || 'code ' + r.code)), { code: 503 });
     if (r.text) parts.push(r.text);

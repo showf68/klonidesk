@@ -85,6 +85,7 @@ async function fillServerSettings() {
     setDraft.taskChain = chain;
     optsSet($('#settaskchain'), chain.join(','), v => { setDraft.taskChain = v.split(',').filter(Boolean); });
   }
+  drawDict(serverSettings);
   optsSet($('#setbypass'), setDraft.lockBypass ? '1' : '0', v => { setDraft.lockBypass = v === '1'; });
   optsSet($('#setrecap'), setDraft.recap ? '1' : '0', v => { setDraft.recap = v === '1'; });
   optsSet($('#setkeep'), setDraft.keepAlive ? '1' : '0', v => { setDraft.keepAlive = v === '1'; $('#setidlerow').style.opacity = setDraft.keepAlive ? .45 : 1; });
@@ -92,6 +93,17 @@ async function fillServerSettings() {
   $('#setidle').value = setDraft.idleStopMin; $('#setidle').oninput = () => { setDraft.idleStopMin = Number($('#setidle').value); };
   drawModels(); drawQuick();
   fillMachinesBridge();
+}
+// Moteur de la dictee (24/12) : enregistre tout de suite, commun au site et a l'appli
+function drawDict(s) {
+  const box = $('#set-dict'), sub = $('#set-dict-sub'); if (!box || !s || !s.dict) return;
+  optsSet(box, s.dictEngine, async v => {
+    const r = await api('/api/settings', { dictEngine: v }).catch(e => ({ error: e.message }));
+    if (r.error) toast('Non enregistr\u00e9 : ' + r.error); else { serverSettings = r; toast('Dict\u00e9e : ' + (v === 'google' ? 'Google' : 'Claude')); }
+    drawDict(r.error ? s : r);
+  });
+  const miss = !s.dict.google ? 'Google : aucun compte connect\u00e9' : !s.dict.claude ? 'Claude : connexion finie, Google \u00e9crit tout' : '';
+  sub.textContent = miss || 'Site et appli. Si l\u2019un tombe, l\u2019autre prend le relais';
 }
 async function fillMachinesBridge() {
   const stEl = $('#bridgest'), btn = $('#bridgebtn');

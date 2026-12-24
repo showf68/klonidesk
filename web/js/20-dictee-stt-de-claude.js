@@ -1,6 +1,6 @@
 'use strict';
 let sendSeq = 0; // incremente a chaque envoi de message (26-longs-textes-colle-replie.js)
-// ---------- Dictee : STT de Claude Code (bouton micro ou Espace maintenu) ----------
+// ---------- Dictee : Claude ou Google, au choix dans Parametres (bouton micro ou Espace maintenu) ----------
 let voiceLang = 'fr'; try { voiceLang = localStorage.getItem('kloni.lang') || 'fr'; } catch (e) { /* rien */ }
 
 let rec = null, recStarting = false, dictBusy = false, micOrigSvg = '', micOrigTitle = '';
@@ -45,6 +45,10 @@ async function voiceOpenStream(R) {
         lastOut = base + (base && t2 && !/\s$/.test(base) ? ' ' : '') + t2; drafts[mySid] = lastOut; storeDrafts();
       }
       R.text = lastOut || ''; R.seq = mySeq;
+    }
+    if (o.type === 'engine') { // 24/12 : qui ecrit cette dictee, et la reprise par l'autre moteur quand le premier tombe
+      if (o.from) toast(o.from + ' ne r\u00e9pond pas : ' + o.name + ' \u00e9crit la dict\u00e9e');
+      if (rec === R) setStatus('<b>Je vous ecoute\u2026</b> (' + esc(o.name) + ', relachez Espace ou recliquez le micro)', false);
     }
     if (o.type === 'error') toast('Dictee : ' + o.text);
     if (o.type === 'end') {
@@ -195,14 +199,14 @@ function dictFabUpdate() {
 }
 setInterval(dictFabUpdate, 500);
 
-// Envoi PENDANT la dictee (bouton, Entree, clic droit) : on coupe le micro puis on ATTEND la fin de la transcription (jusqu'a 3,5 s),
+// Envoi PENDANT la dictee (bouton, Entree, clic droit) : on coupe le micro puis on ATTEND la fin de la transcription (jusqu'a 9 s : le serveur annonce la fin bien avant, sauf 1re dictee Google),
 // sinon les derniers mots dits n'etaient pas encore dans le champ et le message partait coupe (12/12).
 async function dictFinish() {
   const R = rec; if (!R) return;
   const done = new Promise(res => { R.onEnd = res; });
   voiceOff();
   if (!R.vid) return; // aucun flux ouvert : rien a attendre
-  await Promise.race([done, new Promise(res => setTimeout(res, 3500))]);
+  await Promise.race([done, new Promise(res => setTimeout(res, 9000))]);
 }
 
 // Rouvre un flux apres une coupure NON voulue (serveur qui redemarre = 502, reseau...) : on reessaie pendant ~25 s, le micro continue

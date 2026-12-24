@@ -187,7 +187,7 @@ function findDir(name) {
 }
 function settingsView() {
   const models = (Array.isArray(SETTINGS.models) && SETTINGS.models.length ? SETTINGS.models : wtModels()).map(m => ({ key: m.key, name: m.name || m.key, id: m.id && m.id !== m.key ? m.id : '', effort: m.effort || '' }));
-  return { models, cxEfforts: SETTINGS.cxEfforts || {}, ggEfforts: SETTINGS.ggEfforts || {}, autoLatest: !!SETTINGS.autoLatest, taskChain: typeof taskChain === 'function' ? taskChain() : ['neon', 'sonnet-g', 'sonnet'], quick: Array.isArray(SETTINGS.quick) ? SETTINGS.quick : QUICK_DEFAULT, keepAlive: keepAlive(), lockBypass: lockBypass(), napMin: SETTINGS.napMin !== undefined ? SETTINGS.napMin : 60, lazyMcp: SETTINGS.lazyMcp !== false, recap: SETTINGS.recap !== false, idleStopMin: Number(SETTINGS.idleStopMin || CONFIG.idleStopMin) || 15, server: !IS_WIN, adbPhone: SETTINGS.adbPhone || '', adbPhones: adbAllowedIds(), relecteur: SETTINGS.relecteur === true };
+  return { models, cxEfforts: SETTINGS.cxEfforts || {}, ggEfforts: SETTINGS.ggEfforts || {}, autoLatest: !!SETTINGS.autoLatest, taskChain: typeof taskChain === 'function' ? taskChain() : ['neon', 'sonnet-g', 'sonnet'], quick: Array.isArray(SETTINGS.quick) ? SETTINGS.quick : QUICK_DEFAULT, keepAlive: keepAlive(), lockBypass: lockBypass(), napMin: SETTINGS.napMin !== undefined ? SETTINGS.napMin : 60, lazyMcp: SETTINGS.lazyMcp !== false, recap: SETTINGS.recap !== false, idleStopMin: Number(SETTINGS.idleStopMin || CONFIG.idleStopMin) || 15, server: !IS_WIN, adbPhone: SETTINGS.adbPhone || '', adbPhones: adbAllowedIds(), relecteur: SETTINGS.relecteur === true, dictEngine: dictEngine(), dict: dictView() };
 }
 // Ecriture depuis l'ecran Parametres : chaque champ verifie, rien d'ecrit si un champ est faux
 function settingsApply(b) {
@@ -261,6 +261,7 @@ function settingsApply(b) {
   if (b.recap !== undefined) next.recap = !!b.recap;
   if (b.napMin !== undefined) { const n = Number(b.napMin); if (!(n === 0 || (n >= 15 && n <= 1440))) return 'pause auto : 0 (jamais) ou 15 a 1440 min'; next.napMin = n; } // 23/11
   if (b.relecteur !== undefined) next.relecteur = !!b.relecteur; // 29/11 : relecteur du « tu peux fermer » (41-relecteur.js)
+  if (b.dictEngine !== undefined) { if (!DICT_ENGINES.includes(b.dictEngine)) return 'dictee : moteur inconnu'; next.dictEngine = b.dictEngine; delete dictBad[b.dictEngine]; } // 24/12 : 64-dictee-google.js
   if (b.lazyMcp !== undefined) next.lazyMcp = !!b.lazyMcp; // 23/11 : outils MCP a la demande
   if (b.idleStopMin !== undefined) { const n = Number(b.idleStopMin); if (!(n >= 1 && n <= 600)) return 'arret apres : 1 a 600 min'; next.idleStopMin = n; }
   // 29/11 (l’auteur) : le depannage a distance d'un telephone est ETEINT par defaut ; c'est lui qui choisit LEQUEL (28-adb-relais.js)

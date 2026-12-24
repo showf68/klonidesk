@@ -1,5 +1,5 @@
 'use strict';
-// ---------- Dictee vocale : le STT de Claude Code (voice_stream, compte de l'utilisateur) ----------
+// ---------- Dictee vocale : Claude Code (voice_stream, ci-dessous) ou Google (64-dictee-google.js), au choix dans Parametres ----------
 // Le jeton OAuth du CLI est lu sur CE PC et envoye UNIQUEMENT a api.anthropic.com (son emetteur).
 const voices = new Map();
 // 25/11 (« la dictee marche plus ») : on lisait TOUJOURS la connexion du compte principal (~/.claude). Depuis que les sessions
@@ -40,48 +40,90 @@ function dictFix(t, fixes) {
   }
   return t;
 }
+// Une dictee : le moteur choisi (reglage dictEngine, 64) ; s'il tombe avant d'avoir ecrit un mot, l'autre reprend tout le son garde (`all`).
+const DICT_KEEP = 32000 * 120; // son garde pour la reprise : 2 min au plus, jete des le premier mot ecrit
 function voiceStart(lang) {
-  const tok = oauthToken();
-  if (!tok) throw new Error('Pas de connexion Claude sur ce PC');
-  const id = crypto.randomBytes(8).toString('hex');
-  const q = new URLSearchParams({ encoding: 'linear16', sample_rate: '16000', channels: '1', endpointing_ms: '300', utterance_end_ms: '1000', language: lang || 'fr', use_conversation_engine: 'true' });
-  const vocab = dictVocab();
-  for (const t of vocab.keyterms) q.append('keyterms', t);
-  const ws = new WebSocket('wss://api.anthropic.com/api/ws/speech_to_text/voice_stream?' + q, { headers: { Authorization: 'Bearer ' + tok, 'User-Agent': 'claude-cli/KloniDesk (external, cli)', 'x-app': 'cli' } });
-  const v = { id, ws, clients: new Set(), queue: [], text: '', done: '', closed: false, t: Date.now() };
-  const send = ev => { if (typeof ev.text === 'string') ev.text = dictFix(ev.text, vocab.fixes); const line = 'data: ' + JSON.stringify(ev) + '\n\n'; for (const r of v.clients) { try { r.write(line); } catch (e) { /* parti */ } } v.queue.push(line); if (v.queue.length > 200) v.queue.splice(0, v.queue.length - 50); };
-  ws.onopen = () => { for (const c of v.pending || []) ws.send(c); v.pending = null; };
-  v.pending = [];
-  ws.onmessage = m => {
-    let o; try { o = JSON.parse(String(m.data)); } catch (e) { return; }
-    if (o.type === 'TranscriptText' || o.type === 'TranscriptInterim') { v.text = o.data || ''; send({ type: 'text', text: (v.done ? v.done + ' ' : '') + v.text }); }
-    else if (o.type === 'TranscriptEndpoint') { if (v.text) v.done = (v.done ? v.done + ' ' : '') + v.text; v.text = ''; send({ type: 'text', text: v.done, final: true }); if (v.ending) setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 120); }
-    else if (o.type === 'TranscriptError' || o.type === 'error') send({ type: 'error', text: o.description || o.message || o.error_code || 'erreur' });
-  };
-  ws.onerror = e => { log('dictee', id, 'erreur ws', (e && (e.message || (e.error && e.error.message))) || ''); send({ type: 'error', text: 'Connexion au service vocal impossible' }); };
-  ws.onclose = e => { log('dictee', id, 'fin code', e && e.code, 'morceaux', v.nChunks || 0, 'octets', v.nBytes || 0, 'texte', (v.done + v.text).length); clearInterval(v.keep); clearTimeout(v.max); v.closed = true; send({ type: 'end', text: (v.done + (v.text ? ' ' + v.text : '')).trim() }); setTimeout(() => voices.delete(id), 30000); };
-  v.keep = setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'KeepAlive' })); }, 8000);
+  const plan = dictPlan();
+  if (!plan.length) throw new Error('Aucun moteur de dictée : connectez un compte Google ou Claude');
+  const v = { id: crypto.randomBytes(8).toString('hex'), lang: /^[a-z]{2}$/.test(String(lang || '')) ? lang : 'fr', vocab: dictVocab(), plan, engine: '', ws: null, gs: null, clients: new Set(), queue: [], pending: null, wait: [], all: [], allN: 0, text: '', done: '', closed: false, t: Date.now(), last: Date.now() };
+  v.send = ev => { if (typeof ev.text === 'string') ev.text = dictFix(ev.text, v.vocab.fixes); const line = 'data: ' + JSON.stringify(ev) + '\n\n'; for (const r of v.clients) { try { r.write(line); } catch (e) { /* parti */ } } v.queue.push(line); if (v.queue.length > 200) v.queue.splice(0, v.queue.length - 50); };
+  v.full = () => (v.done + (v.text ? ' ' + v.text : '')).trim();
+  v.say = final => { if (v.all && v.full()) { v.all = null; delete dictBad[v.engine]; } v.send(final ? { type: 'text', text: v.full(), final: true } : { type: 'text', text: v.full() }); };
   v.max = setTimeout(() => voiceStop(v), 30 * 60 * 1000); // coupe-circuit serveur a 30 min (12/12 : etait 5 min = coupure au milieu d'une longue dictee) : la page rouvre alors une nouvelle dictee toute seule (12/12), sinon le micro restait « allume » dans le vide
-  voices.set(id, v);
+  v.mute = setInterval(() => { if (Date.now() - v.last > 90000) voiceStop(v); }, 15000); // onglet ferme : ne pas occuper l'unique dictee de Google
+  voices.set(v.id, v);
+  voiceNext(v, '');
   return v;
 }
-function voiceChunk(v, buf) {
-  v.nChunks = (v.nChunks || 0) + 1; v.nBytes = (v.nBytes || 0) + buf.length;
+function voiceNext(v, err) {
   if (v.closed) return;
-  if (v.ws.readyState === 1) v.ws.send(buf); else if (v.pending) v.pending.push(buf);
+  if (v.engine && err) { dictBad[v.engine] = Date.now(); log('dictee', v.id, v.engine, 'en panne :', err); }
+  const from = v.engine, eng = v.all && v.plan.shift(); // du texte est deja ecrit : pas de reprise au milieu, la page rouvre une dictee
+  if (!eng) { if (err) v.send({ type: 'error', text: err }); return voiceEnd(v); }
+  v.engine = eng;
+  v.send({ type: 'engine', engine: eng, name: DICT_NOM[eng], from: from ? DICT_NOM[from] : '' });
+  if (eng === 'claude') { v.pending = v.all.slice(); voiceClaude(v); }
+  else { v.wait = v.all.slice(); gdLive(v).then(e => voiceNext2(v, e), e => voiceNext2(v, e.message)); }
+}
+function voiceNext2(v, err) { if (err) voiceNext(v, err); else voiceEnd(v); }
+function voiceEnd(v) {
+  if (v.closed) return;
+  v.closed = true; clearInterval(v.keep); clearInterval(v.mute); clearTimeout(v.max); clearTimeout(v.cap);
+  if (v.gs) v.gs.end();
+  log('dictee', v.id, v.engine, 'fin', v.why || '', 'morceaux', v.nChunks || 0, 'octets', v.nBytes || 0, 'texte', v.full().length);
+  v.send({ type: 'end', text: v.full() });
+  setTimeout(() => voices.delete(v.id), 30000);
+}
+function voiceClaude(v) {
+  const tok = oauthToken();
+  if (!tok) return voiceNext(v, 'Pas de connexion Claude sur ce serveur');
+  const q = new URLSearchParams({ encoding: 'linear16', sample_rate: '16000', channels: '1', endpointing_ms: '300', utterance_end_ms: '1000', language: v.lang, use_conversation_engine: 'true' });
+  for (const t of v.vocab.keyterms) q.append('keyterms', t);
+  const ws = v.ws = new WebSocket(STT_URL + '?' + q, { headers: { Authorization: 'Bearer ' + tok, 'User-Agent': 'claude-cli/KloniDesk (external, cli)', 'x-app': 'cli' } });
+  let err = '';
+  ws.onopen = () => { for (const c of v.pending || []) ws.send(c); v.pending = null; };
+  ws.onmessage = m => {
+    let o; try { o = JSON.parse(String(m.data)); } catch (e) { return; }
+    if (o.type === 'TranscriptText' || o.type === 'TranscriptInterim') { v.text = o.data || ''; v.say(); }
+    else if (o.type === 'TranscriptEndpoint') { if (v.text) v.done = (v.done ? v.done + ' ' : '') + v.text; v.text = ''; v.say(true); if (v.ending) setTimeout(() => { try { ws.close(); } catch (e) { /* ferme */ } }, 120); }
+    else if (o.type === 'TranscriptError' || o.type === 'error') { err = o.description || o.message || o.error_code || 'erreur'; if (v.all && v.plan.length) { try { ws.close(); } catch (e) { /* ferme */ } } else v.send({ type: 'error', text: err }); }
+  };
+  ws.onerror = e => { const why = (e && (e.message || (e.error && e.error.message))) || ''; log('dictee', v.id, 'erreur ws', why); err = err || 'Connexion au service vocal impossible'; if (!(v.all && v.plan.length)) v.send({ type: 'error', text: err }); };
+  ws.onclose = e => {
+    clearInterval(v.keep); v.why = 'code ' + (e && e.code);
+    if (err && v.all && v.plan.length) return voiceNext(v, err);
+    if (err) dictBad.claude = Date.now();
+    voiceEnd(v);
+  };
+  v.keep = setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'KeepAlive' })); }, 8000);
+  if (v.ending) voiceStopClaude(v); // reprise apres Google, micro deja coupe
+}
+function voiceChunk(v, buf) {
+  v.nChunks = (v.nChunks || 0) + 1; v.nBytes = (v.nBytes || 0) + buf.length; v.last = Date.now();
+  if (v.closed) return;
+  if (v.all) { v.all.push(buf); v.allN += buf.length; while (v.allN > DICT_KEEP) v.allN -= v.all.shift().length; }
+  if (v.engine === 'google') { if (!v.gs || !v.gs.push(buf)) v.wait.push(buf); }
+  else if (v.ws && v.ws.readyState === 1) v.ws.send(buf); else if (v.pending) v.pending.push(buf);
 }
 function voiceStop(v) {
-  if (v.ending) return;
-  v.ending = true;
-  clearInterval(v.keep);
+  if (v.stopping || v.closed) return;
+  v.stopping = true; clearInterval(v.keep);
+  setTimeout(() => {
+    v.ending = true;
+    if (v.engine === 'google') { if (v.gs) v.gs.end(); } else voiceStopClaude(v);
+  }, 220); // les derniers morceaux de voix encore en route
+  v.cap = setTimeout(() => { if (v.engine === 'google') voiceEnd(v); }, 14000);
+}
+function voiceStopClaude(v) {
+  const ws = v.ws, shut = () => { try { ws.close(); } catch (e) { /* ferme */ } };
   const fin = () => {
-    try { v.ws.send(JSON.stringify({ type: 'CloseStream' })); } catch (e) { /* ferme */ }
+    try { ws.send(JSON.stringify({ type: 'CloseStream' })); } catch (e) { /* ferme */ }
     // 12/12 : on attend le TranscriptEndpoint (les derniers mots arrivent APRES CloseStream). Rien de provisoire en attente = 1,2 s suffisent ;
     // un texte provisoire en cours = jusqu'a 3 s. (L'ancienne fermeture a 250 ms perdait les derniers mots.)
-    setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, v.text ? 3000 : 1200);
+    setTimeout(shut, v.text ? 3000 : 1200);
   };
-  setTimeout(() => { if (v.ws.readyState === 1) fin(); else v.ws.addEventListener('open', fin); }, 220);
-  setTimeout(() => { try { v.ws.close(); } catch (e) { /* ferme */ } }, 3600);
+  if (ws.readyState === 1) fin(); else ws.addEventListener('open', fin);
+  setTimeout(shut, 3400);
 }
 
 // Apercu d'une image pour la bulle : l'image elle-meme si legere, sinon la miniature envoyee par la page (12/12)
