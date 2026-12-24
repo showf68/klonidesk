@@ -100,6 +100,7 @@ function gdStream(lang, pace, onText) { // pace : pause entre deux morceaux de 0
     const age = t0 && !isFile ? Date.now() - t0 : 0; if (age > GD_CUT_MAX || (age > GD_CUT && gdQuiet(b))) { roll = true; ending = true; }
     pump(); return true; };
   S.end = () => { if (ending) return; ending = true; if (!sid) guard = setTimeout(() => fin('Google ne répond pas'), 12000); pump(); };
+  S.closing = () => (S.bye || ending) && !roll && !evicted; // l'utilisateur a deja coupe : il ne manque que les derniers mots
   S.evict = () => { evicted = 'place laissée à une autre dictée'; S.end(); };
   S.left = () => q.splice(0);
   const frame = o => {
@@ -133,9 +134,12 @@ function gdStream(lang, pace, onText) { // pace : pause entre deux morceaux de 0
   (async () => {
     const old = gd.cur;
     if (old) { // un enregistrement en cours, ou un micro muet depuis 4 s (onglet ferme), cede la place ; une vraie dictee non
-      if (!old.file && Date.now() - old.last < 4000) return fin('une autre dictée Google est déjà en cours');
-      if (isFile) return fin('dictée Google occupée');
-      old.evict(); await Promise.race([old.done, gdSleep(9000)]);
+      if (!old.closing()) { // arret puis nouvelle dictee aussitot (24/12) : on attend la fin de la 1re (~1 s, le son est garde), au lieu de se dire occupe
+        if (!old.file && Date.now() - old.last < 4000) return fin('une autre dictée Google est déjà en cours');
+        if (isFile) return fin('dictée Google occupée');
+        old.evict();
+      }
+      await Promise.race([old.done, gdSleep(9000)]);
       if (gd.cur) return fin('une autre dictée Google est déjà en cours');
     }
     gd.cur = S;

@@ -114,7 +114,7 @@ function voiceChunk(v, buf) {
 }
 function voiceStop(v) {
   if (v.stopping || v.closed) return;
-  v.stopping = true; clearInterval(v.keep);
+  v.stopping = true; clearInterval(v.keep); if (v.gs) v.gs.bye = true; // la dictee suivante attend celle-ci au lieu de trouver Google occupe
   setTimeout(() => {
     v.ending = true;
     if (v.engine === 'google') { if (v.gs) v.gs.end(); } else voiceStopClaude(v);

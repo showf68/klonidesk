@@ -30,7 +30,7 @@ const srv = http.createServer((req, res) => { const c = []; req.on('data', d => 
     if (mode() === 'refus' || live) return bad('resource_exhausted', 'Concurrent audio stream limit reached. Your limit will reset after 5m26s.');
     try { V.bytes = JSON.parse(fs.readFileSync(D + '/vu.json')).bytes; } catch (e) { V.bytes = 0; V.flux = 0; }
     live = { id: 's' + (++n), res, bytes: 0, seq: 0, lang: JSON.parse(raw.subarray(5)).languageCodes[0] }; V.flux++; V.lang = live.lang; save();
-    res.on('close', () => { live = null; }); return send(res, { ready: { sessionId: live.id } });
+    const moi = live; res.on('close', () => { if (live === moi) live = null; }); return send(res, { ready: { sessionId: live.id } });
   }
   const b = JSON.parse(raw || '{}'); res.setHeader('Content-Type', 'application/json');
   if (!live || b.sessionId !== live.id) { res.writeHead(404); return res.end('{}'); }
@@ -38,6 +38,7 @@ const srv = http.createServer((req, res) => { const c = []; req.on('data', d => 
     send(live.res, { transcription: { text: 'flux' + n + ' haiku' } }); if (mode() === 'court' && live.bytes >= 32000 && !live.bye) { live.bye = true; send(live.res, { goAway: { timeLeftMs: '5000' } }); }
     if (mode() === 'casse' && live.bytes >= 32000) { fs.writeFileSync(D + '/mode', 'ok'); send(live.res, { error: { code: 'unavailable', message: 'The service is currently unavailable.' } }); live.res.end(); live = null; } }
   if (m === 'EndAudioSession' && mode() === 'sansfin') return res.end('{}');
+  if (m === 'EndAudioSession' && mode() === 'lent') { const l = live; setTimeout(() => { send(l.res, { transcription: { text: 'flux' + n + ' haiku fini?Oui', isFinal: true } }); send(l.res, { complete: {} }); l.res.end(); live = null; }, 1500); return res.end('{}'); }
   if (m === 'EndAudioSession') { const l = live, long = 'un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize dix-sept dix-huit';
     if (mode() === 'rogne') { send(l.res, { transcription: { text: long } }); send(l.res, { transcription: { text: 'dix-sept dix-huit et la fin.', isFinal: true } }); } else send(l.res, { transcription: { text: 'flux' + n + ' haiku fini?Oui', isFinal: true } }); send(l.res, { complete: {} }); l.res.end(); live = null; }
   res.end('{}');
@@ -122,6 +123,11 @@ const vivant = pid => { try { process.kill(pid, 0); return true; } catch (e) { r
     raz(); const z = await post('/api/voice/start', { lang: 'fr' });
     await post('/api/voice/chunk', { vid: z.j.vid, data: Buffer.alloc(6400, 1).toString('base64') }); await sleep(4600); r = await parle(4, 'fr');
     check(r.eng === 'google' && /fini\? Oui$/.test(r.text) && !r.err.length, 'onglet ferme en pleine dictee : la suivante prend la place chez Google', r);
+
+    raz(); mode('lent'); const c1 = await post('/api/voice/start', { lang: 'fr' }), Ec = events(c1.j.vid);
+    for (let i = 0; i < 4; i++) await post('/api/voice/chunk', { vid: c1.j.vid, data: Buffer.alloc(6400, 1).toString('base64') });
+    await sleep(300); await post('/api/voice/stop', { vid: c1.j.vid }); r = await parle(4, 'fr'); const tc = await Ec.end; mode('ok');
+    check(r.eng === 'google' && claudeN === 0 && !r.err.length && /fini\? Oui$/.test(r.text) && /fini\? Oui$/.test(tc) && gg().bytes === 51200, 'arret puis nouvelle dictee aussitot : Google ecrit les deux, rien n’est perdu', [r, tc, gg()]);
 
     await post('/api/settings', { dictEngine: 'google' }); mode('refus'); raz(); r = await parle(5, 'fr');
     check(r.eng === 'google>claude' && r.text === 'texte direct ICALL' && claudeBytes === 32000 && !r.err.length, 'Google refuse : Claude ecrit tout le son', r);
