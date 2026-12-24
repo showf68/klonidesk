@@ -329,7 +329,7 @@ def lecture():
 def notification_apres_retour():
     """24/12 : notification touchee juste apres « Retour » : l'ecran glissait vers la liste et y restait"""
     ctl('reset'); start('--es', 'open', 's1'); wait('Explorer les', 10); d = []
-    for a in (0, .15, .3, .45, .6, .8):
+    for a in (0, .1, .15, .2, .25, .3, .35, .4, .45, .5, .55, .6, .7, .8): # la fin du glissement tombe vers 0,3 a 0,5 s : c'est la que ca cassait encore une fois sur 15
         sh(f'am start -n {ACT} --es open s1'); time.sleep(2); sh(f'input keyevent 4 & sleep {a}; am start -n {ACT} --es open gg1'); time.sleep(2.5); b = field(); d.append(bool(b) and bool(find('Devis du site vitrine')))
     check('la session s’ouvre a chaque fois', all(d), d)
 

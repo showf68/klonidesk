@@ -69,9 +69,12 @@ enum class Layout { PHONE, MID, WIDE }
 @Composable
 fun layoutOf(): Layout { val w = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp; return if (w >= 900) Layout.WIDE else if (w >= 600) Layout.MID else Layout.PHONE }
 
+/** Derniere ouverture exterieure deja faite (voir MainActivity.nav) */
+private var navSeen = 0L
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Home(current: String?, startPage: Int, nav: Int = 0, setCurrent: (String) -> Unit, onPageChange: (Int) -> Unit = {}, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, sharedFile: Uri? = null, openClok: (ClokRun, Boolean, ClokBestLaunch?) -> Unit = { _, _, _ -> }, pendingAmpToken: String? = null, onAmpHandled: () -> Unit = {}) {
+fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCurrent: (String) -> Unit, onPageChange: (Int) -> Unit = {}, shared: String?, sharedImage: Uri?, onShared: () -> Unit, settings: () -> Unit, superchrome: () -> Unit, costs: () -> Unit = {}, tasks: () -> Unit = {}, sharedFile: Uri? = null, openClok: (ClokRun, Boolean, ClokBestLaunch?) -> Unit = { _, _, _ -> }, pendingAmpToken: String? = null, onAmpHandled: () -> Unit = {}) {
     val lay = layoutOf()
     // panneaux logiques : -1 mails (avec bascule de boite en haut), 0 sessions, 1 conversation, 2 infos, 3 accueil, 4 serveurs
     fun pageOf(p: Int): Int = when (lay) {
@@ -160,7 +163,7 @@ fun Home(current: String?, startPage: Int, nav: Int = 0, setCurrent: (String) ->
     androidx.compose.runtime.LaunchedEffect(rPage) { if (rPage != -99) { go(rPage); me.icall.klonidesk.RemoteCtl.page.value = -99 } }
     LaunchedEffect(startPage, lay) { if (startPage != reported && pager.currentPage != pageOf(startPage)) { reported = startPage; pager.scrollToPage(pageOf(startPage)) } }
     // 24/12 : notification touchee pendant que l'ecran glisse (juste apres « Retour ») : la page demandee gagne sur le glissement en cours
-    LaunchedEffect(nav) { if (nav > 0) { reported = startPage; pager.scrollToPage(pageOf(startPage)) } }
+    LaunchedEffect(nav) { if (nav.first != 0L && nav.first != navSeen) { navSeen = nav.first; reported = nav.second; pager.scrollToPage(pageOf(nav.second)) } } // une fois : revenir des Reglages ne rejoue pas
     // 12/12 : retour = panneau de gauche ; 2e appui en moins de 0,6 s = fermer l'appli (tout a gauche : un petit mot le dit)
     var activeClok by remember { mutableStateOf<Triple<ClokRun, Boolean, ClokBestLaunch?>?>(null) }
     var lastBack by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }

@@ -59,8 +59,10 @@ class MainActivity : ComponentActivity() {
     private var logged by mutableStateOf(false)
     private var current by mutableStateOf<String?>(null)
     private var page by mutableIntStateOf(1)
-    /** +1 a chaque ouverture demandee de l'exterieur (notification, widget, partage) : `page` seul ne change pas si l'ecran etait deja en train de glisser */
-    private var nav by mutableIntStateOf(0)
+    /** Ouverture demandee de l'exterieur (notification, widget, partage) : numero + page. `page` ne suffit pas : l'ecran y ecrit la page ou il s'arrete,
+     *  et la fin d'un glissement (« Retour » juste avant) effacait la page demandee */
+    private var nav by mutableStateOf(0L to 1)
+    private fun goTo(p: Int) { screen = Screen.Home; page = p; nav = System.nanoTime() to p }
     private var clokTarget by mutableStateOf<Triple<me.icall.klonidesk.ui.ClokRun, Boolean, me.icall.klonidesk.ui.ClokBestLaunch?>?>(null)
     private var pendingAmpToken by mutableStateOf<String?>(null)
     /** Texte ou image partages vers l'appli : deposes dans la saisie de la session ouverte */
@@ -237,11 +239,10 @@ class MainActivity : ComponentActivity() {
             i.removeExtra("openAmp")
             if (Store.machineId.isNotBlank()) { Store.machineId = ""; Store.machineName = ""; Sessions.reset() }
             pendingAmpToken = it
-            screen = Screen.Home
-            page = 0
+            goTo(0)
         }
-        i?.getStringExtra("open")?.let { current = it; Store.last = it; screen = Screen.Home; page = if (i.getBooleanExtra("info", false)) 2 else 1; nav++ }
-        if (i?.getBooleanExtra("sessions", false) == true) { screen = Screen.Home; page = 0; nav++ }
+        i?.getStringExtra("open")?.let { current = it; Store.last = it; goTo(if (i.getBooleanExtra("info", false)) 2 else 1) }
+        if (i?.getBooleanExtra("sessions", false) == true) goTo(0)
         if (i?.getBooleanExtra("settings", false) == true) screen = Screen.Settings
         if (i?.getBooleanExtra("tasks", false) == true) screen = Screen.Tasks
         if (i?.getBooleanExtra("superchrome", false) == true) screen = Screen.SuperChrome
@@ -271,7 +272,7 @@ class MainActivity : ComponentActivity() {
                 val mt = i.type ?: contentResolver.getType(u) ?: ""
                 if (mt.startsWith("image/") && !mt.contains("svg")) sharedImage = u else sharedFile = u
             }
-            if (current != null) { screen = Screen.Home; page = 1; nav++ }
+            if (current != null) goTo(1)
         }
     }
 }
