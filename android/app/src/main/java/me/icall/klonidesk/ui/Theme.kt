@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.em
 import androidx.core.view.WindowCompat
@@ -108,3 +109,7 @@ fun dirOf(t: CharSequence): androidx.compose.ui.text.style.TextDirection {
     for (c in t) { if (c in '\u0590'..'\u05FF') he++ else if (c in 'A'..'Z' || c in 'a'..'z' || c in '\u00C0'..'\u024F') la++ }
     return if (he > la) androidx.compose.ui.text.style.TextDirection.Rtl else if (la > 0) androidx.compose.ui.text.style.TextDirection.Ltr else androidx.compose.ui.text.style.TextDirection.Content
 }
+
+/** 24/12 : a poser sur tout HorizontalPager. Pendant une rotation, Android mesure parfois l'ecran avec une largeur de 0 : toutes les pages y « tiennent »
+ *  et le pager s'arrete sur la DERNIERE (l'appli s'ouvrait sur Serveurs, 5 rotations sur 10). Cette mesure-la ne va plus jusqu'a lui. */
+fun androidx.compose.ui.Modifier.noZeroWidth() = layout { m, c -> if (c.maxWidth == 0) layout(0, 0) { } else { val r = m.measure(c); layout(r.width, r.height) { r.place(0, 0) } } }

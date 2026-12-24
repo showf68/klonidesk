@@ -185,7 +185,7 @@ fun ImageViewer(paths: List<String>, start: Int, onClose: () -> Unit) {
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 1f - 0.7f * pull.coerceIn(0f, 1f)))) {
-            HorizontalPager(pager, Modifier.fillMaxSize(), key = { paths[it] }, userScrollEnabled = !zoomed, pageSpacing = 14.dp) { i ->
+            HorizontalPager(pager, Modifier.fillMaxSize().noZeroWidth(), key = { paths[it] }, userScrollEnabled = !zoomed, pageSpacing = 14.dp) { i ->
                 ZoomImage(paths[i], active = pager.currentPage == i, onZoom = { if (pager.currentPage == i) zoomed = it }, onTap = { bars = !bars }, onOutside = onClose, onPull = { pull = it })
             }
             if (bars && pull < 0.02f) {

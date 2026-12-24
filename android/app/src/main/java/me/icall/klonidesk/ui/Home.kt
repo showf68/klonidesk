@@ -332,7 +332,7 @@ fun Home(current: String?, startPage: Int, nav: Pair<Long, Int> = 0L to 1, setCu
             }
         }
     Box(Modifier.weight(1f).fillMaxWidth()) {
-        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
+        HorizontalPager(pager, Modifier.fillMaxSize().noZeroWidth(), beyondViewportPageCount = 1, key = { it }) { page ->
             Box(Modifier.fillMaxSize().focusRequester(pageFocus[page]).onFocusChanged { pageHas[page] = it.hasFocus }.focusProperties { canFocus = pageAllow[page] }.focusTarget()) { when (lay) {
                 Layout.PHONE -> when (page) { 0 -> Mails(); 1 -> Sess(); 2 -> Chat(); 3 -> Info(); 4 -> Home2(); else -> Fleet() }
                 Layout.MID -> when (page) { 0 -> Mails(); 1 -> Tablet(270, false); 2 -> Info(); 3 -> Home2(); else -> Fleet() }
