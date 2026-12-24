@@ -131,7 +131,7 @@ const srvHttp = http.createServer((q, res) => {
       let b = {}; try { b = JSON.parse(Buffer.concat(ch).toString()); } catch (e) { /* vide */ }
       const dup = !!(b._idem && live.idem.has(b._idem)), r = dup ? live.idem.get(b._idem) : act(u.pathname, b); if (b._idem) live.idem.set(b._idem, r);
       if (b.data) b.data = b.data.length + ' car.';
-      live.posts.push({ t: Date.now(), path: u.pathname, body: b, dup }); json(res, r);
+      live.posts.push({ t: Date.now(), path: u.pathname, body: b, dup }); json(res, u.pathname === '/api/settings' ? { dictEngine: live.dict = b.dictEngine || live.dict || 'claude', dict: { claude: true, google: 'gmail-a' } } : r);
     }); return;
   }
   live.gets[u.pathname] = (live.gets[u.pathname] || 0) + 1;
@@ -156,7 +156,7 @@ const srvHttp = http.createServer((q, res) => {
   if (u.pathname === '/api/search') return json(res, /cerfeuil/i.test(u.searchParams.get('q')) ? [{ id: 'x1', open: 'gg2', title: 'Longue discussion de cuisine', who: 'Google', snippet: 'ajoute le Cérfeuil frais a la fin', mtime: now - 50 * 60e3, engine: 'agy' }] : []);
   if (u.pathname === '/api/pend') { sse(res); pends.add(res); q.on('close', () => pends.delete(res)); res.write('data: ' + JSON.stringify({ pin: [], cmd: live.cmd ? [live.cmd.id] : [] }) + '\n\n'); const t = setInterval(() => res.write(': ping\n\n'), 15000); q.on('close', () => clearInterval(t)); return; }
   if (u.pathname === '/api/cmdok/pending') return json(res, { list: live.cmd ? [live.cmd] : [] });
-  if (u.pathname === '/api/settings') return json(res, { quick: [{ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }, { label: '/oucaenest', text: '/oucaenest' }, { label: '/goafond', text: '/goafond' }, { label: '/ameliore', text: '/ameliore' }] });
+  if (u.pathname === '/api/settings') return json(res, { dictEngine: live.dict || 'claude', dict: { claude: true, google: 'gmail-a' }, quick: [{ label: 'continue', text: 'continue' }, { label: 'alors ?', text: 'alors?' }, { label: '/oucaenest', text: '/oucaenest' }, { label: '/goafond', text: '/goafond' }, { label: '/ameliore', text: '/ameliore' }] });
   // onglet CLOK allume, comme chez l'utilisateur : la barre a donc 5 onglets quand un chantier est ouvert
   if (u.pathname === '/api/clok/sessions') { const R = (i, a) => ({ id: 'k' + i, title: 'Tri des messages ' + i, status: a ? 'running' : 'done', active: a, startedAt: Date.now() - i * 600e3, updatedAt: Date.now() - i * 300e3, durationSec: 120 }); return json(res, { enabled: true, canStop: false, active: [R(1, true), R(2, true)], recent: Array.from({ length: 20 }, (_, i) => R(i + 3, false)) }); }
   if (u.pathname === '/api/accounts') return json(res, { google: { available: true, active: 'gmail-a', list: ['gmail-a', 'gmail-b'].map((alias, i) => ({ alias, email: alias + '@example.com', on: true, gem: { h5: { pct: i ? 5 : 72, resetsAt: Math.floor(now / 1000) + 7200 }, d7: { pct: i ? 11 : 80, resetsAt: Math.floor(now / 1000) + 3 * 86400 } }, cl: { h5: { pct: 30 }, d7: { pct: 35 } } })) }, codex: { available: true, active: 'codex', list: [{ alias: 'codex', kind: 'main', plan: 'prolite', h5: null, d7: { pct: 69, resetsAt: Math.floor(now / 1000) + 4 * 86400 } }] }, active: 'principal', list: [

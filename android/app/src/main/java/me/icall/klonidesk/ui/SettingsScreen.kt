@@ -26,10 +26,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,9 +41,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import me.icall.klonidesk.BuildConfig
+import me.icall.klonidesk.Net
 import me.icall.klonidesk.Store
 import me.icall.klonidesk.WatchService
+import org.json.JSONObject
 
 /**
  * Parametres. 25/11 : l'ecran DEFILE (sur le F21, « Se deconnecter » et la version etaient hors de l'ecran), rangement en
@@ -58,6 +63,21 @@ fun SettingsScreen(back: () -> Unit, logout: () -> Unit) {
     var lock by remember { mutableStateOf(Store.lock) }
     val secure = remember { (ctx.getSystemService(android.content.Context.KEYGUARD_SERVICE) as android.app.KeyguardManager).isDeviceSecure }
     var outArm by remember { mutableStateOf(false) }
+
+    val scope = rememberCoroutineScope()
+    var dict by remember { mutableStateOf("") }
+    var dictSub by remember { mutableStateOf("Lecture du réglage…") }
+    fun readDict(o: JSONObject) {
+        val d = o.optJSONObject("dict")
+        dict = o.optString("dictEngine")
+        dictSub = when {
+            d == null -> "Le serveur doit être mis à jour"
+            d.optString("google").isEmpty() -> "Google : aucun compte connecté"
+            !d.optBoolean("claude") -> "Claude : connexion finie, Google écrit tout"
+            else -> "Site et appli. Si l'un tombe, l'autre prend le relais"
+        }
+    }
+    LaunchedEffect(Unit) { try { readDict(Net.getJson("/api/settings")) } catch (e: Exception) { dictSub = "Serveur injoignable" } }
 
     @Composable fun Group(title: String, content: @Composable () -> Unit) {
         Text(title.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Kc.mute, letterSpacing = 0.8.sp, modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 6.dp))
@@ -97,6 +117,15 @@ fun SettingsScreen(back: () -> Unit, logout: () -> Unit) {
                     Pick("Clair", theme == "light") { Store.theme = "light" }
                     Pick("Sombre", theme == "dark") { Store.theme = "dark" }
                     Pick("Auto", theme == "auto") { Store.theme = "auto" }
+                }
+            }
+            // Moteur de la dictee (24/12) : reglage du SERVEUR, commun au site et a l'appli ; l'autre moteur prend le relais s'il tombe
+            Group("Dictée") {
+                Line("Moteur de la dictée", dictSub, first = true) {
+                    for ((k, name) in listOf("claude" to "Claude", "google" to "Google")) Pick(name, dict == k) {
+                        val old = dict; dict = k
+                        scope.launch { try { readDict(Net.post("/api/settings", JSONObject().put("dictEngine", k))) } catch (e: Exception) { dict = old; dictSub = "Non enregistré : " + (e.message ?: "serveur injoignable") } }
+                    }
                 }
             }
             Group("Notifications") {

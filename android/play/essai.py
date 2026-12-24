@@ -477,6 +477,16 @@ def arriere_plan():
     r = until(lambda: ctl('journal')['gets'].get('/api/mails', 0) >= 2, 45); j = ctl('journal')['gets']
     check('mise a jour en arriere-plan : mails des 2 boites, comptes, serveurs', bool(r) and bool(until(lambda: ctl('journal')['gets'].get('/api/fleet'), 40)), (g, j)); print('       lu en arriere-plan :', json.dumps(ctl('journal')['gets']))
 
+def moteur_dictee(): # 24/12 : Claude ou Google, reglage du serveur
+    ctl('reset'); start('--es', 'open', 's1'); page(1); page(1); wait('Accueil', 8)
+    for _ in range(8):
+        if find('Paramètres'): break
+        sh(f'input swipe {W // 2} {int(H * .8)} {W // 2} {int(H * .3)} 300'); time.sleep(.6)
+    check('Paramètres ouverts', tap('Paramètres') and bool(wait('Moteur de la dictée', 8)), texts())
+    check('réglage lu sur le serveur', bool(wait('prend le relais', 8)), texts()); shot('moteur_dictee')
+    tap('Google', exact=True); r = until(lambda: posts('/api/settings'), 8)
+    check('Google enregistré sur le serveur', bool(r) and r[-1]['body'].get('dictEngine') == 'google', r); time.sleep(1); shot('moteur_dictee_google'); sh('input keyevent 4')
+
 def journal_erreurs():
     ctl('reset'); start('--es', 'open', 's1'); ctl('mode?m=e500'); [page(1) for _ in range(3)]; time.sleep(3); ctl('mode?m=ok'); start('--ez', 'sessions', 'true')
     r = until(lambda: posts('/api/errlog'), 45); check('les erreurs arrivent au journal du serveur', bool(r), posts())
@@ -486,7 +496,7 @@ sh(f'wm size {SIZE}'); sh(f'wm density {DPI}'); time.sleep(2)
 W, H = struct.unpack('>II', adb('exec-out', 'screencap', '-p', out=True)[16:24]); print(f'ecran reel {W}x{H}, demande {SIZE}', flush=True) # un geste calcule sur un faux ecran part de la barre du bas = retour a l'accueil
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0')
 sh('logcat -b crash -c')
-STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, clavier, couche, ecran_recree, rotations, gros_collage, recherche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, touches, lecture, notification_apres_retour, micro_muet, hors_ligne, appli_tuee_puis_reseau, coupures, dictee_hors_ligne, dictee_interrompue, serveur_injoignable, trou, mesures, arriere_plan, journal_erreurs, connexion_google]
+STEPS = [connexion, connexion_perdue, ecrans_en_ligne, chantiers, google, bascule_moteur, commande_a_autoriser, poche, clavier, couche, ecran_recree, rotations, gros_collage, recherche, serveur_detail, reset_compte, archiver_dev, mail_vers_ia, panneau_rapide, touche_1er_appui, touches, lecture, notification_apres_retour, micro_muet, hors_ligne, appli_tuee_puis_reseau, coupures, dictee_hors_ligne, dictee_interrompue, moteur_dictee, serveur_injoignable, trou, mesures, arriere_plan, journal_erreurs, connexion_google]
 only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] else None
 for s in STEPS:
     if only is None or s.__name__ in only or s is connexion: step(s)
