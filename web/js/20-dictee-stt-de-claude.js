@@ -77,24 +77,55 @@ async function voiceOpenStream(R) {
   if (rec === R) R.vid = r.vid; else api('/api/voice/stop', { vid: r.vid }); // micro deja coupe entre-temps
   return r;
 }
+function dictDownsample16k(x, sampleRate) {
+  const toPcm = v => {
+    const c = Math.max(-1, Math.min(1, v));
+    return c < 0 ? Math.round(c * 0x8000) : Math.round(c * 0x7fff);
+  };
+  if (!sampleRate || sampleRate === 16000) {
+    const pcm = new Int16Array(x.length);
+    for (let i = 0; i < x.length; i++) pcm[i] = toPcm(x[i]);
+    return pcm;
+  }
+  const ratio = sampleRate / 16000;
+  const n = Math.floor(x.length / ratio);
+  const pcm = new Int16Array(n);
+  if (ratio > 1) {
+    // Moyenne de chaque tranche (filtre passe-bas) : evite le repliement (aliasing) de la decimation 1-sur-3
+    for (let i = 0; i < n; i++) {
+      const a = Math.floor(i * ratio), b = Math.min(x.length, Math.max(a + 1, Math.floor((i + 1) * ratio)));
+      let sum = 0;
+      for (let j = a; j < b; j++) sum += x[j];
+      pcm[i] = toPcm(sum / (b - a));
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      const pos = i * ratio, a = Math.floor(pos), b = Math.min(x.length - 1, a + 1), f = pos - a;
+      pcm[i] = toPcm(x[a] + (x[b] - x[a]) * f);
+    }
+  }
+  return pcm;
+}
 async function voiceOn() {
   if (rec || recStarting) return;
   recStarting = true;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-    const ctx = new AudioContext();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    // 24/12 : 16 kHz natif (resampler WebAudio haute qualite du navigateur) ; repli AudioContext defaut + moyenne anti-aliasing
+    let ctx;
+    try { ctx = new AudioContext({ sampleRate: 16000 }); } catch (e) { ctx = new AudioContext(); }
+    if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) { /* rien */ } }
     const src = ctx.createMediaStreamSource(stream);
-    const proc = ctx.createScriptProcessor(4096, 1, 1);
-    const ratio = ctx.sampleRate / 16000;
+    const proc = ctx.createScriptProcessor(ctx.sampleRate <= 24000 ? 2048 : 4096, 1, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
     let chunks = [];
     const R = { vid: null, stream, ctx, timer: null, flush: null, sid: cur };
     rec = R; // tout de suite : voiceOpenStream compare a `rec`
     proc.onaudioprocess = e => {
-      const x = e.inputBuffer.getChannelData(0), n = Math.floor(x.length / ratio), pcm = new Int16Array(n);
-      for (let i = 0; i < n; i++) { const v = Math.max(-1, Math.min(1, x[Math.floor(i * ratio)])); pcm[i] = v * 0x7fff; }
-      chunks.push(pcm);
+      chunks.push(dictDownsample16k(e.inputBuffer.getChannelData(0), ctx.sampleRate));
     };
-    src.connect(proc); proc.connect(ctx.destination);
+    src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
     // Envois l'un APRES l'autre : en parallele, a travers Cloudflare (KloniDesk Cloud), les morceaux arrivaient
     // dans le desordre = voix brouillee, rien de transcrit. Pendant un envoi, le son s'accumule pour le suivant.
     // Sans flux ouvert (R.vid nul : demarrage ou changement de flux) le son attend aussi, rien n'est perdu.
