@@ -31,7 +31,7 @@ object AtelierLock {
         try { app.sendOrderedBroadcast(i, null, r, null, 0, null, null) } catch (e: Exception) { if (cont.isActive) cont.resume(Pair(-1, e.message ?: "")) }
     }
 
-    suspend fun open(app: Context, apkCode: Int): String? {
+    suspend fun open(app: Context, apkCode: Int, applis: Boolean = false): String? {
         if (pkg.isBlank() || route.isBlank()) return null
         var key = ""
         for (n in 1..6) {
@@ -41,9 +41,21 @@ object AtelierLock {
             delay(1200)
         }
         if (key.isEmpty()) return "identifiant d'appareil indisponible"
-        val t = Net.post("/api/app/$route-token", JSONObject().put("k", key).put("code", apkCode))
+        val t = Net.post("/api/app/$route-token", JSONObject().put("k", key).put("code", apkCode).apply { if (applis) put("quoi", "applis") })
         val (code, data) = send(app, "MAJ_OUVRIR", mapOf("g" to t.getString("g"), "k" to key, "sig" to t.getString("sig")))
         return if (code == 74) null else "ouverture refusee ($code) $data"
+    }
+
+    /** Menu « Mettre a jour mes applis » (25/12) : le verrou s'ouvre quelques minutes (il se referme SEUL), puis le Play Store s'ouvre sur ses mises a jour. Rend la phrase a afficher. */
+    suspend fun openStore(ctx: Context): String {
+        val err = try { open(ctx.applicationContext, 0, applis = true) } catch (e: Exception) { e.message ?: "erreur" }
+        if (err != null) return "Le verrou n'a pas ouvert : $err"
+        val store = "com.android.vending"
+        for (i in listOf(Intent("com.google.android.finsky.VIEW_MY_DOWNLOADS").setPackage(store), ctx.packageManager.getLaunchIntentForPackage(store))) {
+            if (i == null) continue
+            try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return "Ouvert 5 minutes : appuie sur « Tout mettre à jour »" } catch (e: Exception) { /* page absente de cette version du Play Store : son accueil */ }
+        }
+        return "Ouvert 5 minutes : ouvre le Play Store"
     }
 
     fun markRelock(app: Context) { if (pkg.isNotBlank()) app.getSharedPreferences(PREFS, 0).edit().putBoolean("relock", true).apply() }

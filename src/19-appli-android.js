@@ -84,8 +84,13 @@ function apkRepo() { return CONFIG.apkRepo || CONFIG.personalDir || path.join(__
 async function appAtelierToken(dev, b) {
   if (!dev) throw new Error('reserve a l\u2019appli');
   if (adbAllowedIds().length && !adbAllowed(dev.id)) throw new Error('appareil non autorise');
-  const L = await appLatest(); if (!L || Number(b.code) !== L.code) throw new Error('version inconnue');
-  if (!(appUpdAsked.get(dev.id) > Date.now() - 15 * 60000)) throw new Error('aucune mise a jour proposee a cet appareil recemment');
+  // 25/12 : « Mettre a jour mes applis » (menu de l'appli) : meme fenetre, courte et refermee par le telephone, pour les mises a jour du Play Store.
+  // Demande par un humain sur SON telephone autorise ; la liste des appareils autorises doit exister (jamais « tout le monde » ici).
+  if (b.quoi === 'applis') { if (!adbAllowed(dev.id)) throw new Error('appareil non autorise'); }
+  else {
+    const L = await appLatest(); if (!L || Number(b.code) !== L.code) throw new Error('version inconnue');
+    if (!(appUpdAsked.get(dev.id) > Date.now() - 15 * 60000)) throw new Error('aucune mise a jour proposee a cet appareil recemment');
+  }
   const k = String(b.k || ''); if (!/^[A-Za-z0-9_+\/=.:-]{8,200}$/.test(k)) throw new Error('identifiant invalide');
   if (Date.now() - (appTokAt.get(dev.id) || 0) < 60000) throw new Error('trop rapproche : reessaie dans une minute');
   appTokAt.set(dev.id, Date.now());
@@ -94,7 +99,7 @@ async function appAtelierToken(dev, b) {
   const grant = 'maj-' + new Date().toISOString().replace(/\D/g, '').slice(0, 12);
   const sig = await new Promise((ok, ko) => require('child_process').execFile('php', [php, 'RELEASE', k, grant, pem], { windowsHide: true, timeout: 15000 }, (e, out) => e ? ko(new Error('signature refusee')) : ok(String(out).trim())));
   if (!sig) throw new Error('signature vide');
-  log('appli : jeton de mise a jour ' + ATELIER.dir + ' signe pour', dev.name, grant);
+  log('appli : jeton de mise a jour ' + ATELIER.dir + ' signe pour', dev.name, grant, b.quoi === 'applis' ? '(ses applis)' : '');
   return { g: grant, sig };
 }
 function appUpdTools() { return !IS_WIN && fs.existsSync(appTool('phone-pose.sh')) && fs.existsSync(path.join(HOME, 'bin', 'phone')) && fs.existsSync(path.join(DEV_ROOT, ATELIER.dir, 'tools', 'atelier.sh')); }

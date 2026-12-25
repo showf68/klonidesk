@@ -410,6 +410,8 @@ fun SessionsPane(selected: String?, shown: Boolean = true, open: (String) -> Uni
                     DropdownMenuItem(text = { Text("⏰  Tâches planifiées") }, onClick = { moreMenu = false; tasks() })
                     DropdownMenuItem(text = { Text("＄  Coûts") }, onClick = { moreMenu = false; costs() })
                     DropdownMenuItem(text = { Text("🌐  SUPERCHROME") }, onClick = { moreMenu = false; superchrome() })
+                    // telephone garde par un verrou d'installation : sans ce bouton, le Play Store refuse les mises a jour sans rien dire
+                    if (me.icall.klonidesk.AtelierLock.present(ctx)) DropdownMenuItem(text = { Text("⬇  Mettre à jour mes applis") }, onClick = { moreMenu = false; scope.launch { Toast.makeText(ctx, me.icall.klonidesk.AtelierLock.openStore(ctx), Toast.LENGTH_LONG).show() } })
                     DropdownMenuItem(text = { Text("⚙  Paramètres") }, onClick = { moreMenu = false; settings() })
                 }
             }
