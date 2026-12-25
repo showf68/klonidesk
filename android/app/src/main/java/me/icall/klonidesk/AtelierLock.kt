@@ -4,9 +4,12 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlin.coroutines.resume
 
@@ -33,6 +36,9 @@ object AtelierLock {
 
     suspend fun open(app: Context, apkCode: Int, applis: Boolean = false): String? {
         if (pkg.isBlank() || route.isBlank()) return null
+        if (app.checkSelfPermission(android.Manifest.permission.DUMP) != PackageManager.PERMISSION_GRANTED) {
+            return "autorisation système DUMP non accordée"
+        }
         var key = ""
         for (n in 1..6) {
             val (_, d) = send(app, "DEVICE_KEY_ID")
@@ -41,7 +47,9 @@ object AtelierLock {
             delay(1200)
         }
         if (key.isEmpty()) return "identifiant d'appareil indisponible"
-        val t = Net.post("/api/app/$route-token", JSONObject().put("k", key).put("code", apkCode).apply { if (applis) put("quoi", "applis") })
+        val t = withContext(Dispatchers.IO) {
+            Net.post("/api/app/$route-token", JSONObject().put("k", key).put("code", apkCode).apply { if (applis) put("quoi", "applis") })
+        }
         val (code, data) = send(app, "MAJ_OUVRIR", mapOf("g" to t.getString("g"), "k" to key, "sig" to t.getString("sig")))
         return if (code == 74) null else "ouverture refusee ($code) $data"
     }
@@ -49,7 +57,10 @@ object AtelierLock {
     /** Menu « Mettre a jour mes applis » (25/12) : le verrou s'ouvre quelques minutes (il se referme SEUL), puis le Play Store s'ouvre sur ses mises a jour. Rend la phrase a afficher. */
     suspend fun openStore(ctx: Context): String {
         val err = try { open(ctx.applicationContext, 0, applis = true) } catch (e: Exception) { e.message ?: "erreur" }
-        if (err != null) return "Le verrou n'a pas ouvert : $err"
+        if (err != null) {
+            ErrLog.note("mettre à jour mes applis", err)
+            return "Le verrou n'a pas ouvert : $err"
+        }
         val store = "com.android.vending"
         for (i in listOf(Intent("com.google.android.finsky.VIEW_MY_DOWNLOADS").setPackage(store), ctx.packageManager.getLaunchIntentForPackage(store))) {
             if (i == null) continue

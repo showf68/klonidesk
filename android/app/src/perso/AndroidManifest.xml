@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Edition perso : le gestionnaire d'appareil (app.properties, atelierPkg) doit etre visible pour AtelierLock (Android 11+) -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- AtelierReceiver d'Hasimonet exige android.permission.DUMP (accorde une fois par pm grant, comme WRITE_SECURE_SETTINGS) -->
+    <uses-permission android:name="android.permission.DUMP" />
     <queries>
         <package android:name="${atelierPkg}" />
     </queries>
