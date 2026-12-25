@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +54,7 @@ import org.json.JSONObject
  * Parametres. 25/11 : l'ecran DEFILE (sur le F21, « Se deconnecter » et la version etaient hors de l'ecran), rangement en
  * groupes (Affichage, Notifications, Securite, Ce telephone, Compte), apparence au choix, verrou a l'ouverture.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(back: () -> Unit, logout: () -> Unit) {
     val ctx = LocalContext.current
@@ -209,6 +212,49 @@ fun SettingsScreen(back: () -> Unit, logout: () -> Unit) {
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                     )
                 }
+            }
+            Group("Modèles (affichés et par défaut)") {
+                @Composable fun ProviderModels(provider: String, label: String, all: List<Pair<String, String>>, first: Boolean = false) {
+                    var vis by remember { mutableStateOf(Store.visibleModels(provider)) }
+                    var def by remember { mutableStateOf(Store.defaultModel(provider)) }
+                    if (!first) Box(Modifier.fillMaxWidth().height(1.dp).background(Kc.line.copy(alpha = 0.6f)))
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+                        Text("Modèles affichés dans Infos", fontSize = 11.sp, color = Kc.mute)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for ((k, nm) in all) {
+                                val on = k in vis
+                                Text(
+                                    nm, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (on) Color.White else Kc.ink, maxLines = 1,
+                                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                        .background(if (on) Kc.clay else Kc.code)
+                                        .clickable {
+                                            val next = if (on && vis.size > 1) vis - k else if (!on) vis + k else vis
+                                            vis = next; Store.setVisibleModels(provider, next)
+                                        }.padding(horizontal = 11.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                        Text("Par défaut pour une nouvelle discussion", fontSize = 11.sp, color = Kc.mute, modifier = Modifier.padding(top = 2.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for ((k, nm) in all.filter { it.first in vis }) {
+                                val isDef = def == k
+                                Text(
+                                    nm, fontSize = 12.sp, fontWeight = if (isDef) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isDef) Color.White else Kc.ink, maxLines = 1,
+                                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                        .background(if (isDef) Kc.ok else Kc.code)
+                                        .clickable { def = k; Store.setDefaultModel(provider, k) }
+                                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                ProviderModels("google", "Google (Gemini / Claude)", listOf("neon" to "Néon", "carbon" to "Carbone", "helium" to "Hélium", "hydrogen" to "Hydrogène", "orchestrator" to "Orchestrator", "opus-g" to "Opus", "sonnet-g" to "Sonnet"), first = true)
+                ProviderModels("claude", "Claude", listOf("fable" to "Fable", "opus" to "Opus", "sonnet" to "Sonnet", "haiku" to "Haiku"))
+                ProviderModels("codex", "Codex (OpenAI)", listOf("astra" to "Astra", "sol" to "Sol", "terra" to "Terra", "luna" to "Luna"))
             }
             Group("Compte") {
                 Line(Store.email.ifBlank { "Connecté" }, "Serveur : " + Store.serverName + " · " + Store.server.removePrefix("https://"), first = true) { }

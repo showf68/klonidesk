@@ -274,7 +274,7 @@ object Sessions {
                     notifyChanges(raw, next)
                     raw = next; publish()
                     val now = System.currentTimeMillis()
-                    if (now - diskAt > 5000) { diskAt = now; NetCache.put(DISK, d); if (fg) Chats.prefetch(next.filter { it.inNow }) }
+                    if (now - diskAt > 5000) { diskAt = now; NetCache.put(DISK, d); if (fg) Chats.prefetch(next) }
                     try { KloniWidget.render(app, next) } catch (e: Exception) { /* pas de widget pose */ }
                 }
             } catch (e: ReloginException) { relogin.value = true; Store.logout() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: OfflineException) { /* coupure reseau : l'appli le dit deja */ } catch (e: java.io.IOException) { /* flux coupe */ } catch (e: Exception) { ErrLog.note("flux des sessions", e) }

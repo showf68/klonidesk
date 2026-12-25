@@ -42,10 +42,15 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -172,7 +177,20 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
                 Text(s?.title ?: "Infos", fontSize = 15.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (s != null) {
                     Spacer(Modifier.height(7.dp))
-                    // pastille d'etat vivante + modele + cout + part du quota
+                    // compagnie + modele + compte utilise + pastille d'etat + cout + part du quota
+                    val acctTop = st?.optString("account").orEmpty().ifBlank { s.account }
+                    val provTop = when {
+                        s.opencode -> "OpenCode"
+                        s.agy -> if (s.model.contains("claude", true)) "Claude · Google" else "Gemini"
+                        s.engine == "codex" -> "Codex"
+                        else -> "Claude"
+                    }
+                    val provTopCol = when {
+                        s.opencode -> Color(0xFF7C3AED)
+                        s.agy && !s.model.contains("claude", true) -> Color(0xFF3B5BDB)
+                        s.engine == "codex" && !s.agy -> Kc.codex
+                        else -> Color(0xFFC25938)
+                    }
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                         val stc = statusColor(s)
                         Row(Modifier.clip(RoundedCornerShape(999.dp)).background(stc.copy(alpha = 0.13f)).border(1.dp, stc.copy(alpha = 0.35f), RoundedCornerShape(999.dp)).padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -180,7 +198,19 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
                             Spacer(Modifier.width(5.dp))
                             Text(statusLabel(s), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (s.status == "waiting") Kc.err else if (s.goLabel.isNotEmpty() || s.canClose) Kc.ok else Kc.ink)
                         }
+                        Row(Modifier.clip(RoundedCornerShape(999.dp)).background(provTopCol.copy(alpha = 0.12f)).border(1.dp, provTopCol.copy(alpha = 0.28f), RoundedCornerShape(999.dp)).padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).background(provTopCol, CircleShape))
+                            Spacer(Modifier.width(4.dp))
+                            Text(provTop, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = provTopCol, maxLines = 1)
+                        }
                         ModelBadge(s.model, s.agy)
+                        if (acctTop.isNotBlank()) {
+                            Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.7f), RoundedCornerShape(999.dp)).padding(horizontal = 7.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Person, null, tint = Kc.mute, modifier = Modifier.size(11.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text(acctTop, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                         val full = st?.optString("model").orEmpty()
                         if (full.isNotBlank()) Text(full, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink.copy(alpha = 0.85f))
                         val cost = if (s.cost > 0) s.cost else (st?.optDouble("cost", 0.0) ?: 0.0)
@@ -197,31 +227,47 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
             }
             if (s != null) {
                 Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // 4 actions primaires en grille 2x2 equilibree (jamais tronquees)
+                    // 6 actions sur UNE SEULE ligne : Favori · Renommer · Plus tard · Pause · Tuer · Fermer
                     val ready = (s.canClose || (s.empty && s.status != "waiting")) && !s.busy && s.bgN == 0
                     val paused = s.napped && s.status == "stopped" && s.quotaAt == 0L
                     val running = s.status in listOf("working", "waiting", "starting")
-                    @Composable fun RowScope.PriBtn(icon: ImageVector, label: String, tint: Color, fill: Boolean, enabled: Boolean = true, onClick: () -> Unit) =
-                        Row(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp)).background(if (fill) tint else tint.copy(alpha = if (enabled) 0.09f else 0.04f)).border(1.dp, if (fill) tint else tint.copy(alpha = if (enabled) 0.30f else 0.14f), RoundedCornerShape(10.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                            Icon(icon, null, tint = if (fill) Color.White else if (enabled) tint else Kc.mute, modifier = Modifier.size(13.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (fill) Color.White else if (enabled) tint else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val pins by Sessions.pins.collectAsState()
+                    val isFav = Sessions.keyOf(s) in pins
+                    @Composable fun RowScope.OneLineBtn(icon: ImageVector, label: String, tint: Color, fill: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) =
+                        Column(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (fill) tint else tint.copy(alpha = if (enabled) 0.08f else 0.03f))
+                            .border(1.dp, if (fill) tint else tint.copy(alpha = if (enabled) 0.25f else 0.12f), RoundedCornerShape(10.dp))
+                            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 2.dp),
+                            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(icon, label, tint = if (fill) Color.White else if (enabled) tint else Kc.mute, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.height(2.dp))
+                            Text(label, fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold, color = if (fill) Color.White else if (enabled) tint else Kc.mute, maxLines = 1, overflow = TextOverflow.Clip)
                         }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        PriBtn(Icons.Default.Edit, "Renommer", Kc.ink.copy(alpha = 0.85f), false) { renameDlg = true }
-                        PriBtn(Icons.Default.Schedule, if (s.later) "Réactiver" else "Plus tard", Kc.ink.copy(alpha = 0.85f), false) { scope.launch { try { Sessions.op("/api/later", s.id, JSONObject().put("on", !s.later)) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } } }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        PriBtn(Icons.Default.PowerSettingsNew, if (paused) "En pause" else "Pause", Kc.ink.copy(alpha = 0.85f), false, enabled = !paused) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        OneLineBtn(if (isFav) Icons.Default.Star else Icons.Default.StarBorder, if (isFav) "Retirer" else "Favori", if (isFav) Kc.warn else Kc.ink.copy(alpha = 0.85f), fill = isFav) {
+                            scope.launch { try { val on = Sessions.togglePin(s); Toast.makeText(ctx, if (on) "Ajoutée aux favoris" else "Retirée des favoris", Toast.LENGTH_SHORT).show() } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+                        }
+                        OneLineBtn(Icons.Default.Edit, "Nom", Kc.ink.copy(alpha = 0.85f)) { renameDlg = true }
+                        OneLineBtn(Icons.Default.Schedule, if (s.later) "Activer" else "Tard", Kc.ink.copy(alpha = 0.85f)) {
+                            scope.launch { try { Sessions.op("/api/later", s.id, JSONObject().put("on", !s.later)) } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) } }
+                        }
+                        OneLineBtn(Icons.Default.PowerSettingsNew, "Pause", Kc.ink.copy(alpha = 0.85f), enabled = !paused) {
                             scope.launch {
                                 try {
-                                    Sessions.op("/api/nap", s.id, JSONObject().put("manual", true).put("interrupt", running))
+                                    Sessions.op("/api/nap", s.id, JSONObject().put("manual", true).put("interrupt", false))
                                     Toast.makeText(ctx, "Session en pause · reprise au prochain message", Toast.LENGTH_SHORT).show()
                                 } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
                             }
                         }
-                        PriBtn(Icons.Default.Close, if (closeArm) "Confirmer" else "Fermer", Kc.err, ready || closeArm) {
+                        OneLineBtn(Icons.Default.StopCircle, "Tuer", Kc.warn, enabled = running || !paused) {
+                            scope.launch {
+                                try {
+                                    Sessions.op("/api/nap", s.id, JSONObject().put("manual", true).put("interrupt", true))
+                                    Toast.makeText(ctx, "Ressources coupées · session gardée en cours", Toast.LENGTH_SHORT).show()
+                                } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                            }
+                        }
+                        OneLineBtn(Icons.Default.Close, if (closeArm) "OK ?" else "Fermer", Kc.err, fill = ready || closeArm) {
                             if (closeArm) scope.launch {
                                 try { Sessions.op("/api/close", s.id, JSONObject().put("force", true)); onClosed() }
                                 catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
@@ -398,41 +444,7 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
                     val d7Used = if (d7Obj != null && !d7Obj.isNull("pct")) d7Obj.optInt("pct").coerceIn(0, 100) else null
                     val h5Reset = resetOf(h5Obj).ifBlank { if (h5Used == null) "mesure…" else "5 h" }
                     val d7Reset = resetOf(d7Obj).ifBlank { if (d7Used == null) "mesure…" else "7 j" }
-                    val provLabel = when {
-                        s.opencode -> "OpenCode"
-                        s.agy -> if (s.model.contains("claude", true)) "Claude · Google" else "Gemini"
-                        s.engine == "codex" -> "Codex"
-                        else -> "Claude"
-                    }
-                    val provCol = when {
-                        s.opencode -> Color(0xFF7C3AED)
-                        s.agy && !s.model.contains("claude", true) -> Color(0xFF3B5BDB)
-                        s.engine == "codex" && !s.agy -> Kc.codex
-                        else -> Color(0xFFC25938)
-                    }
-                    // Fournisseur a gauche, compte a droite
-                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Row(
-                            Modifier.clip(RoundedCornerShape(999.dp)).background(provCol.copy(alpha = 0.12f))
-                                .border(1.dp, provCol.copy(alpha = 0.28f), RoundedCornerShape(999.dp)).padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(6.5.dp).background(provCol, CircleShape))
-                            Spacer(Modifier.width(5.dp))
-                            Text(provLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = provCol, maxLines = 1)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        val accDisp = acct.ifBlank { if (s.opencode) "Ultra" else "" }
-                        if (accDisp.isNotBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Person, null, tint = Kc.mute, modifier = Modifier.size(13.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(accDisp, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-
-                    // 2 blocs distincts sur la meme ligne : Quota (sable) | Contexte (encadre vert)
+                    // 2 blocs distincts sur la meme ligne : Quota (sable) | Contexte (encadre vert) — la compagnie et le compte sont deja en haut
                     val cx0 = st?.optJSONObject("ctx")
                     val used = cx0?.optLong("used") ?: s.ctxUsed
                     val win = cx0?.optLong("win") ?: s.ctxWin
@@ -487,8 +499,13 @@ fun InfoPane(id: String?, active: Boolean = true, onClosed: () -> Unit = {}) {
         resSheetTab?.let { t ->
             ResourcesProcsSheet(initialTab = t, onDismiss = { resSheetTab = null }, onChanged = { scope.launch { load() } })
         }
-        // ---- Carte 3 : Reglages de la session (grilles symetriques centrees, 13/12) ----
-        if (s != null) Sec { H5("Réglages de la session", s.aiName, mc); SessionTune(s) }
+        // ---- Carte 3 : Reglages de la session (provider + compte en badge) ----
+        if (s != null) Sec {
+            val accBadge = st?.optString("account").orEmpty().ifBlank { s.account }
+            val rightLbl = if (accBadge.isNotBlank()) "${s.aiName} · $accBadge" else s.aiName
+            H5("Réglages de la session", rightLbl, mc)
+            SessionTune(s)
+        }
         // ---- Carte 3b : Agents en cours / recents (comme sur le site, clic = vue en direct) ----
         if (chatObj != null && chatObj.agents.isNotEmpty()) Sec {
             val busyN = chatObj.agents.count { it.busy }
@@ -747,15 +764,18 @@ fun resetInSec(sec: Long): String = if (sec <= 0) "" else resetIn(java.time.Inst
 @Composable
 internal fun AccRow(x: JSONObject, on: Boolean, color: Color, detail: String, codex: Boolean, open: () -> Unit = {}, use: () -> Unit) {
     val h5 = x.optJSONObject("h5"); val d7 = x.optJSONObject("d7")
+    val frozen = x.optBoolean("frozen")
     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(if (on) color.copy(alpha = 0.09f) else Kc.bg)
         .border(if (on) 1.5.dp else 1.dp, if (on) color.copy(alpha = 0.75f) else Kc.line, RoundedCornerShape(12.dp)).clickable { open() }.padding(horizontal = 12.dp, vertical = 9.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(x.optString("alias"), fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(x.optString("alias"), fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = if (frozen) Kc.mute else Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (detail.isNotBlank()) Text(detail, fontSize = 10.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))
-            if (on) Text("ACTIF", fontSize = 9.5.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = color,
+            if (frozen) Text("GELÉ", fontSize = 9.5.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = Kc.warn,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.warn.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp))
+            else if (on) Text("ACTIF", fontSize = 9.5.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = color,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(color.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp))
             else if (!x.optBoolean("pending")) Text("Utiliser", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, color.copy(alpha = 0.65f), RoundedCornerShape(999.dp)).clickable { use() }.padding(horizontal = 10.dp, vertical = 3.dp))
@@ -770,17 +790,34 @@ internal fun AccRow(x: JSONObject, on: Boolean, color: Color, detail: String, co
 @Composable
 internal fun GoogleAccRow(x: JSONObject, on: Boolean, use: () -> Unit) {
     val col = Kc.gNeon
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val alias = x.optString("alias")
+    val frozen = x.optBoolean("frozen")
     val detail = listOf(x.optString("plan"), x.optString("email")).filter { it.isNotBlank() }.joinToString(" · ")
     val gem = x.optJSONObject("gem"); val cl = x.optJSONObject("cl")
     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(if (on) col.copy(alpha = 0.09f) else Kc.bg)
         .border(if (on) 1.5.dp else 1.dp, if (on) col.copy(alpha = 0.75f) else Kc.line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(x.optString("alias"), fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(alias, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = if (frozen) Kc.mute else Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (detail.isNotBlank()) Text(detail, fontSize = 10.5.sp, color = Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.width(8.dp))
-            if (on) Text("ACTIF", fontSize = 9.5.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = col,
+            Spacer(Modifier.width(6.dp))
+            if (!x.optBoolean("pending")) Text(if (frozen) "Dégeler" else "Congeler", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Kc.warn,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.warn.copy(alpha = 0.12f)).clickable {
+                    scope.launch {
+                        try {
+                            val r = Net.post("/api/account", JSONObject().put("op", "gg-freeze").put("alias", alias).put("on", !frozen))
+                            Toast.makeText(ctx, if (!frozen) "Compte congelé : $alias" else "Compte dégelé : $alias", Toast.LENGTH_SHORT).show()
+                            Sessions.accounts.value = Net.getJson("/api/accounts")
+                        } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
+                    }
+                }.padding(horizontal = 8.dp, vertical = 3.dp))
+            Spacer(Modifier.width(5.dp))
+            if (frozen) Text("GELÉ", fontSize = 9.5.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = Kc.warn,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.warn.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp))
+            else if (on) Text("ACTIF", fontSize = 9.5.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = col,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(col.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp))
             else if (!x.optBoolean("pending")) Text("Utiliser", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = col,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, col.copy(alpha = 0.65f), RoundedCornerShape(999.dp)).clickable { use() }.padding(horizontal = 10.dp, vertical = 3.dp))
@@ -846,7 +883,7 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
         } catch (e: Exception) { me.icall.klonidesk.toastErr(ctx, e) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        // ---- 1. Modele : grille symetrique 2 colonnes (ou 3 si exactement 3 choix), zero trou ----
+        // ---- 1. Modele : compact, sans coche/point ni badge redondant, filtre selon les reglages ----
         val modelTitle = if (s.opencode) "Modèle OpenCode" else "Modèle"
         val modelOpts: List<TuneModelOpt> = when {
             s.opencode -> {
@@ -860,26 +897,29 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                 } else emptyList()
             }
             s.agy -> {
-                // 24/12 : tous les modeles Google, comme sur le site (avant : 3 Gemini OU les 2 Claude, sans pouvoir passer de l'un a l'autre)
+                val vis = me.icall.klonidesk.Store.visibleModels("google")
                 val now = s.model.lowercase().let { m -> when { "orchestrator" in m -> "orchestrator"; "opus" in m -> "opus-g"; "sonnet" in m -> "sonnet-g"; else -> listOf("neon", "carbon", "helium", "hydrogen").firstOrNull { it in m }.orEmpty() } }
-                quickModelCatalog().filter { it.kind == "google" }.map { m -> TuneModelOpt(m.key, m.name, m.arg, m.color, if (modelSet.isNotEmpty()) modelSet == m.key else now == m.key) }
+                val allG = quickModelCatalog().filter { it.kind == "google" }
+                val filtered = allG.filter { it.key in vis || it.key == now }.ifEmpty { allG }
+                filtered.map { m -> TuneModelOpt(m.key, m.name, m.arg, m.color, if (modelSet.isNotEmpty()) modelSet == m.key else now == m.key) }
             }
             s.engine == "codex" -> {
+                val vis = me.icall.klonidesk.Store.visibleModels("codex")
                 val cxArr = meta?.optJSONArray("codexModels")
                 val slugs = if (cxArr != null) (0 until cxArr.length()).map { cxArr.getJSONObject(it).optString("slug") } else emptyList()
                 listOf("astra" to "Astra", "sol" to "Sol", "terra" to "Terra", "luna" to "Luna").mapNotNull { (k, nm) ->
                     val sl = slugs.filter { it.endsWith("-$k", true) }.maxByOrNull { Regex("(\\d+(?:\\.\\d+)?)").find(it)?.value?.toDoubleOrNull() ?: 0.0 }
-                    if (sl != null) {
-                        val cur = if (modelSet.isNotEmpty()) modelSet == k else s.model.contains(k, true)
-                        TuneModelOpt(k, nm, sl, modelColor(sl), cur)
-                    } else null
+                    val cur = if (modelSet.isNotEmpty()) modelSet == k else s.model.contains(k, true)
+                    if (sl != null && (k in vis || cur)) TuneModelOpt(k, nm, sl, modelColor(sl), cur) else null
                 }
             }
             else -> {
+                val vis = me.icall.klonidesk.Store.visibleModels("claude")
                 val a = meta?.optJSONArray("models")
                 val rank = mapOf("fable" to 0, "opus" to 1, "sonnet" to 2, "haiku" to 3)
                 if (a != null) List(a.length()) { i -> val o = a.getJSONObject(i); Triple(o.optString("key"), o.optString("name"), o.optString("id")) }
                     .sortedBy { rank[it.first.lowercase()] ?: 9 }
+                    .filter { val cur = if (modelSet.isNotEmpty()) modelSet == it.first else s.model.contains(it.first, true); it.first.lowercase() in vis || cur }
                     .map { m ->
                         val cur = if (modelSet.isNotEmpty()) modelSet == m.first else s.model.contains(m.first, true)
                         TuneModelOpt(m.first, m.second.substringBefore(' '), m.third.ifBlank { m.first }, modelColor(m.first), cur)
@@ -887,14 +927,13 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
             }
         }
         if (modelOpts.isNotEmpty()) {
-            val activeLbl = modelOpts.firstOrNull { it.active }?.label.orEmpty()
-            SubCard(modelTitle, activeLbl) {
+            SubCard(modelTitle, "") {
                 val cols = if (modelOpts.size == 3) 3 else 2
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     for (row in modelOpts.chunked(cols)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             for (m in row) {
-                                SegTile(m.label, m.active, m.color, Modifier.weight(1f), dot = m.color, tag = m.tag) {
+                                SegTile(m.label, m.active, m.color, Modifier.weight(1f), dot = null, tag = m.tag, compact = true) {
                                     modelSet = m.key; ctl(JSONObject().put("model", m.payload), "Modèle : " + m.label)
                                 }
                             }
@@ -903,38 +942,7 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                 }
             }
         }
-        // ---- 2. Permissions : grille equilibree 2 + 3 avec icones vectorielles + phrase d'aide centree ----
-        if (s.engine != "codex" || s.agy || s.opencode) {
-            val row1 = listOf(
-                PermOpt("bypassPermissions", "Tout autoriser", "Exécute tout sans demander confirmation", Icons.Default.Bolt, Kc.ok),
-                PermOpt("acceptEdits", "Modifs auto", "Modifie les fichiers librement, demande pour le shell", Icons.Default.Edit, Kc.clay),
-            )
-            val row2 = listOf(
-                PermOpt("auto", "Auto", "Laisse le modèle juger selon le risque", Icons.Default.Tune, Kc.clay),
-                PermOpt("default", "Demander", "Demande confirmation avant chaque action", Icons.AutoMirrored.Filled.HelpOutline, Kc.clay),
-                PermOpt("plan", "Plan", "Propose un plan sans rien modifier", Icons.Default.Description, Kc.clay),
-            )
-            val curPerm = (row1 + row2).firstOrNull { it.key == modeSet }
-            SubCard("Permissions", curPerm?.label.orEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (p in row1) {
-                            SegTile(p.label, modeSet == p.key, p.color, Modifier.weight(1f), icon = p.icon) {
-                                modeSet = p.key; ctl(JSONObject().put("mode", p.key), "Permissions : " + p.label)
-                            }
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (p in row2) {
-                            SegTile(p.label, modeSet == p.key, p.color, Modifier.weight(1f), icon = p.icon, compact = true) {
-                                modeSet = p.key; ctl(JSONObject().put("mode", p.key), "Permissions : " + p.label)
-                            }
-                        }
-                    }
-                    if (curPerm != null) Text(curPerm.hint, fontSize = 10.5.sp, color = Kc.mute, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
-                }
-            }
-        }
+        // ---- 2. Permissions retiree (demande 25/12 : toujours tout autorise) ----
         // ---- 3. Compte (Claude : lignes alignees + section separee « Passer via Google ») ----
         if (s.engine != "codex" && !s.agy && !s.opencode) {
             val l = accAll?.optJSONArray("list")
@@ -1033,11 +1041,11 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                 }
             }
         }
-        // ---- 5. Reflexion : grille segmentee symetrique (2x2, 3+2 ou 3+3) ----
+        // ---- 5. Reflexion : 2 lignes seulement (titre + mode actif en haut, curseur glissable en bas) ----
         val curModel = modelSet.ifBlank { s.model }
         if (s.agy && curModel.contains("orchestrator", true)) {
             SubCard("Réflexion", "auto") {
-                Text("Gérée automatiquement par Orchestrator", fontSize = 11.5.sp, color = Kc.mute, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                Text("Gérée automatiquement par Orchestrator", fontSize = 11.5.sp, color = Kc.mute, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
             }
         } else {
             val effOpts = when {
@@ -1052,26 +1060,37 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                 else ->
                     listOf("auto" to "Auto", "low" to "Légère", "medium" to "Moyenne", "high" to "Haute", "xhigh" to "Très haute", "max" to "Max")
             }
-            val effRows = when (effOpts.size) {
-                4 -> effOpts.chunked(2)
-                else -> effOpts.chunked(3)
-            }
-            val activeEff = effOpts.firstOrNull { it.first == effort }?.second.orEmpty()
-            SubCard("Réflexion", activeEff) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (row in effRows) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for ((v, l) in row) {
-                                SegTile(l, effort == v, Kc.clay, Modifier.weight(1f), compact = row.size >= 3) {
-                                    effort = v; ctl(JSONObject().put("effort", v), "Réflexion : $l")
-                                }
-                            }
-                        }
-                    }
+            val curIdx = effOpts.indexOfFirst { it.first == effort }.let { if (it >= 0) it else 0 }
+            var dragIdx by remember(s.id, effOpts.size, effort) { mutableStateOf(curIdx.toFloat()) }
+            val activeEff = effOpts.getOrNull(Math.round(dragIdx).coerceIn(0, effOpts.lastIndex))?.second.orEmpty()
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.55f), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 9.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("RÉFLEXION", fontSize = 10.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = Kc.mute, modifier = Modifier.weight(1f))
+                    Text(activeEff, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Kc.clay, maxLines = 1)
                 }
+                Slider(
+                    value = dragIdx,
+                    onValueChange = { dragIdx = it },
+                    onValueChangeFinished = {
+                        val idx = Math.round(dragIdx).coerceIn(0, effOpts.lastIndex)
+                        dragIdx = idx.toFloat()
+                        val (v, l) = effOpts[idx]
+                        if (v != effort) { effort = v; ctl(JSONObject().put("effort", v), "Réflexion : $l") }
+                    },
+                    valueRange = 0f..effOpts.lastIndex.coerceAtLeast(1).toFloat(),
+                    steps = (effOpts.size - 2).coerceAtLeast(0),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Kc.clay,
+                        activeTrackColor = Kc.clay,
+                        inactiveTrackColor = Kc.line,
+                        activeTickColor = Color.White.copy(alpha = 0.7f),
+                        inactiveTickColor = Kc.mute.copy(alpha = 0.4f),
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(32.dp),
+                )
             }
         }
-        // ---- 6. Taille du texte : pastille icone + capsule segmentee de precision [ A- | 14 | A+ ] ----
+        // ---- 6. Taille du texte : boutons A- / A+ larges et faciles a toucher ----
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.bg).border(1.dp, Kc.line.copy(alpha = 0.55f), RoundedCornerShape(14.dp)).padding(horizontal = 11.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(Kc.clay.copy(alpha = 0.11f)), contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.FormatSize, null, tint = Kc.clay, modifier = Modifier.size(16.dp))
@@ -1081,17 +1100,17 @@ fun SessionTune(s: me.icall.klonidesk.SessionInfo) {
                 Text("TAILLE DU TEXTE", fontSize = 10.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Bold, color = Kc.mute)
                 Text("ou pince le fil", fontSize = 10.5.sp, color = Kc.mute.copy(alpha = 0.8f))
             }
-            Row(Modifier.height(34.dp).clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(999.dp)), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(36.dp).fillMaxHeight().clickable { me.icall.klonidesk.Store.textSize = me.icall.klonidesk.Store.textSize - 1 }, contentAlignment = Alignment.Center) {
-                    Text("A−", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+            Row(Modifier.height(44.dp).clip(RoundedCornerShape(999.dp)).background(Kc.card).border(1.dp, Kc.line, RoundedCornerShape(999.dp)), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(56.dp).fillMaxHeight().clickable { me.icall.klonidesk.Store.textSize = me.icall.klonidesk.Store.textSize - 1 }, contentAlignment = Alignment.Center) {
+                    Text("A−", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
                 }
-                Box(Modifier.width(1.dp).height(16.dp).background(Kc.line))
-                Box(Modifier.width(38.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Text(me.icall.klonidesk.Store.textSizeState.intValue.toString(), fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Kc.clay, style = TnumStyle)
+                Box(Modifier.width(1.dp).height(20.dp).background(Kc.line))
+                Box(Modifier.width(42.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Text(me.icall.klonidesk.Store.textSizeState.intValue.toString(), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Kc.clay, style = TnumStyle)
                 }
-                Box(Modifier.width(1.dp).height(16.dp).background(Kc.line))
-                Box(Modifier.width(36.dp).fillMaxHeight().clickable { me.icall.klonidesk.Store.textSize = me.icall.klonidesk.Store.textSize + 1 }, contentAlignment = Alignment.Center) {
-                    Text("A+", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
+                Box(Modifier.width(1.dp).height(20.dp).background(Kc.line))
+                Box(Modifier.width(56.dp).fillMaxHeight().clickable { me.icall.klonidesk.Store.textSize = me.icall.klonidesk.Store.textSize + 1 }, contentAlignment = Alignment.Center) {
+                    Text("A+", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink)
                 }
             }
         }

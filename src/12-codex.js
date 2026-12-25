@@ -72,6 +72,31 @@ async function cxReadUsage(a, force) {
     cxRates.set(a.alias, out); if (typeof poolJournal === 'function') poolJournal('codex', a.alias, '', out.d7 || out.h5, out.d7 ? 604800 : 18000); return out;
   } catch (e) { const x = Object.assign({}, old || {}, { at: Date.now(), error: 'quota injoignable' }); cxRates.set(a.alias, x); return x; }
 }
+function cxFreeze(alias, on) {
+  const a = cxGet(alias); if (!a) return { error: 'compte inconnu' };
+  a.frozen = !!on;
+  if (on) a.frozenAt = Date.now(); else delete a.frozenAt;
+  let killed = 0;
+  if (on) {
+    for (const s of sessions.values()) {
+      if (s.engine !== 'codex' || s.account !== alias) continue;
+      if (s.proc || ['working', 'waiting', 'starting'].includes(s.status)) {
+        try { if (typeof interrupt === 'function') interrupt(s); } catch (e) { /* ok */ }
+        try { if (typeof stopIdle === 'function') stopIdle(s); } catch (e) { /* ok */ }
+        s.status = 'stopped'; s.ramMB = 0; s.napped = true; killed++;
+      }
+    }
+    if (CX.active === alias) {
+      const nx = CX.list.find(x => x !== a && !x.pending && !x.frozen);
+      if (nx) CX.active = nx.alias;
+    }
+    if (typeof saveOpen === 'function') saveOpen();
+    if (typeof broadcastList === 'function') broadcastList();
+  }
+  cxSave();
+  log('compte codex', on ? 'CONGELE' : 'degele', alias, killed ? '(' + killed + ' session(s) coupee(s))' : '');
+  return { ok: true, frozen: a.frozen, killed, active: CX.active };
+}
 // fenetre deja finie (remise a zero passee) = repartie de zero, pas l'ancien % (22/11)
 function cxFresh(w) { return w ? (w.resetsAt && w.resetsAt * 1000 < Date.now() ? Object.assign({}, w, { pct: 0 }) : w) : null; }
 async function cxView(force = false) {
@@ -80,9 +105,9 @@ async function cxView(force = false) {
     const au = cxAuth(a);
     return !!(au && ((au.tokens && au.tokens.access_token) || au.OPENAI_API_KEY));
   });
-  await Promise.all(visible.map(a => cxUsage(a, force)));
-  return { active: visible.some(a => a.alias === CX.active) ? CX.active : (visible[0] ? visible[0].alias : ''), available: !!CODEX, list: visible.map(a => { const r = cxRates.get(a.alias) || {};
-    return { alias: a.alias, kind: a.id === 'main' ? 'main' : 'login', pending: !!a.pending, email: r.email || '', plan: r.plan || '', availability: r.error ? null : r.availability, h5: cxFresh(r.h5), d7: cxFresh(r.d7), at: r.at || null, error: r.error || '', revoked: !!r.revoked, sub: typeof cxSubOf === 'function' ? cxSubOf(a) : null,
+  await Promise.all(visible.filter(a => !a.frozen).map(a => cxUsage(a, force)));
+  return { active: visible.some(a => a.alias === CX.active && !a.frozen) ? CX.active : (visible.find(a => !a.frozen)?.alias || ''), available: !!CODEX, list: visible.map(a => { const r = cxRates.get(a.alias) || {};
+    return { alias: a.alias, kind: a.id === 'main' ? 'main' : 'login', frozen: !!a.frozen || undefined, frozenAt: a.frozenAt || undefined, pending: !!a.pending, email: r.email || '', plan: r.plan || '', availability: r.error || a.frozen ? null : r.availability, h5: a.frozen ? null : cxFresh(r.h5), d7: a.frozen ? null : cxFresh(r.d7), at: r.at || null, error: r.error || '', revoked: !!r.revoked, sub: typeof cxSubOf === 'function' ? cxSubOf(a) : null,
       sessions: [...sessions.values()].filter(s => s.engine === 'codex' && s.proc && s.account === a.alias).length }; }) };
 }
 

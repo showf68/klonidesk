@@ -98,7 +98,11 @@ object Chats {
         pre = scope.launch(Dispatchers.IO) { delay(4000); prefetchNow(list) }
     }
     suspend fun prefetchNow(list: List<SessionInfo>) {
-        for (s in list.filter { !it.busy && !it.empty && !Outbox.isLocal(it.id) }.sortedByDescending { maxOf(it.idleSince, it.created) }.take(14)) {
+        // Priorite : sessions en cours, puis chantiers, puis « Plus tard », le tout par activite recente
+        val ordered = list.filter { !it.busy && !it.empty && !Outbox.isLocal(it.id) }
+            .sortedWith(compareBy<SessionInfo>({ if (it.inNow) 0 else if (it.chantier.isNotEmpty()) 1 else 2 }).thenByDescending { maxOf(it.idleSince, it.created) })
+            .take(60)
+        for (s in ordered) {
             val c = known(s.id); if (c != null && c.online) continue
             val f = Chat.fileOf(s.id) ?: return
             if (f.exists() && f.lastModified() > maxOf(s.idleSince, s.created)) continue
@@ -161,8 +165,8 @@ class Chat(val id: String, private val scope: CoroutineScope) {
     private fun diskFile(): java.io.File? = fileOf(id)
     companion object {
         fun fileOf(id: String): java.io.File? = Store.chatDir?.let { java.io.File(it, Integer.toHexString(Store.server.hashCode()) + "_" + id.replace(Regex("[^A-Za-z0-9_-]"), "") + ".json") }
-        /** 80 conversations au plus sur le telephone, les plus anciennes s'effacent */
-        fun prune() { Store.chatDir?.listFiles()?.sortedByDescending { it.lastModified() }?.drop(80)?.forEach { it.delete() } }
+        /** 120 conversations au plus sur le telephone (actives + chantiers), les plus anciennes s'effacent */
+        fun prune() { Store.chatDir?.listFiles()?.sortedByDescending { it.lastModified() }?.drop(120)?.forEach { it.delete() } }
         private val writeLock = Any()
         private fun write(f: java.io.File, s: String) = synchronized(writeLock) { val t = java.io.File(f.path + ".tmp"); t.writeText(s); if (!t.renameTo(f)) { f.delete(); t.renameTo(f) } }
     }

@@ -58,7 +58,7 @@ function accOrg(a) {
   try { return (JSON.parse(fs.readFileSync(f, 'utf8')).oauthAccount || {}).organizationUuid || ''; } catch (e) { return ''; }
 }
 async function refreshUsage(a, force) {
-  if (usageBusy.get(a.alias) || (!force && Date.now() - (usageAt.get(a.alias) || 0) < 60000) || Date.now() < (usageBackoff.get(a.alias) || { until: 0 }).until) return; // 429 = on s'arrete d'appeler (recul)
+  if (a.frozen || usageBusy.get(a.alias) || (!force && Date.now() - (usageAt.get(a.alias) || 0) < 60000) || Date.now() < (usageBackoff.get(a.alias) || { until: 0 }).until) return; // gele ou 429 = on s'arrete d'appeler
   const c = accCreds(a);
   if (!c || !c.accessToken || (c.expiresAt && c.expiresAt < Date.now() + 30000)) return; // jeton expire : la prochaine session le renouvelle
   usageBusy.set(a.alias, true);
@@ -95,7 +95,8 @@ async function accountsView() {
       // grants = remises a zero des limites en reserve : montrees seulement si allowLimitReset (version publique : non, 25/11)
       const r = rateOf(a.alias), uw = r && r.unifiedWindows;
       const win = x => x ? { pct: x.resetsAt && x.resetsAt * 1000 < Date.now() ? 0 : Math.round(x.utilization * 100), resetsAt: x.resetsAt } : null; // fenetre deja finie = repartie de zero (22/11)
-      return { alias: a.alias, kind: a.kind, askFirst: ASK_FIRST.has(a.alias) || undefined, credit: a.kind === 'routerlab' ? rlCredit(a) : undefined, email: accEmail(a), pending: !!a.pending, h5: uw ? win(uw.five_hour) : null, d7: uw ? win(uw.seven_day) : null, at: r ? r.at || null : null, grants: CONFIG.allowLimitReset === true ? grantsVivantes(a.alias) : [], sub: typeof subView === 'function' ? subView(a) : (typeof subInfo !== 'undefined' ? subInfo.get(a.alias) || null : null), sessions: [...sessions.values()].filter(s => s.proc && s.account === a.alias).length };
+      const stale = !!(r && r.at && (Date.now() - r.at > 12 * 3600e3));
+      return { alias: a.alias, kind: a.kind, frozen: !!a.frozen || undefined, frozenAt: a.frozenAt || undefined, stale: stale || undefined, usageErr: a.usageErr || undefined, askFirst: ASK_FIRST.has(a.alias) || undefined, credit: a.kind === 'routerlab' ? rlCredit(a) : undefined, email: accEmail(a), pending: !!a.pending, h5: uw && !a.frozen ? win(uw.five_hour) : null, d7: uw && !a.frozen ? win(uw.seven_day) : null, at: r ? r.at || null : null, grants: CONFIG.allowLimitReset === true && !a.frozen ? grantsVivantes(a.alias) : [], sub: typeof subView === 'function' ? subView(a) : (typeof subInfo !== 'undefined' ? subInfo.get(a.alias) || null : null), sessions: [...sessions.values()].filter(s => s.proc && s.account === a.alias).length };
     }),
   };
 }
@@ -126,7 +127,7 @@ async function usageTick() {
   if (usageTickBusy) return; usageTickBusy = true;
   try {
     for (const a of ACC.list.slice()) {
-      if (a.pending) continue;
+      if (a.pending || a.frozen) continue;
       await refreshUsage(a, true);
       const r = rateOf(a.alias), age = Date.now() - ((r && r.at) || 0);
       const live = [...sessions.values()].some(s => s.proc && s.account === a.alias && (s.status === 'working' || s.status === 'waiting'));

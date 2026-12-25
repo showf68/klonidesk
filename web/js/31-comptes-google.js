@@ -14,9 +14,11 @@ function ggHtml(g) {
   if (hasList) {
     h += accFam('Gemini', 'google', '<button class="grefresh" title="Mesurer le quota maintenant">&#8635;</button>');
     for (const a of g.list) {
-      h += '<div class="acc gx' + (a.on ? ' on' : '') + '" data-a="' + esc(a.alias) + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + '</small>' : '') + '</span>'
-        + '<span class="tag" title="Compte Google actif pour Gemini (Neon, Hydrogen)">' + (a.pending ? 'connexion en cours' : a.on ? 'actif pour Gemini' : 'utiliser') + '</span>'
-        + '<button class="ic ren-b" title="Renommer">&#9998;</button></div>' + (a.on || a.pending ? '' : '<button class="use-b">Utiliser pour Gemini</button>')
+      const fr = !!a.frozen;
+      h += '<div class="acc gx' + (a.on ? ' on' : '') + (fr ? ' frozen' : '') + '" data-a="' + esc(a.alias) + '" style="' + (fr ? 'opacity:.65;' : '') + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + '</small>' : '') + '</span>'
+        + '<span class="tag" title="Compte Google actif pour Gemini (Neon, Hydrogen)">' + (fr ? 'gelé' : a.pending ? 'connexion en cours' : a.on ? 'actif pour Gemini' : 'utiliser') + '</span>'
+        + '<button class="ic ren-b" title="Renommer">&#9998;</button></div>'
+        + (a.pending ? '' : '<div style="display:flex;gap:6px;margin-top:4px">' + (a.on || fr ? '' : '<button class="use-b">Utiliser pour Gemini</button>') + '<button type="button" class="frz-b" style="background:transparent;border:1px solid var(--warn,#d97706);color:var(--warn,#d97706);border-radius:8px;padding:4px 9px;font-size:12px;font-weight:600;cursor:pointer">' + (fr ? 'Dégeler' : 'Congeler') + '</button></div>')
         + (a.error && !a.gem && !a.cl ? '<div class="bd gerr">' + esc(a.error) + '</div>' : (a.gem || a.cl) ? accMini([...(a.gem && a.gem.h5 ? [['5 h', a.gem.h5]] : []), ['7 j', a.gem && a.gem.d7]]) + '<div class="bd"><div class="rings">' + ggRings('Gemini', a.gem) + ggRings('Claude', a.cl) + '</div></div>' : !a.gem && !a.cl ? '<div class="bd"><div class="rings"><span class="gnone">non mesuré</span></div></div>' : '<div class="bd"><div class="rings">' + ggRings('Gemini', a.gem) + ggRings('Claude', a.cl) + '</div></div>')
         + '<div class="meta">' + (a.error ? esc(a.error) : a.at ? accAgo(a.at) : g.busy ? 'mesure en cours…' : 'jamais mesure') + ' · Claude = Claude + GPT-OSS (quota séparé chez Google ; 5 h et semaine)</div></div>';
     }
@@ -47,6 +49,13 @@ function ggClaudeCardsHtml(g) {
 let ggWait = 0;
 async function ggClick(t, card) {
   const alias = card.dataset.a;
+  if (t.classList.contains('frz-b')) {
+    const on = !card.classList.contains('frozen');
+    const r = await api('/api/account', { op: 'gg-freeze', alias, on });
+    if (r.error) return toast(r.error);
+    toast(on ? ('Compte Google congelé : ' + alias + (r.killed ? ' (' + r.killed + ' session(s) coupée(s))' : '')) : ('Compte Google dégelé : ' + alias));
+    return loadAcc();
+  }
   if (t.closest('.use-b')) {
     const r = await api('/api/account', { op: 'gg-use', alias }); if (r.error) return toast(r.error);
     if (card.classList.contains('gxc')) { setClaudeVia('google'); toast('Compte Claude : ' + alias + ' via Google (prochaines sessions Opus et Sonnet)'); } else toast('Compte Google actif : ' + alias + ' (prochaines sessions Neon et Hydrogen)');

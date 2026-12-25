@@ -235,30 +235,74 @@ private fun OutboxSheet(ops: List<Op>, online: Boolean, openSession: (String) ->
     val st = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val sessions by me.icall.klonidesk.Sessions.list.collectAsState()
+    val pending = ops.filter { it.sentAt == 0L }
+    val bySession = pending.filter { it.sid.isNotBlank() }.groupBy { Outbox.real(it.sid) }
+        .entries.sortedWith(compareByDescending<Map.Entry<String, List<Op>>> { e -> e.value.any { it.failed } }.thenByDescending { e -> e.value.maxOf { it.at } })
+    val others = pending.filter { it.sid.isBlank() }.sortedByDescending { it.failed }
     ModalBottomSheet(onDismissRequest = close, sheetState = st, containerColor = Kc.card) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 18.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (online) "En attente d'envoi" else "Hors ligne", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink)
             Text(
-                if (ops.isEmpty()) "Rien en attente. Tu peux lire tes mails et tes sessions, écrire et dicter : tout partira au retour du réseau."
-                else if (online) "Ça part tout seul, dans l'ordre." else "Tout est gardé sur le téléphone et partira tout seul au retour du réseau, même appli fermée.",
+                if (pending.isEmpty()) "Rien en attente. Tu peux lire tes mails, sessions et chantiers, écrire et dicter : tout partira au retour du réseau."
+                else if (online) "Appuie sur une session pour voir ce qui attend. Ça part tout seul." else "Appuie sur une session pour ouvrir ce qui attend. Tout partira au retour du réseau.",
                 fontSize = 13.sp, color = Kc.mute,
             )
-            for (o in ops.filter { it.sentAt == 0L }.sortedByDescending { it.failed }) {
-                val c = if (o.failed) Kc.err else Kc.line
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.bg).border(1.dp, c.copy(alpha = if (o.failed) 0.5f else 1f), RoundedCornerShape(14.dp)).padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 3.dp)) {
-                    Text(o.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = dirOf(o.label)))
-                    val clip = o.clips.joinToString(" + ") { it.label }
-                    Text(
-                        since(o.at) + (if (clip.isNotEmpty()) " · dictée $clip" else "") + (if (o.failed) " · " + o.err else if (o.running) " · envoi…" else if (o.tries > 0 && online) " · nouvel essai bientôt" else ""),
-                        fontSize = 12.sp, color = if (o.failed) Kc.err else Kc.mute,
-                    )
-                    if (o.unsure) Text("Ce message est peut-être déjà parti : vérifie dans la session avant de réessayer.", fontSize = 12.sp, color = Kc.warn)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                        val txt = o.body.optString("text").ifBlank { o.body.optString("note") }.ifBlank { o.body.optString("body") }
-                        if (o.failed) Small("Réessayer", Kc.clay) { Outbox.retry(o) }
-                        if (o.failed && o.path == "/api/send") Small("Nouvelle session", Kc.clay) { scope.launch { val id = Outbox.toNewSession(o); close(); openSession(id) } }
-                        if (txt.isNotBlank()) Small("Copier", Kc.ink) { copyText(ctx, txt) }
-                        DropBtn(o)
+            if (bySession.isNotEmpty()) {
+                for ((sid, items) in bySession) {
+                    val sInfo = sessions.firstOrNull { it.id == sid || it.id == Outbox.real(sid) }
+                    val failedN = items.count { it.failed }
+                    val imgsN = items.count { it.path == "/api/send" && it.body.has("images") }
+                    val clipsN = items.sumOf { it.clips.size }
+                    val latest = items.maxByOrNull { it.at }!!
+                    val title = sInfo?.title?.ifBlank { null } ?: if (Outbox.isLocal(sid)) "Nouvelle session hors ligne" else "Session ${sid.take(8)}"
+                    val c = if (failedN > 0) Kc.err else Kc.line
+                    val details = buildList {
+                        add(if (items.size > 1) "${items.size} en attente" else "1 en attente")
+                        if (failedN > 0) add("$failedN en erreur")
+                        if (imgsN > 0) add(if (imgsN > 1) "$imgsN images" else "1 image")
+                        if (clipsN > 0) add(if (clipsN > 1) "$clipsN dictées" else "1 dictée")
+                        add(since(latest.at))
+                    }.joinToString(" · ")
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.bg).border(1.dp, c.copy(alpha = if (failedN > 0) 0.55f else 1f), RoundedCornerShape(14.dp))
+                            .clickable { close(); openSession(sid) }.padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.size(8.dp).background(if (failedN > 0) Kc.err else Kc.warn, CircleShape))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Kc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = dirOf(title)))
+                            Text(details, fontSize = 12.sp, color = if (failedN > 0) Kc.err else Kc.mute, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (failedN > 0) {
+                                val firstErr = items.firstOrNull { it.failed }?.err.orEmpty()
+                                if (firstErr.isNotBlank()) Text(firstErr, fontSize = 11.5.sp, color = Kc.err, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (failedN > 0) {
+                            Small("Réessayer", Kc.clay) { items.filter { it.failed }.forEach { Outbox.retry(it) } }
+                        } else {
+                            Text("Ouvrir ›", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Kc.clay)
+                        }
+                    }
+                }
+            }
+            if (others.isNotEmpty()) {
+                Text("AUTRES ACTIONS", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Kc.mute, letterSpacing = 0.8.sp, modifier = Modifier.padding(top = if (bySession.isNotEmpty()) 6.dp else 0.dp))
+                for (o in others) {
+                    val c = if (o.failed) Kc.err else Kc.line
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Kc.bg).border(1.dp, c.copy(alpha = if (o.failed) 0.5f else 1f), RoundedCornerShape(14.dp)).padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 3.dp)) {
+                        Text(o.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Kc.ink, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = dirOf(o.label)))
+                        val clip = o.clips.joinToString(" + ") { it.label }
+                        Text(
+                            since(o.at) + (if (clip.isNotEmpty()) " · dictée $clip" else "") + (if (o.failed) " · " + o.err else if (o.running) " · envoi…" else if (o.tries > 0 && online) " · nouvel essai bientôt" else ""),
+                            fontSize = 12.sp, color = if (o.failed) Kc.err else Kc.mute,
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                            val txt = o.body.optString("text").ifBlank { o.body.optString("note") }.ifBlank { o.body.optString("body") }
+                            if (o.failed) Small("Réessayer", Kc.clay) { Outbox.retry(o) }
+                            if (txt.isNotBlank()) Small("Copier", Kc.ink) { copyText(ctx, txt) }
+                            DropBtn(o)
+                        }
                     }
                 }
             }

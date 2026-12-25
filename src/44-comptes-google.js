@@ -228,12 +228,37 @@ async function ggMeasureAll(force) {
 }
 const ggFresh1 = w => w ? (w.resetsAt && w.resetsAt * 1000 < Date.now() ? Object.assign({}, w, { pct: 0 }) : w) : null; // fenetre finie = repartie de zero
 const ggFresh = f => f ? { h5: ggFresh1(f.h5), d7: ggFresh1(f.d7) } : null;
+function ggFreeze(alias, on) {
+  const a = ggGet(alias); if (!a) return { error: 'compte inconnu' };
+  a.frozen = !!on;
+  if (on) a.frozenAt = Date.now(); else delete a.frozenAt;
+  let killed = 0;
+  if (on) {
+    for (const s of sessions.values()) {
+      if (s.engine !== 'agy' || s.account !== alias) continue;
+      if (s.proc || ['working', 'waiting', 'starting'].includes(s.status)) {
+        try { if (typeof interrupt === 'function') interrupt(s); } catch (e) { /* ok */ }
+        try { if (typeof stopIdle === 'function') stopIdle(s); } catch (e) { /* ok */ }
+        s.status = 'stopped'; s.ramMB = 0; s.napped = true; killed++;
+      }
+    }
+    if (GG.active === alias) {
+      const nx = GG.list.find(x => x !== a && !x.pending && !x.frozen && ggConnected(x));
+      GG.active = nx ? nx.alias : '';
+    }
+    if (typeof saveOpen === 'function') saveOpen();
+    if (typeof broadcastList === 'function') broadcastList();
+  }
+  ggSave();
+  log('compte google', on ? 'CONGELE' : 'degele', alias, killed ? '(' + killed + ' session(s) coupee(s))' : '');
+  return { ok: true, frozen: a.frozen, killed, active: GG.active };
+}
 function ggView() {
   if (!AGY) return { available: false, list: [], discover: [] };
-  if (!ggBusy && GG.list.some(a => !a.pending && (!ggRates.has(a.alias) || Date.now() - ggRates.get(a.alias).at > 120 * 60000))) ggMeasureAll(false); // donnees absentes ou perimees (21/12 : 10 -> 120 min, chaque lancement d'agy.exe fait clignoter une console sous Windows et l'ecran d'etat relancait la mesure toutes les ~10 min) : mesure en arriere-plan
-  const act = ggActive(), am = act && (ggRates.get(act.alias) || {}).models;
-  return { available: true, busy: ggBusy, active: act ? act.alias : '', models: am || null, /* modeles du compte ACTIF : les boutons de lancement n'en montrent pas d'autres (liste inconnue = null) */ discover: ggDiscover(), list: GG.list.map(a => { const r = ggRates.get(a.alias) || {};
-    return { alias: a.alias, on: !!act && act.alias === a.alias, pending: !!a.pending, email: r.email || '', plan: r.plan || '', gem: ggFresh(r.gem), cl: ggFresh(r.cl), at: r.at || null, error: r.error || '' }; }) };
+  if (!ggBusy && GG.list.some(a => !a.pending && !a.frozen && (!ggRates.has(a.alias) || Date.now() - ggRates.get(a.alias).at > 120 * 60000))) ggMeasureAll(false);
+  const act = ggActive(), am = act && !act.frozen && (ggRates.get(act.alias) || {}).models;
+  return { available: true, busy: ggBusy, active: act && !act.frozen ? act.alias : '', models: am || null, discover: ggDiscover(), list: GG.list.map(a => { const r = ggRates.get(a.alias) || {};
+    return { alias: a.alias, on: !!act && !a.frozen && act.alias === a.alias, frozen: !!a.frozen || undefined, frozenAt: a.frozenAt || undefined, pending: !!a.pending, email: r.email || '', plan: r.plan || '', gem: a.frozen ? null : ggFresh(r.gem), cl: a.frozen ? null : ggFresh(r.cl), at: r.at || null, error: r.error || '' }; }) };
 }
 if (!process.env.KLONIDESK_NO_ALERTS && AGY) { setTimeout(() => ggMeasureAll(false), 4 * 1000); setInterval(() => ggMeasureAll(false), 120 * 60 * 1000); } // 19/12 : 15 -> 120 min, chaque lancement d'agy.exe faisait clignoter une console sous Windows ; l'ecran des quotas relance deja une mesure si > 10 min
 
@@ -322,7 +347,16 @@ async function ggOp(b, here) {
   const a = ggGet(b.alias);
   if (b.op === 'gg-import') { const n = ggImport(String(b.alias || '')); if (!n) return [400, { error: 'compte introuvable ou nom invalide' }]; ggUsage(n, true).catch(() => {}); return [200, { ok: true }]; }
   if (b.op === 'gg-refresh') { if (b.alias && !a) return [400, { error: 'compte inconnu' }]; if (ggBusy) return [200, { ok: true, busy: true }]; ggBusy = true; try { for (const x of (a ? [a] : GG.list.filter(y => !y.pending))) await ggUsage(x, true); } finally { ggBusy = false; } return [200, { ok: true }]; }
-  if (b.op === 'gg-use') { if (!a || a.pending || !ggConnected(a)) return [400, { error: 'compte inconnu ou pas encore connecte' }]; GG.active = a.alias; ggSave(); return [200, { ok: true }]; }
+  if (b.op === 'gg-use') {
+    if (!a || a.pending || !ggConnected(a)) return [400, { error: 'compte inconnu ou pas encore connecte' }];
+    if (a.frozen) return [409, { error: 'compte congelé : dégèle-le d’abord pour l’utiliser' }];
+    GG.active = a.alias; ggSave(); return [200, { ok: true }];
+  }
+  if (b.op === 'gg-freeze') {
+    if (!a) return [400, { error: 'compte inconnu' }];
+    const r = ggFreeze(a.alias, b.on !== false);
+    return [r.error ? 400 : 200, r];
+  }
   if (b.op === 'gg-rename') { const nv = String(b.to || '').trim(); if (!a || !ALIAS_RE.test(nv) || ggGet(nv)) return [400, { error: 'nom invalide ou deja pris' }]; const r = ggRates.get(a.alias); ggRates.delete(a.alias); if (r) ggRates.set(nv, r); if (GG.active === a.alias) GG.active = nv; a.alias = nv; ggSave(); ggRatesSave(); return [200, { ok: true }]; }
   if (b.op === 'gg-remove') {
     log('compte google retrait demande', b.alias, b.onlyPending ? '(pending)' : '');

@@ -17,6 +17,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import me.icall.klonidesk.Net
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +49,8 @@ fun AccountDetail(x: JSONObject, codex: Boolean, active: Boolean, color: Color, 
     val scope = rememberCoroutineScope()
     val alias = x.optString("alias")
     val h5 = x.optJSONObject("h5"); val d7 = x.optJSONObject("d7"); val sub = x.optJSONObject("sub")
+    val frozen = x.optBoolean("frozen")
+    val stale = x.optBoolean("stale")
     AlertDialog(onDismissRequest = close, containerColor = Kc.card,
         title = {
             Column {
@@ -54,7 +58,8 @@ fun AccountDetail(x: JSONObject, codex: Boolean, active: Boolean, color: Color, 
                     Text(alias, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Kc.ink, modifier = Modifier.weight(1f, fill = false))
                     Spacer(Modifier.width(8.dp))
                     Text(if (codex) "Codex" else "Claude", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(color).padding(horizontal = 8.dp, vertical = 2.dp))
-                    if (active) Text("ACTIF", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = color, modifier = Modifier.padding(start = 8.dp))
+                    if (frozen) Text("GELÉ", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Kc.warn, modifier = Modifier.padding(start = 8.dp))
+                    else if (active) Text("ACTIF", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = color, modifier = Modifier.padding(start = 8.dp))
                 }
                 val mail = x.optString("email")
                 Text(listOf(mail, if (!codex) when (x.optString("kind")) { "main" -> "compte principal"; "login" -> "connexion claude.ai"; "token" -> "jeton"; else -> "" } else "").filter { it.isNotBlank() }.joinToString(" · "), fontSize = 12.sp, color = Kc.mute)
@@ -80,8 +85,8 @@ fun AccountDetail(x: JSONObject, codex: Boolean, active: Boolean, color: Color, 
                     if (codex && h5 != null) RingGauge(h5.optInt("pct"), "5 heures", resetOf(h5), 84.dp, active)
                     RingGauge(d7?.optInt("pct"), "7 jours", resetOf(d7), 84.dp, active)
                 }
-                Text(measured(x.optLong("at")) + (if (x.optInt("sessions") > 0) " · " + x.optInt("sessions") + " session(s) dessus" else "") + (x.optString("error").let { if (it.isNotBlank()) " · $it" else "" }),
-                    fontSize = 11.sp, color = Kc.mute, modifier = Modifier.padding(top = 6.dp))
+                Text(measured(x.optLong("at")) + (if (stale) " · ⚠ mesure ancienne" else "") + (if (x.optInt("sessions") > 0) " · " + x.optInt("sessions") + " session(s) dessus" else "") + (x.optString("error").let { if (it.isNotBlank()) " · $it" else "" }),
+                    fontSize = 11.sp, color = if (stale) Kc.warn else Kc.mute, modifier = Modifier.padding(top = 6.dp))
 
                 // Reinitialisations en reserve (Claude)
                 if (!codex) {
@@ -92,7 +97,13 @@ fun AccountDetail(x: JSONObject, codex: Boolean, active: Boolean, color: Color, 
         },
         confirmButton = {
             Row {
-                if (!active && !x.optBoolean("pending")) TextButton(onClick = { use(); close() }) { Text("Utiliser ce compte", color = color, fontWeight = FontWeight.Bold) }
+                if (!x.optBoolean("pending")) TextButton(onClick = {
+                    scope.launch {
+                        val op = if (codex) "cx-freeze" else "freeze"
+                        try { Net.post("/api/account", JSONObject().put("op", op).put("alias", alias).put("on", !frozen)); reload(); close() } catch (_: Exception) { }
+                    }
+                }) { Text(if (frozen) "Dégeler" else "Congeler", color = Kc.warn, fontWeight = FontWeight.Bold) }
+                if (!active && !frozen && !x.optBoolean("pending")) TextButton(onClick = { use(); close() }) { Text("Utiliser ce compte", color = color, fontWeight = FontWeight.Bold) }
                 TextButton(onClick = close) { Text("Fermer", color = Kc.mute) }
             }
         })

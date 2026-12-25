@@ -99,11 +99,13 @@ function renderAcc() {
     h += accFam('Claude', 'claude'); // bandeau CLAUDE continu sur Anthropic + Claude via Google
     for (const a of d.list) {
       const on = a.alias === d.active && !(typeof ggViaActive === 'function' && ggViaActive(d.google));
-      h += '<div class="acc' + (on ? ' on' : '') + '" data-a="' + esc(a.alias) + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + '</small>' : '') + '</span>'
-        + '<span class="tag">' + (a.pending ? 'connexion en cours' : on ? 'actif' : a.kind === 'token' ? 'jeton' : a.kind === 'routerlab' ? 'secours payant' : 'utiliser') + '</span>'
-        + '<button class="ic ren-b" title="Renommer">&#9998;</button>' + '' + '</div>' + (on ? '' : '<button class="use-b">Utiliser ce compte</button>')
+      const fr = !!a.frozen;
+      h += '<div class="acc' + (on ? ' on' : '') + (fr ? ' frozen' : '') + '" data-a="' + esc(a.alias) + '" style="' + (fr ? 'opacity:.65;' : '') + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + '</small>' : '') + '</span>'
+        + '<span class="tag">' + (fr ? 'gelé' : a.pending ? 'connexion en cours' : on ? 'actif' : a.kind === 'token' ? 'jeton' : a.kind === 'routerlab' ? 'secours payant' : 'utiliser') + '</span>'
+        + '<button class="ic ren-b" title="Renommer">&#9998;</button>' + '</div>'
+        + (a.pending ? '' : '<div style="display:flex;gap:6px;margin-top:4px">' + (on || fr ? '' : '<button class="use-b">Utiliser ce compte</button>') + '<button type="button" class="frz-b" style="background:transparent;border:1px solid var(--warn,#d97706);color:var(--warn,#d97706);border-radius:8px;padding:4px 9px;font-size:12px;font-weight:600;cursor:pointer">' + (fr ? 'Dégeler' : 'Congeler') + '</button></div>')
         + (a.kind === 'routerlab' ? '' : accMini([...(a.h5 || !a.d7 ? [['5 h', a.h5]] : []), ['7 j', a.d7]])) + (a.kind === 'routerlab' ? rlCreditHtml(a.credit) : '<div class="bd"><div class="rings">' + (a.h5 || !a.d7 ? accRing('5 h', a.h5) : '') + accRing('7 j', a.d7) + '</div>' + accGrants(a) + '</div>')
-        + '<div class="meta">' + accAgo(a.at) + (a.sub && (a.sub.plan || a.sub.endAt || a.sub.canceled) ? (a.sub.plan ? ' · ' + esc(a.sub.plan) : '') + (a.sub.status && a.sub.status !== 'active' ? ' (' + esc(a.sub.status) + ')' : a.sub.canceled && a.sub.endAt ? ' · résilié (fin le ' + new Date(a.sub.endAt).toLocaleDateString('fr-FR') + ')' : a.sub.endAt ? ' · fin ' + new Date(a.sub.endAt).toLocaleDateString('fr-FR') : a.sub.canceled ? ' · résiliation programmée' : a.sub.renewAt ? ' · renouvellement ' + new Date(a.sub.renewAt).toLocaleDateString('fr-FR') : '') : '') + (a.sessions ? ' · ' + a.sessions + ' session(s) ouverte(s) dessus' : '') + (a.kind === 'token' ? ' · jeton : pas de Claude in Chrome' : '') + (a.kind === 'routerlab' ? 'RouterLab, payé à l’usage · Haiku seulement · pas de Claude in Chrome · à n’utiliser que si tous les quotas sont pleins' : '') + '</div></div>';
+        + '<div class="meta">' + accAgo(a.at) + (a.stale ? ' · ⚠ mesure ancienne' : '') + (a.usageErr ? ' · erreur API ' + esc(String(a.usageErr)) : '') + (a.sub && (a.sub.plan || a.sub.endAt || a.sub.canceled) ? (a.sub.plan ? ' · ' + esc(a.sub.plan) : '') + (a.sub.status && a.sub.status !== 'active' ? ' (' + esc(a.sub.status) + ')' : a.sub.canceled && a.sub.endAt ? ' · résilié (fin le ' + new Date(a.sub.endAt).toLocaleDateString('fr-FR') + ')' : a.sub.endAt ? ' · fin ' + new Date(a.sub.endAt).toLocaleDateString('fr-FR') : a.sub.canceled ? ' · résiliation programmée' : a.sub.renewAt ? ' · renouvellement ' + new Date(a.sub.renewAt).toLocaleDateString('fr-FR') : '') : '') + (a.sessions ? ' · ' + a.sessions + ' session(s) ouverte(s) dessus' : '') + (a.kind === 'token' ? ' · jeton : pas de Claude in Chrome' : '') + (a.kind === 'routerlab' ? 'RouterLab, payé à l’usage · Haiku seulement · pas de Claude in Chrome · à n’utiliser que si tous les quotas sont pleins' : '') + '</div></div>';
     }
     h += gClaudeCards;
     h += '</div></section>';
@@ -380,6 +382,13 @@ accPanel.addEventListener('click', async e => {
     if (!t.classList.contains('armed')) { t.classList.add('armed'); t.textContent = 'Supprimer ?'; setTimeout(() => { t.classList.remove('armed'); t.innerHTML = '&#10005; Supprimer'; }, 3000); return; }
     { const ri = card.querySelector('input.ren'); if (ri) ri.onblur = null; } /* le champ du nom ouvert bloque le redessin du panneau (loadAcc) : on le lache */ const r = await api('/api/account', { op: 'remove', alias }); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (r.error) toast(r.error); else { toast('Compte supprimé : ' + alias); accOpen = null; } return loadAcc(); // fiche fermee : le compte n'existe plus (un 2e clic donnait « compte inconnu »)
   }
+  if (t.classList.contains('frz-b')) {
+    const on = !card.classList.contains('frozen');
+    const r = await api('/api/account', { op: 'freeze', alias, on });
+    if (r.error) return toast(r.error);
+    toast(on ? ('Compte congelé : ' + alias + (r.killed ? ' (' + r.killed + ' session(s) coupée(s))' : '')) : ('Compte dégelé : ' + alias));
+    return loadAcc();
+  }
   if (t.tagName === 'INPUT' || (card.classList.contains('on') && !(typeof ggViaActive === 'function' && ggViaActive(accData.google))) || !t.closest('.use-b')) return;
   const r = await api('/api/account', { op: 'use', alias });
   if (r.error) return toast(r.error);
@@ -394,9 +403,11 @@ function cxHtml(c) {
   let h = accFam('Codex', 'codex');
   for (const a of c.list) {
     const on = a.alias === c.active;
-    h += '<div class="acc cx' + (on ? ' on' : '') + '" data-a="' + esc(a.alias) + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + (a.plan ? ' \u00b7 ' + esc(a.plan) : '') + '</small>' : '') + '</span>'
-      + '<span class="tag">' + (a.pending ? 'connexion en cours' : on ? 'actif' : 'utiliser') + '</span>'
-      + '<button class="ic ren-b" title="Renommer">&#9998;</button>' + '' + '</div>' + (a.revoked ? '<button class="use-b relog-b">Reconnecter ce compte</button>' : on ? '' : '<button class="use-b">Utiliser ce compte</button>')
+    const fr = !!a.frozen;
+    h += '<div class="acc cx' + (on ? ' on' : '') + (fr ? ' frozen' : '') + '" data-a="' + esc(a.alias) + '" style="' + (fr ? 'opacity:.65;' : '') + '"><div class="hd"><span class="nm">' + esc(a.alias) + (a.email ? '<small>' + esc(a.email) + (a.plan ? ' \u00b7 ' + esc(a.plan) : '') + '</small>' : '') + '</span>'
+      + '<span class="tag">' + (fr ? 'gelé' : a.pending ? 'connexion en cours' : on ? 'actif' : 'utiliser') + '</span>'
+      + '<button class="ic ren-b" title="Renommer">&#9998;</button>' + '</div>'
+      + (a.pending ? '' : '<div style="display:flex;gap:6px;margin-top:4px">' + (a.revoked ? '<button class="use-b relog-b">Reconnecter ce compte</button>' : on || fr ? '' : '<button class="use-b">Utiliser ce compte</button>') + '<button type="button" class="frz-b" style="background:transparent;border:1px solid var(--warn,#d97706);color:var(--warn,#d97706);border-radius:8px;padding:4px 9px;font-size:12px;font-weight:600;cursor:pointer">' + (fr ? 'Dégeler' : 'Congeler') + '</button></div>')
       + accMini([...(a.h5 || !a.d7 ? [['5 h', a.h5]] : []), ['7 j', a.d7]]) + '<div class="bd"><div class="rings">' + (a.h5 || !a.d7 ? accRing('5 h', a.h5) : '') + accRing('7 j', a.d7) + '</div></div>' // forfait sans fenetre de 5 h : une seule jauge
       + '<div class="meta">' + (a.error ? esc(a.error) : accAgo(a.at)) + (a.sub && a.sub.until && a.sub.plan && a.sub.plan !== 'free' ? ' · abonnement jusqu’au ' + new Date(a.sub.until).toLocaleDateString('fr-FR') : '') + (a.sessions ? ' \u00b7 ' + a.sessions + ' session(s) au travail' : '') + '</div></div>';
   }
@@ -417,6 +428,13 @@ async function cxClick(t, card) {
   if (t.classList.contains('del-b')) {
     if (!t.classList.contains('armed')) { t.classList.add('armed'); t.textContent = 'Supprimer ?'; setTimeout(() => { t.classList.remove('armed'); t.innerHTML = '&#10005; Supprimer'; }, 3000); return; }
     { const ri = card.querySelector('input.ren'); if (ri) ri.onblur = null; } /* le champ du nom ouvert bloque le redessin du panneau (loadAcc) : on le lache */ const r = await api('/api/account', { op: 'cx-remove', alias }); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (r.error) toast(r.error); else { toast('Compte supprimé : ' + alias); accOpen = null; } return loadAcc(); // fiche fermee : le compte n'existe plus (un 2e clic donnait « compte inconnu »)
+  }
+  if (t.classList.contains('frz-b')) {
+    const on = !card.classList.contains('frozen');
+    const r = await api('/api/account', { op: 'cx-freeze', alias, on });
+    if (r.error) return toast(r.error);
+    toast(on ? ('Compte Codex congelé : ' + alias + (r.killed ? ' (' + r.killed + ' session(s) coupée(s))' : '')) : ('Compte Codex dégelé : ' + alias));
+    return loadAcc();
   }
   if (t.tagName === 'INPUT' || card.classList.contains('on') || !t.closest('.use-b')) return;
   const r = await api('/api/account', { op: 'cx-use', alias });

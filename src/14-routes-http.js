@@ -640,7 +640,16 @@ const server = http.createServer(async (req, res) => {
       if (u.pathname === '/api/account' && /^cx-/.test(String(b.op || ''))) {
         // comptes Codex : utiliser, renommer, retirer, ajouter (connexion par lien + code)
         const a = cxGet(b.alias);
-        if (b.op === 'cx-use') { if (!a || a.pending) return json(res, 400, { error: 'compte inconnu ou pas encore connecte' }); CX.active = a.alias; cxSave(); return json(res, 200, { ok: true }); }
+        if (b.op === 'cx-use') {
+          if (!a || a.pending) return json(res, 400, { error: 'compte inconnu ou pas encore connecte' });
+          if (a.frozen) return json(res, 409, { error: 'compte congelé : dégèle-le d’abord pour l’utiliser' });
+          CX.active = a.alias; cxSave(); return json(res, 200, { ok: true });
+        }
+        if (b.op === 'cx-freeze') {
+          if (!a) return json(res, 400, { error: 'compte inconnu' });
+          const r = cxFreeze(a.alias, b.on !== false);
+          return json(res, r.error ? 400 : 200, r);
+        }
         if (b.op === 'cx-rename') { const nv = String(b.to || '').trim(); if (!a || !ALIAS_RE.test(nv) || cxGet(nv)) return json(res, 400, { error: 'nom invalide ou deja pris' }); if (CX.active === a.alias) CX.active = nv; cxRates.delete(a.alias); a.alias = nv; cxSave(); return json(res, 200, { ok: true }); }
         if (b.op === 'cx-remove') { if (!a) return json(res, 400, { error: 'compte inconnu' }); if (b.onlyPending && !a.pending) { const L = cxLogins.get(a.alias); if (L && L.stage && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } } return json(res, 200, { ok: true, skipped: true }); } if (CX.list.length < 2) return json(res, 400, { error: 'dernier compte : il en faut au moins un' }); { const L = cxLogins.get(a.alias); if (L && !L.done) { try { killTree(L.p); } catch (e) { /* fini */ } } } /* connexion en cours abandonnee (22/11) */ if (CX.active === a.alias) { const nx = CX.list.find(x => x !== a && !x.pending) || CX.list.find(x => x !== a); CX.active = nx.alias; } CX.list = CX.list.filter(x => x !== a); cxSave(); try { if (a.id !== 'main') fs.rmSync(cxHome(a), { recursive: true, force: true }); /* principal = ~/.codex lui-meme : jamais efface */ } catch (e) { /* deja parti */ } return json(res, 200, { ok: true }); }
         if (b.op === 'cx-add' || b.op === 'cx-relogin') {
@@ -667,7 +676,16 @@ const server = http.createServer(async (req, res) => {
       }
       if (u.pathname === '/api/account') {
         const a = accGet(b.alias);
-        if (b.op === 'use') { if (!a || a.pending) return json(res, 400, { error: 'compte inconnu ou pas encore connecte' }); accSwitch(a.alias); return json(res, 200, { ok: true }); }
+        if (b.op === 'use') {
+          if (!a || a.pending) return json(res, 400, { error: 'compte inconnu ou pas encore connecte' });
+          if (a.frozen) return json(res, 409, { error: 'compte congelé : dégèle-le d’abord pour l’utiliser' });
+          accSwitch(a.alias); return json(res, 200, { ok: true });
+        }
+        if (b.op === 'freeze') {
+          if (!a) return json(res, 400, { error: 'compte inconnu' });
+          const r = accFreeze(a.alias, b.on !== false);
+          return json(res, r.error ? 400 : 200, r);
+        }
         if (b.op === 'rename') {
           const nv = String(b.to || '').trim();
           if (!a || !ALIAS_RE.test(nv) || accGet(nv)) return json(res, 400, { error: 'nom invalide ou deja pris' });

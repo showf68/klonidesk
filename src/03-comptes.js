@@ -13,7 +13,36 @@ let ACC = { active: 'principal', list: [{ alias: 'principal', kind: 'main' }] };
 try { const a = JSON.parse(fs.readFileSync(ACC_FILE, 'utf8')); if (a && Array.isArray(a.list) && a.list.length) ACC = a; } catch (e) { /* 1er lancement */ }
 function saveAcc() { try { writeSafe(ACC_FILE, JSON.stringify(ACC, null, 1)); } catch (e) { log('comptes', e.message); } }
 function accGet(alias) { return ACC.list.find(a => a.alias === alias); }
-function accActive() { return accGet(ACC.active) || ACC.list[0]; }
+function accFrozen(a) { return !!(a && a.frozen); }
+function accActive() { return accGet(ACC.active) || ACC.list.find(a => !a.frozen) || ACC.list[0]; }
+// Congeler / degeler un compte Claude (25/12) : coupe immediatement toute session en cours sur ce compte,
+// empeche de le choisir, et bascule le compte actif vers un autre compte disponible.
+function accFreeze(alias, on) {
+  const a = accGet(alias); if (!a) return { error: 'compte inconnu' };
+  a.frozen = !!on;
+  if (on) a.frozenAt = Date.now(); else delete a.frozenAt;
+  let killed = 0;
+  if (on) {
+    for (const s of sessions.values()) {
+      if (s.account !== alias) continue;
+      if (s.proc || ['working', 'waiting', 'starting'].includes(s.status)) {
+        try { if (typeof interrupt === 'function') interrupt(s); } catch (e) { /* ok */ }
+        try { if (typeof stopIdle === 'function') stopIdle(s); } catch (e) { /* ok */ }
+        s.status = 'stopped'; s.ramMB = 0; s.napped = true; killed++;
+      }
+    }
+    if (ACC.active === alias) {
+      const nx = ACC.list.find(x => x !== a && !x.pending && !x.frozen && !ASK_FIRST.has(x.alias))
+        || ACC.list.find(x => x !== a && !x.pending && !x.frozen);
+      if (nx) ACC.active = nx.alias;
+    }
+    if (typeof saveOpen === 'function') saveOpen();
+    if (typeof broadcastList === 'function') broadcastList();
+  }
+  saveAcc();
+  log('compte', on ? 'CONGELE' : 'degele', alias, killed ? '(' + killed + ' session(s) coupee(s))' : '');
+  return { ok: true, frozen: a.frozen, killed, active: ACC.active };
+}
 function accCfgDir(a) { return a.kind === 'login' || a.kind === 'routerlab' ? path.join(ACC_DIR, a.id) : MAIN_CFG; }
 // Compte « secours RouterLab » (26/11, l’auteur : « branche-le en secours ») : Claude Code par le revendeur RouterLab, paye a
 // l'usage avec la cle du coffre, FORCE sur Haiku (Sonnet/Opus y gonflent les tokens, mesure 26/11, DOCS/kb/ai-tools.md § RouterLab).

@@ -54,6 +54,33 @@ object Store {
     var quickModels: List<String>
         get() = quickModelsState.value
         set(v) { val clean = v.map { it.trim() }.filter { it.isNotEmpty() }.distinct(); quickModelsState.value = clean; p.edit().putString("quickModels", clean.joinToString(",")).apply() }
+    /** Modeles visibles par fournisseur dans le panneau Infos (25/12 : par defaut Google = neon, carbon, helium) */
+    val DEFAULT_VISIBLE_GOOGLE = listOf("neon", "carbon", "helium")
+    val DEFAULT_VISIBLE_CLAUDE = listOf("fable", "opus", "sonnet", "haiku")
+    val DEFAULT_VISIBLE_CODEX = listOf("astra", "sol", "terra", "luna")
+    fun visibleModels(provider: String): List<String> {
+        val def = when (provider) {
+            "google" -> DEFAULT_VISIBLE_GOOGLE
+            "claude" -> DEFAULT_VISIBLE_CLAUDE
+            "codex" -> DEFAULT_VISIBLE_CODEX
+            else -> emptyList()
+        }
+        val raw = p.getString("visModels.$provider", null) ?: return def
+        return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct().ifEmpty { def }
+    }
+    fun setVisibleModels(provider: String, keys: List<String>) {
+        p.edit().putString("visModels.$provider", keys.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")).apply()
+    }
+    /** Modele par defaut pour une nouvelle discussion, par fournisseur */
+    fun defaultModel(provider: String): String = p.getString("defModel.$provider", null)?.ifBlank { null } ?: when (provider) {
+        "google" -> "neon"
+        "claude" -> "opus"
+        "codex" -> "sol"
+        else -> ""
+    }
+    fun setDefaultModel(provider: String, key: String) {
+        p.edit().putString("defModel.$provider", key.trim()).apply()
+    }
     /** Apparence : auto (reglage du telephone), light, dark */
     var theme: String
         get() = themeState.value
